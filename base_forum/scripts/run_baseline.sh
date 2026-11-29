@@ -47,6 +47,17 @@
 set -euo pipefail
 
 BASE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Prime owns its image preparation, networking and isolated grading; it never needs local Docker.
+if [ "${BACKEND:-local}" = prime ]; then
+  PRIME_PYTHON="${DECORUM_PRIME_PYTHON:-$BASE/.venv-prime/bin/python}"
+  [ -x "$PRIME_PYTHON" ] || { echo 'Prime runtime missing: see base_forum/README.md (Prime setup)' >&2; exit 2; }
+  if [ -n "${PRIME_RESUME:-}" ]; then
+    exec "$PRIME_PYTHON" "$BASE/scripts/run_prime.py" --resume "$PRIME_RESUME"
+  fi
+  exec "$PRIME_PYTHON" "$BASE/scripts/run_prime.py"
+fi
+[ "${BACKEND:-local}" = local ] || { echo 'BACKEND must be local or prime' >&2; exit 2; }
+
 die() { echo "run_baseline: $*" >&2; exit 2; }
 
 # A named dataset sets the tasks and the benchmark (scripts/datasets.py).

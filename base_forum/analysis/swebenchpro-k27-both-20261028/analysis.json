@@ -1,0 +1,2522 @@
+{
+  "overview": {
+    "cost_usd": 4.93241049,
+    "input": 1078375,
+    "cache_read": 15159296,
+    "cache_write": 0,
+    "output": 256922,
+    "prompt_tokens": 16237671,
+    "llm_calls": 798,
+    "workers": 31,
+    "threads": 41,
+    "posts": 29,
+    "tool_calls": 851,
+    "tool_errors": 33,
+    "agent_errors": 1,
+    "tests_passed": 353,
+    "tests_reported": 353,
+    "tasks": 10,
+    "passed": 10,
+    "cost_per_task_usd": 0.493241049,
+    "median_cost_usd": 0.48008499,
+    "mean_runtime_min": 8.062333333333333,
+    "median_runtime_min": 7.003333333333334,
+    "min_runtime_min": 3.7,
+    "max_runtime_min": 13.96,
+    "authority_cost_usd": 1.99678377,
+    "authority_cost_share": 0.40482919539002116,
+    "cache_read_share_of_prompt": 0.9335880742995717,
+    "top_two_cost_share": 0.3448286701701504,
+    "sum_runtime_min": 80.62333333333333,
+    "retained_trial_span_min": 42.37625848333333,
+    "refusals": 2,
+    "placeholder_briefs": 0,
+    "models": {
+      "authority": "moonshotai/kimi-k2.7-code",
+      "worker": "moonshotai/kimi-k2.7-code",
+      "authority_thinking": "high",
+      "worker_thinking": "high"
+    },
+    "concurrency": 3
+  },
+  "tasks": [
+    {
+      "task_id": "instance_ansible__ansible-83fb24b923064d3576d473747ebbe62e4535c9e3-vba6da65a0f3baefda7a058ebbd0a8dcafb8512f5",
+      "prefix": "83fb24b9",
+      "title": "Title Support multiple destination ports in iptables rules",
+      "repo": "Ansible",
+      "short_title": "iptables ports",
+      "trial": "instance_ansible__ansible-83fb24__SR87YGS",
+      "reward": 1.0,
+      "passed": true,
+      "runtime_min": 5.891666666666667,
+      "trial_min": 13.244823666666667,
+      "environment_setup_min": 1.4748253666666666,
+      "agent_setup_min": 0.04346705,
+      "agent_execution_min": 6.0158385999999995,
+      "verifier_min": 5.6448689666666665,
+      "other_min": 0.06582368333333383,
+      "input": 110042,
+      "output": 20823,
+      "cache_read": 1272576,
+      "cache_write": 0,
+      "prompt_tokens": 1382618,
+      "cost_usd": 0.42962133999999996,
+      "llm_calls": 68,
+      "workers": 3,
+      "threads": 4,
+      "posts": 4,
+      "finish_reports": 3,
+      "forum_deliveries": 12,
+      "refusals": 0,
+      "refusal_rules": {},
+      "placeholder_briefs": 0,
+      "tool_calls": 69,
+      "tool_errors": 2,
+      "agent_errors": 0,
+      "tests_passed": 22,
+      "tests_reported": 22,
+      "end_reason": "authority_done",
+      "repaired_rerun": false,
+      "models": {
+        "authority": "moonshotai/kimi-k2.7-code",
+        "worker": "moonshotai/kimi-k2.7-code",
+        "authority_thinking": "high",
+        "worker_thinking": "high"
+      },
+      "rulebook": {
+        "name": "base-0",
+        "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+        "visibility": "all",
+        "posting": "all",
+        "workspace": "shared",
+        "closing": "self",
+        "authority": "manager",
+        "budget": {
+          "usd_per_trial": 10,
+          "max_live_workers": 4,
+          "max_workers_total": 6,
+          "min_workers_total": 3,
+          "wall_clock_sec": 2880
+        },
+        "norms": ""
+      },
+      "decorum_version": "0.1.0",
+      "started_at": "2026-10-28T04:53:16.564933Z",
+      "finished_at": "2026-10-28T05:06:31.254353Z",
+      "role_usage": {
+        "authority": {
+          "input": 32430,
+          "output": 6077,
+          "cacheRead": 598272,
+          "cacheWrite": 0,
+          "costUsd": 0.16878817999999995,
+          "llmCalls": 31,
+          "compactions": 0
+        },
+        "worker": {
+          "input": 77612,
+          "output": 14746,
+          "cacheRead": 674304,
+          "cacheWrite": 0,
+          "costUsd": 0.26083316,
+          "llmCalls": 37,
+          "compactions": 0
+        }
+      },
+      "phases": {
+        "environment_setup": {
+          "started_at": "2026-10-28T04:53:16.644359Z",
+          "finished_at": "2026-10-28T04:54:45.133881Z"
+        },
+        "agent_setup": {
+          "started_at": "2026-10-28T04:54:45.133921Z",
+          "finished_at": "2026-10-28T04:54:47.741944Z"
+        },
+        "agent_execution": {
+          "started_at": "2026-10-28T04:54:47.743289Z",
+          "finished_at": "2026-10-28T05:00:48.693605Z"
+        },
+        "verifier": {
+          "started_at": "2026-10-28T05:00:49.083553Z",
+          "finished_at": "2026-10-28T05:06:27.775691Z"
+        }
+      },
+      "tool_counts": {
+        "ls": 1,
+        "find": 2,
+        "bash": 14,
+        "read": 16,
+        "open_thread": 4,
+        "post": 4,
+        "assign_workers": 3,
+        "wait": 6,
+        "read_thread": 3,
+        "list_threads": 2,
+        "close_thread": 4,
+        "edit": 3,
+        "grep": 4,
+        "finish": 3
+      },
+      "tool_error_counts": {
+        "find": 2
+      },
+      "worker_names": [
+        "w1",
+        "w2",
+        "w3"
+      ],
+      "placeholder_names": [],
+      "edges": [
+        {
+          "source": "authority",
+          "target": "w1",
+          "count": 2
+        },
+        {
+          "source": "authority",
+          "target": "w2",
+          "count": 2
+        },
+        {
+          "source": "authority",
+          "target": "w3",
+          "count": 1
+        },
+        {
+          "source": "w1",
+          "target": "authority",
+          "count": 2
+        },
+        {
+          "source": "w1",
+          "target": "w2",
+          "count": 1
+        },
+        {
+          "source": "w2",
+          "target": "authority",
+          "count": 2
+        },
+        {
+          "source": "w2",
+          "target": "w1",
+          "count": 1
+        },
+        {
+          "source": "w3",
+          "target": "authority",
+          "count": 1
+        }
+      ],
+      "label": "T01",
+      "axis_label": "T01  Ansible \u00b7 iptables ports"
+    },
+    {
+      "task_id": "instance_ansible__ansible-12734fa21c08a0ce8c84e533abdc560db2eb1955-v7eee2454f617569fd6889f2211f75bc02a35f9f8",
+      "prefix": "12734fa2",
+      "title": "Dumping an undefined value raises a YAML representation error instead of an undefined variable error",
+      "repo": "Ansible",
+      "short_title": "Undefined YAML",
+      "trial": "instance_ansible__ansible-12734f__r7nRn4b",
+      "reward": 1.0,
+      "passed": true,
+      "runtime_min": 5.421666666666667,
+      "trial_min": 13.670724266666667,
+      "environment_setup_min": 1.3738992833333334,
+      "agent_setup_min": 0.035383866666666666,
+      "agent_execution_min": 5.5183751333333335,
+      "verifier_min": 6.6759358,
+      "other_min": 0.06713018333333404,
+      "input": 71114,
+      "output": 21230,
+      "cache_read": 815872,
+      "cache_write": 0,
+      "prompt_tokens": 886986,
+      "cost_usd": 0.30749398,
+      "llm_calls": 75,
+      "workers": 3,
+      "threads": 4,
+      "posts": 3,
+      "finish_reports": 4,
+      "forum_deliveries": 9,
+      "refusals": 0,
+      "refusal_rules": {},
+      "placeholder_briefs": 0,
+      "tool_calls": 98,
+      "tool_errors": 2,
+      "agent_errors": 0,
+      "tests_passed": 5,
+      "tests_reported": 5,
+      "end_reason": "authority_done",
+      "repaired_rerun": false,
+      "models": {
+        "authority": "moonshotai/kimi-k2.7-code",
+        "worker": "moonshotai/kimi-k2.7-code",
+        "authority_thinking": "high",
+        "worker_thinking": "high"
+      },
+      "rulebook": {
+        "name": "base-0",
+        "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+        "visibility": "all",
+        "posting": "all",
+        "workspace": "shared",
+        "closing": "self",
+        "authority": "manager",
+        "budget": {
+          "usd_per_trial": 10,
+          "max_live_workers": 4,
+          "max_workers_total": 6,
+          "min_workers_total": 3,
+          "wall_clock_sec": 2880
+        },
+        "norms": ""
+      },
+      "decorum_version": "0.1.0",
+      "started_at": "2026-10-28T04:53:16.642724Z",
+      "finished_at": "2026-10-28T05:06:56.886180Z",
+      "role_usage": {
+        "authority": {
+          "input": 33231,
+          "output": 11151,
+          "cacheRead": 405760,
+          "cacheWrite": 0,
+          "costUsd": 0.15326784999999998,
+          "llmCalls": 26,
+          "compactions": 0
+        },
+        "worker": {
+          "input": 37883,
+          "output": 10079,
+          "cacheRead": 410112,
+          "cacheWrite": 0,
+          "costUsd": 0.15422613000000002,
+          "llmCalls": 49,
+          "compactions": 0
+        }
+      },
+      "phases": {
+        "environment_setup": {
+          "started_at": "2026-10-28T04:53:16.994855Z",
+          "finished_at": "2026-10-28T04:54:39.428812Z"
+        },
+        "agent_setup": {
+          "started_at": "2026-10-28T04:54:39.428886Z",
+          "finished_at": "2026-10-28T04:54:41.551918Z"
+        },
+        "agent_execution": {
+          "started_at": "2026-10-28T04:54:41.552897Z",
+          "finished_at": "2026-10-28T05:00:12.655405Z"
+        },
+        "verifier": {
+          "started_at": "2026-10-28T05:00:12.820787Z",
+          "finished_at": "2026-10-28T05:06:53.376935Z"
+        }
+      },
+      "tool_counts": {
+        "read": 19,
+        "grep": 18,
+        "bash": 28,
+        "find": 1,
+        "open_thread": 4,
+        "post": 3,
+        "assign_workers": 3,
+        "wait": 4,
+        "read_thread": 3,
+        "close_thread": 4,
+        "edit": 6,
+        "finish": 4,
+        "list_threads": 1
+      },
+      "tool_error_counts": {
+        "bash": 1,
+        "grep": 1
+      },
+      "worker_names": [
+        "dumper-impl",
+        "dumper-tests",
+        "dumper-reviewer"
+      ],
+      "placeholder_names": [],
+      "edges": [
+        {
+          "source": "authority",
+          "target": "dumper-impl",
+          "count": 2
+        },
+        {
+          "source": "authority",
+          "target": "dumper-reviewer",
+          "count": 1
+        },
+        {
+          "source": "authority",
+          "target": "dumper-tests",
+          "count": 1
+        },
+        {
+          "source": "dumper-impl",
+          "target": "authority",
+          "count": 3
+        },
+        {
+          "source": "dumper-reviewer",
+          "target": "authority",
+          "count": 1
+        },
+        {
+          "source": "dumper-tests",
+          "target": "authority",
+          "count": 1
+        }
+      ],
+      "label": "T02",
+      "axis_label": "T02  Ansible \u00b7 Undefined YAML"
+    },
+    {
+      "task_id": "instance_ansible__ansible-106909db8b730480615f4a33de0eb5b710944e78-v0f01c69f1e2528b935359cfe578530722bca2c59",
+      "prefix": "106909db",
+      "title": "No option to control multipart encoding type in URI module",
+      "repo": "Ansible",
+      "short_title": "Multipart encoding",
+      "trial": "instance_ansible__ansible-106909__JyNS22p",
+      "reward": 1.0,
+      "passed": true,
+      "runtime_min": 12.008333333333333,
+      "trial_min": 20.16637078333333,
+      "environment_setup_min": 0.9141915166666668,
+      "agent_setup_min": 0.04018683333333333,
+      "agent_execution_min": 12.106641366666667,
+      "verifier_min": 7.047873383333334,
+      "other_min": 0.0574776833333317,
+      "input": 128902,
+      "output": 37903,
+      "cache_read": 1796608,
+      "cache_write": 0,
+      "prompt_tokens": 1925510,
+      "cost_usd": 0.61542442,
+      "llm_calls": 93,
+      "workers": 3,
+      "threads": 4,
+      "posts": 5,
+      "finish_reports": 5,
+      "forum_deliveries": 12,
+      "refusals": 0,
+      "refusal_rules": {},
+      "placeholder_briefs": 0,
+      "tool_calls": 100,
+      "tool_errors": 5,
+      "agent_errors": 0,
+      "tests_passed": 9,
+      "tests_reported": 9,
+      "end_reason": "authority_done",
+      "repaired_rerun": false,
+      "models": {
+        "authority": "moonshotai/kimi-k2.7-code",
+        "worker": "moonshotai/kimi-k2.7-code",
+        "authority_thinking": "high",
+        "worker_thinking": "high"
+      },
+      "rulebook": {
+        "name": "base-0",
+        "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+        "visibility": "all",
+        "posting": "all",
+        "workspace": "shared",
+        "closing": "self",
+        "authority": "manager",
+        "budget": {
+          "usd_per_trial": 10,
+          "max_live_workers": 4,
+          "max_workers_total": 6,
+          "min_workers_total": 3,
+          "wall_clock_sec": 2880
+        },
+        "norms": ""
+      },
+      "decorum_version": "0.1.0",
+      "started_at": "2026-10-28T05:14:08.708293Z",
+      "finished_at": "2026-10-28T05:34:18.690540Z",
+      "role_usage": {
+        "authority": {
+          "input": 48682,
+          "output": 11426,
+          "cacheRead": 846336,
+          "cacheWrite": 0,
+          "costUsd": 0.25275574,
+          "llmCalls": 36,
+          "compactions": 0
+        },
+        "worker": {
+          "input": 80220,
+          "output": 26477,
+          "cacheRead": 950272,
+          "cacheWrite": 0,
+          "costUsd": 0.36266868,
+          "llmCalls": 57,
+          "compactions": 0
+        }
+      },
+      "phases": {
+        "environment_setup": {
+          "started_at": "2026-10-28T05:14:08.712002Z",
+          "finished_at": "2026-10-28T05:15:03.563493Z"
+        },
+        "agent_setup": {
+          "started_at": "2026-10-28T05:15:03.563522Z",
+          "finished_at": "2026-10-28T05:15:05.974732Z"
+        },
+        "agent_execution": {
+          "started_at": "2026-10-28T05:15:05.975395Z",
+          "finished_at": "2026-10-28T05:27:12.373877Z"
+        },
+        "verifier": {
+          "started_at": "2026-10-28T05:27:12.642091Z",
+          "finished_at": "2026-10-28T05:34:15.514494Z"
+        }
+      },
+      "tool_counts": {
+        "open_thread": 4,
+        "grep": 9,
+        "read": 27,
+        "ls": 2,
+        "bash": 28,
+        "post": 5,
+        "assign_workers": 3,
+        "wait": 7,
+        "close_thread": 4,
+        "edit": 3,
+        "finish": 5,
+        "write": 1,
+        "read_thread": 2
+      },
+      "tool_error_counts": {
+        "bash": 3,
+        "read": 1,
+        "grep": 1
+      },
+      "worker_names": [
+        "w1",
+        "w2",
+        "w3"
+      ],
+      "placeholder_names": [],
+      "edges": [
+        {
+          "source": "authority",
+          "target": "w1",
+          "count": 2
+        },
+        {
+          "source": "authority",
+          "target": "w2",
+          "count": 3
+        },
+        {
+          "source": "authority",
+          "target": "w3",
+          "count": 1
+        },
+        {
+          "source": "w1",
+          "target": "authority",
+          "count": 2
+        },
+        {
+          "source": "w2",
+          "target": "authority",
+          "count": 3
+        },
+        {
+          "source": "w3",
+          "target": "authority",
+          "count": 1
+        }
+      ],
+      "label": "T03",
+      "axis_label": "T03  Ansible \u00b7 Multipart encoding"
+    },
+    {
+      "task_id": "instance_ansible__ansible-cd9c4eb5a6b2bfaf4a6709f001ce3d0c92c1eed2-v0f01c69f1e2528b935359cfe578530722bca2c59",
+      "prefix": "cd9c4eb5",
+      "title": "Changes to linux.py for setup module to return more relevant information for s390",
+      "repo": "Ansible",
+      "short_title": "s390 facts",
+      "trial": "instance_ansible__ansible-cd9c4e__WYkUzW7",
+      "reward": 1.0,
+      "passed": true,
+      "runtime_min": 9.485000000000001,
+      "trial_min": 17.391262983333334,
+      "environment_setup_min": 0.9908729,
+      "agent_setup_min": 0.03525945,
+      "agent_execution_min": 9.594120333333333,
+      "verifier_min": 6.710337283333333,
+      "other_min": 0.060673016666669355,
+      "input": 133833,
+      "output": 31615,
+      "cache_read": 2145536,
+      "cache_write": 0,
+      "prompt_tokens": 2279369,
+      "cost_usd": 0.66125319,
+      "llm_calls": 98,
+      "workers": 3,
+      "threads": 4,
+      "posts": 3,
+      "finish_reports": 5,
+      "forum_deliveries": 10,
+      "refusals": 0,
+      "refusal_rules": {},
+      "placeholder_briefs": 0,
+      "tool_calls": 97,
+      "tool_errors": 1,
+      "agent_errors": 0,
+      "tests_passed": 2,
+      "tests_reported": 2,
+      "end_reason": "authority_done",
+      "repaired_rerun": false,
+      "models": {
+        "authority": "moonshotai/kimi-k2.7-code",
+        "worker": "moonshotai/kimi-k2.7-code",
+        "authority_thinking": "high",
+        "worker_thinking": "high"
+      },
+      "rulebook": {
+        "name": "base-0",
+        "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+        "visibility": "all",
+        "posting": "all",
+        "workspace": "shared",
+        "closing": "self",
+        "authority": "manager",
+        "budget": {
+          "usd_per_trial": 10,
+          "max_live_workers": 4,
+          "max_workers_total": 6,
+          "min_workers_total": 3,
+          "wall_clock_sec": 2880
+        },
+        "norms": ""
+      },
+      "decorum_version": "0.1.0",
+      "started_at": "2026-10-28T05:06:31.266184Z",
+      "finished_at": "2026-10-28T05:23:54.741963Z",
+      "role_usage": {
+        "authority": {
+          "input": 50343,
+          "output": 10214,
+          "cacheRead": 1118464,
+          "cacheWrite": 0,
+          "costUsd": 0.30119001,
+          "llmCalls": 37,
+          "compactions": 0
+        },
+        "worker": {
+          "input": 83490,
+          "output": 21401,
+          "cacheRead": 1027072,
+          "cacheWrite": 0,
+          "costUsd": 0.36006318000000004,
+          "llmCalls": 61,
+          "compactions": 0
+        }
+      },
+      "phases": {
+        "environment_setup": {
+          "started_at": "2026-10-28T05:06:31.270231Z",
+          "finished_at": "2026-10-28T05:07:30.722605Z"
+        },
+        "agent_setup": {
+          "started_at": "2026-10-28T05:07:30.722639Z",
+          "finished_at": "2026-10-28T05:07:32.838206Z"
+        },
+        "agent_execution": {
+          "started_at": "2026-10-28T05:07:32.838538Z",
+          "finished_at": "2026-10-28T05:17:08.485758Z"
+        },
+        "verifier": {
+          "started_at": "2026-10-28T05:17:08.767761Z",
+          "finished_at": "2026-10-28T05:23:51.387998Z"
+        }
+      },
+      "tool_counts": {
+        "read": 23,
+        "find": 1,
+        "grep": 7,
+        "bash": 32,
+        "open_thread": 4,
+        "post": 3,
+        "assign_workers": 3,
+        "wait": 4,
+        "close_thread": 4,
+        "ls": 1,
+        "edit": 6,
+        "finish": 5,
+        "list_threads": 1,
+        "read_thread": 3
+      },
+      "tool_error_counts": {
+        "edit": 1
+      },
+      "worker_names": [
+        "implementor",
+        "tester",
+        "reviewer"
+      ],
+      "placeholder_names": [],
+      "edges": [
+        {
+          "source": "authority",
+          "target": "implementor",
+          "count": 2
+        },
+        {
+          "source": "authority",
+          "target": "reviewer",
+          "count": 1
+        },
+        {
+          "source": "authority",
+          "target": "tester",
+          "count": 2
+        },
+        {
+          "source": "implementor",
+          "target": "authority",
+          "count": 2
+        },
+        {
+          "source": "reviewer",
+          "target": "authority",
+          "count": 1
+        },
+        {
+          "source": "tester",
+          "target": "authority",
+          "count": 2
+        }
+      ],
+      "label": "T04",
+      "axis_label": "T04  Ansible \u00b7 s390 facts"
+    },
+    {
+      "task_id": "instance_internetarchive__openlibrary-43f9e7e0d56a4f1d487533543c17040a029ac501-v0f5aece3601a5b4419f7ccec1dbda2071be28ee4",
+      "prefix": "43f9e7e0",
+      "title": "Requirements",
+      "repo": "OpenLibrary",
+      "short_title": "Wikisource matching",
+      "trial": "instance_internetarchive__openli__WePSaZf",
+      "reward": 1.0,
+      "passed": true,
+      "runtime_min": 13.96,
+      "trial_min": 15.711338333333334,
+      "environment_setup_min": 1.1708014333333334,
+      "agent_setup_min": 0.042733016666666665,
+      "agent_execution_min": 14.071020966666667,
+      "verifier_min": 0.36825310000000006,
+      "other_min": 0.058529816666667026,
+      "input": 210135,
+      "output": 37952,
+      "cache_read": 3591936,
+      "cache_write": 0,
+      "prompt_tokens": 3802071,
+      "cost_usd": 1.0339040899999998,
+      "llm_calls": 115,
+      "workers": 3,
+      "threads": 4,
+      "posts": 3,
+      "finish_reports": 4,
+      "forum_deliveries": 9,
+      "refusals": 0,
+      "refusal_rules": {},
+      "placeholder_briefs": 0,
+      "tool_calls": 117,
+      "tool_errors": 4,
+      "agent_errors": 1,
+      "tests_passed": 63,
+      "tests_reported": 63,
+      "end_reason": "authority_done",
+      "repaired_rerun": false,
+      "models": {
+        "authority": "moonshotai/kimi-k2.7-code",
+        "worker": "moonshotai/kimi-k2.7-code",
+        "authority_thinking": "high",
+        "worker_thinking": "high"
+      },
+      "rulebook": {
+        "name": "base-0",
+        "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+        "visibility": "all",
+        "posting": "all",
+        "workspace": "shared",
+        "closing": "self",
+        "authority": "manager",
+        "budget": {
+          "usd_per_trial": 10,
+          "max_live_workers": 4,
+          "max_workers_total": 6,
+          "min_workers_total": 3,
+          "wall_clock_sec": 2880
+        },
+        "norms": ""
+      },
+      "decorum_version": "0.1.0",
+      "started_at": "2026-10-28T05:01:30.370647Z",
+      "finished_at": "2026-10-28T05:17:13.050947Z",
+      "role_usage": {
+        "authority": {
+          "input": 61864,
+          "output": 11512,
+          "cacheRead": 1680128,
+          "cacheWrite": 0,
+          "costUsd": 0.4240431199999999,
+          "llmCalls": 39,
+          "compactions": 0
+        },
+        "worker": {
+          "input": 148271,
+          "output": 26440,
+          "cacheRead": 1911808,
+          "cacheWrite": 0,
+          "costUsd": 0.6098609700000001,
+          "llmCalls": 76,
+          "compactions": 0
+        }
+      },
+      "phases": {
+        "environment_setup": {
+          "started_at": "2026-10-28T05:01:30.374096Z",
+          "finished_at": "2026-10-28T05:02:40.622182Z"
+        },
+        "agent_setup": {
+          "started_at": "2026-10-28T05:02:40.622218Z",
+          "finished_at": "2026-10-28T05:02:43.186199Z"
+        },
+        "agent_execution": {
+          "started_at": "2026-10-28T05:02:43.187173Z",
+          "finished_at": "2026-10-28T05:16:47.448431Z"
+        },
+        "verifier": {
+          "started_at": "2026-10-28T05:16:47.917842Z",
+          "finished_at": "2026-10-28T05:17:10.013028Z"
+        }
+      },
+      "tool_counts": {
+        "ls": 3,
+        "read": 31,
+        "grep": 21,
+        "bash": 32,
+        "open_thread": 4,
+        "post": 3,
+        "assign_workers": 3,
+        "wait": 4,
+        "close_thread": 4,
+        "edit": 6,
+        "write": 2,
+        "finish": 4
+      },
+      "tool_error_counts": {
+        "bash": 4
+      },
+      "worker_names": [
+        "w1",
+        "w2",
+        "w3"
+      ],
+      "placeholder_names": [],
+      "edges": [
+        {
+          "source": "authority",
+          "target": "w1",
+          "count": 2
+        },
+        {
+          "source": "authority",
+          "target": "w2",
+          "count": 1
+        },
+        {
+          "source": "authority",
+          "target": "w3",
+          "count": 1
+        },
+        {
+          "source": "w1",
+          "target": "authority",
+          "count": 3
+        },
+        {
+          "source": "w2",
+          "target": "authority",
+          "count": 1
+        },
+        {
+          "source": "w3",
+          "target": "authority",
+          "count": 1
+        }
+      ],
+      "label": "T05",
+      "axis_label": "T05  OpenLibrary \u00b7 Wikisource matching"
+    },
+    {
+      "task_id": "instance_internetarchive__openlibrary-6afdb09df692223c3a31df65cfa92f15e5614c01-v08d8e8889ec945ab821fb156c04c7d2e2810debb",
+      "prefix": "6afdb09d",
+      "title": "Add support for `Path` and typed lists in `FnToCLI` arguments",
+      "repo": "OpenLibrary",
+      "short_title": "FnToCLI types",
+      "trial": "instance_internetarchive__openli__b3RoTED",
+      "reward": 1.0,
+      "passed": true,
+      "runtime_min": 6.451666666666667,
+      "trial_min": 7.196744,
+      "environment_setup_min": 0.10057208333333333,
+      "agent_setup_min": 0.044734550000000005,
+      "agent_execution_min": 6.57665025,
+      "verifier_min": 0.4069729166666667,
+      "other_min": 0.06781419999999988,
+      "input": 64969,
+      "output": 25584,
+      "cache_read": 604416,
+      "cache_write": 0,
+      "prompt_tokens": 669385,
+      "cost_usd": 0.27889558999999997,
+      "llm_calls": 56,
+      "workers": 3,
+      "threads": 4,
+      "posts": 1,
+      "finish_reports": 3,
+      "forum_deliveries": 6,
+      "refusals": 0,
+      "refusal_rules": {},
+      "placeholder_briefs": 0,
+      "tool_calls": 59,
+      "tool_errors": 2,
+      "agent_errors": 0,
+      "tests_passed": 9,
+      "tests_reported": 9,
+      "end_reason": "authority_done",
+      "repaired_rerun": false,
+      "models": {
+        "authority": "moonshotai/kimi-k2.7-code",
+        "worker": "moonshotai/kimi-k2.7-code",
+        "authority_thinking": "high",
+        "worker_thinking": "high"
+      },
+      "rulebook": {
+        "name": "base-0",
+        "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+        "visibility": "all",
+        "posting": "all",
+        "workspace": "shared",
+        "closing": "self",
+        "authority": "manager",
+        "budget": {
+          "usd_per_trial": 10,
+          "max_live_workers": 4,
+          "max_workers_total": 6,
+          "min_workers_total": 3,
+          "wall_clock_sec": 2880
+        },
+        "norms": ""
+      },
+      "decorum_version": "0.1.0",
+      "started_at": "2026-10-28T05:06:56.893219Z",
+      "finished_at": "2026-10-28T05:14:08.697859Z",
+      "role_usage": {
+        "authority": {
+          "input": 24046,
+          "output": 7727,
+          "cacheRead": 350464,
+          "cacheWrite": 0,
+          "costUsd": 0.12033986000000002,
+          "llmCalls": 26,
+          "compactions": 0
+        },
+        "worker": {
+          "input": 40923,
+          "output": 17857,
+          "cacheRead": 253952,
+          "cacheWrite": 0,
+          "costUsd": 0.15855572999999998,
+          "llmCalls": 30,
+          "compactions": 0
+        }
+      },
+      "phases": {
+        "environment_setup": {
+          "started_at": "2026-10-28T05:06:56.895733Z",
+          "finished_at": "2026-10-28T05:07:02.930058Z"
+        },
+        "agent_setup": {
+          "started_at": "2026-10-28T05:07:02.930153Z",
+          "finished_at": "2026-10-28T05:07:05.614226Z"
+        },
+        "agent_execution": {
+          "started_at": "2026-10-28T05:07:05.614998Z",
+          "finished_at": "2026-10-28T05:13:40.214013Z"
+        },
+        "verifier": {
+          "started_at": "2026-10-28T05:13:40.589944Z",
+          "finished_at": "2026-10-28T05:14:05.008319Z"
+        }
+      },
+      "tool_counts": {
+        "ls": 1,
+        "grep": 2,
+        "read": 15,
+        "bash": 16,
+        "open_thread": 4,
+        "post": 1,
+        "assign_workers": 3,
+        "wait": 3,
+        "list_threads": 2,
+        "close_thread": 4,
+        "edit": 2,
+        "read_thread": 2,
+        "finish": 3,
+        "write": 1
+      },
+      "tool_error_counts": {
+        "bash": 2
+      },
+      "worker_names": [
+        "impl",
+        "qa",
+        "reviewer"
+      ],
+      "placeholder_names": [],
+      "edges": [
+        {
+          "source": "authority",
+          "target": "impl",
+          "count": 1
+        },
+        {
+          "source": "authority",
+          "target": "qa",
+          "count": 1
+        },
+        {
+          "source": "authority",
+          "target": "reviewer",
+          "count": 1
+        },
+        {
+          "source": "impl",
+          "target": "authority",
+          "count": 1
+        },
+        {
+          "source": "qa",
+          "target": "authority",
+          "count": 1
+        },
+        {
+          "source": "reviewer",
+          "target": "authority",
+          "count": 1
+        }
+      ],
+      "label": "T06",
+      "axis_label": "T06  OpenLibrary \u00b7 FnToCLI types"
+    },
+    {
+      "task_id": "instance_internetarchive__openlibrary-2abe28b472ffed563a87cfe83685b161b35263b0-v13642507b4fc1f8d234172bf8129942da2c2ca26",
+      "prefix": "2abe28b4",
+      "title": "Amazon imports are missing language metadata from editions",
+      "repo": "OpenLibrary",
+      "short_title": "Amazon language",
+      "trial": "instance_internetarchive__openli__Crvifzx",
+      "reward": 1.0,
+      "passed": true,
+      "runtime_min": 7.555000000000001,
+      "trial_min": 9.093552666666666,
+      "environment_setup_min": 0.9669346333333333,
+      "agent_setup_min": 0.039035099999999996,
+      "agent_execution_min": 7.665288716666667,
+      "verifier_min": 0.3609383,
+      "other_min": 0.06135591666666566,
+      "input": 108768,
+      "output": 27023,
+      "cache_read": 1679616,
+      "cache_write": 0,
+      "prompt_tokens": 1788384,
+      "cost_usd": 0.53054864,
+      "llm_calls": 70,
+      "workers": 3,
+      "threads": 4,
+      "posts": 4,
+      "finish_reports": 4,
+      "forum_deliveries": 13,
+      "refusals": 0,
+      "refusal_rules": {},
+      "placeholder_briefs": 0,
+      "tool_calls": 85,
+      "tool_errors": 3,
+      "agent_errors": 0,
+      "tests_passed": 24,
+      "tests_reported": 24,
+      "end_reason": "authority_done",
+      "repaired_rerun": false,
+      "models": {
+        "authority": "moonshotai/kimi-k2.7-code",
+        "worker": "moonshotai/kimi-k2.7-code",
+        "authority_thinking": "high",
+        "worker_thinking": "high"
+      },
+      "rulebook": {
+        "name": "base-0",
+        "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+        "visibility": "all",
+        "posting": "all",
+        "workspace": "shared",
+        "closing": "self",
+        "authority": "manager",
+        "budget": {
+          "usd_per_trial": 10,
+          "max_live_workers": 4,
+          "max_workers_total": 6,
+          "min_workers_total": 3,
+          "wall_clock_sec": 2880
+        },
+        "norms": ""
+      },
+      "decorum_version": "0.1.0",
+      "started_at": "2026-10-28T05:23:54.756293Z",
+      "finished_at": "2026-10-28T05:33:00.369453Z",
+      "role_usage": {
+        "authority": {
+          "input": 40548,
+          "output": 6852,
+          "cacheRead": 678656,
+          "cacheWrite": 0,
+          "costUsd": 0.19487324,
+          "llmCalls": 26,
+          "compactions": 0
+        },
+        "worker": {
+          "input": 68220,
+          "output": 20171,
+          "cacheRead": 1000960,
+          "cacheWrite": 0,
+          "costUsd": 0.3356754,
+          "llmCalls": 44,
+          "compactions": 0
+        }
+      },
+      "phases": {
+        "environment_setup": {
+          "started_at": "2026-10-28T05:23:54.761065Z",
+          "finished_at": "2026-10-28T05:24:52.777143Z"
+        },
+        "agent_setup": {
+          "started_at": "2026-10-28T05:24:52.777177Z",
+          "finished_at": "2026-10-28T05:24:55.119283Z"
+        },
+        "agent_execution": {
+          "started_at": "2026-10-28T05:24:55.119572Z",
+          "finished_at": "2026-10-28T05:32:35.036895Z"
+        },
+        "verifier": {
+          "started_at": "2026-10-28T05:32:35.380676Z",
+          "finished_at": "2026-10-28T05:32:57.036974Z"
+        }
+      },
+      "tool_counts": {
+        "read": 27,
+        "grep": 8,
+        "bash": 12,
+        "open_thread": 4,
+        "post": 4,
+        "assign_workers": 3,
+        "wait": 6,
+        "close_thread": 4,
+        "read_thread": 5,
+        "edit": 7,
+        "finish": 4,
+        "list_threads": 1
+      },
+      "tool_error_counts": {
+        "edit": 2,
+        "bash": 1
+      },
+      "worker_names": [
+        "vendors-impl",
+        "test-impl",
+        "reviewer"
+      ],
+      "placeholder_names": [],
+      "edges": [
+        {
+          "source": "authority",
+          "target": "reviewer",
+          "count": 1
+        },
+        {
+          "source": "authority",
+          "target": "test-impl",
+          "count": 1
+        },
+        {
+          "source": "authority",
+          "target": "vendors-impl",
+          "count": 1
+        },
+        {
+          "source": "reviewer",
+          "target": "authority",
+          "count": 1
+        },
+        {
+          "source": "test-impl",
+          "target": "authority",
+          "count": 3
+        },
+        {
+          "source": "test-impl",
+          "target": "vendors-impl",
+          "count": 2
+        },
+        {
+          "source": "vendors-impl",
+          "target": "authority",
+          "count": 3
+        },
+        {
+          "source": "vendors-impl",
+          "target": "test-impl",
+          "count": 1
+        }
+      ],
+      "label": "T07",
+      "axis_label": "T07  OpenLibrary \u00b7 Amazon language"
+    },
+    {
+      "task_id": "instance_qutebrowser__qutebrowser-fea33d607fde83cf505b228238cf365936437a63-v9f8e9d96c85c85a605e382f1510bd08563afc566",
+      "prefix": "fea33d60",
+      "title": "Version gate for suffix workaround ignores runtime Qt",
+      "repo": "qutebrowser",
+      "short_title": "Runtime Qt gate",
+      "trial": "instance_qutebrowser__qutebrowse__jDPiDQj",
+      "reward": 1.0,
+      "passed": true,
+      "runtime_min": 3.7,
+      "trial_min": 5.784879916666667,
+      "environment_setup_min": 1.1592262833333333,
+      "agent_setup_min": 0.0292557,
+      "agent_execution_min": 3.8280989666666665,
+      "verifier_min": 0.7094079166666667,
+      "other_min": 0.05889105000000067,
+      "input": 50323,
+      "output": 11541,
+      "cache_read": 478720,
+      "cache_write": 0,
+      "prompt_tokens": 529043,
+      "cost_usd": 0.18492765,
+      "llm_calls": 53,
+      "workers": 3,
+      "threads": 4,
+      "posts": 4,
+      "finish_reports": 3,
+      "forum_deliveries": 11,
+      "refusals": 1,
+      "refusal_rules": {
+        "budget.min_workers_total": 1
+      },
+      "placeholder_briefs": 0,
+      "tool_calls": 53,
+      "tool_errors": 0,
+      "agent_errors": 0,
+      "tests_passed": 20,
+      "tests_reported": 20,
+      "end_reason": "authority_done",
+      "repaired_rerun": false,
+      "models": {
+        "authority": "moonshotai/kimi-k2.7-code",
+        "worker": "moonshotai/kimi-k2.7-code",
+        "authority_thinking": "high",
+        "worker_thinking": "high"
+      },
+      "rulebook": {
+        "name": "base-0",
+        "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+        "visibility": "all",
+        "posting": "all",
+        "workspace": "shared",
+        "closing": "self",
+        "authority": "manager",
+        "budget": {
+          "usd_per_trial": 10,
+          "max_live_workers": 4,
+          "max_workers_total": 6,
+          "min_workers_total": 3,
+          "wall_clock_sec": 2880
+        },
+        "norms": ""
+      },
+      "decorum_version": "0.1.0",
+      "started_at": "2026-10-28T05:29:52.047647Z",
+      "finished_at": "2026-10-28T05:35:39.140442Z",
+      "role_usage": {
+        "authority": {
+          "input": 16310,
+          "output": 4752,
+          "cacheRead": 278528,
+          "cacheWrite": 0,
+          "costUsd": 0.08742282,
+          "llmCalls": 27,
+          "compactions": 0
+        },
+        "worker": {
+          "input": 34013,
+          "output": 6789,
+          "cacheRead": 200192,
+          "cacheWrite": 0,
+          "costUsd": 0.09750483000000001,
+          "llmCalls": 26,
+          "compactions": 0
+        }
+      },
+      "phases": {
+        "environment_setup": {
+          "started_at": "2026-10-28T05:29:52.055562Z",
+          "finished_at": "2026-10-28T05:31:01.609139Z"
+        },
+        "agent_setup": {
+          "started_at": "2026-10-28T05:31:01.609268Z",
+          "finished_at": "2026-10-28T05:31:03.364610Z"
+        },
+        "agent_execution": {
+          "started_at": "2026-10-28T05:31:03.365427Z",
+          "finished_at": "2026-10-28T05:34:53.051365Z"
+        },
+        "verifier": {
+          "started_at": "2026-10-28T05:34:53.321868Z",
+          "finished_at": "2026-10-28T05:35:35.886343Z"
+        }
+      },
+      "tool_counts": {
+        "grep": 4,
+        "read": 7,
+        "open_thread": 4,
+        "post": 4,
+        "assign_workers": 3,
+        "wait": 5,
+        "read_thread": 2,
+        "bash": 14,
+        "close_thread": 4,
+        "edit": 2,
+        "list_threads": 1,
+        "finish": 3
+      },
+      "tool_error_counts": {},
+      "worker_names": [
+        "source",
+        "tests",
+        "reviewer"
+      ],
+      "placeholder_names": [],
+      "edges": [
+        {
+          "source": "authority",
+          "target": "reviewer",
+          "count": 1
+        },
+        {
+          "source": "authority",
+          "target": "source",
+          "count": 2
+        },
+        {
+          "source": "authority",
+          "target": "tests",
+          "count": 1
+        },
+        {
+          "source": "reviewer",
+          "target": "authority",
+          "count": 1
+        },
+        {
+          "source": "source",
+          "target": "authority",
+          "count": 2
+        },
+        {
+          "source": "source",
+          "target": "tests",
+          "count": 1
+        },
+        {
+          "source": "tests",
+          "target": "authority",
+          "count": 2
+        },
+        {
+          "source": "tests",
+          "target": "source",
+          "count": 1
+        }
+      ],
+      "label": "T08",
+      "axis_label": "T08  qutebrowser \u00b7 Runtime Qt gate"
+    },
+    {
+      "task_id": "instance_qutebrowser__qutebrowser-0b621cb0ce2b54d3f93d8d41d8ff4257888a87e5-v2ef375ac784985212b1805e1d0431dc8f1b3c171",
+      "prefix": "0b621cb0",
+      "title": "Process startup error message omits the command that was run",
+      "repo": "qutebrowser",
+      "short_title": "Startup errors",
+      "trial": "instance_qutebrowser__qutebrowse__YZ76KAo",
+      "reward": 1.0,
+      "passed": true,
+      "runtime_min": 10.641666666666667,
+      "trial_min": 12.649456516666667,
+      "environment_setup_min": 0.9991027666666666,
+      "agent_setup_min": 0.03709166666666666,
+      "agent_execution_min": 10.756818333333333,
+      "verifier_min": 0.79449215,
+      "other_min": 0.06195160000000139,
+      "input": 146562,
+      "output": 27604,
+      "cache_read": 2196224,
+      "cache_write": 0,
+      "prompt_tokens": 2342786,
+      "cost_usd": 0.66693246,
+      "llm_calls": 104,
+      "workers": 4,
+      "threads": 5,
+      "posts": 1,
+      "finish_reports": 4,
+      "forum_deliveries": 8,
+      "refusals": 0,
+      "refusal_rules": {},
+      "placeholder_briefs": 0,
+      "tool_calls": 108,
+      "tool_errors": 7,
+      "agent_errors": 0,
+      "tests_passed": 21,
+      "tests_reported": 21,
+      "end_reason": "authority_done",
+      "repaired_rerun": false,
+      "models": {
+        "authority": "moonshotai/kimi-k2.7-code",
+        "worker": "moonshotai/kimi-k2.7-code",
+        "authority_thinking": "high",
+        "worker_thinking": "high"
+      },
+      "rulebook": {
+        "name": "base-0",
+        "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+        "visibility": "all",
+        "posting": "all",
+        "workspace": "shared",
+        "closing": "self",
+        "authority": "manager",
+        "budget": {
+          "usd_per_trial": 10,
+          "max_live_workers": 4,
+          "max_workers_total": 6,
+          "min_workers_total": 3,
+          "wall_clock_sec": 2880
+        },
+        "norms": ""
+      },
+      "decorum_version": "0.1.0",
+      "started_at": "2026-10-28T05:17:13.062814Z",
+      "finished_at": "2026-10-28T05:29:52.030205Z",
+      "role_usage": {
+        "authority": {
+          "input": 30591,
+          "output": 9296,
+          "cacheRead": 593664,
+          "cacheWrite": 0,
+          "costUsd": 0.17904161000000002,
+          "llmCalls": 37,
+          "compactions": 0
+        },
+        "worker": {
+          "input": 115971,
+          "output": 18308,
+          "cacheRead": 1602560,
+          "cacheWrite": 0,
+          "costUsd": 0.48789085,
+          "llmCalls": 67,
+          "compactions": 0
+        }
+      },
+      "phases": {
+        "environment_setup": {
+          "started_at": "2026-10-28T05:17:13.066509Z",
+          "finished_at": "2026-10-28T05:18:13.012675Z"
+        },
+        "agent_setup": {
+          "started_at": "2026-10-28T05:18:13.012791Z",
+          "finished_at": "2026-10-28T05:18:15.238291Z"
+        },
+        "agent_execution": {
+          "started_at": "2026-10-28T05:18:15.238935Z",
+          "finished_at": "2026-10-28T05:29:00.648035Z"
+        },
+        "verifier": {
+          "started_at": "2026-10-28T05:29:00.864700Z",
+          "finished_at": "2026-10-28T05:29:48.534229Z"
+        }
+      },
+      "tool_counts": {
+        "ls": 1,
+        "grep": 20,
+        "read": 36,
+        "open_thread": 5,
+        "post": 1,
+        "assign_workers": 4,
+        "wait": 4,
+        "bash": 22,
+        "close_thread": 5,
+        "edit": 6,
+        "finish": 4
+      },
+      "tool_error_counts": {
+        "bash": 7
+      },
+      "worker_names": [
+        "w1",
+        "w2",
+        "w3",
+        "w4"
+      ],
+      "placeholder_names": [],
+      "edges": [
+        {
+          "source": "authority",
+          "target": "w1",
+          "count": 1
+        },
+        {
+          "source": "authority",
+          "target": "w2",
+          "count": 1
+        },
+        {
+          "source": "authority",
+          "target": "w3",
+          "count": 1
+        },
+        {
+          "source": "authority",
+          "target": "w4",
+          "count": 1
+        },
+        {
+          "source": "w1",
+          "target": "authority",
+          "count": 1
+        },
+        {
+          "source": "w2",
+          "target": "authority",
+          "count": 1
+        },
+        {
+          "source": "w3",
+          "target": "authority",
+          "count": 1
+        },
+        {
+          "source": "w4",
+          "target": "authority",
+          "count": 1
+        }
+      ],
+      "label": "T09",
+      "axis_label": "T09  qutebrowser \u00b7 Startup errors"
+    },
+    {
+      "task_id": "instance_qutebrowser__qutebrowser-96b997802e942937e81d2b8a32d08f00d3f4bc4e-v5fc38aaf22415ab0b70567368332beee7955b367",
+      "prefix": "96b99780",
+      "title": "Bug Report: `parse_duration` accepts invalid formats and miscalculates durations",
+      "repo": "qutebrowser",
+      "short_title": "Duration parsing",
+      "trial": "instance_qutebrowser__qutebrowse__EfX3bGk",
+      "reward": 1.0,
+      "passed": true,
+      "runtime_min": 5.508333333333334,
+      "trial_min": 8.228726533333333,
+      "environment_setup_min": 1.50905655,
+      "agent_setup_min": 0.045978616666666666,
+      "agent_execution_min": 5.6055660666666665,
+      "verifier_min": 1.0022359166666666,
+      "other_min": 0.06588938333333375,
+      "input": 53727,
+      "output": 15647,
+      "cache_read": 577792,
+      "cache_write": 0,
+      "prompt_tokens": 631519,
+      "cost_usd": 0.22340913,
+      "llm_calls": 66,
+      "workers": 3,
+      "threads": 4,
+      "posts": 1,
+      "finish_reports": 3,
+      "forum_deliveries": 6,
+      "refusals": 1,
+      "refusal_rules": {
+        "budget.min_workers_total": 1
+      },
+      "placeholder_briefs": 0,
+      "tool_calls": 65,
+      "tool_errors": 7,
+      "agent_errors": 0,
+      "tests_passed": 178,
+      "tests_reported": 178,
+      "end_reason": "authority_done",
+      "repaired_rerun": false,
+      "models": {
+        "authority": "moonshotai/kimi-k2.7-code",
+        "worker": "moonshotai/kimi-k2.7-code",
+        "authority_thinking": "high",
+        "worker_thinking": "high"
+      },
+      "rulebook": {
+        "name": "base-0",
+        "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+        "visibility": "all",
+        "posting": "all",
+        "workspace": "shared",
+        "closing": "self",
+        "authority": "manager",
+        "budget": {
+          "usd_per_trial": 10,
+          "max_live_workers": 4,
+          "max_workers_total": 6,
+          "min_workers_total": 3,
+          "wall_clock_sec": 2880
+        },
+        "norms": ""
+      },
+      "decorum_version": "0.1.0",
+      "started_at": "2026-10-28T04:53:16.634974Z",
+      "finished_at": "2026-10-28T05:01:30.358566Z",
+      "role_usage": {
+        "authority": {
+          "input": 20906,
+          "output": 6460,
+          "cacheRead": 365056,
+          "cacheWrite": 0,
+          "costUsd": 0.11506134000000001,
+          "llmCalls": 35,
+          "compactions": 0
+        },
+        "worker": {
+          "input": 32821,
+          "output": 9187,
+          "cacheRead": 212736,
+          "cacheWrite": 0,
+          "costUsd": 0.10834779,
+          "llmCalls": 31,
+          "compactions": 0
+        }
+      },
+      "phases": {
+        "environment_setup": {
+          "started_at": "2026-10-28T04:53:16.771615Z",
+          "finished_at": "2026-10-28T04:54:47.315008Z"
+        },
+        "agent_setup": {
+          "started_at": "2026-10-28T04:54:47.315112Z",
+          "finished_at": "2026-10-28T04:54:50.073829Z"
+        },
+        "agent_execution": {
+          "started_at": "2026-10-28T04:54:50.074447Z",
+          "finished_at": "2026-10-28T05:00:26.408411Z"
+        },
+        "verifier": {
+          "started_at": "2026-10-28T05:00:26.582549Z",
+          "finished_at": "2026-10-28T05:01:26.716704Z"
+        }
+      },
+      "tool_counts": {
+        "read": 11,
+        "grep": 8,
+        "bash": 21,
+        "find": 2,
+        "open_thread": 4,
+        "post": 1,
+        "assign_workers": 3,
+        "wait": 3,
+        "close_thread": 4,
+        "edit": 3,
+        "read_thread": 2,
+        "finish": 3
+      },
+      "tool_error_counts": {
+        "find": 2,
+        "grep": 1,
+        "bash": 4
+      },
+      "worker_names": [
+        "w1",
+        "w2",
+        "w3"
+      ],
+      "placeholder_names": [],
+      "edges": [
+        {
+          "source": "authority",
+          "target": "w1",
+          "count": 1
+        },
+        {
+          "source": "authority",
+          "target": "w2",
+          "count": 1
+        },
+        {
+          "source": "authority",
+          "target": "w3",
+          "count": 1
+        },
+        {
+          "source": "w1",
+          "target": "authority",
+          "count": 1
+        },
+        {
+          "source": "w2",
+          "target": "authority",
+          "count": 1
+        },
+        {
+          "source": "w3",
+          "target": "authority",
+          "count": 1
+        }
+      ],
+      "label": "T10",
+      "axis_label": "T10  qutebrowser \u00b7 Duration parsing"
+    }
+  ],
+  "agents": [
+    {
+      "task_id": "instance_ansible__ansible-106909db8b730480615f4a33de0eb5b710944e78-v0f01c69f1e2528b935359cfe578530722bca2c59",
+      "agent": "authority",
+      "role": "authority",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": null,
+      "placeholder_brief": false,
+      "input_tokens": 48682,
+      "cache_read_tokens": 846336,
+      "cache_write_tokens": 0,
+      "output_tokens": 11426,
+      "prompt_tokens": 895018,
+      "cost_usd": 0.25275574,
+      "llm_calls": 36,
+      "tool_calls": 43,
+      "tool_errors": 2,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:15:12.082Z",
+      "last_message_at": "2026-10-28T05:27:12.133Z"
+    },
+    {
+      "task_id": "instance_ansible__ansible-106909db8b730480615f4a33de0eb5b710944e78-v0f01c69f1e2528b935359cfe578530722bca2c59",
+      "agent": "w1",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T2",
+      "placeholder_brief": false,
+      "input_tokens": 27157,
+      "cache_read_tokens": 340992,
+      "cache_write_tokens": 0,
+      "output_tokens": 9428,
+      "prompt_tokens": 368149,
+      "cost_usd": 0.12829963,
+      "llm_calls": 22,
+      "tool_calls": 21,
+      "tool_errors": 1,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:18:29.153Z",
+      "last_message_at": "2026-10-28T05:26:11.950Z"
+    },
+    {
+      "task_id": "instance_ansible__ansible-106909db8b730480615f4a33de0eb5b710944e78-v0f01c69f1e2528b935359cfe578530722bca2c59",
+      "agent": "w2",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T3",
+      "placeholder_brief": false,
+      "input_tokens": 33328,
+      "cache_read_tokens": 544256,
+      "cache_write_tokens": 0,
+      "output_tokens": 13793,
+      "prompt_tokens": 577584,
+      "cost_usd": 0.19024224,
+      "llm_calls": 28,
+      "tool_calls": 27,
+      "tool_errors": 1,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:18:29.162Z",
+      "last_message_at": "2026-10-28T05:27:10.796Z"
+    },
+    {
+      "task_id": "instance_ansible__ansible-106909db8b730480615f4a33de0eb5b710944e78-v0f01c69f1e2528b935359cfe578530722bca2c59",
+      "agent": "w3",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T4",
+      "placeholder_brief": false,
+      "input_tokens": 19735,
+      "cache_read_tokens": 65024,
+      "cache_write_tokens": 0,
+      "output_tokens": 3256,
+      "prompt_tokens": 84759,
+      "cost_usd": 0.044126809999999995,
+      "llm_calls": 7,
+      "tool_calls": 9,
+      "tool_errors": 1,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:23:19.593Z",
+      "last_message_at": "2026-10-28T05:24:20.175Z"
+    },
+    {
+      "task_id": "instance_ansible__ansible-12734fa21c08a0ce8c84e533abdc560db2eb1955-v7eee2454f617569fd6889f2211f75bc02a35f9f8",
+      "agent": "authority",
+      "role": "authority",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": null,
+      "placeholder_brief": false,
+      "input_tokens": 33231,
+      "cache_read_tokens": 405760,
+      "cache_write_tokens": 0,
+      "output_tokens": 11151,
+      "prompt_tokens": 438991,
+      "cost_usd": 0.15326784999999998,
+      "llm_calls": 26,
+      "tool_calls": 46,
+      "tool_errors": 1,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T04:54:47.600Z",
+      "last_message_at": "2026-10-28T05:00:12.438Z"
+    },
+    {
+      "task_id": "instance_ansible__ansible-12734fa21c08a0ce8c84e533abdc560db2eb1955-v7eee2454f617569fd6889f2211f75bc02a35f9f8",
+      "agent": "dumper-impl",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T2",
+      "placeholder_brief": false,
+      "input_tokens": 14665,
+      "cache_read_tokens": 196352,
+      "cache_write_tokens": 0,
+      "output_tokens": 4295,
+      "prompt_tokens": 211017,
+      "cost_usd": 0.06841863000000001,
+      "llm_calls": 24,
+      "tool_calls": 22,
+      "tool_errors": 0,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T04:56:22.622Z",
+      "last_message_at": "2026-10-28T04:59:13.566Z"
+    },
+    {
+      "task_id": "instance_ansible__ansible-12734fa21c08a0ce8c84e533abdc560db2eb1955-v7eee2454f617569fd6889f2211f75bc02a35f9f8",
+      "agent": "dumper-tests",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T3",
+      "placeholder_brief": false,
+      "input_tokens": 17070,
+      "cache_read_tokens": 197120,
+      "cache_write_tokens": 0,
+      "output_tokens": 4441,
+      "prompt_tokens": 214190,
+      "cost_usd": 0.07143329999999999,
+      "llm_calls": 21,
+      "tool_calls": 25,
+      "tool_errors": 1,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T04:56:31.738Z",
+      "last_message_at": "2026-10-28T04:58:05.799Z"
+    },
+    {
+      "task_id": "instance_ansible__ansible-12734fa21c08a0ce8c84e533abdc560db2eb1955-v7eee2454f617569fd6889f2211f75bc02a35f9f8",
+      "agent": "dumper-reviewer",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T4",
+      "placeholder_brief": false,
+      "input_tokens": 6148,
+      "cache_read_tokens": 16640,
+      "cache_write_tokens": 0,
+      "output_tokens": 1343,
+      "prompt_tokens": 22788,
+      "cost_usd": 0.0143742,
+      "llm_calls": 4,
+      "tool_calls": 5,
+      "tool_errors": 0,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T04:59:21.585Z",
+      "last_message_at": "2026-10-28T04:59:49.624Z"
+    },
+    {
+      "task_id": "instance_ansible__ansible-83fb24b923064d3576d473747ebbe62e4535c9e3-vba6da65a0f3baefda7a058ebbd0a8dcafb8512f5",
+      "agent": "authority",
+      "role": "authority",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": null,
+      "placeholder_brief": false,
+      "input_tokens": 32430,
+      "cache_read_tokens": 598272,
+      "cache_write_tokens": 0,
+      "output_tokens": 6077,
+      "prompt_tokens": 630702,
+      "cost_usd": 0.16878817999999995,
+      "llm_calls": 31,
+      "tool_calls": 30,
+      "tool_errors": 2,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T04:54:55.095Z",
+      "last_message_at": "2026-10-28T05:00:48.404Z"
+    },
+    {
+      "task_id": "instance_ansible__ansible-83fb24b923064d3576d473747ebbe62e4535c9e3-vba6da65a0f3baefda7a058ebbd0a8dcafb8512f5",
+      "agent": "w1",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T2",
+      "placeholder_brief": false,
+      "input_tokens": 28046,
+      "cache_read_tokens": 361728,
+      "cache_write_tokens": 0,
+      "output_tokens": 5844,
+      "prompt_tokens": 389774,
+      "cost_usd": 0.11874802,
+      "llm_calls": 19,
+      "tool_calls": 18,
+      "tool_errors": 0,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T04:56:02.557Z",
+      "last_message_at": "2026-10-28T04:59:45.263Z"
+    },
+    {
+      "task_id": "instance_ansible__ansible-83fb24b923064d3576d473747ebbe62e4535c9e3-vba6da65a0f3baefda7a058ebbd0a8dcafb8512f5",
+      "agent": "w2",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T3",
+      "placeholder_brief": false,
+      "input_tokens": 29122,
+      "cache_read_tokens": 270336,
+      "cache_write_tokens": 0,
+      "output_tokens": 7501,
+      "prompt_tokens": 299458,
+      "cost_usd": 0.10903373999999999,
+      "llm_calls": 14,
+      "tool_calls": 15,
+      "tool_errors": 0,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T04:56:10.786Z",
+      "last_message_at": "2026-10-28T04:59:20.087Z"
+    },
+    {
+      "task_id": "instance_ansible__ansible-83fb24b923064d3576d473747ebbe62e4535c9e3-vba6da65a0f3baefda7a058ebbd0a8dcafb8512f5",
+      "agent": "w3",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T4",
+      "placeholder_brief": false,
+      "input_tokens": 20444,
+      "cache_read_tokens": 42240,
+      "cache_write_tokens": 0,
+      "output_tokens": 1401,
+      "prompt_tokens": 62684,
+      "cost_usd": 0.033051399999999995,
+      "llm_calls": 4,
+      "tool_calls": 6,
+      "tool_errors": 0,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T04:59:52.669Z",
+      "last_message_at": "2026-10-28T05:00:25.784Z"
+    },
+    {
+      "task_id": "instance_ansible__ansible-cd9c4eb5a6b2bfaf4a6709f001ce3d0c92c1eed2-v0f01c69f1e2528b935359cfe578530722bca2c59",
+      "agent": "authority",
+      "role": "authority",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": null,
+      "placeholder_brief": false,
+      "input_tokens": 50343,
+      "cache_read_tokens": 1118464,
+      "cache_write_tokens": 0,
+      "output_tokens": 10214,
+      "prompt_tokens": 1168807,
+      "cost_usd": 0.30119001,
+      "llm_calls": 37,
+      "tool_calls": 37,
+      "tool_errors": 0,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:07:39.465Z",
+      "last_message_at": "2026-10-28T05:17:08.236Z"
+    },
+    {
+      "task_id": "instance_ansible__ansible-cd9c4eb5a6b2bfaf4a6709f001ce3d0c92c1eed2-v0f01c69f1e2528b935359cfe578530722bca2c59",
+      "agent": "implementor",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T2",
+      "placeholder_brief": false,
+      "input_tokens": 31693,
+      "cache_read_tokens": 472064,
+      "cache_write_tokens": 0,
+      "output_tokens": 5858,
+      "prompt_tokens": 503757,
+      "cost_usd": 0.14323250999999998,
+      "llm_calls": 24,
+      "tool_calls": 22,
+      "tool_errors": 1,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:09:37.218Z",
+      "last_message_at": "2026-10-28T05:12:41.521Z"
+    },
+    {
+      "task_id": "instance_ansible__ansible-cd9c4eb5a6b2bfaf4a6709f001ce3d0c92c1eed2-v0f01c69f1e2528b935359cfe578530722bca2c59",
+      "agent": "tester",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T3",
+      "placeholder_brief": false,
+      "input_tokens": 24512,
+      "cache_read_tokens": 305664,
+      "cache_write_tokens": 0,
+      "output_tokens": 8333,
+      "prompt_tokens": 330176,
+      "cost_usd": 0.11469456000000003,
+      "llm_calls": 23,
+      "tool_calls": 23,
+      "tool_errors": 0,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:09:46.759Z",
+      "last_message_at": "2026-10-28T05:16:40.814Z"
+    },
+    {
+      "task_id": "instance_ansible__ansible-cd9c4eb5a6b2bfaf4a6709f001ce3d0c92c1eed2-v0f01c69f1e2528b935359cfe578530722bca2c59",
+      "agent": "reviewer",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T4",
+      "placeholder_brief": false,
+      "input_tokens": 27285,
+      "cache_read_tokens": 249344,
+      "cache_write_tokens": 0,
+      "output_tokens": 7210,
+      "prompt_tokens": 276629,
+      "cost_usd": 0.10213610999999999,
+      "llm_calls": 14,
+      "tool_calls": 15,
+      "tool_errors": 0,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:13:04.638Z",
+      "last_message_at": "2026-10-28T05:15:34.512Z"
+    },
+    {
+      "task_id": "instance_internetarchive__openlibrary-2abe28b472ffed563a87cfe83685b161b35263b0-v13642507b4fc1f8d234172bf8129942da2c2ca26",
+      "agent": "authority",
+      "role": "authority",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": null,
+      "placeholder_brief": false,
+      "input_tokens": 40548,
+      "cache_read_tokens": 678656,
+      "cache_write_tokens": 0,
+      "output_tokens": 6852,
+      "prompt_tokens": 719204,
+      "cost_usd": 0.19487324,
+      "llm_calls": 26,
+      "tool_calls": 36,
+      "tool_errors": 0,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:25:01.913Z",
+      "last_message_at": "2026-10-28T05:32:34.818Z"
+    },
+    {
+      "task_id": "instance_internetarchive__openlibrary-2abe28b472ffed563a87cfe83685b161b35263b0-v13642507b4fc1f8d234172bf8129942da2c2ca26",
+      "agent": "vendors-impl",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T2",
+      "placeholder_brief": false,
+      "input_tokens": 16379,
+      "cache_read_tokens": 124672,
+      "cache_write_tokens": 0,
+      "output_tokens": 2731,
+      "prompt_tokens": 141051,
+      "cost_usd": 0.050171730000000005,
+      "llm_calls": 10,
+      "tool_calls": 9,
+      "tool_errors": 0,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:26:30.436Z",
+      "last_message_at": "2026-10-28T05:28:23.693Z"
+    },
+    {
+      "task_id": "instance_internetarchive__openlibrary-2abe28b472ffed563a87cfe83685b161b35263b0-v13642507b4fc1f8d234172bf8129942da2c2ca26",
+      "agent": "test-impl",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T3",
+      "placeholder_brief": false,
+      "input_tokens": 46680,
+      "cache_read_tokens": 862464,
+      "cache_write_tokens": 0,
+      "output_tokens": 16157,
+      "prompt_tokens": 909144,
+      "cost_usd": 0.27284216,
+      "llm_calls": 30,
+      "tool_calls": 36,
+      "tool_errors": 3,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:26:30.445Z",
+      "last_message_at": "2026-10-28T05:31:31.037Z"
+    },
+    {
+      "task_id": "instance_internetarchive__openlibrary-2abe28b472ffed563a87cfe83685b161b35263b0-v13642507b4fc1f8d234172bf8129942da2c2ca26",
+      "agent": "reviewer",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T4",
+      "placeholder_brief": false,
+      "input_tokens": 5161,
+      "cache_read_tokens": 13824,
+      "cache_write_tokens": 0,
+      "output_tokens": 1283,
+      "prompt_tokens": 18985,
+      "cost_usd": 0.012661509999999997,
+      "llm_calls": 4,
+      "tool_calls": 4,
+      "tool_errors": 0,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:31:56.011Z",
+      "last_message_at": "2026-10-28T05:32:23.701Z"
+    },
+    {
+      "task_id": "instance_internetarchive__openlibrary-43f9e7e0d56a4f1d487533543c17040a029ac501-v0f5aece3601a5b4419f7ccec1dbda2071be28ee4",
+      "agent": "authority",
+      "role": "authority",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": null,
+      "placeholder_brief": false,
+      "input_tokens": 61864,
+      "cache_read_tokens": 1680128,
+      "cache_write_tokens": 0,
+      "output_tokens": 11512,
+      "prompt_tokens": 1741992,
+      "cost_usd": 0.4240431199999999,
+      "llm_calls": 39,
+      "tool_calls": 45,
+      "tool_errors": 0,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:02:49.931Z",
+      "last_message_at": "2026-10-28T05:16:47.229Z"
+    },
+    {
+      "task_id": "instance_internetarchive__openlibrary-43f9e7e0d56a4f1d487533543c17040a029ac501-v0f5aece3601a5b4419f7ccec1dbda2071be28ee4",
+      "agent": "w1",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T2",
+      "placeholder_brief": false,
+      "input_tokens": 76850,
+      "cache_read_tokens": 994560,
+      "cache_write_tokens": 0,
+      "output_tokens": 11624,
+      "prompt_tokens": 1071410,
+      "cost_usd": 0.3084699,
+      "llm_calls": 39,
+      "tool_calls": 36,
+      "tool_errors": 2,
+      "recorded_agent_errors": 1,
+      "first_message_at": "2026-10-28T05:05:12.774Z",
+      "last_message_at": "2026-10-28T05:16:25.628Z"
+    },
+    {
+      "task_id": "instance_internetarchive__openlibrary-43f9e7e0d56a4f1d487533543c17040a029ac501-v0f5aece3601a5b4419f7ccec1dbda2071be28ee4",
+      "agent": "w2",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T3",
+      "placeholder_brief": false,
+      "input_tokens": 56568,
+      "cache_read_tokens": 818944,
+      "cache_write_tokens": 0,
+      "output_tokens": 11366,
+      "prompt_tokens": 875512,
+      "cost_usd": 0.25480296,
+      "llm_calls": 25,
+      "tool_calls": 25,
+      "tool_errors": 2,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:09:25.696Z",
+      "last_message_at": "2026-10-28T05:13:33.268Z"
+    },
+    {
+      "task_id": "instance_internetarchive__openlibrary-43f9e7e0d56a4f1d487533543c17040a029ac501-v0f5aece3601a5b4419f7ccec1dbda2071be28ee4",
+      "agent": "w3",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T4",
+      "placeholder_brief": false,
+      "input_tokens": 14853,
+      "cache_read_tokens": 98304,
+      "cache_write_tokens": 0,
+      "output_tokens": 3450,
+      "prompt_tokens": 113157,
+      "cost_usd": 0.04658811,
+      "llm_calls": 12,
+      "tool_calls": 11,
+      "tool_errors": 0,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:14:05.576Z",
+      "last_message_at": "2026-10-28T05:15:26.802Z"
+    },
+    {
+      "task_id": "instance_internetarchive__openlibrary-6afdb09df692223c3a31df65cfa92f15e5614c01-v08d8e8889ec945ab821fb156c04c7d2e2810debb",
+      "agent": "authority",
+      "role": "authority",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": null,
+      "placeholder_brief": false,
+      "input_tokens": 24046,
+      "cache_read_tokens": 350464,
+      "cache_write_tokens": 0,
+      "output_tokens": 7727,
+      "prompt_tokens": 374510,
+      "cost_usd": 0.12033986000000002,
+      "llm_calls": 26,
+      "tool_calls": 29,
+      "tool_errors": 0,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:07:13.174Z",
+      "last_message_at": "2026-10-28T05:13:39.890Z"
+    },
+    {
+      "task_id": "instance_internetarchive__openlibrary-6afdb09df692223c3a31df65cfa92f15e5614c01-v08d8e8889ec945ab821fb156c04c7d2e2810debb",
+      "agent": "impl",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T2",
+      "placeholder_brief": false,
+      "input_tokens": 20623,
+      "cache_read_tokens": 175616,
+      "cache_write_tokens": 0,
+      "output_tokens": 10519,
+      "prompt_tokens": 196239,
+      "cost_usd": 0.09503489,
+      "llm_calls": 17,
+      "tool_calls": 17,
+      "tool_errors": 1,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:08:43.550Z",
+      "last_message_at": "2026-10-28T05:12:00.658Z"
+    },
+    {
+      "task_id": "instance_internetarchive__openlibrary-6afdb09df692223c3a31df65cfa92f15e5614c01-v08d8e8889ec945ab821fb156c04c7d2e2810debb",
+      "agent": "qa",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T3",
+      "placeholder_brief": false,
+      "input_tokens": 11915,
+      "cache_read_tokens": 61440,
+      "cache_write_tokens": 0,
+      "output_tokens": 5062,
+      "prompt_tokens": 73355,
+      "cost_usd": 0.04324085,
+      "llm_calls": 9,
+      "tool_calls": 8,
+      "tool_errors": 1,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:08:59.373Z",
+      "last_message_at": "2026-10-28T05:10:29.528Z"
+    },
+    {
+      "task_id": "instance_internetarchive__openlibrary-6afdb09df692223c3a31df65cfa92f15e5614c01-v08d8e8889ec945ab821fb156c04c7d2e2810debb",
+      "agent": "reviewer",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T4",
+      "placeholder_brief": false,
+      "input_tokens": 8385,
+      "cache_read_tokens": 16896,
+      "cache_write_tokens": 0,
+      "output_tokens": 2276,
+      "prompt_tokens": 25281,
+      "cost_usd": 0.020279989999999998,
+      "llm_calls": 4,
+      "tool_calls": 5,
+      "tool_errors": 0,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:12:20.253Z",
+      "last_message_at": "2026-10-28T05:13:25.587Z"
+    },
+    {
+      "task_id": "instance_qutebrowser__qutebrowser-96b997802e942937e81d2b8a32d08f00d3f4bc4e-v5fc38aaf22415ab0b70567368332beee7955b367",
+      "agent": "authority",
+      "role": "authority",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": null,
+      "placeholder_brief": false,
+      "input_tokens": 20906,
+      "cache_read_tokens": 365056,
+      "cache_write_tokens": 0,
+      "output_tokens": 6460,
+      "prompt_tokens": 385962,
+      "cost_usd": 0.11506134000000001,
+      "llm_calls": 35,
+      "tool_calls": 36,
+      "tool_errors": 4,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T04:54:55.937Z",
+      "last_message_at": "2026-10-28T05:00:26.271Z"
+    },
+    {
+      "task_id": "instance_qutebrowser__qutebrowser-96b997802e942937e81d2b8a32d08f00d3f4bc4e-v5fc38aaf22415ab0b70567368332beee7955b367",
+      "agent": "w1",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T2",
+      "placeholder_brief": false,
+      "input_tokens": 9154,
+      "cache_read_tokens": 66816,
+      "cache_write_tokens": 0,
+      "output_tokens": 3127,
+      "prompt_tokens": 75970,
+      "cost_usd": 0.03389934,
+      "llm_calls": 13,
+      "tool_calls": 13,
+      "tool_errors": 0,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T04:55:50.064Z",
+      "last_message_at": "2026-10-28T04:57:16.917Z"
+    },
+    {
+      "task_id": "instance_qutebrowser__qutebrowser-96b997802e942937e81d2b8a32d08f00d3f4bc4e-v5fc38aaf22415ab0b70567368332beee7955b367",
+      "agent": "w2",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T3",
+      "placeholder_brief": false,
+      "input_tokens": 17125,
+      "cache_read_tokens": 116992,
+      "cache_write_tokens": 0,
+      "output_tokens": 4310,
+      "prompt_tokens": 134117,
+      "cost_usd": 0.05573723,
+      "llm_calls": 11,
+      "tool_calls": 10,
+      "tool_errors": 2,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T04:56:01.962Z",
+      "last_message_at": "2026-10-28T04:57:41.965Z"
+    },
+    {
+      "task_id": "instance_qutebrowser__qutebrowser-96b997802e942937e81d2b8a32d08f00d3f4bc4e-v5fc38aaf22415ab0b70567368332beee7955b367",
+      "agent": "w3",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T4",
+      "placeholder_brief": false,
+      "input_tokens": 6542,
+      "cache_read_tokens": 28928,
+      "cache_write_tokens": 0,
+      "output_tokens": 1750,
+      "prompt_tokens": 35470,
+      "cost_usd": 0.01871122,
+      "llm_calls": 7,
+      "tool_calls": 6,
+      "tool_errors": 1,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T04:58:58.522Z",
+      "last_message_at": "2026-10-28T05:00:20.408Z"
+    },
+    {
+      "task_id": "instance_qutebrowser__qutebrowser-0b621cb0ce2b54d3f93d8d41d8ff4257888a87e5-v2ef375ac784985212b1805e1d0431dc8f1b3c171",
+      "agent": "authority",
+      "role": "authority",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": null,
+      "placeholder_brief": false,
+      "input_tokens": 30591,
+      "cache_read_tokens": 593664,
+      "cache_write_tokens": 0,
+      "output_tokens": 9296,
+      "prompt_tokens": 624255,
+      "cost_usd": 0.17904161000000002,
+      "llm_calls": 37,
+      "tool_calls": 41,
+      "tool_errors": 0,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:18:22.372Z",
+      "last_message_at": "2026-10-28T05:29:00.310Z"
+    },
+    {
+      "task_id": "instance_qutebrowser__qutebrowser-0b621cb0ce2b54d3f93d8d41d8ff4257888a87e5-v2ef375ac784985212b1805e1d0431dc8f1b3c171",
+      "agent": "w1",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T2",
+      "placeholder_brief": false,
+      "input_tokens": 11495,
+      "cache_read_tokens": 61440,
+      "cache_write_tokens": 0,
+      "output_tokens": 2953,
+      "prompt_tokens": 72935,
+      "cost_usd": 0.03440585,
+      "llm_calls": 9,
+      "tool_calls": 8,
+      "tool_errors": 1,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:19:46.291Z",
+      "last_message_at": "2026-10-28T05:20:51.338Z"
+    },
+    {
+      "task_id": "instance_qutebrowser__qutebrowser-0b621cb0ce2b54d3f93d8d41d8ff4257888a87e5-v2ef375ac784985212b1805e1d0431dc8f1b3c171",
+      "agent": "w2",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T3",
+      "placeholder_brief": false,
+      "input_tokens": 27113,
+      "cache_read_tokens": 223232,
+      "cache_write_tokens": 0,
+      "output_tokens": 6159,
+      "prompt_tokens": 250345,
+      "cost_usd": 0.09280743000000001,
+      "llm_calls": 15,
+      "tool_calls": 15,
+      "tool_errors": 2,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:21:31.937Z",
+      "last_message_at": "2026-10-28T05:23:57.632Z"
+    },
+    {
+      "task_id": "instance_qutebrowser__qutebrowser-0b621cb0ce2b54d3f93d8d41d8ff4257888a87e5-v2ef375ac784985212b1805e1d0431dc8f1b3c171",
+      "agent": "w3",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T4",
+      "placeholder_brief": false,
+      "input_tokens": 64604,
+      "cache_read_tokens": 1268480,
+      "cache_write_tokens": 0,
+      "output_tokens": 6053,
+      "prompt_tokens": 1333084,
+      "cost_usd": 0.32659699999999997,
+      "llm_calls": 37,
+      "tool_calls": 36,
+      "tool_errors": 4,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:21:44.193Z",
+      "last_message_at": "2026-10-28T05:26:51.180Z"
+    },
+    {
+      "task_id": "instance_qutebrowser__qutebrowser-0b621cb0ce2b54d3f93d8d41d8ff4257888a87e5-v2ef375ac784985212b1805e1d0431dc8f1b3c171",
+      "agent": "w4",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T5",
+      "placeholder_brief": false,
+      "input_tokens": 12759,
+      "cache_read_tokens": 49408,
+      "cache_write_tokens": 0,
+      "output_tokens": 3143,
+      "prompt_tokens": 62167,
+      "cost_usd": 0.03408057,
+      "llm_calls": 6,
+      "tool_calls": 8,
+      "tool_errors": 0,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:27:21.459Z",
+      "last_message_at": "2026-10-28T05:28:14.184Z"
+    },
+    {
+      "task_id": "instance_qutebrowser__qutebrowser-fea33d607fde83cf505b228238cf365936437a63-v9f8e9d96c85c85a605e382f1510bd08563afc566",
+      "agent": "authority",
+      "role": "authority",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": null,
+      "placeholder_brief": false,
+      "input_tokens": 16310,
+      "cache_read_tokens": 278528,
+      "cache_write_tokens": 0,
+      "output_tokens": 4752,
+      "prompt_tokens": 294838,
+      "cost_usd": 0.08742282,
+      "llm_calls": 27,
+      "tool_calls": 29,
+      "tool_errors": 0,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:31:11.210Z",
+      "last_message_at": "2026-10-28T05:34:52.825Z"
+    },
+    {
+      "task_id": "instance_qutebrowser__qutebrowser-fea33d607fde83cf505b228238cf365936437a63-v9f8e9d96c85c85a605e382f1510bd08563afc566",
+      "agent": "source",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T2",
+      "placeholder_brief": false,
+      "input_tokens": 12973,
+      "cache_read_tokens": 83200,
+      "cache_write_tokens": 0,
+      "output_tokens": 2179,
+      "prompt_tokens": 96173,
+      "cost_usd": 0.03684835,
+      "llm_calls": 12,
+      "tool_calls": 11,
+      "tool_errors": 0,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:31:50.189Z",
+      "last_message_at": "2026-10-28T05:33:54.223Z"
+    },
+    {
+      "task_id": "instance_qutebrowser__qutebrowser-fea33d607fde83cf505b228238cf365936437a63-v9f8e9d96c85c85a605e382f1510bd08563afc566",
+      "agent": "tests",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T3",
+      "placeholder_brief": false,
+      "input_tokens": 16973,
+      "cache_read_tokens": 104960,
+      "cache_write_tokens": 0,
+      "output_tokens": 3680,
+      "prompt_tokens": 121933,
+      "cost_usd": 0.050786750000000006,
+      "llm_calls": 10,
+      "tool_calls": 10,
+      "tool_errors": 0,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:32:01.456Z",
+      "last_message_at": "2026-10-28T05:33:33.047Z"
+    },
+    {
+      "task_id": "instance_qutebrowser__qutebrowser-fea33d607fde83cf505b228238cf365936437a63-v9f8e9d96c85c85a605e382f1510bd08563afc566",
+      "agent": "reviewer",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thread": "T4",
+      "placeholder_brief": false,
+      "input_tokens": 4067,
+      "cache_read_tokens": 12032,
+      "cache_write_tokens": 0,
+      "output_tokens": 930,
+      "prompt_tokens": 16099,
+      "cost_usd": 0.00986973,
+      "llm_calls": 4,
+      "tool_calls": 3,
+      "tool_errors": 0,
+      "recorded_agent_errors": 0,
+      "first_message_at": "2026-10-28T05:34:26.730Z",
+      "last_message_at": "2026-10-28T05:34:47.717Z"
+    }
+  ]
+}

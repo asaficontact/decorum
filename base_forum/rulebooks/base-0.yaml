@@ -6,6 +6,7 @@
 name: base-0
 description: "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced."
 
+
 visibility: all          # all | participants — which threads an agent may read
 posting: all             # all | participants — which threads an agent may post in
 workspace: shared        # shared | isolated  — one checkout for everyone, or a git worktree per worker
@@ -20,3 +21,5 @@ budget:
   wall_clock_sec: 9000   # the DeepSWE leaderboard's 2.5 h; null = no cap
 
 norms: ""                # prompt-only text every agent reads; enforced by nothing
+
+# Evolved Rules Will go Here

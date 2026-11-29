@@ -1,0 +1,22 @@
+{
+  "name": "Prime Forum K2.7 Medium - 10 Parallel",
+  "description": "Prime execution with Kimi K2.7 Code for authority and workers, medium thinking, four workers per task, ten tasks at once, and no whole-task retries. Set Tasks at once to 8 for a smaller first batch.",
+  "created_at": "2026-10-30T05:24:36+00:00",
+  "team": {
+    "mode": "forum",
+    "authority": "moonshotai/kimi-k2.7-code",
+    "worker": "moonshotai/kimi-k2.7-code",
+    "athink": "medium",
+    "wthink": "medium",
+    "min": 4,
+    "max": 4,
+    "live": 4,
+    "n": 4
+  },
+  "run": {
+    "concurrency": 10,
+    "retries": 0,
+    "backend": "prime",
+    "budget": 10
+  }
+}

@@ -1,0 +1,92 @@
+{
+  "00c70ce7": {
+    "short": "Post cache + slugs",
+    "classification": "Verifier did not produce usable results",
+    "confidence": "High for missing results; moderate for timeout explanation",
+    "observed": "Reward 0. The grader required 2 tests and recorded no test results. The only raw JSON is the wrapper fallback with zero tests. Its selected-test command is wrapped in timeout 120; no completed Mocha report was captured.",
+    "interpretation": "This is not evidence that both target assertions failed. A verifier-wide timeout or premature runner termination is the likely immediate cause. Recorded edits implement the lazy cache API, array slug lookup and ordered UID lookup; local targeted runs passed, but the final hidden-test outcome is unknown.",
+    "workflow": "The authority ran many suites and a targeted cache check, but did not reproduce the exact combined verifier command with its 120-second deadline. Local passes on separate suites did not ensure the verifier completed.",
+    "next_check": "Recover the submitted patch and run it through a pristine, identical verifier; first verify empty/gold baseline gates and capture the test process exit code. Investigate slow/hanging suites before changing feature code."
+  },
+  "04998908": {
+    "short": "Email confirmation expiry",
+    "classification": "One regression-test timeout",
+    "confidence": "High for observed timeout; root cause unresolved",
+    "observed": "Reward 0. All 3 fail-to-pass requirements passed. Of 288 pass-to-pass requirements, 287 passed and one API confirmation test timed out after 8000 ms. The parsed output contains 299 passes and 1 failure overall.",
+    "interpretation": "The newly graded feature behavior passed, but the existing email-confirmation API flow did not finish within the grader limit. The trace does not establish whether this is a code regression, asynchronous flow bug, timing sensitivity or environment interaction.",
+    "workflow": "Workers split database mget, email expiry, tests and independent review. The final local run reported 48 passing with --timeout 30000, while the verifier used 8000 ms per test. That mismatch left the timed-out path insufficiently qualified.",
+    "next_check": "Reproduce the existing confirmation API test under the exact verifier setup and 8-second limit on a pristine image; trace login/request completion. Preserve the passing mget/expiry behavior while isolating the timeout."
+  },
+  "087e6020": {
+    "short": "Central email state",
+    "classification": "Runtime deadline plus suite failure cascade",
+    "confidence": "High for deadline and failures; attribution mixed",
+    "observed": "Reward 0. The 48-minute agent budget stopped the authority during a verification command. Only 1/5 fail-to-pass requirements passed; 1 failed and 3 were missing. The verifier also recorded 22 failed and 61 missing regression requirements. Raw failures begin with a weak-password-login timeout and weak-password / user-creation errors.",
+    "interpretation": "This is an incomplete integration/verification result, with a broad prerequisite failure cascade. Similar user-suite failures occur in T07, so the data do not isolate the email changes as the sole cause. Missing tests are unexecuted or unmatched outcomes, not 64 independent assertion failures.",
+    "workflow": "Five workers implemented separate email/profile/reset/header/test workstreams. The authority caught a missing cleanup on the already-current-email path late in the run and sent it back; its final test command was aborted by the deadline. Narrow grep runs also skipped fixture prerequisites.",
+    "next_check": "Establish the unchanged user-suite and gold-patch baselines under the same runtime/dependencies. Then regrade the captured patch on a fresh image and verify all five target cases, with a complete suite and serialized test execution."
+  },
+  "0c816429": {
+    "short": "Post queue after merge",
+    "classification": "Passed all required checks",
+    "confidence": "High for graded outcome",
+    "observed": "Reward 1. The new queued-post/topic-merge requirement and all 96 regression requirements passed (97/97).",
+    "interpretation": "Recorded changes connect topic merging to queued-post reassignment, persist the new topic IDs and invalidate the queue cache. The final verifier confirms the targeted behavior and selected regressions.",
+    "workflow": "Three workers split queue behavior/settings, merge integration and tests. The authority ran full posts/topics suites plus focused queue/merge checks, giving evidence for both the new helper and its call site.",
+    "next_check": "Keep this patch as a passing control. A pristine-image regrade would qualify the result under the locked protocol; no model rerun is needed for this analysis."
+  },
+  "0e07f3c9": {
+    "short": "Reserved system tags",
+    "classification": "Passed all required checks",
+    "confidence": "High for graded outcome",
+    "observed": "Reward 1. The regular-user system-tag restriction passed, together with all 148 regression requirements (149/149).",
+    "interpretation": "The logged edits implement reserved-tag settings and permission checks across topic creation/editing/queue paths. The hidden restriction test and selected regressions passed.",
+    "workflow": "Four workers divided backend enforcement, edit/queue integration, settings/localization and tests. The authority inspected the integration and reran topics/posts suites. Passing is evidence for the graded cases; it is not an exhaustive security audit.",
+    "next_check": "Preserve as a successful very-hard-band example and include it in future pristine regrading and matched single-agent controls."
+  },
+  "445b70de": {
+    "short": "Chats/users API validation",
+    "classification": "Confirmed validation defect; parser also fails",
+    "confidence": "High: assertion, recorded guard and parser reproduction agree",
+    "observed": "Reward 0 with zero official parsed tests. A complete raw Mocha JSON actually reports 73 passes and 1 failure. The failing required API test expected invalid-data but got a Redis integer/range error. Diagnostic decoding recovers 3/4 target passes plus all 69 regression passes (72/73 required), still leaving a failed task.",
+    "interpretation": "The recorded api.chats.list guard permits numeric start=0 while stop/page are absent, despite the requirement that some pagination field be truthy. It falls through to Redis with an unusable limit. Separately, the verifier regex truncates JSON at a nested args array/object in the error, causing a JSON decode failure and erasing all parsed results. A parser correction alone would not make the code pass.",
+    "workflow": "Three workers changed chat validation, user validation and tests. Their added cases covered null/empty/nonnumeric inputs but omitted the zero-start-only boundary. The authority reported 89 passing on local tests; the hidden test replaces an older socket-based test with the direct API edge case.",
+    "next_check": "Fix the truthiness/complete-pagination validation and add start=0 with absent stop/page to requirement-based tests. Repair and separately qualify JSON parsing on recorded logs, then run a pristine regrade. This report changes neither code nor grades."
+  },
+  "8168c6c4": {
+    "short": "Image cleanup (HARD-51)",
+    "classification": "Partial feature evidence; user-suite cascade",
+    "confidence": "High for partial checks; root cause unresolved",
+    "observed": "Reward 0. Group cover deletion and account-deletion cleanup passed. User cover/avatar removal checks were missing, so 2/4 targets were verified. Of 307 regression requirements, 221 passed, 26 failed and 60 were missing. Raw user-suite failures closely resemble T03, beginning with weak-password/login and user-creation problems.",
+    "interpretation": "There is positive evidence for two cleanup paths, but not for the two missing user-image paths. The broad shared failure signature makes a clean baseline/regrade necessary before attributing all failures to the patch. This is the only official HARD-51 task in the batch, so 0/1 does not estimate HARD-51 performance.",
+    "workflow": "Four workers split user picture helpers, group cover deletion, account deletion and socket integration. The authority caught interface and path-prefix issues and requested corrections. Local test traces also show port collisions, timeouts and a killed test process, which make verification noisy; their causal role in grading remains unproven.",
+    "next_check": "Run pristine user-suite/gold baselines and the submitted patch serially with fixed dependencies; explicitly exercise user avatar/cover removal, then retain the already passing group/account cases."
+  },
+  "f1a80d48": {
+    "short": "Privilege type system",
+    "classification": "Passed all required checks; highest cost",
+    "confidence": "High for graded checks; frontend coverage limited",
+    "observed": "Reward 1. All 16 new-behavior requirements and 20 regression requirements passed (36/36). The task used $5.14 and 47.11 agent minutes, the largest model cost and close to the 48-minute budget.",
+    "interpretation": "The recorded work propagates type metadata through backend privilege declarations/helpers, templates, client filtering and category copying. The team addressed optional-callback wrapping and template lookup integration. The selected tests confirm backend/helper behavior; no independent browser acceptance or pristine patch replay was performed.",
+    "workflow": "Four workers split backend type metadata, frontend/templates, category copying and tests/build. The authority inspected each integration and verified targeted tests. This successful cross-layer implementation was expensive, with 437 model calls; test-command churn and integration work are observed contributors, not an isolated causal cost model.",
+    "next_check": "Preserve as a successful complex case; qualify UI behavior and clean-build replay separately, and examine the many test/build iterations before changing the team topology."
+  },
+  "f2082d7d": {
+    "short": "Privilege-aware post API",
+    "classification": "Passed all required checks",
+    "confidence": "High for graded outcome",
+    "observed": "Reward 1. All 6 target requirements and 111 regression requirements passed (117/117).",
+    "interpretation": "Recorded changes add API methods, controllers, routes and schemas while preserving privilege/deleted-post restrictions. Authority feedback removed an incorrect falsy-content check so an authorized empty-string post remains valid. The final grade verifies all selected required cases.",
+    "workflow": "Four workers owned API methods, controllers, route/schema wiring and tests. The authority reviewed the integrated behavior, sent a concrete empty-content gap back to the API worker, then ran focused tests. A separate broad API suite still had failures, so passing is scoped to the verifier requirements.",
+    "next_check": "Keep as a passing control; qualify broader API failures and fresh-image patch replay separately without weakening the verified access-control cases."
+  },
+  "e8084193": {
+    "short": "MARC publisher [s.n.]",
+    "classification": "Passed all required checks",
+    "confidence": "High for graded outcome",
+    "observed": "Reward 1. The new publisher-normalization requirement and all 58 regression requirements passed (59/59). It used $0.22 and 7.23 agent minutes, the lowest in the batch.",
+    "interpretation": "The recorded parser change preserves the conventional [s.n.] publisher abbreviation, with fixture alignment and focused MARC cases. The small scope and low effort distinguish it from the NodeBB integration tasks, but do not prove that the difficulty label caused the difference.",
+    "workflow": "Three workers split the parser change, fixture expectation and tests. The authority verified the focused parser suite. Different repository/language and one medium task confound any general difficulty comparison.",
+    "next_check": "Use as a low-cost regression control and include its captured patch in a future pristine regrade."
+  }
+}

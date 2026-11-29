@@ -1,0 +1,85 @@
+{
+  "reviewed_at": "2026-10-28",
+  "urls": {
+    "v2_full": "https://labs.scale.com/leaderboard/swe_bench_pro_public_v2?tab=full",
+    "v2_hard": "https://labs.scale.com/leaderboard/swe_bench_pro_public_v2",
+    "scale_blog": "https://labs.scale.com/blog/swe-bench-pro-v2?trk=article-ssr-frontend-pulse_little-text-block",
+    "v2_paper": "https://arxiv.org/html/2610.24206v1",
+    "k27_third_party": "https://arxiv.org/html/2610.00890v1",
+    "k27_model_card": "https://huggingface.co/moonshotai/Kimi-K2.7-Code",
+    "v2_protocol": "https://github.com/scaleapi/SWE-bench_Pro-os/blob/66f92766bba642462d4bbe5479e83f91f9211862/v2/README.md",
+    "hard_ids": "https://github.com/scaleapi/SWE-bench_Pro-os/blob/66f92766bba642462d4bbe5479e83f91f9211862/v2/hard51_ids.txt",
+    "docent": "https://docent.transluce.org/dashboard/032fb63d-4992-4bfc-911d-3b7dafcb931f/agent_run",
+    "hf_files": "https://huggingface.co/datasets/ScaleAI/SWE-bench_Pro/tree/main",
+    "release_assets": "https://github.com/scaleapi/SWE-bench_Pro-os/releases/tag/v2.0.0"
+  },
+  "scores": [
+    {
+      "model": "Kimi K3",
+      "publisher": "Scale live leaderboard",
+      "dataset": "V2 full",
+      "tasks": 642,
+      "harness": "mini-swe-agent",
+      "thinking": "max",
+      "score_pct": 97.7,
+      "exact_selected_ten": "not located"
+    },
+    {
+      "model": "Kimi K3",
+      "publisher": "Scale live leaderboard",
+      "dataset": "V2 HARD-51",
+      "tasks": 51,
+      "harness": "mini-swe-agent",
+      "thinking": "max",
+      "score_pct": 88.2,
+      "exact_selected_ten": "not applicable; selected ten are outside HARD-51"
+    },
+    {
+      "model": "Kimi K3",
+      "publisher": "Scale paper Table 2",
+      "dataset": "V2 full",
+      "tasks": 642,
+      "harness": "mini-swe-agent",
+      "thinking": "max",
+      "score_pct": 97.5,
+      "exact_selected_ten": "not located"
+    },
+    {
+      "model": "Kimi K2.7 Code (base, unmodified)",
+      "publisher": "Surge AI paper",
+      "dataset": "V1 public",
+      "tasks": 731,
+      "harness": "mini-swe-agent",
+      "thinking": "maximum reasoning effort",
+      "score_pct": 60.1,
+      "exact_selected_ten": "not located"
+    },
+    {
+      "model": "Kimi K2.7 Code + Surge RL (different checkpoint)",
+      "publisher": "Surge AI paper",
+      "dataset": "V1 public",
+      "tasks": 731,
+      "harness": "mini-swe-agent",
+      "thinking": "maximum reasoning effort",
+      "score_pct": 64.8,
+      "exact_selected_ten": "not located"
+    }
+  ],
+  "k27_v2_score": null,
+  "k27_v2_status": "No score found in the current Scale V2 board, V2 paper, or vendor model card.",
+  "search_scope": [
+    "Scale V2 full and Hard leaderboards",
+    "Scale V2 release blog and paper including appendices",
+    "Complete public benchmark GitHub tree at pinned commit",
+    "GitHub v2.0.0 release assets",
+    "Hugging Face dataset file list and schema",
+    "Public model names in the linked Docent collection",
+    "Moonshot K2.7 model card",
+    "Surge K2.7 paper and evaluation protocol"
+  ],
+  "page_snapshot_sha256": {
+    "v2_full": "7bcf21bd0343695fc14b910ca762cb076779a9b2234b753594d922c83d98e2ef",
+    "scale_blog": "06a81298d7d821bd882fe42fd608ecbc610aadbff2dd578f87d1b355784da244",
+    "hf_tree": "9f21132719b56f064ad829820f76f7aa6ae7340db137a87816dfd01627b41abb"
+  }
+}

@@ -221,7 +221,14 @@ def check_setup(team: object, run: object) -> tuple[dict, dict]:
     t.update(min=whole(team, "min", 0, 8), max=whole(team, "max", 1, 8), live=whole(team, "live", 1, 20), n=whole(team, "n", 1, 20))
     if t["min"] > t["max"]:
         raise DatasetError("min is more than max")
-    r = {"concurrency": whole(run, "concurrency", 1, 12), "retries": whole(run, "retries", 0, 3)}
+    backend = run.get("backend", "local")
+    if backend not in ("local", "prime"):
+        raise DatasetError("backend must be local or prime")
+    r = {"concurrency": whole(run, "concurrency", 1, 30 if backend == "prime" else 12), "retries": whole(run, "retries", 0, 3)}
+    if "backend" in run:
+        r["backend"] = backend
+    if backend == "prime" and r["retries"]:
+        raise DatasetError("Prime setups cannot rerun solution attempts; set retries to 0")
     budget = run.get("budget")
     if not isinstance(budget, (int, float)) or isinstance(budget, bool) or not 1 <= budget <= 1000:
         raise DatasetError("budget must be from 1 to 1000 dollars")

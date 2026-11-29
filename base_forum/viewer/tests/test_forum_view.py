@@ -230,6 +230,26 @@ def test_a_finished_trial_shows_its_reward_tests_and_a_grading_problem(
     )
 
 
+@pytest.mark.parametrize("original, corrected", [(0, 1), (1, 0)])
+def test_an_explicit_regrade_supersedes_original_results_consistently(jobs: Path, original: int, corrected: int) -> None:
+    import summarize
+
+    trial = make_trial(jobs)
+    result = {"verifier_result": {"rewards": {"reward": original}}}
+    (trial / "result.json").write_text(json.dumps(result))
+    (trial / "verifier").mkdir()
+    (trial / "verifier" / "reward.json").write_text(json.dumps({"reward": original}))
+    (trial / "regrade").mkdir()
+    (trial / "regrade" / "reward.json").write_text(json.dumps({"reward": corrected, "f2p_passed": corrected * 11, "f2p_total": 11}))
+    [overview] = fv.Store([jobs]).scan()
+    assert overview["reward"] == corrected
+    assert overview["graded_by"] == "regrade"
+    assert overview["tests"]["f2p_passed"] == corrected * 11
+    assert summarize._reward(result, trial) == (corrected, "regrade")
+    assert fv.retry_failed.reward_of(trial, result) == corrected
+    assert json.loads((trial / "result.json").read_text()) == result
+
+
 def test_a_trial_that_failed_before_the_agents_ran_says_so(jobs: Path) -> None:
     trial = make_trial(jobs)
     shutil.rmtree(trial / "agent" / "decorum")
@@ -1146,13 +1166,158 @@ def test_the_catalog_has_both_benchmarks_with_their_saved_lists(jobs: Path) -> N
     pro, ds = d["benchmarks"]["swebenchpro"], d["benchmarks"]["deepswe"]
     assert (len(pro["tasks"]), len(ds["tasks"])) == (642, 113)
     # the named datasets committed under base_forum/tasks/datasets
-    assert [(p["name"], len(p["ids"]), p["ref"].split("@")[0]) for p in pro["datasets"]] == [
+    available = {(p["name"], len(p["ids"]), p["ref"].split("@")[0]) for p in pro["datasets"]}
+    assert {
         ("Ansible smoke", 1, "ansible-smoke"),
         ("Collaborator's 10", 10, "collaborators-10"),
         ("HARD-51", 51, "hard-51"),
-    ]
+    } <= available  # users may save additional named datasets in this checkout
     assert [(p["name"], len(p["ids"])) for p in ds["datasets"]] == [("Baseline 10", 10)]
     assert d["save"] is True and isinstance(d["setups"], list)
+
+
+def test_prime_run_creation_routes_thirty_tasks_without_local_docker(jobs, monkeypatch):
+    store, calls = starter(jobs, monkeypatch)
+    monkeypatch.setattr(fv.run_prime, "connection_status", lambda: {"configured": True, "installed": True, "max_concurrency": 30, "benchmarks": ["swebenchpro"]})
+    r = store.start(start_body(backend="prime", concurrency=30, retries=0))
+    assert calls[0][0]["BACKEND"] == "prime" and calls[0][0]["CONCURRENCY"] == "30"
+    assert store.runs()[0]["backend"] == "prime"
+    assert r["tasks"] == 2
+
+
+@pytest.mark.parametrize("change,match", [({"backend": "unknown"}, "backend"),
+    ({"backend": "prime", "concurrency": 31, "retries": 0}, "concurrency"),
+    ({"backend": "prime", "retries": 1}, "does not rerun"),
+    ({"backend": "prime", "benchmark": "deepswe", "retries": 0}, "SWE-bench Pro")])
+def test_prime_start_validation_is_server_side(jobs, monkeypatch, change, match):
+    store, calls = starter(jobs, monkeypatch)
+    monkeypatch.setattr(fv.run_prime, "connection_status", lambda: {"configured": True, "installed": True, "max_concurrency": 30, "benchmarks": ["swebenchpro"]})
+    with pytest.raises(ValueError, match=match):
+        store.start(start_body(**change))
+    assert calls == []
+
+
+def test_prime_missing_credentials_are_rejected_before_run_creation(jobs, monkeypatch):
+    store, calls = starter(jobs, monkeypatch)
+    monkeypatch.setattr(fv.run_prime, "connection_status", lambda: {"configured": False, "installed": True, "max_concurrency": 30, "benchmarks": ["swebenchpro"]})
+    with pytest.raises(ValueError, match="PRIME_API_KEY"):
+        store.start(start_body(backend="prime", retries=0))
+    assert calls == []
+
+
+def test_prime_verification_remains_running_until_grade_arrives(jobs):
+    t = make_trial(jobs, task="instance_demo")
+    append(t / "agent/decorum/forum.jsonl", {"seq": 1, "at": iso(time.time()), "kind": "note", "agent": "authority", "text": "done"})
+    (t / "agent/decorum/summary.json").write_text(json.dumps({"cost_usd": 0, "models": {}, "rulebook": {}}))
+    (t / "prime.json").write_text(json.dumps({"phase": "verifying"}))
+    store = fv.Store([jobs])
+    [row] = store.scan()
+    assert row["status"] == "running" and row["backend"] == "prime" and row["phase"] == "verifying"
+    (t / "prime.json").write_text(json.dumps({"phase": "finished"}))
+    (t / "verifier").mkdir()
+    (t / "verifier/reward.json").write_text(json.dumps({"reward": 1, "graded_by": "prime", "f2p_total": 1, "f2p_passed": 1}))
+    [row] = store.scan()
+    assert row["status"] == "finished" and row["graded_by"] == "prime" and row["reward"] == 1
+
+
+@pytest.mark.parametrize("reward", [0, 1])
+def test_prime_explicit_verifier_recovery_finishes_without_rewriting_failed_attempt(jobs, reward):
+    t = make_trial(jobs, task="instance_demo")
+    original = {"exception_info": {"exception_type": "RuntimeError", "exception_message": "Parser output was empty"}}
+    (t / "result.json").write_text(json.dumps(original))
+    (t / "prime.json").write_text(json.dumps({"phase": "failed"}))
+    (t / "regrade").mkdir()
+    (t / "regrade/reward.json").write_text(json.dumps({"reward": reward, "f2p_total": 4, "f2p_passed": 3 + reward}))
+    [row] = fv.Store([jobs]).scan()
+    assert row["status"] == "finished" and row["reward"] == reward and row["graded_by"] == "regrade"
+    assert row["problem"].startswith("Original grading error, superseded by explicit regrade:")
+    assert json.loads((t / "result.json").read_text()) == original
+    assert json.loads((t / "prime.json").read_text())["phase"] == "failed"
+
+
+@pytest.mark.parametrize("classification, stage, prefix", [
+    ("solution_build_failure", "build", "Solution did not build: "),
+    ("solution_setup_failure", "setup", "Solution test setup failed: "),
+    ("agent_execution_failure", "agent", "Agent did not complete: "),
+])
+def test_prime_confirmed_solution_failure_is_a_finished_nonpass(jobs, classification, stage, prefix):
+    t = make_trial(jobs, task="instance_demo")
+    original = {"exception_info": {"exception_type": "RuntimeError", "exception_message": "Verifier produced no usable test results"}}
+    (t / "result.json").write_text(json.dumps(original))
+    (t / "prime.json").write_text(json.dumps({"phase": "failed"}))
+    (t / "regrade").mkdir()
+    (t / "regrade/reward.json").write_text(json.dumps({
+        "reward": 0, "classification": classification, "grade_stage": stage,
+        "reason": "Final submission is missing the required implementation.",
+        "f2p_total": 1, "f2p_passed": 0,
+    }))
+    [row] = fv.Store([jobs]).scan()
+    assert row["status"] == "finished" and row["reward"] == 0
+    assert row["problem"] == prefix + "Final submission is missing the required implementation."
+    assert json.loads((t / "result.json").read_text()) == original
+
+
+def test_prime_controls_cannot_rerun_solutions_or_escape_job_root(jobs, monkeypatch):
+    store, calls = starter(jobs, monkeypatch)
+    job = jobs / "cloud"
+    job.mkdir()
+    (job / "config.json").write_text(json.dumps({"backend": "prime", "agents": [{"import_path": "decorum_prime:DecorumForum"}]}))
+    store.prime_control("cloud", "cancel")
+    assert (job / "cancel.request").exists()
+    assert len(calls) == 1, "stop restarts a missing coordinator only to clean up its cloud resources"
+    store.prime_control("cloud", "resume")
+    assert calls[0][0] == {"BACKEND": "prime", "PRIME_RESUME": str(job)}
+    with pytest.raises(ValueError, match="cannot rerun"):
+        store.retry("cloud", [])
+    with pytest.raises(ValueError, match="No such"):
+        store.prime_control("../outside", "cancel")
+
+
+def test_prime_stop_notifies_active_coordinator_without_launching_another(jobs, monkeypatch):
+    import fcntl
+    store, calls = starter(jobs, monkeypatch)
+    job = jobs / "cloud"
+    job.mkdir()
+    (job / "config.json").write_text(json.dumps({"backend": "prime"}))
+    with (job / "coordinator.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        store.prime_control("cloud", "cancel")
+        assert (job / "cancel.request").exists() and not calls
+        with pytest.raises(RuntimeError, match="already has a coordinator"):
+            store.prime_control("cloud", "resume")
+
+
+def test_prime_queue_counts_pending_without_claiming_active_tasks(jobs):
+    job = make_job(jobs, "cloud", "/x/swebench-pro/v2/tasks", ["instance_demo"],
+                   started_at=iso(time.time()), finished_at=None, stats={"n_pending_trials": 1})
+    cfg = json.loads((job / "config.json").read_text())
+    cfg["backend"] = "prime"
+    (job / "config.json").write_text(json.dumps(cfg))
+    trial = make_trial(jobs, "cloud", "instance_demo")
+    (trial / "prime.json").write_text(json.dumps({"phase": "queued"}))
+    store = fv.Store([jobs])
+    [run] = store.runs()
+    assert run["pending"] == 1 and run["counts"]["running"] == run["counts"]["ungraded"] == 0
+    assert run["trials"][0]["status"] == "queued"
+
+
+def test_prime_heartbeat_keeps_long_image_build_alive_and_records_coordinator_exit(jobs):
+    job = make_job(jobs, "cloud", "/x/swebench-pro/v2/tasks", ["instance_demo"],
+                   started_at=iso(time.time()), finished_at=None, stats={"n_running_trials": 1})
+    cfg = json.loads((job / "config.json").read_text())
+    cfg["backend"] = "prime"
+    (job / "config.json").write_text(json.dumps(cfg))
+    trial = make_trial(jobs, "cloud", "instance_demo")
+    (trial / "prime.json").write_text(json.dumps({"phase": "preparing image"}))
+    old = time.time() - 3 * 3600
+    for p in job.rglob("*"):
+        os.utime(p, (old, old))
+    (job / "coordinator.json").write_text(json.dumps({"exited_at": None}))
+    store = fv.Store([jobs])
+    [run] = store.runs()
+    assert run["status"] == "running" and run["trials"][0]["status"] == "running"
+    (job / "coordinator.json").write_text(json.dumps({"exited_at": iso(time.time())}))
+    assert store.runs()[0]["status"] == "stopped"
 
 
 def test_a_run_started_from_the_page_writes_its_tasks_and_hands_run_baseline_its_settings(
@@ -1535,6 +1700,18 @@ def test_a_run_on_a_dataset_sends_the_dataset_not_a_task_list_and_is_listed_with
         store.start(start_body(tasks=ids[:1], dataset="ansible-pair"))
     with pytest.raises(ValueError, match="no dataset 'nope'"):
         store.start(start_body(dataset="nope"))
+
+
+def test_prime_named_dataset_preserves_cloud_routing_and_dataset_identity(jobs,stores,monkeypatch):
+    store,calls=starter(jobs,monkeypatch)
+    monkeypatch.setattr(fv.run_prime,"connection_status",lambda:{"configured":True,"installed":True,"max_concurrency":30,"benchmarks":["swebenchpro"]})
+    ids=start_body()["tasks"]
+    saved=store.save_dataset({"benchmark":"swebenchpro","name":"Cloud pair","tasks":ids})
+    store.start(start_body(backend="prime",dataset=saved["slug"],concurrency=10,retries=0))
+    env=calls[0][0]
+    assert env["BACKEND"] == "prime" and env["DATASET"] == saved["slug"] and env["CONCURRENCY"] == "10"
+    assert "TASKS" not in env
+    assert store.runs()[0]["dataset"]["ref"] == saved["ref"]
 
 
 def test_runs_on_a_dataset_are_compared_task_by_task(jobs: Path, stores: Path) -> None:

@@ -202,9 +202,10 @@ class DecorumForum(BaseInstalledAgent):
     # ---------- install (image build, network open) ----------
 
     def install_spec(self) -> AgentInstallSpec:
+        runtime_dir = getattr(self, "runtime_dir", RUNTIME_DIR)
         manifest = {
-            "package.json": (RUNTIME_DIR / "package.json").read_text(),
-            "package-lock.json": (RUNTIME_DIR / "package-lock.json").read_text(),
+            "package.json": (runtime_dir / "package.json").read_text(),
+            "package-lock.json": (runtime_dir / "package-lock.json").read_text(),
         }
         bundle = base64.b64encode(gzip.compress(json.dumps(manifest).encode(), mtime=0)).decode()
         # Benchmark images already contain most prerequisites. Reinstalling them asks APT to upgrade them,
@@ -223,6 +224,13 @@ fi
 command -v git >/dev/null || missing+=(git)
 command -v rg >/dev/null || missing+=(ripgrep)
 if ! command -v fd >/dev/null && ! command -v fdfind >/dev/null; then missing+=(fd-find); fi
+if command -v apk >/dev/null; then
+    # Alpine calls fd "fd", and the musl Node build needs the C++ runtime.
+    for i in "${!missing[@]}"; do
+        if [ "${missing[$i]}" = fd-find ]; then missing[$i]=fd; fi
+    done
+    apk info -e libstdc++ >/dev/null 2>&1 || missing+=(libstdc++)
+fi
 if [ "${#missing[@]}" -gt 0 ]; then
     if command -v apt-get >/dev/null; then
         apt-get -o Acquire::Retries=3 update -qq
@@ -232,6 +240,8 @@ if [ "${#missing[@]}" -gt 0 ]; then
         dnf install -y -q "${missing[@]}"
     elif command -v yum >/dev/null; then
         yum install -y -q "${missing[@]}"
+    elif command -v apk >/dev/null; then
+        apk add --no-cache "${missing[@]}"
     else
         echo "decorum: no supported package manager to install: ${missing[*]}" >&2
         exit 1
@@ -241,14 +251,20 @@ fi
 if ! command -v fd >/dev/null; then ln -sf "$(command -v fdfind)" /usr/local/bin/fd; fi
 for tool in curl xz git rg fd; do
     if ! command -v "$tool" >/dev/null; then echo "decorum: required tool missing: $tool" >&2; exit 1; fi
-    "$tool" --version >/dev/null
+    version_output=$("$tool" --version)
+    if [ -z "$version_output" ]; then
+        echo "decorum: required tool broken (empty --version output): $tool" >&2
+        exit 1
+    fi
 done
 """.strip()
         node = (
             "arch=$(uname -m); case $arch in x86_64) a=x64;; aarch64|arm64) a=arm64;; "
             '*) echo "decorum: unsupported architecture $arch" >&2; exit 1;; esac; '
+            'suffix=""; host=https://nodejs.org/dist; '
+            'if [ -f /etc/alpine-release ]; then suffix=-musl; host=https://unofficial-builds.nodejs.org/download/release; fi; '
             f"mkdir -p {OPT}/node && "
-            f"curl -fsSL https://nodejs.org/dist/v{NODE_VERSION}/node-v{NODE_VERSION}-linux-$a.tar.xz "
+            f"curl -fsSL $host/v{NODE_VERSION}/node-v{NODE_VERSION}-linux-$a$suffix.tar.xz "
             f"| tar -xJ -C {OPT}/node --strip-components=1 && {OPT}/node/bin/node --version"
         )
         deps = (

@@ -208,6 +208,26 @@ def test_a_timed_out_attempt_that_still_passed_is_kept(tmp_path: Path) -> None:
     assert "b-timeout" not in [r["task"] for r in rf.retryable(rf.classify(job))]
 
 
+def test_cancelled_attempt_with_a_result_but_no_grade_is_archived_and_retried(
+    tmp_path: Path, fake_pier: Path,
+) -> None:
+    job = make_job(tmp_path, faux=True)
+    cancelled = job / "d-cut__x1" / "result.json"
+    cancelled.write_text(json.dumps({
+        "finished_at": "2026-10-29T22:24:11Z",
+        "agent_result": None,
+        "verifier_result": None,
+        "exception_info": None,
+    }))
+    row = next(r for r in rf.classify(job) if r["task"] == "d-cut")
+    assert row["state"] == "interrupted"
+    assert "no grade" in row["reason"]
+    result = run([str(job), "--yes", "--force"])
+    assert result.returncode == 0, result.stderr
+    assert (job / ".attempts" / "d-cut__x1" / "result.json").exists()
+    assert json.loads((job / "d-cut__again" / "result.json").read_text())["verifier_result"]["rewards"]["reward"] == 1
+
+
 def test_an_attempt_graded_by_regrade_is_graded_even_though_pier_recorded_an_error(
     tmp_path: Path,
 ) -> None:

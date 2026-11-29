@@ -39,6 +39,10 @@ try:  # named datasets and team setups, shared with run_baseline.sh and the comm
     import datasets
 except ImportError:
     datasets = None
+try:
+    import run_prime
+except ImportError:
+    run_prime = None
 ATTEMPTS = ".attempts"
 DEFAULT_JOBS = HERE.parent / "jobs"
 CATALOG_DIR = HERE.parent / "tasks" / "catalog"
@@ -52,6 +56,8 @@ MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]*(/[A-Za-z0-9._:+-]+)+", re.ASCI
 # run_baseline.sh reads these from its environment: a run started from the page sets them, never inherits them.
 # DEEPSWE_DIR and SWEPRO_DIR are passed on: they say where this computer keeps the benchmarks, not how a run runs.
 RUN_SETTINGS = (
+    "BACKEND",
+    "PRIME_RESUME",
     "BENCHMARK",
     "MODE",
     "TASKS",
@@ -270,8 +276,8 @@ class TrialState:
     def reward(self) -> tuple[float | None, str | None, dict]:
         """The reward, who graded it, and the test counts behind it when the grader wrote them."""
         for p in (
-            self.path / "verifier" / "reward.json",
             self.path / "regrade" / "reward.json",
+            self.path / "verifier" / "reward.json",
         ):
             j = _read_json(p)
             if j and "reward" in j:
@@ -281,7 +287,7 @@ class TrialState:
                 }
                 return (
                     float(j["reward"]),
-                    "regrade" if "regrade" in str(p) else "pier",
+                    "regrade" if "regrade" in str(p) else j.get("graded_by", "pier"),
                     tests,
                 )
         r = _read_json(self.path / "result.json") or {}
@@ -294,6 +300,7 @@ class TrialState:
         self.update()
         summary = _read_json(self.dec / "summary.json")
         result = _read_json(self.path / "result.json")
+        cloud = _read_json(self.path / "prime.json")
         reward, graded_by, tests = self.reward()
         firsts = [
             x
@@ -313,6 +320,18 @@ class TrialState:
             status = "stalled"
         else:
             status = "running"
+        if cloud:
+            coordinator = _read_json(self.path.parent / "coordinator.json") or {}
+            heartbeat = self.path.parent / "coordinator.json"
+            fresh_coordinator = heartbeat.exists() and time.time() - heartbeat.stat().st_mtime < STALE_SEC and not coordinator.get("exited_at")
+            status = ("failed" if cloud.get("phase") in ("failed", "cancelled") else
+                      "finished" if cloud.get("phase") == "finished" else
+                      "queued" if cloud.get("phase") == "queued" else
+                      "stalled" if cloud.get("phase") == "monitoring interrupted" else
+                      "stalled" if time.time() - self.last_activity() > STALE_SEC and
+                      time.time() - (self.path / "prime.json").stat().st_mtime > STALE_SEC and not fresh_coordinator else "running")
+            if result and graded_by == "regrade" and reward is not None:
+                status = "finished"
         workers = [e["assignment"] for e in self.events if e.get("kind") == "assigned"]
         cost = (
             summary.get("cost_usd")
@@ -324,6 +343,8 @@ class TrialState:
             .get("task_name", self.path.name.split("__")[0])
             .split("/")[-1]
         )
+        if cloud:
+            task = Path((_read_json(self.path / "config.json") or {}).get("task", {}).get("path", task)).name
         ended = summary.get("ended_at") if summary else None
         problem = None
         exc = (result or {}).get("exception_info") or {}
@@ -335,6 +356,15 @@ class TrialState:
                 else "The trial failed before the agents finished"
             )
             problem = f"{where}: {exc.get('exception_type', 'error')}: {first}"
+            if graded_by == "regrade" and reward is not None:
+                problem = f"Original grading error, superseded by explicit regrade: {exc.get('exception_type', 'error')}: {first}"
+                evaluation = _read_json(self.path / "regrade" / "reward.json") or {}
+                classification = evaluation.get("classification")
+                if classification in ("solution_build_failure", "solution_setup_failure", "agent_execution_failure") and reward == 0:
+                    prefix = {"solution_build_failure": "Solution did not build: ", "solution_setup_failure": "Solution test setup failed: ", "agent_execution_failure": "Agent did not complete: "}[classification]
+                    problem = prefix + str(evaluation.get("reason") or "Required tests could not execute because the required implementation is missing.")
+        elif cloud and cloud.get("cleanup_errors"):
+            problem = "Sandbox cleanup is pending; Resume monitoring retries cleanup without rerunning the solution"
         elif summary and summary.get("errors"):
             problem = (
                 "The runtime reported: "
@@ -342,6 +372,9 @@ class TrialState:
             )
         return {
             "job": job,
+            "backend": "prime" if cloud else "local",
+            "phase": (cloud or {}).get("phase"),
+            "sandboxes": (cloud or {}).get("sandboxes", {}),
             "trial": self.path.name,
             "task": task,
             "title": info.get("display_title"),
@@ -351,7 +384,7 @@ class TrialState:
                 "https://github.com/"
             ),
             "status": status,
-            "started_at": started or (summary or {}).get("started_at"),
+            "started_at": started or (summary or {}).get("started_at") or (cloud or {}).get("started_at"),
             "ended_at": ended,
             "duration_sec": (summary or {}).get("duration_sec"),
             "cost_usd": round(cost or 0.0, 4),
@@ -718,6 +751,9 @@ class Store:
             "setups": datasets.load_setups() if datasets else [],
             "start": self.start_enabled,
             "save": self.start_enabled and datasets is not None,
+            "backends": {"local": {"max_concurrency": 12},
+                         "prime": run_prime.connection_status() if run_prime else
+                         {"configured": False, "installed": False, "max_concurrency": 30, "benchmarks": ["swebenchpro"]}},
         }
 
     def save_dataset(self, body: dict) -> dict:
@@ -797,6 +833,19 @@ class Store:
             raise PermissionError(
                 "starting runs is switched off in this viewer (--no-start)"
             )
+        backend = body.get("backend", "local")
+        if backend not in ("local", "prime"):
+            raise ValueError("backend must be local or prime")
+        if backend == "prime":
+            ready = self.catalog()["backends"]["prime"]
+            if not ready["configured"]:
+                raise ValueError("PRIME_API_KEY is not configured in base_forum/.env or the environment")
+            if not ready["installed"]:
+                raise ValueError("Prime runtime is not installed; see base_forum/README.md")
+            if body.get("benchmark") not in ready["benchmarks"]:
+                raise ValueError("Prime currently supports SWE-bench Pro V2; use Local for DeepSWE")
+            if body.get("retries", 0):
+                raise ValueError("Prime does not rerun solution attempts; set crash retries to 0")
         cats = self.catalog()["benchmarks"]
         key = body.get("benchmark")
         if key not in cats:
@@ -861,7 +910,7 @@ class Store:
         workers = whole("workers", 1, 20, 6 if mode == "peer-review" else 5)
         live, conc, retries = (
             whole("max_live_workers", 1, 20 if evomas else 8, 4),
-            whole("concurrency", 1, 12, 2),
+            whole("concurrency", 1, 30 if backend == "prime" else 12, 2),
             whole("retries", 0, 3, 0),
         )
         budget = body.get("budget_usd", 10)
@@ -899,6 +948,7 @@ class Store:
             tsv = RUN_LISTS / f"{job}.tsv"
             tsv.write_text("task\n" + "\n".join(tasks) + "\n")
             env = {
+                "BACKEND": backend,
                 "BENCHMARK": key,
                 **({"DATASET": dataset["slug"]} if dataset else {"TASKS": str(tsv)}),
                 "MODE": mode,
@@ -938,6 +988,7 @@ class Store:
             proc = self.start_launch(env, log)
             self.starting[job] = {
                 "proc": proc,
+                "backend": backend,
                 "log": log,
                 "benchmark": key,
                 "mode": mode,
@@ -994,6 +1045,7 @@ class Store:
             out.append(
                 {
                     "job": job,
+                    "backend": s.get("backend", "local"),
                     "name": s["name"],
                     "benchmark": bench_word.get(s["benchmark"], s["benchmark"]),
                     "mode": s["mode"],
@@ -1052,6 +1104,8 @@ class Store:
         return sorted(out, key=lambda t: t.get("retried_at") or "")
 
     def _retry_state(self, job: Path) -> dict | None:
+        if (_read_json(job / "config.json") or {}).get("backend") == "prime":
+            return None  # never route a cloud run through Pier's whole-task resume.
         """What the Retry button would run again, and whether a retry is running now."""
         if not self.retry_enabled or not (job / "config.json").exists():
             return None
@@ -1108,6 +1162,9 @@ class Store:
         }
 
     def retry(self, job: str, tasks: object) -> dict:
+        for _, directory in self._job_dirs():
+            if directory.name == job and (_read_json(directory / "config.json") or {}).get("backend") == "prime":
+                raise ValueError("Prime runs cannot rerun solutions; use Resume monitoring for an interrupted coordinator")
         """Start retry_failed.py on a run's failed tasks (the default ones, or the ones named)."""
         if not self.retry_enabled:
             raise PermissionError(
@@ -1150,6 +1207,31 @@ class Store:
                 f"the retry stopped at once: {lines[-1] if lines else 'see ' + log}"
             )
         return {"job": job, "tasks": [r["task"] for r in picked], "log": log}
+
+    def prime_control(self, job: str, action: str) -> dict:
+        if not self.start_enabled:
+            raise PermissionError("run controls are switched off")
+        if action not in ("cancel", "resume"):
+            raise ValueError("Unknown cloud run control")
+        with self.lock:
+            directory = next((p for _, p in self._job_dirs() if p.name == job), None)
+            if directory is None or (_read_json(directory / "config.json") or {}).get("backend") != "prime":
+                raise ValueError("No such Prime run")
+            if action == "cancel":
+                (directory / "cancel.request").write_text(datetime.now(UTC).isoformat())
+            import fcntl
+            with (directory / "coordinator.lock").open("a") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    if action == "cancel":
+                        return {"job": job, "action": action}
+                    raise RuntimeError("This run already has a coordinator") from None
+            # A stopped coordinator cannot observe cancel.request. Start cleanup
+            # in that case; the request prevents any queued solution from launching.
+            env = {"BACKEND": "prime", "PRIME_RESUME": str(directory)}
+            self.start_launch(env, directory / "resume.log")
+            return {"job": job, "action": action}
 
     def teams(self, job: str, runs: list[dict] | None = None) -> dict | None:
         """How the authority staffed each task of one run, and the run's setup."""
@@ -1321,7 +1403,9 @@ class Store:
                     "failed": 0,
                 }
                 for t in trials:
-                    if t["status"] in ("running", "starting"):
+                    if t["status"] == "queued":
+                        continue
+                    elif t["status"] in ("running", "starting"):
                         counts["running"] += 1
                     elif t["reward"] is not None:
                         counts["passed" if t["reward"] >= 1 else "not_passed"] += 1
@@ -1329,7 +1413,7 @@ class Store:
                         counts["failed"] += 1
                     else:
                         counts["ungraded"] += 1
-                pending = max(0, planned - len(trials))
+                pending = max(0, planned - len(trials)) + sum(t["status"] == "queued" for t in trials)
                 finished_at = _local_iso(res.get("finished_at"))
                 # A job with no finish time is running only while something in it still moves: a crashed pier
                 # never writes finished_at, and must not look alive forever.
@@ -1387,15 +1471,18 @@ class Store:
                 }
                 trials.sort(key=lambda t: (order.get(t["status"], 9), t["task"]))
                 retry = self._retry_state(job)
+                if cfg.get("backend") == "prime" and not finished_at and (_read_json(job / "coordinator.json") or {}).get("exited_at"):
+                    status = "stopped"
                 if retry and retry["in_progress"]:
                     status = "running"
                 runs.append(
                     {
                         "job": job.name,
+                        "backend": cfg.get("backend", "local"),
                         "name": self._names(root).get(job.name) or None,
                         "benchmark": bench,
                         "mode": _mode_of(import_path),
-                        "rulebook": kw.get("rulebook")
+                        "rulebook": cfg.get("rulebook_name") or kw.get("rulebook")
                         or (trials[0]["rulebook"] if trials else None),
                         "authority_model": agent.get("model_name"),
                         "worker_model": kw.get("worker_model"),
@@ -1609,7 +1696,7 @@ def make_handler(store: Store, extra_hosts: tuple[str, ...] = ()):
             if not self._host_ok():
                 return self._send(421, b'{"error":"unknown host"}', "application/json")
             u = urlparse(self.path)
-            if u.path not in ("/api/runs/rename", "/api/runs/retry", "/api/runs/start", "/api/datasets", "/api/setups"):
+            if u.path not in ("/api/runs/rename", "/api/runs/retry", "/api/runs/start", "/api/datasets", "/api/setups", "/api/runs/cancel", "/api/runs/resume"):
                 return self._send(404, b'{"error":"not found"}', "application/json")
             # Only the page itself may write: a custom header forces a CORS preflight that a foreign page cannot pass.
             if self.headers.get("X-Decorum-Viewer") != "1" or not (
@@ -1635,6 +1722,8 @@ def make_handler(store: Store, extra_hosts: tuple[str, ...] = ()):
                     return self._json(store.save_dataset(body))
                 if u.path == "/api/setups":
                     return self._json(store.save_setup(body))
+                if u.path in ("/api/runs/cancel", "/api/runs/resume"):
+                    return self._json(store.prime_control(str(body.get("job", "")), u.path.rsplit("/", 1)[-1]))
                 if u.path == "/api/runs/retry":
                     return self._json(
                         store.retry(str(body.get("job", "")), body.get("tasks"))

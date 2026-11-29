@@ -1,0 +1,11 @@
+number,task_id,title,repository,ui_difficulty_band,historical_v1_solve_rate,historical_attempts,official_hard51
+1,instance_NodeBB__NodeBB-00c70ce7b0541cfc94afe567921d7668cdc8f4ac-vnan,Post cache access and slug existence checks behave inconsistently,NodeBB/NodeBB,very hard,0.0,9,False
+2,instance_NodeBB__NodeBB-04998908ba6721d64eba79ae3b65a351dcfbc5b5-vnan,Email confirmation cannot be validated or re-sent after some time passes,NodeBB/NodeBB,hard,0.111,9,False
+3,instance_NodeBB__NodeBB-087e6020e490b4a1759f38c1ad03869511928263-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e,Centralize Email Validation State Management,NodeBB/NodeBB,very hard,0.0,9,False
+4,instance_NodeBB__NodeBB-0c81642997ea1d827dbd02c311db9d4976112cd4-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e,Unable to accept post in post queue when the topic get merged,NodeBB/NodeBB,hard,0.222,9,False
+5,instance_NodeBB__NodeBB-0e07f3c9bace416cbab078a30eae972868c0a8a3-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e,Restrict use of system-reserved tags to privileged users,NodeBB/NodeBB,very hard,0.0,9,False
+6,instance_NodeBB__NodeBB-445b70deda20201b7d9a68f7224da751b3db728c-v4fbcfae8b15e4ce5d132c408bca69ebb9cf146ed,Invalid input handling and response consistency in chats and users API,NodeBB/NodeBB,very hard,0.0,8,False
+7,instance_NodeBB__NodeBB-8168c6c40707478f71b8af60300830fe554c778c-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e,Uploaded group and user cover and profile images are not fully cleaned up from disk when removed or on account deletion,NodeBB/NodeBB,very hard,0.0,9,True
+8,instance_NodeBB__NodeBB-f1a80d48cc45877fcbadf34c2345dd9709722c7f-v4fbcfae8b15e4ce5d132c408bca69ebb9cf146ed,"Privileges do not declare their type, so nothing that exposes them can tell one kind from another",NodeBB/NodeBB,very hard,0.0,7,False
+9,instance_NodeBB__NodeBB-f2082d7de85eb62a70819f4f3396dd85626a0c0a-vd59a5728dfc977f44533186ace531248c2917516,Provide Privilege-Aware Raw and Summary Post Retrieval Through the Posts API,NodeBB/NodeBB,very hard,0.0,8,False
+10,instance_internetarchive__openlibrary-e8084193a895d8ee81200f49093389a3887479ce-ve8c8d62a2b60610a3c4631f5f23ed866bada9818,Retain Common Publisher Abbreviation [s.n.] in MARC Records,internetarchive/openlibrary,medium,0.25,8,False

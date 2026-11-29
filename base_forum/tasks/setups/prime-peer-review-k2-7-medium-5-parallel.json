@@ -1,0 +1,22 @@
+{
+  "name": "Prime Peer Review K2.7 Medium - 5 Parallel",
+  "description": "Matches the Forum and Majority Vote models, medium thinking and $10 shared task budget. Four creators, reviewers and revisers per stage, with five Prime tasks at once. Select the SWE Pro Hard Mix 20 (14VH-4H-2M) dataset separately.",
+  "created_at": "2026-10-30T14:51:04+00:00",
+  "team": {
+    "mode": "peer-review",
+    "authority": "moonshotai/kimi-k2.7-code",
+    "worker": "moonshotai/kimi-k2.7-code",
+    "athink": "medium",
+    "wthink": "medium",
+    "min": 4,
+    "max": 4,
+    "live": 4,
+    "n": 4
+  },
+  "run": {
+    "concurrency": 5,
+    "retries": 0,
+    "backend": "prime",
+    "budget": 10
+  }
+}

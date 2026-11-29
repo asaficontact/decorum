@@ -93,12 +93,13 @@ function outcome(t) {
 }
 // passed / not-passed / failed / running / ungraded: one word per task result, for colour and counts
 function resultKey(t) {
+  if (t.status === "queued") return "pending";
   if (t.status === "running" || t.status === "starting") return "running";
   if (t.reward != null) return t.reward >= 1 ? "passed" : "not-passed";
   if (t.status === "failed" || t.problem) return "failed";
   return "ungraded";
 }
-const STATUS_WORD = { running: "running", starting: "starting", stalled: "quiet for 10 minutes", finished: "finished", failed: "failed to start" };
+const STATUS_WORD = { running: "running", queued: "queued", starting: "starting", stalled: "monitoring quiet or interrupted", finished: "finished", failed: "failed to run" };
 const AGENT_WORD = { working: "working", waiting: "waiting", finished: "finished", stopped: "stopped" };
 
 // ---------- runs ----------
@@ -297,7 +298,7 @@ function cell(child) {
 function renderRunOverview() {
   const r = runOf(S.runSel);
   if (!r) return;
-  $("r-eyebrow").textContent = [BENCH_WORD[r.benchmark] || r.benchmark || "Run", MODE_WORD[r.mode] || "forum", r.job].join(" · ");
+  $("r-eyebrow").textContent = [BENCH_WORD[r.benchmark] || r.benchmark || "Run", MODE_WORD[r.mode] || "forum", r.backend === "prime" ? "Prime Intellect" : "This computer", r.job].join(" · ");
   if (S.renaming !== r.job) $("r-title").textContent = runLabel(r);
   const facts = $("r-facts");
   facts.replaceChildren();
@@ -363,7 +364,7 @@ function renderRunOverview() {
     const tests = t.tests?.f2p_total ? `${t.tests.f2p_passed} / ${t.tests.f2p_total}` : "";
     tr.append(
       c1,
-      cell(el("span", `st ${o ? o.cls : t.status}`, o ? (t.reward >= 1 ? "passed" : t.reward == null ? (t.problem ? "failed to run" : "not graded") : "did not pass") : STATUS_WORD[t.status] || t.status)),
+      cell(el("span", `st ${o ? o.cls : t.status}`, o ? (t.reward >= 1 ? "passed" : t.reward == null ? (t.problem ? "failed to run" : "not graded") : "did not pass") : (t.status === "running" && t.backend === "prime" ? t.phase : null) || STATUS_WORD[t.status] || t.status)),
       el("td", "num", tests),
       el("td", "num", t.workers ? String(t.workers) : "–"),
       el("td", "num", t.posts ? String(t.posts) : "–"),
@@ -414,6 +415,29 @@ function shortReason(reason) {
 }
 function renderRetry(r) {
   const box = $("r-retry");
+  if (r.backend === "prime") {
+    const sig = JSON.stringify([r.job, r.status, "prime"]);
+    if (box.dataset.sig === sig) return;
+    box.dataset.sig = sig;
+    box.hidden = false;
+    box.replaceChildren(el("h3", "", "Prime Intellect"), el("p", "", "One solution attempt per task. Resume reconnects monitoring and continues pending work; it never reruns completed attempts."));
+    for (const [action, label] of [["resume", "Resume monitoring"], ["cancel", "Stop cloud run"]]) {
+      const button = el("button", "", label);
+      button.type = "button";
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          const response = await fetch(`api/runs/${action}`, {method: "POST", headers: {"Content-Type": "application/json", "X-Decorum-Viewer": "1"}, body: JSON.stringify({job: r.job})});
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || "Cloud control failed");
+          toast(action === "cancel" ? "Stop requested; collecting logs and cleaning up sandboxes" : "Coordinator started; reconnecting to existing work");
+        } catch (error) { toast(error.message); }
+        finally { button.disabled = false; }
+      });
+      box.append(button);
+    }
+    return;
+  }
   const rt = r.retry;
   const show = rt && (rt.in_progress || (rt.tasks.length && r.status !== "running"));
   if (!show) {

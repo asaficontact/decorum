@@ -1,0 +1,22 @@
+{
+  "collection_id": "032fb63d-4992-4bfc-911d-3b7dafcb931f",
+  "collection_name": "SWE-Bench Pro Trajectories (v3)",
+  "model_names": [
+    "Claude 4 Sonnet - 10132025",
+    "Claude 4.5 Haiku -- 10222025",
+    "Claude 4.5 Sonnet - 10132025",
+    "Claude Opus 4.1 - paper",
+    "Claude Sonnet 4 - paper",
+    "GLM-4.5 -- 10222025",
+    "GPT OSS - paper",
+    "GPT-4o - paper",
+    "GPT-5 - 10132025",
+    "GPT-5 Codex -- debug-oct22",
+    "GPT-5 High - paper",
+    "Gemini 2.5 Pro Preview - paper",
+    "Gemini 2.5 Pro Preview -- debug-oct22",
+    "Kimi - paper"
+  ],
+  "queried_at": "2026-10-28",
+  "source_url": "https://api.docent.transluce.org/rest/032fb63d-4992-4bfc-911d-3b7dafcb931f/field_values/metadata.model_name?json_pointer=%2Fmodel_name"
+}

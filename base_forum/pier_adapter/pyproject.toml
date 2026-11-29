@@ -5,6 +5,9 @@ description = "Pier agents for the Decorum base forum (DeepSWE and other Harbor-
 requires-python = ">=3.12"
 dependencies = ["datacurve-pier>=0.3.1"]
 
+[project.optional-dependencies]
+prime = ["prime-sandboxes==0.5.1"]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

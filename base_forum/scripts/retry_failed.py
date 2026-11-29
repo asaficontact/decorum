@@ -9,7 +9,7 @@
 A task is retried when its attempt ended without a grade of its own work:
   failed       Pier recorded an error (a Docker or network failure, a crash, a cancel, the agent's time limit before
                anything was graded) and there is no grade;
-  interrupted  the trial folder has no result.json and the job is not running (Pier was stopped mid-trial);
+  interrupted  no result.json, or a cancellation result without a grade or exception (Pier stopped mid-trial);
   not started  the task is in the job's plan but has no trial folder.
 Pier runs every interrupted and not-started task on any resume, so those always run, whichever tasks you pick.
 
@@ -77,11 +77,11 @@ def task_of(trial: Path) -> str:
 
 def reward_of(trial: Path, result: dict | None) -> float | None:
     vr = (result or {}).get("verifier_result") or {}
-    r = (vr.get("rewards") or {}).get("reward")
+    r = (read_json(trial / "regrade" / "reward.json") or {}).get("reward")
+    if r is None:
+        r = (vr.get("rewards") or {}).get("reward")
     if r is None:
         r = (read_json(trial / "verifier" / "reward.json") or {}).get("reward")
-    if r is None:
-        r = (read_json(trial / "regrade" / "reward.json") or {}).get("reward")
     try:
         return None if r is None else float(r)
     except (TypeError, ValueError):
@@ -210,6 +210,18 @@ def classify(job: Path) -> list[dict]:
                     ),
                     "exception_type": exc.get("exception_type"),
                     "reward": reward,
+                }
+            )
+        elif reward is None and not regraded:
+            # Pier can write a final result during cancellation with neither an exception nor a grade.
+            # The presence of result.json alone does not mean the task was evaluated.
+            rows.append(
+                {
+                    "task": task,
+                    "trial": trial.name,
+                    "state": "interrupted",
+                    "reason": "result.json has no grade or exception: the trial ended before grading",
+                    "reward": None,
                 }
             )
         else:
@@ -438,6 +450,9 @@ def main(argv: list[str]) -> int:
             f"retry_failed: {a.job} has no config.json; is it a Pier job folder?",
             file=sys.stderr,
         )
+        return 2
+    if config.get("backend") == "prime":
+        print("Prime runs cannot rerun solutions through Pier. Use Resume monitoring in the Forum.", file=sys.stderr)
         return 2
     rows = classify(job)
     todo, errors = pick(rows, a.task, a.graded_errors)

@@ -179,13 +179,14 @@ let CAT = null; // /api/catalog's benchmarks
 let CAT_START = true;
 let CAT_SAVE = false; // saving datasets and setups (off when the page is served beyond this computer)
 let SETUPS = [];
+let BACKENDS = {};
 const ST = {
   benchKey: "swebenchpro", sameRuns: [], scripted: false, busy: false,
   mode: "random", n: 10, seed: 7, order: "first", paste: "", picked: new Set(), sameRun: 0, dataset: "",
   filters: { repo: "", language: "", band: "", category: "", hard51: false, q: "" },
   mix: "match", custom: { easy: 3, medium: 3, hard: 2, "very hard": 2 }, spread: true,
   team: { mode: "forum", authority: "moonshotai/kimi-k3", athink: "max", worker: "moonshotai/kimi-k2.7-code", wthink: "high", min: 3, max: 6, live: 4, n: 5 },
-  run: { name: "", concurrency: 3, retries: 0, budget: 10 },
+  run: { name: "", backend: "local", concurrency: 3, retries: 0, budget: 10 },
 };
 const bench = () => CAT[ST.benchKey];
 const selection = () => pickTasks(bench(), ST);
@@ -662,7 +663,7 @@ function setupsRow() {
     const got = await askName({ title: "Save this team as a setup", text: "The team, its models and thinking, the workers, and the run's spend cap, tasks at once and retries, under a name, in base_forum/tasks/setups/.", placeholder: "e.g. K2.7 peer review" });
     if (!got) return;
     try {
-      const res = await postJSON("api/setups", { name: got.name, description: got.description, team: ST.team, run: { concurrency: ST.run.concurrency, budget: ST.run.budget, retries: ST.run.retries } });
+      const res = await postJSON("api/setups", { name: got.name, description: got.description, team: ST.team, run: { backend: ST.run.backend, concurrency: ST.run.concurrency, budget: ST.run.budget, retries: ST.run.retries } });
       await reloadCatalog();
       toast(`Saved the setup “${res.name}”.`);
       render();
@@ -680,16 +681,29 @@ function runControls() {
   name.placeholder = "e.g. Kimi K3 + K2, try 3";
   name.setAttribute("aria-label", "Run name");
   name.addEventListener("input", () => { ST.run.name = name.value; refresh(); });
+  const cloud = ST.run.backend === "prime";
+  w.append(field("Run on", segmented([["local", "This computer"], ["prime", "Prime Intellect"]], ST.run.backend, (v) => {
+    ST.run.backend = v;
+    ST.run.concurrency = Math.min(ST.run.concurrency, v === "prime" ? 30 : 12);
+    if (v === "prime") ST.run.retries = 0;
+    render();
+  }, "Execution backend")));
+  if (cloud) {
+    const p = BACKENDS.prime || {};
+    w.append(el("p", "f-hint", !p.configured ? "Prime is not configured. Add PRIME_API_KEY to base_forum/.env." : !p.installed ? "Install the Prime runtime first; see README." : "Prime credentials are configured. Tasks run in cloud sandboxes. Keep the coordinator running; closing this page is fine."));
+    if (ST.benchKey !== "swebenchpro") w.append(el("p", "bad", "Prime currently supports SWE-bench Pro V2. Select that benchmark or use This computer."));
+  }
   w.append(field("Name", name, "Optional; you can rename it later"),
-    field("Tasks at once", stepper(ST.run.concurrency, 1, 12, (v) => { ST.run.concurrency = v; refresh(); }, "Tasks at once"), "Docker needs disk for each"),
+    field("Tasks at once", stepper(ST.run.concurrency, 1, cloud ? 30 : 12, (v) => { ST.run.concurrency = v; refresh(); }, "Tasks at once"), cloud ? "Up to 30 task sandboxes; model API limits still apply" : "Docker needs disk for each"),
     field("Spend cap per task", stepper(ST.run.budget, 1, 100, (v) => { ST.run.budget = v; refresh(); }, "Dollars per task"), "dollars; the rulebook stops a task at this"),
-    field("Retries on a crash", stepper(ST.run.retries, 0, 3, (v) => { ST.run.retries = v; refresh(); }, "Retries"), "Docker or network only; never a timeout"));
+    ...(cloud ? [el("p", "f-hint", "One solution attempt per task. Existing LLM request retries remain enabled. Cloud compute and image storage are billed separately from model usage.")] :
+      [field("Retries on a crash", stepper(ST.run.retries, 0, 3, (v) => { ST.run.retries = v; refresh(); }, "Retries"), "Docker or network only; never a timeout")]));
   const sc = el("label", "check scripted");
   const i = el("input");
   i.type = "checkbox";
   i.checked = ST.scripted;
   i.addEventListener("change", () => { ST.scripted = i.checked; refresh(); });
-  sc.append(i, el("span", "", "Scripted agents: no model calls and no cost. Checks that Docker, Pier and the tasks work before a real run; every task scores 0."));
+  sc.append(i, el("span", "", cloud ? "Scripted agents: no model calls. Checks cloud execution before a real run; Prime compute and image charges still apply." : "Scripted agents: no model calls and no cost. Checks that Docker, Pier and the tasks work before a real run; every task scores 0."));
   w.append(sc);
   return w;
 }
@@ -704,6 +718,7 @@ function summary(full) {
   const line = (k, v) => { const r = el("div", "sh-line"); r.append(el("span", "sh-k", k), el("span", "sh-v", v)); return r; };
   w.append(el("div", "sh-title", ST.run.name || "New run"));
   w.append(line("§ Benchmark", `${b.name} ${b.version}`));
+  w.append(line("§ Runs on", ST.run.backend === "prime" ? "Prime Intellect" : "This computer"));
   const ds = ST.mode === "dataset" ? (b.datasets || []).find((x) => x.slug === ST.dataset) : null;
   w.append(line("§ Tasks", ds ? `${plural(s.n, "task")}, the dataset “${ds.name}”` : `${plural(s.n, "task")}, ${MODES.find((m) => m[0] === ST.mode)[1].toLowerCase()}${ST.mode === "random" ? `, seed ${ST.seed}` : ""}`));
   const bar = el("div", "sh-bar");
@@ -742,7 +757,8 @@ function summary(full) {
   go.type = "button";
   const dsHere = ST.mode === "dataset" ? (b.datasets || []).find((x) => x.slug === ST.dataset) : null;
   if (dsHere && dsHere.missing) w.append(el("p", "sh-scripted", `${plural(dsHere.missing, "task")} of “${dsHere.name}” ${dsHere.missing === 1 ? "is" : "are"} not in this checkout's catalog, so it cannot run here: pull the repository, or rebuild tasks/catalog (scripts/build_catalog.py).`));
-  go.disabled = !s.n || !CAT_START || ST.busy || !!(dsHere && dsHere.missing);
+  const primeReady = ST.run.backend !== "prime" || (BACKENDS.prime?.configured && BACKENDS.prime?.installed && ST.benchKey === "swebenchpro");
+  go.disabled = !s.n || !CAT_START || ST.busy || !!(dsHere && dsHere.missing) || !primeReady;
   go.addEventListener("click", () => confirmStart(sel, s));
   w.append(go);
   return w;
@@ -759,7 +775,7 @@ function teamLine(thinking) {
 function request(sel) {
   const t = ST.team;
   return {
-    benchmark: ST.benchKey, tasks: sel.map((x) => x.id), mode: t.mode, scripted: ST.scripted,
+    backend: ST.run.backend, benchmark: ST.benchKey, tasks: sel.map((x) => x.id), mode: t.mode, scripted: ST.scripted,
     authority_model: t.authority, authority_thinking: t.athink, worker_model: t.worker, worker_thinking: t.wthink,
     min_workers: t.min, max_workers: t.max, max_live_workers: t.mode === "vote" || t.mode === "peer-review" ? Math.min(t.live, t.n) : t.live, workers: t.n,
     ...(ST.mode === "dataset" && ST.dataset ? { dataset: ST.dataset } : {}),
@@ -769,8 +785,8 @@ function request(sel) {
 function commandText(sel) {
   const r = request(sel);
   const lines = r.dataset
-    ? [`# the dataset ${r.dataset} (base_forum/tasks/datasets/${r.dataset}.json) sets the tasks and the benchmark:`, `DATASET=${r.dataset} MODE=${r.mode} \\`, `AUTHORITY_MODEL=${r.authority_model} AUTHORITY_THINKING=${r.authority_thinking} \\`]
-    : [`# the ${plural(sel.length, "task")} are written to base_forum/tasks/runs/<run>.tsv, then:`, `BENCHMARK=${r.benchmark} MODE=${r.mode} TASKS=base_forum/tasks/runs/<run>.tsv \\`, `AUTHORITY_MODEL=${r.authority_model} AUTHORITY_THINKING=${r.authority_thinking} \\`];
+    ? [`# the dataset ${r.dataset} (base_forum/tasks/datasets/${r.dataset}.json) sets the tasks and the benchmark:`, `BACKEND=${r.backend} DATASET=${r.dataset} MODE=${r.mode} \\`, `AUTHORITY_MODEL=${r.authority_model} AUTHORITY_THINKING=${r.authority_thinking} \\`]
+    : [`# the ${plural(sel.length, "task")} are written to base_forum/tasks/runs/<run>.tsv, then:`, `BACKEND=${r.backend} BENCHMARK=${r.benchmark} MODE=${r.mode} TASKS=base_forum/tasks/runs/<run>.tsv \\`, `AUTHORITY_MODEL=${r.authority_model} AUTHORITY_THINKING=${r.authority_thinking} \\`];
   if (r.mode === "forum") lines.push(`WORKER_MODEL=${r.worker_model} WORKER_THINKING=${r.worker_thinking} MIN_WORKERS=${r.min_workers} MAX_WORKERS=${r.max_workers} MAX_LIVE_WORKERS=${r.max_live_workers} \\`);
   if (r.mode === "vote" || r.mode === "peer-review") lines.push(`WORKER_MODEL=${r.worker_model} WORKER_THINKING=${r.worker_thinking} WORKERS=${r.workers} MAX_LIVE_WORKERS=${r.max_live_workers} \\`);
   lines.push(`CONCURRENCY=${r.concurrency} RETRIES=${r.retries} BUDGET_USD=${r.budget_usd}${r.scripted ? " FAUX=smoke" : ""} \\`, "base_forum/scripts/run_baseline.sh");
@@ -787,7 +803,7 @@ function confirmStart(sel, s) {
       const res = await fetch("api/runs/start", { method: "POST", headers: { "Content-Type": "application/json", "X-Decorum-Viewer": "1" }, body: JSON.stringify(request(sel)) });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error || res.status);
-      toast(`Started: ${plural(body.tasks, "task")}. Pier is preparing the first ones.`);
+      toast(`Started: ${plural(body.tasks, "task")}. ${ST.run.backend === "prime" ? "Prime is preparing cloud sandboxes" : "Pier is preparing the first tasks"}.`);
       await pollTrials();
       selectRun(body.job);
     } catch (e) {
@@ -798,7 +814,7 @@ function confirmStart(sel, s) {
     }
   };
   $("sd-title").textContent = `Start ${plural(s.n, "task")} on ${bench().name}?`;
-  $("sd-text").textContent = `${ST.team.mode === "single" ? `${modelName(ST.team.authority)} works alone` : teamLine(false)}, ${Math.min(ST.run.concurrency, s.n) > 1 ? `${Math.min(ST.run.concurrency, s.n)} tasks at a time` : "one task at a time"}. ${ST.scripted ? "Scripted agents: no model calls, no cost." : `It can spend up to ${money(s.n * ST.run.budget)}.`} It appears in the list at once.`;
+  $("sd-text").textContent = `${ST.team.mode === "single" ? `${modelName(ST.team.authority)} works alone` : teamLine(false)}, ${Math.min(ST.run.concurrency, s.n) > 1 ? `${Math.min(ST.run.concurrency, s.n)} tasks at a time` : "one task at a time"}. ${ST.scripted ? "Scripted agents: no model calls." : `It can spend up to ${money(s.n * ST.run.budget)} on models.`} ${ST.run.backend === "prime" ? "Prime compute and image charges are additional." : ""} It appears in the list at once.`;
   d.showModal();
 }
 
@@ -855,10 +871,11 @@ async function reloadCatalog() {
   CAT_START = d.start;
   CAT_SAVE = !!d.save;
   SETUPS = d.setups || [];
+  BACKENDS = d.backends || {};
   if (!CAT[ST.benchKey]) ST.benchKey = Object.keys(CAT)[0];
 }
 async function show() {
-  if (!CAT) await reloadCatalog();
+  await reloadCatalog();
   render();
 }
 // Open New run on a named dataset (from Insights, or a run's page).

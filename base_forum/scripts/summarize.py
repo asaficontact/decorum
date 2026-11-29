@@ -28,15 +28,15 @@ def _seconds(timing: dict | None) -> float | None:
 
 
 def _reward(result: dict, trial: Path) -> tuple[float | None, str | None]:
-    """Pier's verifier reward, or the one regrade.sh wrote when Pier's verifier step failed."""
-    rewards = (result.get("verifier_result") or {}).get("rewards") or {}
-    if "reward" in rewards:
-        return float(rewards["reward"]), "pier"
-    if rewards:
-        return float(next(iter(rewards.values()))), "pier"
+    """An explicit regrade supersedes Pier's original reward, which remains preserved."""
     regraded = trial / "regrade" / "reward.json"
     if regraded.exists():
         return float(json.loads(regraded.read_text())["reward"]), "regrade"
+    rewards = (result.get("verifier_result") or {}).get("rewards") or {}
+    if "reward" in rewards:
+        return float(rewards["reward"]), "prime" if result.get("backend") == "prime" else "pier"
+    if rewards:
+        return float(next(iter(rewards.values()))), "pier"
     return None, None
 
 
@@ -67,6 +67,8 @@ def load(job: Path) -> list[dict]:
     for rfile in sorted(job.glob("*/result.json")):
         trial = rfile.parent
         result = json.loads(rfile.read_text())
+        if result.get("coordination_only") or not (trial / "config.json").exists():
+            continue
         s_path = trial / "agent" / "decorum" / "summary.json"
         s = json.loads(s_path.read_text()) if s_path.exists() else {}
         # every agent but the one that leads (the authority, or a vote's or a peer review's aggregator)

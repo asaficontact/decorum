@@ -35,6 +35,8 @@ and runs `node runtime/src/main.ts run` with the task's instruction.
 
 The image installer reuses existing system tools and installs only missing prerequisites. It checks that curl,
 xz, git, ripgrep and fd run before the sandbox's network closes; existing tools are not requested for upgrade.
+Alpine images use `apk` and the pinned Node musl build from Node.js's unofficial-builds project; other images use
+the standard Node build. The Node runtime lives under `/opt/decorum`, alongside the task's existing Node version.
 
 Inside, one Node process hosts every agent as a pi session:
 
@@ -217,6 +219,89 @@ default is an environment variable; see the top of `scripts/run_baseline.sh`. On
 to run slower than on the leaderboard.
 
 Watching live: the runtime writes the forum and every agent's session as it goes, and Docker mounts them on the host.
+
+### Prime setup
+
+New Run now offers **This computer** or **Prime Intellect**. Prime currently supports the SWE-bench Pro V2 task
+catalog, with 1–30 concurrent tasks. DeepSWE remains available locally. Cloud execution uses the pinned Prime
+SDK directly and the same Decorum installer, runtime, model settings and LLM request retries as the local adapter.
+It does not require Docker on the coordinator.
+Named datasets work on Prime too: select one under Tasks, or use `BACKEND=prime DATASET=<slug>` from the shell.
+Runs record the dataset's content hash for comparisons. Saved setups retain the execution backend and cloud
+concurrency. Forum, single-agent, majority-vote and peer-review modes use their corresponding adapters on Prime.
+
+Install the isolated cloud runtime once (Python 3.13):
+
+```bash
+uv venv --python 3.13 base_forum/.venv-prime
+uv pip install --python base_forum/.venv-prime/bin/python -e './base_forum/pier_adapter[prime]'
+```
+
+Add `PRIME_API_KEY=...` to `base_forum/.env`; optionally add `PRIME_TEAM_ID` and `PRIME_REGION`.
+Keep your existing model-provider key there too. Keys are not included in saved run configurations or sent to
+the page. Only the model key is injected into the agent VM; the Prime management key stays with the coordinator.
+Restart the viewer after a code update; refreshing New Run picks up newly configured credentials.
+
+From New Run, choose Prime, select tasks and concurrency, and start. Source GHCR images are resolved to immutable
+digests and imported into Prime Images automatically. Task packages, the rulebook, and runtime sources/lockfile
+are snapshotted per run. Images are cached by credential/workspace and source digest in `jobs/.prime-images.json`.
+The same job root coordinates a workspace-wide cap of 30 active Decorum sandboxes, with at most five verifier
+jobs per coordinator. One task's authority and workers share one VM using the task's authored CPU/RAM/disk limits.
+
+The agent is allowed to reach only its model hosts. Its runtime gets the same 120-second handoff margin as local
+execution (48 minutes on a 50-minute task). Afterward a binary patch captures tracked changes, deletions and new
+files. The agent VM is deleted, and the unchanged benchmark verifier runs in a fresh VM with public networking.
+The viewer receives incremental binary-safe traces and the final verifier artifacts. A pass requires nonempty
+test output and agreement between the verifier reward and all required test results. Missing output is an
+infrastructure error, not an assertion failure. Local execution retains its existing Pier grading behavior.
+
+**One solution attempt:** cloud runs never rerun a failed solution, including on Resume. The existing Pi LLM
+request retry behavior is unchanged. Resume monitoring reattaches to recorded background jobs with their original
+deadlines, continues queued tasks, and retries outstanding cleanup. A lost background-launch response is marked
+as uncertain rather than launching another agent. Stop cloud run cancels pending work, terminates the current
+runtime, attempts to preserve its partial patch/logs, and deletes this run's VMs.
+
+```bash
+BACKEND=prime BENCHMARK=swebenchpro CONCURRENCY=30 RETRIES=0 base_forum/scripts/run_baseline.sh
+base_forum/.venv-prime/bin/python base_forum/scripts/run_prime.py --resume base_forum/jobs/<job>
+```
+
+Closing the browser does not stop the detached coordinator. **The coordinator host must remain running**; deploy
+the platform on an always-on Linux host for operation while your laptop is asleep. Persistent jobs storage is
+required for recovery. If hosting the UI remotely, keep its loopback binding behind an authenticated proxy.
+Prime's stored-image quota is separate from its running-sandbox quota. If image admission reports an image
+limit, the coordinator waits for capacity and reclaims only unused Decorum cache images; active agent images
+and images still needed by their verifiers remain pinned. Source digests and evictions are recorded in
+`image-evictions.jsonl`, so an evicted image can be imported again. Existing pre-agent image-quota failures can
+be recovered explicitly with `--resume <job> --recover-unstarted-images`: this archives the original error and
+only requeues tasks with no sandbox, background job, patch or agent session. It never retries a solution or grade.
+Prime background jobs survive monitoring connection loss; their 120-minute VM lifetime is a final cleanup bound,
+separate from agent/verifier deadlines. After a coordinator interruption, use Resume monitoring; do not use Pier
+resume or the local Retry button. SDK polling retries only the control-plane read, not the model solution.
+If Prime reports that a background job exited without writing its exit code, the coordinator preserves that
+task's partial evidence as an infrastructure error and continues the other queued tasks. It does not launch a
+replacement solution automatically. Investigate the signal source before recovery: an agent command that kills
+its own runtime is an agent failure, not grounds for another scored attempt. A confirmed infrastructure-caused
+interruption can be recovered explicitly: retain the incomplete attempt and its cost, use a new trial identity,
+and leave completed grades unchanged. Transient monitoring failures preserve their original job handles for reattachment.
+
+Concurrency does not increase Moonshot's API quota. Choose a task concurrency within your model account's capacity;
+this release does not introduce a shared LLM request/token governor. The spend cap shown in New Run covers model
+usage only. Prime compute, image imports and retained image storage are additional charges. Test with **Scripted
+agents** first: no model calls are made, but Prime still bills infrastructure. Actual cloud qualification requires
+a funded Prime workspace and a live API key; simulated SDK tests alone do not prove provider image compatibility.
+
+Cloud regression checks (install `pytest` in `.venv-prime` and run `npm ci --prefix base_forum/viewer` first):
+
+```bash
+base_forum/.venv-prime/bin/python -m pytest base_forum/scripts/tests/test_prime.py base_forum/viewer/tests/test_forum_view.py
+npm --prefix base_forum/viewer test
+docker build --platform linux/amd64 -t decorum-prime-witness:local base_forum/scripts/tests/fixtures/prime-witness
+DECORUM_DOCKER_WITNESS_IMAGE=decorum-prime-witness:local base_forum/.venv-prime/bin/python -m pytest base_forum/scripts/tests/test_prime_docker.py
+```
+
+The optional Docker witness runs the actual scripted runtime and replays its patch in a second clean container;
+it removes both containers afterward. It tests execution and artifact handling, not Prime's API or microVMs.
 
 - **In the browser:** `python3 base_forum/viewer/forum_view.py --open` (http://127.0.0.1:8479/), Forum Decorum. The left column
   lists your runs (one per `run_baseline.sh` invocation, i.e. one Pier job), running ones first: benchmark (DeepSWE

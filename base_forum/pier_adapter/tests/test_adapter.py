@@ -30,7 +30,8 @@ def make(tmp_path: Path, cls=DecorumForum, **kw):
 def test_install_spec_pins_node_and_the_runtime_lockfile(tmp_path):
     spec = make(tmp_path).install_spec()
     assert [s.user for s in spec.steps] == ["root", "root", "root"]
-    assert "nodejs.org/dist/v24.21.0" in spec.steps[1].run
+    assert "host=https://nodejs.org/dist" in spec.steps[1].run
+    assert "node-v24.21.0-linux-" in spec.steps[1].run
     blob = spec.steps[2].run.split("echo ", 1)[1].split(" ", 1)[0]
     manifest = json.loads(gzip.decompress(base64.b64decode(blob)))
     assert manifest["package-lock.json"] == (RUNTIME_DIR / "package-lock.json").read_text()
@@ -38,7 +39,7 @@ def test_install_spec_pins_node_and_the_runtime_lockfile(tmp_path):
     assert spec.fingerprint() == make(tmp_path).install_spec().fingerprint(), "deterministic, so the image is cached"
 
 
-def run_package_install(tmp_path, tools, *, fail_update=False, fail_install=False, provide_fd=True):
+def run_package_install(tmp_path, tools, *, fail_update=False, fail_install=False, provide_fd=True, alpine=False, empty_version_tool=None):
     """Run the real install shell with a fake package manager and tools, never the host's package manager."""
     bindir = tmp_path / "bin"
     bindir.mkdir(parents=True)
@@ -50,15 +51,26 @@ def run_package_install(tmp_path, tools, *, fail_update=False, fail_install=Fals
         path.chmod(0o755)
 
     for tool in tools:
-        executable(tool, "exit 0")
-    executable("apt-get", r'''
+        executable(tool, "exit 0" if tool == empty_version_tool else "echo mock-tool-1.0")
+    if alpine:
+        executable("apk", r'''
+if [ "$1" = info ]; then exit 1; fi
+printf '%s\n' "$*" >> "$INSTALL_LOG"
+if [ "$FAIL_INSTALL" != 0 ]; then exit "$FAIL_INSTALL"; fi
+for tool in curl xz rg fd; do
+    printf '#!/bin/sh\necho mock-tool-1.0\n' > "$FAKE_BIN/$tool"
+    /bin/chmod +x "$FAKE_BIN/$tool"
+done
+''')
+    else:
+        executable("apt-get", r'''
 printf '%s\n' "$*" >> "$INSTALL_LOG"
 case "$*" in
   *update*) exit "$FAIL_UPDATE" ;;
   *install*)
     if [ "$FAIL_INSTALL" != 0 ]; then exit "$FAIL_INSTALL"; fi
     if [ "$PROVIDE_FD" = 1 ]; then
-      printf '#!/bin/sh\nexit 0\n' > "$FAKE_BIN/fdfind"
+      printf '#!/bin/sh\necho mock-tool-1.0\n' > "$FAKE_BIN/fdfind"
       /bin/chmod +x "$FAKE_BIN/fdfind"
     fi ;;
 esac
@@ -111,6 +123,57 @@ def test_a_successful_package_manager_must_actually_supply_the_required_tools(tm
     result, _, _ = run_package_install(tmp_path, ["curl", "xz", "git", "fd"], provide_fd=False)
     assert result.returncode != 0
     assert "required tool missing: rg" in result.stderr
+
+
+def test_an_empty_executable_cannot_silently_pass_the_tool_check(tmp_path):
+    result, calls, _ = run_package_install(tmp_path, ["curl", "xz", "git", "rg", "fd"], empty_version_tool="git")
+    assert result.returncode != 0
+    assert calls == []
+    assert "required tool broken (empty --version output): git" in result.stderr
+
+
+def test_alpine_installs_its_missing_tools_and_the_musl_node_dependency(tmp_path):
+    result, calls, _ = run_package_install(tmp_path, ["git"], alpine=True)
+    assert result.returncode == 0, result.stderr
+    assert calls == ["add --no-cache curl xz ripgrep fd libstdc++"]
+
+
+def test_alpine_package_manager_failure_stops_setup(tmp_path):
+    result, _, _ = run_package_install(tmp_path, ["git"], alpine=True, fail_install=True)
+    assert result.returncode == 100
+
+
+@pytest.mark.parametrize("alpine", [False, True])
+def test_node_download_matches_the_images_libc(tmp_path, alpine):
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    opt = tmp_path / "opt"
+    (opt / "node/bin").mkdir(parents=True)
+    log = tmp_path / "download-url"
+    release = tmp_path / "alpine-release"
+    if alpine:
+        release.write_text("3.18.3\n")
+    scripts = {
+        "uname": "echo x86_64",
+        "curl": 'printf "%s\\n" "$2" > "$DOWNLOAD_LOG"',
+        "tar": "exit 0",
+    }
+    for name, body in scripts.items():
+        p = bindir / name
+        p.write_text("#!/bin/sh\n" + body + "\n")
+        p.chmod(0o755)
+    node = opt / "node/bin/node"
+    node.write_text("#!/bin/sh\necho v24.21.0\n")
+    node.chmod(0o755)
+    command = make(tmp_path).install_spec().steps[1].run.replace("/etc/alpine-release", str(release)).replace("/opt/decorum", str(opt))
+    result = subprocess.run(
+        ["/bin/bash", "-c", command], capture_output=True, text=True, timeout=10,
+        env={**os.environ, "PATH": f"{bindir}:/usr/bin:/bin", "DOWNLOAD_LOG": str(log)},
+    )
+    assert result.returncode == 0, result.stderr
+    host = "https://unofficial-builds.nodejs.org/download/release" if alpine else "https://nodejs.org/dist"
+    suffix = "-musl" if alpine else ""
+    assert log.read_text().strip() == f"{host}/v24.21.0/node-v24.21.0-linux-x64{suffix}.tar.xz"
 
 
 def test_allowlist_is_only_the_model_providers(tmp_path):

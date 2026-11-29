@@ -95,3 +95,20 @@ def test_the_summary_picks_the_reference_column_of_either_task_list() -> None:
     assert col == "kimi_k2_v1_2025" and len(rows) == 10
     assert sum(int(r[col]) for r in rows.values()) == 4
     json.dumps(rows)
+
+
+def test_summary_excludes_coordinator_completion_markers(tmp_path: Path) -> None:
+    marker = tmp_path / "archived-diagnostic"
+    marker.mkdir()
+    (marker / "result.json").write_text(json.dumps({"coordination_only": True}))
+    helper = tmp_path / ".verifier-recovery"
+    helper.mkdir()
+    (helper / "result.json").write_text(json.dumps({"finished_at": "now"}))
+    task = tmp_path / "scored-task"
+    task.mkdir()
+    (task / "config.json").write_text(json.dumps({"task": {"path": "/tasks/scored-task"}}))
+    (task / "result.json").write_text(json.dumps({"verifier_result": {"rewards": {"reward": 0}}}))
+    rows = summarize.load(tmp_path)
+    assert len(rows) == 1
+    assert rows[0]["trial"] == "scored-task"
+    assert rows[0]["reward"] == 0

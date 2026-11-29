@@ -7,3 +7,8 @@
 *.fdb_latexmk
 *.synctex.gz
 .DS_Store
+
+# Generated collaborator bundles; share these files explicitly rather than committing them.
+/export/
+/export-forum-majority-voting.zip
+/export-forum-majority-voting-peer-review.zip

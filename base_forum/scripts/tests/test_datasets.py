@@ -67,3 +67,14 @@ def test_a_setup_is_checked_like_a_new_run(tmp_path: Path) -> None:
         D.check_setup({**team, "min": 7, "max": 6}, {"concurrency": 2, "budget": 10, "retries": 0})
     with pytest.raises(D.DatasetError, match="budget must be"):
         D.check_setup(team, {"concurrency": 2, "budget": 0, "retries": 0})
+
+
+def test_cloud_setup_remembers_backend_and_allows_cloud_concurrency(tmp_path):
+    team={"mode":"forum","authority":"moonshotai/kimi-k2.7-code","worker":"moonshotai/kimi-k2.7-code","athink":"medium","wthink":"medium","min":4,"max":4,"live":4,"n":4}
+    s=D.save_setup("Prime forum",team,{"backend":"prime","concurrency":30,"budget":10,"retries":0},d=tmp_path)
+    assert D.load_setups(tmp_path)[0]["run"] == s["run"]
+    assert s["run"]["backend"] == "prime" and s["run"]["concurrency"] == 30
+    with pytest.raises(D.DatasetError,match="cannot rerun"):
+        D.check_setup(team,{"backend":"prime","concurrency":10,"budget":10,"retries":1})
+    with pytest.raises(D.DatasetError,match="concurrency"):
+        D.check_setup(team,{"backend":"local","concurrency":30,"budget":10,"retries":0})

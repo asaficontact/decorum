@@ -4,5 +4,7 @@ jobs/
 __pycache__/
 *.egg-info/
 .venv/
+.venv-prime/
+.prime-images.json
 .swebench-pro/
 tasks/runs/
