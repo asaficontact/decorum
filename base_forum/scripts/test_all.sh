@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# Every test suite of both teams, in one command (phase 1 W0.2; the Evolver entry was added in MC = E0, WC.7/WE0.4).
+#
+#   base_forum/scripts/test_all.sh                    # every suite
+#   base_forum/scripts/test_all.sh contracts evolver  # only the named suites
+#   base_forum/scripts/test_all.sh --list             # the suite names
+#
+# It prints the pass count of each suite and fails (exit 1) on any failed, errored or SKIPPED test, and on a suite
+# that cannot run (a missing tool is a failure, never a skip). Deselected is not skipped: Evolver tests marked
+# needs_m3, needs_m4 or needs_m6a are deselected until the tag phase1-m3, phase1-m4 or phase1-m6a is an ancestor of
+# HEAD, and tests marked sim_full are deselected always (run them by hand: docs/PRDs/phase-2-evolver/07-test-plan.md).
+#
+# Suites:
+#   runtime      kernel tests (node --test), base_forum/runtime until M1 moves it to decorum/kernel
+#   typecheck    tsc --noEmit over the kernel package
+#   adapter      base_forum/pier_adapter pytest
+#   scripts      base_forum/scripts/tests pytest (the live Docker witness test_prime_docker.py is run by hand)
+#   viewer-py    base_forum/viewer pytest
+#   viewer-node  base_forum/viewer node --test
+#   contracts    the contract tests of MC (Q-MC-1): decorum/evolver/contracts/tests
+#   evolver      the Evolver's free tests: decorum/evolver/loop/tests (Q-E0-1 to Q-E0-4 from E0 on)
+#
+# Tools: node and npm on PATH (the runtime's own engines field gives the version); uv on PATH (Python suites run in
+# uv-managed environments with pytest, jsonschema and pyyaml). TypeScript comes from DECORUM_NODE_MODULES, else the
+# kernel package's node_modules (run `npm ci` there first).
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ALL_SUITES=(runtime typecheck adapter scripts viewer-py viewer-node contracts evolver)
+PY_TEST_DEPS=(--with pytest --with jsonschema --with pyyaml)
+
+if [ "${1:-}" = --list ]; then printf '%s\n' "${ALL_SUITES[@]}"; exit 0; fi
+SUITES=("$@"); [ ${#SUITES[@]} -gt 0 ] || SUITES=("${ALL_SUITES[@]}")
+for s in "${SUITES[@]}"; do
+  case " ${ALL_SUITES[*]} " in *" $s "*) ;; *) echo "test_all: unknown suite '$s' (--list)" >&2; exit 2 ;; esac
+done
+
+# No __pycache__ under a hash-locked path (decorum/evolver/contracts/tests): it would change `hash tree`.
+export PYTHONDONTWRITEBYTECODE=1
+
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/decorum-test-all.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+
+# The kernel package: decorum/kernel from M1 on, base_forum/runtime before.
+if [ -f "$ROOT/decorum/kernel/package.json" ]; then KERNEL_PKG="$ROOT/decorum/kernel"; else KERNEL_PKG="$ROOT/base_forum/runtime"; fi
+NODE_MODULES="${DECORUM_NODE_MODULES:-$KERNEL_PKG/node_modules}"
+export DECORUM_NODE_MODULES="$NODE_MODULES"
+
+declare -a REPORT=()
+FAILED=0
+
+# record <suite> <passed> <failed> <skipped> <exit status of the runner>
+record() {
+  local suite="$1" passed="$2" failed="$3" skipped="$4" rc="$5" verdict=ok
+  if [ "$rc" -ne 0 ] || [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ] || [ "$passed" -eq 0 ]; then verdict=FAIL; FAILED=1; fi
+  REPORT+=("$(printf '%-12s %-4s passed %4s   failed %3s   skipped %3s' "$suite" "$verdict" "$passed" "$failed" "$skipped")")
+}
+
+# pytest_suite <suite> <dir to run in> <uv run prefix...> -- <pytest args...>
+pytest_suite() {
+  local suite="$1" dir="$2"; shift 2
+  local -a prefix=(); while [ "$1" != -- ]; do prefix+=("$1"); shift; done; shift
+  local xml="$TMP/$suite.xml" rc
+  echo "== $suite"
+  (cd "$dir" && "${prefix[@]}" python -m pytest -q -rs -p no:cacheprovider --junitxml="$xml" "$@"); rc=$?
+  if [ ! -f "$xml" ]; then record "$suite" 0 1 0 "$rc"; return; fi
+  read -r passed failed skipped < <(python3 - "$xml" <<'PY'
+import sys, xml.etree.ElementTree as ET
+root = ET.parse(sys.argv[1]).getroot()
+suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
+t = sum(int(s.get("tests", 0)) for s in suites)
+f = sum(int(s.get("failures", 0)) + int(s.get("errors", 0)) for s in suites)
+k = sum(int(s.get("skipped", 0)) for s in suites)
+print(t - f - k, f, k)
+PY
+)
+  # pytest exit 5 = nothing collected; that is a failure here (a suite with no tests proves nothing).
+  record "$suite" "$passed" "$failed" "$skipped" "$rc"
+}
+
+# node_suite <suite> <dir> <node --test args...>
+node_suite() {
+  local suite="$1" dir="$2"; shift 2
+  local out="$TMP/$suite.out" rc
+  echo "== $suite"
+  (cd "$dir" && node --test "$@") >"$out" 2>&1; rc=$?
+  tail -n 12 "$out"
+  local passed failed skipped todo
+  passed=$(sed -n 's/^# pass \([0-9]*\)$/\1/p' "$out" | tail -1); failed=$(sed -n 's/^# fail \([0-9]*\)$/\1/p' "$out" | tail -1)
+  skipped=$(sed -n 's/^# skipped \([0-9]*\)$/\1/p' "$out" | tail -1); todo=$(sed -n 's/^# todo \([0-9]*\)$/\1/p' "$out" | tail -1)
+  record "$suite" "${passed:-0}" "${failed:-1}" "$(( ${skipped:-0} + ${todo:-0} ))" "$rc"
+}
+
+# Marker expression for the Evolver suite: deselect what needs a phase 1 tag that HEAD does not contain yet.
+evolver_markers() {
+  local expr="not sim_full" tag
+  for tag in m3 m4 m6a; do
+    if ! git -C "$ROOT" merge-base --is-ancestor "phase1-$tag" HEAD 2>/dev/null; then expr="$expr and not needs_$tag"; fi
+  done
+  echo "$expr"
+}
+
+for suite in "${SUITES[@]}"; do
+  case "$suite" in
+    runtime)
+      node_suite runtime "$KERNEL_PKG" test/*.test.ts ;;
+    typecheck)
+      echo "== typecheck"
+      if [ -x "$NODE_MODULES/.bin/tsc" ]; then
+        (cd "$KERNEL_PKG" && "$NODE_MODULES/.bin/tsc" --noEmit); rc=$?
+        if [ $rc -eq 0 ]; then record typecheck 1 0 0 0; else record typecheck 0 1 0 $rc; fi
+      else
+        echo "typecheck: no tsc under $NODE_MODULES (run npm ci in $KERNEL_PKG)" >&2; record typecheck 0 1 0 2
+      fi ;;
+    adapter)
+      pytest_suite adapter "$ROOT/base_forum/pier_adapter" uv run --with pytest --with-editable . -- tests ;;
+    scripts)
+      pytest_suite scripts "$ROOT/base_forum" uv run --no-project "${PY_TEST_DEPS[@]}" --with prime-sandboxes==0.5.1 --with-editable "$ROOT/base_forum/pier_adapter" -- scripts/tests \
+        --ignore=scripts/tests/test_prime_docker.py ;;
+    viewer-py)
+      pytest_suite viewer-py "$ROOT/base_forum/viewer" uv run --no-project "${PY_TEST_DEPS[@]}" -- tests ;;
+    viewer-node)
+      node_suite viewer-node "$ROOT/base_forum/viewer" tests/*.test.mjs ;;
+    contracts)
+      pytest_suite contracts "$ROOT" uv run --no-project "${PY_TEST_DEPS[@]}" -- decorum/evolver/contracts/tests ;;
+    evolver)
+      pytest_suite evolver "$ROOT" uv run --no-project "${PY_TEST_DEPS[@]}" -- decorum/evolver/loop/tests \
+        -m "$(evolver_markers)" ;;
+  esac
+done
+
+echo
+echo "== test_all summary"
+printf '%s\n' "${REPORT[@]}"
+if [ "$FAILED" -ne 0 ]; then echo "test_all: FAILED (a failure, an error, a skip, or a suite that could not run)"; exit 1; fi
+echo "test_all: all suites passed with zero skips"

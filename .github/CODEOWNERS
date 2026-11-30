@@ -1,0 +1,50 @@
+# Owners of the Decorum tree (created in milestone MC = E0, WC.7).
+# Source: docs/PRDs/parallel-work-plan.md section 6 and phase-1-kernel-rules-rulebook/02-architecture.md section 1.
+# Changes to this file: one pull request per change, approved by both leads (parallel-work-plan.md section 6).
+#
+# Roles. The kick-off names the people (parallel-work-plan.md section 10). Until then every role is held by the
+# repository owner; when a role is filled, replace the handle on that role's lines only.
+#   PHASE1  = the phase 1 lead and the kernel owner
+#   EVOLVER = the Evolver lead and engineers A and B
+#   BOTH    = both leads: by the procedure of section 7 a pull request needs an approval from each. CODEOWNERS can only
+#             request reviews; the two approvals are checked by the reviewers and by branch protection on main
+# Later lines take precedence over earlier ones (GitHub rule), so the specific paths come last.
+
+# ---- Default: phase 1 owns everything not listed below -------------------------------------------------- PHASE1
+*                                              @asaficontact
+
+# ---- Phase 1 ---------------------------------------------------------------------------------------------- PHASE1
+/decorum/kernel/                               @asaficontact
+/decorum/prompts/                              @asaficontact
+/decorum/versions/                             @asaficontact
+/decorum/evolver/README.md                     @asaficontact
+/decorum/evolver/guides/                       @asaficontact
+/decorum/evolver/reference/                    @asaficontact
+/decorum/evolver/hook-requests/                @asaficontact
+/decorum/evolver/check.sh                      @asaficontact
+/decorum/evolver/new_version.sh                @asaficontact
+/decorum/evolver/lock_kernel.sh                @asaficontact
+/decorum/evolver/generate.sh                   @asaficontact
+/decorum/evolver/kernel.lock                   @asaficontact
+/base_forum/                                   @asaficontact
+/base_forum/scripts/test_all.sh                @asaficontact
+/.gitignore                                    @asaficontact
+/.github/CODEOWNERS                            @asaficontact
+/docs/PRDs/phase-1-kernel-rules-rulebook/      @asaficontact
+
+# ---- Evolver team ---------------------------------------------------------------------------------------- EVOLVER
+# Promoted versions decorum/versions/v<NNN>-<slug>/ (other than v000-base) belong to the Evolver team (parallel-work-plan.md
+# section 6). CODEOWNERS has no character ranges, so each promoted folder gets its own line in the promotion pull request.
+/decorum/evolver/evaluate.sh                   @asaficontact
+/decorum/evolver/collect.py                    @asaficontact
+/decorum/evolver/loop/                         @asaficontact
+/decorum/evolver/splits/                       @asaficontact
+/docs/PRDs/phase-2-evolver/                    @asaficontact
+
+# ---- Both leads (contract change procedure, parallel-work-plan.md section 7) ---------------------------------- BOTH
+/decorum/kernel/src/api.ts                     @asaficontact
+/decorum/kernel/src/testing.ts                 @asaficontact
+/decorum/kernel/test/trace.schema.json         @asaficontact
+/decorum/evolver/contracts/                    @asaficontact
+/docs/PRDs/parallel-work-plan.md               @asaficontact
+/docs/PRDs/phase-1-kernel-rules-rulebook/07-evolver-interface.md   @asaficontact

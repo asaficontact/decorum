@@ -657,7 +657,7 @@ hashes are copied into `preregistration.md`.
 |---|---|
 | `dataset_revision`, `seed_string`, `script_commit`, `created_at` | What built the splits. The draw orders repositories by SHA-256 of the fixed `seed_string` and the repository name; the string is recorded in `preregistration.md` (D12, P10) |
 | `repositories { <repo>: { split, language, tasks } }` | The repository assignment; `tasks` is a count |
-| `splits { evolve, validation, test: { name, hash, tasks } }` | Dataset name, content hash, task count |
+| `splits { evolve, validation, test: { name, hash, tasks } }` | Dataset slug in `name` (the split file's stem, not the human name), the 12-character content hash, task count; the ref is `<name>@<hash>` (`contracts/layouts.md` section 6.2) |
 | `exclusions[]` | `{ what, from, reason, count }`, one per row of XP-3 |
 
 ### 5.14 `finalists/plan.json`
@@ -762,7 +762,8 @@ once more; again 2 stops the run with exit 2. Timeout: finding `gate_timeout`.
 ### 6.3 `evaluate.sh`
 
 Common flags on every call: `--mode forum --rule-mode all=enforce --backend <backend> --retry-infra 1
---no-manifest-write --max-cost-usd <x> --out <run>/host/<cNNN>/eval/<stage>-<n>`, where `<x>` is the smaller of
+--no-manifest-write --max-cost-usd <x> --out <run>/host/<cNNN>/eval/<stage>-<n>` (a row below that names its own
+`--out` uses that one instead; `--out` is given once), where `<x>` is the smaller of
 the stage cap and the money left (EA-26). `--rule-mode` takes the per-rule form of phase 1 K-7a and E-15:
 `all=enforce` (the default), `all=describe_only`, or `<rule-key>=describe_only`, repeated; the launcher passes
 the rule mode through (sync row 1). Every call of the noise run and the rounds uses `all=enforce`; only the

@@ -54,7 +54,7 @@ are the integration points of section 5 (I8, `c-hand` before round 1, sits insid
 | Who | A joint group: the phase 1 kernel owner and Evolver engineer A. Both leads review and sign |
 | How long | Working days 1 and 2 (Tue 1 and Wed 2 December 2026). About 2 engineer-days from each team |
 | Meanwhile | Phase 1: W0.1, W0.2. Evolver engineer B: WE0.5, WE1.1 (they need only the Evolver's own schemas) |
-| Exit test | Q-MC-1, with the Evolver's Q-E0-1 to Q-E0-3 |
+| Exit test | Q-MC-1, with the Evolver's Q-E0-1 to Q-E0-4 |
 | Tag | `phase1-contracts`, on `main`, signed by both leads. Both teams branch from it |
 | After it | A contract changes only by the procedure of section 7 |
 
@@ -109,7 +109,7 @@ Seven points must be settled inside these two days, because both teams build on 
    `$TMPDIR`, and needs no git history.
 
 The fixture and contract file names in the table above are the ones used by phase 1 `05` (WC.1 to WC.7), by
-phase-2 `06` (step E0), by phase-2 `07` (Q-E0-1 to Q-E0-3) and by phase-2 `02` section 2.1.
+phase-2 `06` (step E0), by phase-2 `07` (Q-E0-1 to Q-E0-4) and by phase-2 `02` section 2.1.
 
 ## 4. What can run in parallel
 
@@ -142,7 +142,7 @@ Evolver:
 | E2 gates, selection, simulation | E1 | Yes | No |
 | E3 digest and render | E1 | Yes | No |
 | E4 workspace, real proposer | E1 | Yes (gate and version script faked) | No |
-| E5 `evaluate.sh`, collector, splits | E0 | Yes | Partly: only the dry-launch test Q-E5-5 needs `phase1-m3` |
+| E5 `evaluate.sh`, collector, splits | E0 | Yes | Partly: the dry-launch tests Q-E5-5 (a) and Q-E5-7 and the real split files (the whole-benchmark dataset file and `datasets.py save --dir`, W3.9) need `phase1-m3`; Q-E5-5 (b) needs `phase1-m4`. Until then E5 works on the loop's fixture datasets |
 | E9 code (WE9.1 to WE9.3) | E5 | Yes | No |
 | E6 real trials | E3, E5 | **No** | **`phase1-m4`** |
 | E7 real gate, setup check, agent dry run | E4, E6 | **No** | **`phase1-m6a`**; the tagged artefact "draft guides, Q-M6-8 green" |
@@ -153,7 +153,7 @@ Evolver:
 
 | # | Artefact | Phase 1 tag | Evolver step | What is tested | If it fails |
 |---|---|---|---|---|---|
-| I1 | Schemas, `cli.md`, `api.ts`, fixtures | `phase1-contracts` | E0 | Q-MC-1, Q-E0-1 to Q-E0-3 | Do not tag. Fix in the joint group; neither team branches |
+| I1 | Schemas, `cli.md`, `api.ts`, fixtures | `phase1-contracts` | E0 | Q-MC-1, Q-E0-1 to Q-E0-4 | Do not tag. Fix in the joint group; neither team branches |
 | I2 | `run_baseline.sh` with `VERSION`, a task list, a concurrency, a rule mode and a dry run; the adapter's `version`; the job folder; all as the launcher section of `cli.md` freezes them (phase 1 owns it). The Prime launcher `scripts/run_prime.py` the same way | `phase1-m3` | E5 | Q-E5-5 and Q-E5-7: a dry launch prints the right command, rule mode included | Evolver lead files a launcher request; phase 1 fixes it in M3 or early M4. E5 stays on faux meanwhile |
 | I3 | Real schema 2 trial folders; regenerated fixtures (W4.1); the kernel's scripted trial for faux (W4.18) | `phase1-m4` | E6 | Q-E6-1 to Q-E6-5 | A difference between fixture and real output is a contract change (section 7), decided the same day. The side that deviates from the frozen file changes |
 | I4 | `new_version.sh`, `check.sh` (with `--workspace`, and accepting a version folder outside `decorum/versions/`), `kernel.lock` | `phase1-m6a` | E7 | Q-E7-1, Q-E7-5, Q-E7-7; phase 1's Q-M6-1 (a read-only tree, two runs at once; a version folder outside `decorum/versions/`; step 3 on uncommitted changes only, so later phase 1 commits to paths that are not hash-locked do not fail the gate) | A gate bug before any paid run: phase 1 fixes it and relocks at once. This is the last cheap moment to relock |
@@ -386,3 +386,7 @@ about $15). The pilot is planned at about $525 with a hard cap of $600, plus the
    includes M2 and M3; promotion is manual on `evolver/main`; `hook-requests/` is owned by phase 1 and
    written to by the Evolver host. New integration point I8, added at the end of the series.
 7. Dollar figures in this file are planned figures unless they say "cap" or "at most".
+8. Added at the freeze (MC = E0, tag `phase1-contracts`): the decisions taken while the contracts were written,
+   among them the project owner's decision that every hook except `message.route` accepts `notify`, are listed in
+   `decorum/evolver/contracts/CHANGELOG.md`, section "The freeze". The planning documents they touch were edited
+   in the same pull request.

@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "decorum/evolver/contracts/check-result.schema.json",
+  "title": "check-result.json of check.sh",
+  "description": "The full result of one gate run (phase 1 07 E-6; contracts/cli.md section check.sh): a JSON array of check-result records in step order. step is an open string: a reader must accept a name it does not know. status is exactly pass, fail or skip.",
+  "type": "array",
+  "items": { "$ref": "#/$defs/record" },
+  "$defs": {
+    "record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["step", "status", "code", "message", "file", "line", "key", "seconds"],
+      "properties": {
+        "step": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Open string. Names written today: manifest, kernel_hash, frozen_content, outside_change, static_checks, type_check, rulebook_check, rule_tests, default_check, base_equivalence, smoke, real_smoke."
+        },
+        "status": { "enum": ["pass", "fail", "skip"] },
+        "code": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "description": "null on pass. On skip, why the step did not run: static_failed, earlier_failure, not_requested, workspace, rule_removed. On fail, an open string or null; step_timeout when the step exceeded its time limit."
+        },
+        "message": {
+          "type": ["string", "null"],
+          "description": "Human-readable text; non-null on fail and skip (the text after the colon of the FAIL/SKIP line)."
+        },
+        "file": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "description": "File a finding is about: relative to the version folder when inside it, otherwise relative to the tree root."
+        },
+        "line": { "type": ["integer", "null"], "minimum": 1, "description": "1-based line in file." },
+        "key": { "type": ["string", "null"], "minLength": 1, "description": "Rule key or rulebook key a finding is about." },
+        "seconds": { "type": "number", "minimum": 0, "description": "Time the step took; 0 for a skip." }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "status": { "const": "pass" } }, "required": ["status"] },
+          "then": { "properties": { "code": { "const": null } } }
+        },
+        {
+          "if": { "properties": { "status": { "const": "skip" } }, "required": ["status"] },
+          "then": {
+            "properties": {
+              "code": { "enum": ["static_failed", "earlier_failure", "not_requested", "workspace", "rule_removed"] },
+              "message": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "status": { "const": "fail" } }, "required": ["status"] },
+          "then": { "properties": { "message": { "type": "string", "minLength": 1 } } }
+        }
+      ]
+    }
+  }
+}

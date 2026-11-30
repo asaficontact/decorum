@@ -88,7 +88,8 @@ dataset splits (E-15b).
   - The check-result record. `step` is an open string: a reader must accept a name it does not know. The
     names written today are `manifest`, `kernel_hash`, `frozen_content`, `outside_change`, `static_checks`,
     `type_check`, `rulebook_check`, `rule_tests`, `default_check`, `base_equivalence`, `smoke` and
-    `real_smoke` (step 3 writes two records, the others one each). `status` is fixed: exactly one of `pass`,
+    `real_smoke` (a step that passes or is skipped writes one record, step 3 two; a failing step writes one `fail`
+    record per finding, so every static problem is reported; `contracts/cli.md` section 3.1). `status` is fixed: exactly one of `pass`,
     `fail`, `skip`. A step or part that did not run is recorded as `skip` with a `code` that says why:
     `static_failed` (a dynamic step after a static failure), `earlier_failure` (a dynamic step after a failed
     dynamic step), `not_requested` (step 11 without `--real-smoke`), `workspace` (below) or `rule_removed`
@@ -345,7 +346,7 @@ contract is frozen in MC (`contracts/cli.md`, `results.schema.json`); the Evolve
     sentinels are a second call with `--tasks`, started in the same window as the candidate's call, never
     part of its job).
   - `<dataset>` is the path of a dataset file in the format frozen in WC.5 (E-15b). It is a file path, not a
-    name. `results.json` records it as `<name>@<first 12 characters of the content hash>`.
+    name. `results.json` records it as `<slug>@<first 12 characters of the content hash>`, the slug being the dataset file's stem.
   - `--attempts n` (default 1): n attempts per task. An attempt is one trial of one task. Attempt k of every
     requested task is launched as one `run_baseline.sh` job, with no overrides, so `attempts[]` has one entry
     per attempt number. A pass is one run over all tasks of a split: a call with no `--tasks` and
@@ -354,7 +355,8 @@ contract is frozen in MC (`contracts/cli.md`, `results.schema.json`); the Evolve
   - `--backend local|prime` launches through `run_baseline.sh` and, for Prime, the existing
     `base_forum/scripts/run_prime.py`, under the launcher section of `contracts/cli.md` (WC.4): version, task
     list, task concurrency, rule mode, dry run, job folder. `evaluate.sh` relies on no other launcher
-    behaviour. Paid runs use Prime at about 10 parallel trials by default (the owner's stated intent); local
+    behaviour than these six settings, the launcher entry points and Prime resume (`cli.md` section 7.4), and the
+    job and trial records `contracts/layouts.md` defines. Paid runs use Prime at about 10 parallel trials by default (the owner's stated intent); local
     is the fallback.
   - `--tasks`: run only these tasks of the dataset; recorded as `tasks_requested`.
   - `--rule-mode` (P0), repeatable, passed to the kernel (K-7a). `all=enforce` is the default.
@@ -412,7 +414,8 @@ contract is frozen in MC (`contracts/cli.md`, `results.schema.json`); the Evolve
   is the kernel's `--faux smoke` trial run on the host against a temporary git
   repository with the given version, so a version's rule files really run. Phase 1 provides that scripted
   trial (W4.18); switching the faux backend to it is the Evolver team's work item WE6.2. `reward` comes from the file named
-  by `DECORUM_FAUX_REWARDS` (task id → list of rewards per attempt; default 1); `grade_source: "faux"`,
+  by `DECORUM_FAUX_REWARDS` (keyed by version hash or `"*"`, then task id → list of rewards per attempt, with an
+  optional activation override; default 1; the format is frozen in `contracts/cli.md` section 6); `grade_source: "faux"`,
   `cost_usd: 0`. The same file may mark a trial `infra_error`.
 - **E-15b Splits.** The Evolver team creates three repository-disjoint splits from SWE-bench Pro, replacing the
   two datasets (evolve and held-out) of the earlier plan: EVOLVE (20 tasks), VALIDATION (20) and TEST (30).
