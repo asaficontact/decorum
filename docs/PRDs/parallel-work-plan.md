@@ -386,3 +386,7 @@ about $15). The pilot is planned at about $525 with a hard cap of $600, plus the
    includes M2 and M3; promotion is manual on `evolver/main`; `hook-requests/` is owned by phase 1 and
    written to by the Evolver host. New integration point I8, added at the end of the series.
 7. Dollar figures in this file are planned figures unless they say "cap" or "at most".
+8. Added at the freeze (MC = E0, tag `phase1-contracts`): the decisions taken while the contracts were written,
+   among them the project owner's decision that every hook except `message.route` accepts `notify`, are listed in
+   `decorum/evolver/contracts/CHANGELOG.md`, section "The freeze". The planning documents they touch were edited
+   in the same pull request.

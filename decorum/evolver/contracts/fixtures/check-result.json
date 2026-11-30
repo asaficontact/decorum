@@ -1,0 +1,122 @@
+[
+  {
+    "step": "manifest",
+    "status": "pass",
+    "code": null,
+    "message": null,
+    "file": null,
+    "line": null,
+    "key": null,
+    "seconds": 0.12
+  },
+  {
+    "step": "kernel_hash",
+    "status": "pass",
+    "code": null,
+    "message": null,
+    "file": null,
+    "line": null,
+    "key": null,
+    "seconds": 1.84
+  },
+  {
+    "step": "frozen_content",
+    "status": "pass",
+    "code": null,
+    "message": null,
+    "file": null,
+    "line": null,
+    "key": null,
+    "seconds": 0.31
+  },
+  {
+    "step": "outside_change",
+    "status": "skip",
+    "code": "workspace",
+    "message": "run with --workspace; the host's diff guard checks changes outside the version folder",
+    "file": null,
+    "line": null,
+    "key": null,
+    "seconds": 0
+  },
+  {
+    "step": "static_checks",
+    "status": "fail",
+    "code": null,
+    "message": "rules/task.verify.ts: forbidden identifier 'Date' (R-10)",
+    "file": "rules/task.verify.ts",
+    "line": 14,
+    "key": "task.verify",
+    "seconds": 0.27
+  },
+  {
+    "step": "type_check",
+    "status": "pass",
+    "code": null,
+    "message": null,
+    "file": null,
+    "line": null,
+    "key": null,
+    "seconds": 6.5
+  },
+  {
+    "step": "rulebook_check",
+    "status": "pass",
+    "code": null,
+    "message": null,
+    "file": null,
+    "line": null,
+    "key": null,
+    "seconds": 0.9
+  },
+  {
+    "step": "rule_tests",
+    "status": "skip",
+    "code": "static_failed",
+    "message": "not run: a static step failed",
+    "file": null,
+    "line": null,
+    "key": null,
+    "seconds": 0
+  },
+  {
+    "step": "default_check",
+    "status": "skip",
+    "code": "static_failed",
+    "message": "not run: a static step failed",
+    "file": null,
+    "line": null,
+    "key": null,
+    "seconds": 0
+  },
+  {
+    "step": "base_equivalence",
+    "status": "skip",
+    "code": "static_failed",
+    "message": "not run: a static step failed",
+    "file": null,
+    "line": null,
+    "key": null,
+    "seconds": 0
+  },
+  {
+    "step": "smoke",
+    "status": "skip",
+    "code": "static_failed",
+    "message": "not run: a static step failed",
+    "file": null,
+    "line": null,
+    "key": null,
+    "seconds": 0
+  },
+  {
+    "step": "real_smoke",
+    "status": "skip",
+    "code": "not_requested",
+    "message": "not run: --real-smoke not given",
+    "file": null,
+    "line": null,
+    "key": null,
+    "seconds": 0
+  }
+]

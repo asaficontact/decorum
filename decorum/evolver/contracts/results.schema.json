@@ -1,0 +1,288 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "decorum/evolver/contracts/results.schema.json",
+  "title": "results.json of evaluate.sh (schema_version 1)",
+  "description": "Written by decorum/evolver/evaluate.sh (phase 1 07 E-15, E-16; contracts/cli.md section evaluate.sh). Rewritten atomically after every finished trial. A real results.json holds an absolute trial_dir; the contract fixtures hold paths relative to the folder of the fixture file.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "complete",
+    "stopped",
+    "unlocked",
+    "version",
+    "version_sha256",
+    "kernel_sha256",
+    "dataset",
+    "tasks_requested",
+    "mode",
+    "rule_mode",
+    "rule_modes",
+    "backend",
+    "concurrency",
+    "models",
+    "thinking",
+    "attempts",
+    "summary"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "complete": {
+      "type": "boolean",
+      "description": "True only when every requested trial of every attempt has a scored or final result. Never true while stopped is non-null."
+    },
+    "stopped": {
+      "enum": [null, "max_cost", "too_many_invalid"],
+      "description": "null unless the call was stopped by --max-cost-usd (max_cost) or --abort-after-invalid (too_many_invalid)."
+    },
+    "unlocked": {
+      "type": "boolean",
+      "description": "True only for a non-faux call run with --allow-unlocked while no kernel.lock existed (EA-39). Unlocked results are never used for the noise run, the rounds, the finalists or the test."
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(v[0-9]{3}-[a-z0-9-]+|c-[a-z0-9-]+)$",
+      "description": "The name field of the evaluated version folder's manifest.json."
+    },
+    "version_sha256": { "$ref": "#/$defs/sha256", "description": "Output of main.ts hash version <dir> (V-3)." },
+    "kernel_sha256": { "$ref": "#/$defs/sha256", "description": "Output of main.ts hash kernel (V-3)." },
+    "dataset": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*@[0-9a-f]{12}$",
+      "description": "<name>@<first 12 characters of the dataset file's content hash> (format in layouts.md)."
+    },
+    "tasks_requested": {
+      "description": "null without --tasks; otherwise the task ids given to --tasks, duplicates removed, in the order given.",
+      "oneOf": [
+        { "type": "null" },
+        { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/task_id" } }
+      ]
+    },
+    "mode": { "enum": ["forum", "single", "vote", "peer-review"] },
+    "rule_mode": {
+      "enum": ["enforce", "describe_only", "per_rule"],
+      "description": "enforce: no rule in describe_only. describe_only: --rule-mode all=describe_only. per_rule: one or more <rule-key>=describe_only entries."
+    },
+    "rule_modes": {
+      "type": "object",
+      "description": "Map from rule key to describe_only for every rule not enforced; empty under enforce. Always an object, never a list (TR-5, E-15).",
+      "propertyNames": { "minLength": 1 },
+      "additionalProperties": { "const": "describe_only" }
+    },
+    "backend": { "enum": ["local", "prime", "faux"] },
+    "concurrency": { "type": "integer", "minimum": 1 },
+    "models": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["manager", "member"],
+      "description": "Model ids of the job, read from its config.json (B-6). member is null only in --mode single (one agent).",
+      "properties": {
+        "manager": { "type": "string", "minLength": 1 },
+        "member": { "type": ["string", "null"], "minLength": 1 }
+      }
+    },
+    "thinking": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["manager", "member"],
+      "description": "Thinking levels of the job, read from its config.json (B-6). member is null only in --mode single.",
+      "properties": {
+        "manager": { "$ref": "#/$defs/thinking_level" },
+        "member": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/thinking_level" }] }
+      }
+    },
+    "attempts": {
+      "type": "array",
+      "description": "One entry per attempt number that has started, in attempt order.",
+      "items": { "$ref": "#/$defs/attempt" }
+    },
+    "summary": { "$ref": "#/$defs/summary" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "stopped": { "enum": ["max_cost", "too_many_invalid"] } }, "required": ["stopped"] },
+      "then": { "properties": { "complete": { "const": false } } }
+    },
+    {
+      "if": { "properties": { "rule_mode": { "const": "enforce" } }, "required": ["rule_mode"] },
+      "then": { "properties": { "rule_modes": { "maxProperties": 0 } } }
+    },
+    {
+      "if": { "properties": { "rule_mode": { "const": "per_rule" } }, "required": ["rule_mode"] },
+      "then": { "properties": { "rule_modes": { "minProperties": 1 } } }
+    },
+    {
+      "if": { "properties": { "mode": { "enum": ["single", "vote", "peer-review"] } }, "required": ["mode"] },
+      "then": {
+        "properties": {
+          "rule_mode": { "const": "enforce" },
+          "attempts": {
+            "items": {
+              "properties": {
+                "trials": { "items": { "properties": { "validity": { "enum": ["valid", "infra_invalid"] } } } }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "mode": { "not": { "const": "single" } } }, "required": ["mode"] },
+      "then": {
+        "properties": {
+          "models": { "properties": { "member": { "type": "string" } } },
+          "thinking": { "properties": { "member": { "type": "string" } } }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "task_id": { "type": "string", "minLength": 1 },
+    "iso_utc": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
+    },
+    "thinking_level": { "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"] },
+    "attempt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["attempt", "job", "started_at", "complete", "trials"],
+      "properties": {
+        "attempt": { "type": "integer", "minimum": 1 },
+        "job": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,120}$",
+          "description": "Name of the launcher job (or faux job) that launched this attempt; the job folder is <out>/jobs/<job>."
+        },
+        "started_at": { "$ref": "#/$defs/iso_utc" },
+        "complete": { "type": "boolean", "description": "True when every requested task of this attempt has a final trial." },
+        "trials": {
+          "type": "array",
+          "description": "One entry per task of this attempt that has a final result (after retries), in the order they finished.",
+          "items": { "$ref": "#/$defs/trial" }
+        }
+      }
+    },
+    "trial": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "task",
+        "trial_dir",
+        "reward",
+        "outcome",
+        "valid",
+        "validity",
+        "infra_reason",
+        "infra_retries",
+        "rule_errors",
+        "end_reason",
+        "cost_usd",
+        "duration_sec",
+        "grade_source"
+      ],
+      "properties": {
+        "task": { "$ref": "#/$defs/task_id" },
+        "trial_dir": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The folder that holds (or should hold) the trial's summary.json: <trial folder>/agent/decorum. Absolute in a real results.json."
+        },
+        "reward": {
+          "enum": [0, 1, null],
+          "description": "The grade, read with the precedence regrade/reward.json, verifier/reward.json, Pier's result (or from the faux rewards file). null when no grade exists."
+        },
+        "outcome": { "enum": ["passed", "failed", "invalid", "infra_error"] },
+        "valid": { "type": "boolean", "description": "True exactly when validity is valid." },
+        "validity": { "enum": ["valid", "rule_invalid", "infra_invalid"] },
+        "infra_reason": {
+          "enum": [null, "no_summary", "kernel_crash", "config_error", "model_api", "signal", "sandbox", "no_grade"],
+          "description": "null unless validity is infra_invalid. kernel_crash, signal, model_api are copied from summary.json; sandbox, config_error, no_summary, no_grade are set by the collector (E-16)."
+        },
+        "infra_retries": { "type": "integer", "minimum": 0, "description": "How many times this trial was re-run under --retry-infra; only the last run is scored." },
+        "rule_errors": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "summary.json rule_errors (0 for a comparison-mode summary that has no such field); null when there is no parseable summary."
+        },
+        "end_reason": { "type": ["string", "null"], "minLength": 1, "description": "summary.json end_reason; null when there is no parseable summary." },
+        "cost_usd": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "description": "Cost of this trial in dollars, summed over every run of it (the scored run and the runs it replaced). 0 on faux. null when no run reported a cost (the Evolver then charges a fallback, EA-24)."
+        },
+        "duration_sec": { "type": ["number", "null"], "minimum": 0, "description": "Wall time of the scored run; null if unknown." },
+        "grade_source": {
+          "enum": ["regrade", "verifier", "pier", "faux", null],
+          "description": "Where reward came from: regrade/reward.json, verifier/reward.json, Pier's result, or the faux rewards file. null exactly when reward is null."
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "validity": { "const": "valid" } }, "required": ["validity"] },
+          "then": { "properties": { "valid": { "const": true }, "infra_reason": { "const": null } } },
+          "else": { "properties": { "valid": { "const": false } } }
+        },
+        {
+          "if": { "properties": { "validity": { "const": "rule_invalid" } }, "required": ["validity"] },
+          "then": { "properties": { "outcome": { "const": "invalid" }, "infra_reason": { "const": null }, "rule_errors": { "type": "integer", "minimum": 1 } } }
+        },
+        {
+          "if": { "properties": { "validity": { "const": "infra_invalid" } }, "required": ["validity"] },
+          "then": { "properties": { "outcome": { "const": "infra_error" }, "infra_reason": { "type": "string" } } }
+        },
+        {
+          "if": { "properties": { "outcome": { "const": "passed" } }, "required": ["outcome"] },
+          "then": { "properties": { "validity": { "const": "valid" }, "reward": { "const": 1 } } }
+        },
+        {
+          "if": { "properties": { "outcome": { "const": "failed" } }, "required": ["outcome"] },
+          "then": { "properties": { "validity": { "const": "valid" }, "reward": { "const": 0 } } }
+        },
+        {
+          "if": { "properties": { "reward": { "const": null } }, "required": ["reward"] },
+          "then": { "properties": { "grade_source": { "const": null } } },
+          "else": { "properties": { "grade_source": { "type": "string" } } }
+        }
+      ]
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pass_rate_per_attempt", "mean", "tasks_that_flipped", "invalid", "infra_errors", "cost_usd"],
+      "properties": {
+        "pass_rate_per_attempt": {
+          "type": "array",
+          "description": "One entry per attempts[] entry, same order: passed / (passed + failed + invalid) over that attempt's trials; null when that denominator is 0. infra_error trials are excluded.",
+          "items": { "type": ["number", "null"], "minimum": 0, "maximum": 1 }
+        },
+        "mean": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Mean of the non-null entries of pass_rate_per_attempt; null when there are none."
+        },
+        "tasks_that_flipped": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Tasks with at least one passed and at least one failed-or-invalid trial across the attempts."
+        },
+        "invalid": { "type": "integer", "minimum": 0, "description": "Trials with outcome invalid, over all attempts." },
+        "infra_errors": { "type": "integer", "minimum": 0, "description": "Trials with outcome infra_error (after retries), over all attempts." },
+        "cost_usd": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Sum of the trials' cost_usd (null counted as 0). The figure --max-cost-usd compares with."
+        },
+        "infra_flagged_attempts": {
+          "type": "array",
+          "description": "Optional (always written by the collector). Attempt numbers whose trials are more than 10% infra_error after retries (E-16). Always empty when tasks_requested is not null.",
+          "items": { "type": "integer", "minimum": 1 },
+          "uniqueItems": true
+        }
+      }
+    }
+  }
+}

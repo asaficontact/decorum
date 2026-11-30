@@ -1,0 +1,116 @@
+{
+  "schema_version": 1,
+  "complete": true,
+  "stopped": null,
+  "unlocked": false,
+  "version": "v900-fixture",
+  "version_sha256": "bbc936950d8cad20a70341fe222b7f6bef6074521ad99f64d06453bd5e875539",
+  "kernel_sha256": "78363fc35b9157e49d588ceaf169754a831d24db0192aff3c19fc91403bb2f54",
+  "dataset": "fixture-2@1a28e53ed940",
+  "tasks_requested": null,
+  "mode": "forum",
+  "rule_mode": "enforce",
+  "rule_modes": {},
+  "backend": "local",
+  "concurrency": 2,
+  "models": {
+    "manager": "moonshotai/kimi-k3",
+    "member": "moonshotai/kimi-k2.7-code"
+  },
+  "thinking": {
+    "manager": "max",
+    "member": "high"
+  },
+  "attempts": [
+    {
+      "attempt": 1,
+      "job": "attempt-1",
+      "started_at": "2026-12-02T10:00:00Z",
+      "complete": true,
+      "trials": [
+        {
+          "task": "instance_fixture__alpha-1111111111111111111111111111111111111111-v0000000000000000000000000000000000000000",
+          "trial_dir": "trial-decisions/agent/decorum",
+          "reward": 1,
+          "outcome": "passed",
+          "valid": true,
+          "validity": "valid",
+          "infra_reason": null,
+          "infra_retries": 0,
+          "rule_errors": 0,
+          "end_reason": "manager_done",
+          "cost_usd": 1.25,
+          "duration_sec": 912,
+          "grade_source": "verifier"
+        },
+        {
+          "task": "instance_fixture__beta-2222222222222222222222222222222222222222-v0000000000000000000000000000000000000000",
+          "trial_dir": "trial-rule-error/agent/decorum",
+          "reward": 0,
+          "outcome": "invalid",
+          "valid": false,
+          "validity": "rule_invalid",
+          "infra_reason": null,
+          "infra_retries": 0,
+          "rule_errors": 1,
+          "end_reason": "manager_done",
+          "cost_usd": 0.95,
+          "duration_sec": 640,
+          "grade_source": "verifier"
+        }
+      ]
+    },
+    {
+      "attempt": 2,
+      "job": "attempt-2",
+      "started_at": "2026-12-02T11:00:00Z",
+      "complete": true,
+      "trials": [
+        {
+          "task": "instance_fixture__alpha-1111111111111111111111111111111111111111-v0000000000000000000000000000000000000000",
+          "trial_dir": "trial-decisions/agent/decorum",
+          "reward": 0,
+          "outcome": "failed",
+          "valid": true,
+          "validity": "valid",
+          "infra_reason": null,
+          "infra_retries": 0,
+          "rule_errors": 0,
+          "end_reason": "manager_done",
+          "cost_usd": 1.1,
+          "duration_sec": 1003,
+          "grade_source": "verifier"
+        },
+        {
+          "task": "instance_fixture__beta-2222222222222222222222222222222222222222-v0000000000000000000000000000000000000000",
+          "trial_dir": "trial-rule-error/agent/decorum",
+          "reward": null,
+          "outcome": "infra_error",
+          "valid": false,
+          "validity": "infra_invalid",
+          "infra_reason": "sandbox",
+          "infra_retries": 1,
+          "rule_errors": null,
+          "end_reason": null,
+          "cost_usd": 0.4,
+          "duration_sec": 75,
+          "grade_source": null
+        }
+      ]
+    }
+  ],
+  "summary": {
+    "pass_rate_per_attempt": [
+      0.5,
+      0.0
+    ],
+    "mean": 0.25,
+    "tasks_that_flipped": 1,
+    "invalid": 1,
+    "infra_errors": 1,
+    "cost_usd": 3.7,
+    "infra_flagged_attempts": [
+      2
+    ]
+  }
+}

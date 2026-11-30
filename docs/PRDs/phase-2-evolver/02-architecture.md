@@ -762,7 +762,8 @@ once more; again 2 stops the run with exit 2. Timeout: finding `gate_timeout`.
 ### 6.3 `evaluate.sh`
 
 Common flags on every call: `--mode forum --rule-mode all=enforce --backend <backend> --retry-infra 1
---no-manifest-write --max-cost-usd <x> --out <run>/host/<cNNN>/eval/<stage>-<n>`, where `<x>` is the smaller of
+--no-manifest-write --max-cost-usd <x> --out <run>/host/<cNNN>/eval/<stage>-<n>` (a row below that names its own
+`--out` uses that one instead; `--out` is given once), where `<x>` is the smaller of
 the stage cap and the money left (EA-26). `--rule-mode` takes the per-rule form of phase 1 K-7a and E-15:
 `all=enforce` (the default), `all=describe_only`, or `<rule-key>=describe_only`, repeated; the launcher passes
 the rule mode through (sync row 1). Every call of the noise run and the rounds uses `all=enforce`; only the

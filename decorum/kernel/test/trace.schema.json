@@ -1,0 +1,864 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://decorum.local/kernel/test/trace.schema.json",
+  "title": "Decorum trace schema 2 (forum.jsonl events and summary.json)",
+  "description": "Frozen in MC (WC.1) from P1 02-architecture.md section 6 (TR-1 to TR-7), 03-rules-and-rulebook.md sections 2 to 4 and 07-evolver-interface.md E-13. The root accepts anything: validate against a definition. One line of a forum-mode forum.jsonl: {\"$ref\": \"trace.schema.json#/$defs/event\"} (a union discriminated by `kind`; the first line is `trial_started`). A forum-mode summary.json (schema_version 2): {\"$ref\": \"trace.schema.json#/$defs/summary\"}. The summary.json of a single, vote or peer-review trial (schema 1, TR-7): {\"$ref\": \"trace.schema.json#/$defs/comparison_summary_validity\"}, which constrains only the three validity fields. Objects are open (additional properties allowed) unless the docs fix their key set, so additive changes stay compatible.",
+  "$defs": {
+    "hook": {
+      "description": "One of the 20 hooks of P1 03 section 2.2.",
+      "enum": [
+        "trial.start",
+        "trial.end",
+        "plan.submit",
+        "plan.amend",
+        "task.assign",
+        "task.start",
+        "task.close",
+        "member.spawn",
+        "member.resume",
+        "member.idle",
+        "thread.create",
+        "thread.join",
+        "thread.read",
+        "thread.post",
+        "thread.close",
+        "message.route",
+        "tool.call",
+        "tool.result",
+        "usage.update",
+        "clock.tick"
+      ]
+    },
+    "effect": {
+      "description": "One of the five effects of P1 03 section 3.1.",
+      "enum": ["allow", "refuse", "defer", "notify", "route"]
+    },
+    "refuse_hook": {
+      "description": "Hooks whose accepted effects include refuse (P1 03 table 2.2).",
+      "enum": [
+        "trial.end",
+        "plan.submit",
+        "plan.amend",
+        "task.assign",
+        "task.start",
+        "task.close",
+        "member.spawn",
+        "member.resume",
+        "thread.create",
+        "thread.join",
+        "thread.read",
+        "thread.post",
+        "thread.close",
+        "tool.call"
+      ]
+    },
+    "defer_hook": {
+      "description": "Deferrable hooks (F-14).",
+      "enum": ["plan.amend", "task.assign", "task.close", "thread.create", "thread.join"]
+    },
+    "rule_key": {
+      "description": "A rulebook key, for example `task.close` or `team.max_live`.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"
+    },
+    "rule_value": {
+      "description": "A rule value as declared by its rule (R-12): enum string, bool, int (maybe null) or a flat object.",
+      "type": ["string", "boolean", "integer", "null", "object"]
+    },
+    "agent_name": {
+      "description": "An agent name: `manager`, a member name (`[a-z][a-z0-9-]{0,23}`), or `kernel` for kernel actions.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,23}$"
+    },
+    "agent_names": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/agent_name" }
+    },
+    "task_id": { "type": "string", "pattern": "^K[1-9][0-9]*$" },
+    "thread_id": { "type": "string", "pattern": "^T[1-9][0-9]*$" },
+    "post_id": { "type": "string", "pattern": "^P[1-9][0-9]*$" },
+    "request_id": { "type": "string", "pattern": "^R[1-9][0-9]*$" },
+    "thread_type_name": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,23}$" },
+    "nullable_task_id": { "anyOf": [{ "$ref": "#/$defs/task_id" }, { "type": "null" }] },
+    "nullable_thread_id": { "anyOf": [{ "$ref": "#/$defs/thread_id" }, { "type": "null" }] },
+    "nullable_thread_type": { "anyOf": [{ "$ref": "#/$defs/thread_type_name" }, { "type": "null" }] },
+    "nullable_agent_name": { "anyOf": [{ "$ref": "#/$defs/agent_name" }, { "type": "null" }] },
+    "nullable_string": { "type": ["string", "null"] },
+    "iso_time": {
+      "description": "ISO 8601 UTC time with a Z suffix, from the kernel clock.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
+    },
+    "nullable_iso_time": { "anyOf": [{ "$ref": "#/$defs/iso_time" }, { "type": "null" }] },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "count": { "type": "integer", "minimum": 0 },
+    "actor": {
+      "description": "The agent that took the action (P1 03 section 2.1).",
+      "type": "object",
+      "required": ["name", "role"],
+      "properties": {
+        "name": { "$ref": "#/$defs/agent_name" },
+        "role": { "enum": ["manager", "member", "kernel"] }
+      }
+    },
+    "member_state": { "enum": ["unspawned", "working", "waiting", "idle", "stopped"] },
+    "task_state": { "enum": ["pending", "in_progress", "close_pending", "closed", "cancelled", "stalled"] },
+    "request_state": { "enum": ["pending", "approved", "rejected", "approved_then_refused", "expired"] },
+    "task": {
+      "description": "A task (P-2).",
+      "type": "object",
+      "required": ["id", "title", "owner", "depends_on", "thread", "state"],
+      "properties": {
+        "id": { "$ref": "#/$defs/task_id" },
+        "title": { "type": "string" },
+        "goal": { "type": "string" },
+        "instructions": { "type": "string" },
+        "labels": { "type": "array", "items": { "type": "string" } },
+        "owner": { "$ref": "#/$defs/nullable_agent_name" },
+        "collaborators": { "$ref": "#/$defs/agent_names" },
+        "depends_on": { "type": "array", "items": { "$ref": "#/$defs/task_id" } },
+        "files": { "type": "array", "items": { "type": "string" } },
+        "thread": { "$ref": "#/$defs/nullable_thread_id" },
+        "state": { "$ref": "#/$defs/task_state" },
+        "created_by": { "$ref": "#/$defs/agent_name" },
+        "created_at": { "$ref": "#/$defs/iso_time" },
+        "started_at": { "$ref": "#/$defs/nullable_iso_time" },
+        "closed_at": { "$ref": "#/$defs/nullable_iso_time" },
+        "closed_by": { "$ref": "#/$defs/nullable_agent_name" },
+        "summary": { "$ref": "#/$defs/nullable_string" },
+        "evidence": { "$ref": "#/$defs/nullable_string" },
+        "reopened": { "description": "Number of times the task was reopened.", "$ref": "#/$defs/count" }
+      }
+    },
+    "team_entry": {
+      "description": "A team entry (P-3).",
+      "type": "object",
+      "required": ["name", "role_card", "persona"],
+      "properties": {
+        "name": { "$ref": "#/$defs/agent_name" },
+        "role_card": { "$ref": "#/$defs/nullable_string" },
+        "persona": { "$ref": "#/$defs/nullable_string" }
+      }
+    },
+    "plan": {
+      "description": "A plan (P-1). `threads` holds the threads the plan asked for, when it named any.",
+      "type": "object",
+      "required": ["revision", "tasks", "team"],
+      "properties": {
+        "revision": { "type": "integer", "minimum": 1 },
+        "tasks": { "type": "array", "items": { "$ref": "#/$defs/task" } },
+        "team": { "type": "array", "items": { "$ref": "#/$defs/team_entry" } },
+        "threads": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["type", "title", "goal", "tasks"],
+            "properties": {
+              "type": { "$ref": "#/$defs/thread_type_name" },
+              "title": { "type": "string" },
+              "goal": { "type": "string" },
+              "tasks": { "type": "array", "items": { "$ref": "#/$defs/task_id" } }
+            }
+          }
+        }
+      }
+    },
+    "thread": {
+      "description": "A thread (P1 02 section 3.3).",
+      "type": "object",
+      "required": ["id", "type", "title", "owner", "participants", "tasks", "status"],
+      "properties": {
+        "id": { "$ref": "#/$defs/thread_id" },
+        "type": { "$ref": "#/$defs/thread_type_name" },
+        "title": { "type": "string" },
+        "goal": { "type": "string" },
+        "owner": { "$ref": "#/$defs/agent_name" },
+        "participants": { "$ref": "#/$defs/agent_names" },
+        "tasks": { "type": "array", "items": { "$ref": "#/$defs/task_id" } },
+        "status": { "enum": ["open", "closed"] },
+        "opened_at": { "$ref": "#/$defs/iso_time" },
+        "closed_at": { "$ref": "#/$defs/nullable_iso_time" },
+        "closing_summary": { "$ref": "#/$defs/nullable_string" }
+      }
+    },
+    "post": {
+      "description": "A post (`post` tool, P1 04 section 1.2).",
+      "type": "object",
+      "required": ["id", "thread", "author", "text", "kind", "mentions"],
+      "properties": {
+        "id": { "$ref": "#/$defs/post_id" },
+        "thread": { "$ref": "#/$defs/thread_id" },
+        "author": { "$ref": "#/$defs/agent_name" },
+        "text": { "type": "string" },
+        "kind": { "enum": ["note", "question", "answer", "objection", "approval", "decision"] },
+        "mentions": { "$ref": "#/$defs/agent_names" },
+        "at": { "$ref": "#/$defs/iso_time" }
+      }
+    },
+    "rulebook": {
+      "description": "A resolved rulebook (P1 03 section 6.1). Its top-level sections are fixed (R-17).",
+      "type": "object",
+      "required": ["name", "limits", "forum", "thread_types", "norms"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "description": { "type": ["string", "null"] },
+        "limits": {
+          "type": "object",
+          "required": ["usd_per_trial", "wall_clock_sec"],
+          "additionalProperties": false,
+          "properties": {
+            "usd_per_trial": { "type": ["number", "null"] },
+            "wall_clock_sec": { "type": ["number", "null"] }
+          }
+        },
+        "forum": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/rule_key" },
+          "additionalProperties": { "$ref": "#/$defs/rule_value" }
+        },
+        "thread_types": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 8,
+          "propertyNames": { "$ref": "#/$defs/thread_type_name" },
+          "additionalProperties": {
+            "type": "object",
+            "required": ["description", "auto_open", "auto_join"],
+            "properties": {
+              "description": { "type": "string", "maxLength": 300 },
+              "auto_open": { "type": "boolean" },
+              "auto_join": { "type": "boolean" }
+            },
+            "propertyNames": {
+              "anyOf": [
+                { "enum": ["description", "auto_open", "auto_join"] },
+                { "$ref": "#/$defs/rule_key" }
+              ]
+            },
+            "additionalProperties": { "$ref": "#/$defs/rule_value" }
+          }
+        },
+        "norms": { "type": "string" }
+      }
+    },
+    "event_common": {
+      "description": "Fields every event has (P1 02 section 6.2).",
+      "type": "object",
+      "required": ["seq", "at", "kind"],
+      "properties": {
+        "seq": { "type": "integer", "minimum": 1 },
+        "at": { "$ref": "#/$defs/iso_time" },
+        "kind": { "type": "string" }
+      }
+    },
+    "action_fields": {
+      "description": "Fields of an event about an action: `actor`, and `task`, `thread` (an id) and `thread_type` where they apply.",
+      "type": "object",
+      "properties": {
+        "actor": { "$ref": "#/$defs/actor" },
+        "task": { "$ref": "#/$defs/nullable_task_id" },
+        "thread": { "$ref": "#/$defs/nullable_thread_id" },
+        "thread_type": { "$ref": "#/$defs/nullable_thread_type" }
+      }
+    },
+    "rule_decision_fields": {
+      "description": "TR-4a: every rule-decision event (`decision`, `notification`, `routing`) carries these. `member` is the agent whose action was judged, null for a kernel actor. `thread` is a thread id.",
+      "type": "object",
+      "required": ["rule", "value", "hook", "effect", "task", "thread", "thread_type", "member", "reason"],
+      "properties": {
+        "rule": { "$ref": "#/$defs/rule_key" },
+        "value": { "$ref": "#/$defs/rule_value" },
+        "hook": { "$ref": "#/$defs/hook" },
+        "effect": { "$ref": "#/$defs/effect" },
+        "task": { "$ref": "#/$defs/nullable_task_id" },
+        "thread": { "$ref": "#/$defs/nullable_thread_id" },
+        "thread_type": { "$ref": "#/$defs/nullable_thread_type" },
+        "member": { "$ref": "#/$defs/nullable_agent_name" },
+        "reason": { "$ref": "#/$defs/nullable_string" },
+        "actor": { "$ref": "#/$defs/actor" }
+      }
+    },
+    "ev_trial_started": {
+      "description": "TR-1: the first line of forum.jsonl.",
+      "allOf": [{ "$ref": "#/$defs/event_common" }],
+      "required": ["kind", "schema", "mode", "version", "kernel", "rulebook"],
+      "properties": {
+        "seq": { "const": 1 },
+        "kind": { "const": "trial_started" },
+        "schema": { "const": 2 },
+        "mode": { "const": "forum" },
+        "version": {
+          "type": "object",
+          "required": ["name", "sha256"],
+          "properties": {
+            "name": { "type": "string" },
+            "sha256": { "$ref": "#/$defs/sha256" }
+          }
+        },
+        "kernel": {
+          "type": "object",
+          "required": ["version", "sha256", "api_version"],
+          "properties": {
+            "version": { "type": "string" },
+            "sha256": { "$ref": "#/$defs/sha256" },
+            "api_version": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "rulebook": { "$ref": "#/$defs/rulebook" }
+      }
+    },
+    "ev_plan_submitted": {
+      "allOf": [{ "$ref": "#/$defs/event_common" }, { "$ref": "#/$defs/action_fields" }],
+      "required": ["kind", "plan"],
+      "properties": {
+        "kind": { "const": "plan_submitted" },
+        "plan": { "$ref": "#/$defs/plan" }
+      }
+    },
+    "ev_plan_amended": {
+      "description": "`change.kind` is one of the H-4 change kinds; the other fields of `change` describe it (for example `task`, `title`, `reason`, `member`).",
+      "allOf": [{ "$ref": "#/$defs/event_common" }, { "$ref": "#/$defs/action_fields" }],
+      "required": ["kind", "revision", "change"],
+      "properties": {
+        "kind": { "const": "plan_amended" },
+        "revision": { "type": "integer", "minimum": 2 },
+        "change": {
+          "type": "object",
+          "required": ["kind"],
+          "properties": {
+            "kind": { "enum": ["add_task", "update_task", "cancel_task", "reopen_task", "add_member"] }
+          }
+        }
+      }
+    },
+    "ev_thread_opened_closed": {
+      "description": "`thread` here is the thread object (with `type` and `tasks`), not an id.",
+      "allOf": [{ "$ref": "#/$defs/event_common" }],
+      "required": ["kind", "thread"],
+      "properties": {
+        "kind": { "enum": ["thread_opened", "thread_closed"] },
+        "thread": { "$ref": "#/$defs/thread" },
+        "actor": { "$ref": "#/$defs/actor" },
+        "task": { "$ref": "#/$defs/nullable_task_id" },
+        "thread_type": { "$ref": "#/$defs/nullable_thread_type" }
+      }
+    },
+    "ev_thread_joined": {
+      "allOf": [{ "$ref": "#/$defs/event_common" }, { "$ref": "#/$defs/action_fields" }],
+      "required": ["kind", "thread", "member", "cause"],
+      "properties": {
+        "kind": { "const": "thread_joined" },
+        "thread": { "$ref": "#/$defs/thread_id" },
+        "member": { "$ref": "#/$defs/agent_name" },
+        "cause": { "enum": ["self", "assignment", "auto", "post"] }
+      }
+    },
+    "ev_post": {
+      "allOf": [{ "$ref": "#/$defs/event_common" }, { "$ref": "#/$defs/action_fields" }],
+      "required": ["kind", "post"],
+      "properties": {
+        "kind": { "const": "post" },
+        "post": { "$ref": "#/$defs/post" }
+      }
+    },
+    "ev_task_assigned": {
+      "allOf": [{ "$ref": "#/$defs/event_common" }, { "$ref": "#/$defs/action_fields" }],
+      "required": ["kind", "task", "assignee", "previous_owner", "claim"],
+      "properties": {
+        "kind": { "const": "task_assigned" },
+        "task": { "$ref": "#/$defs/task_id" },
+        "assignee": { "$ref": "#/$defs/agent_name" },
+        "previous_owner": { "$ref": "#/$defs/nullable_agent_name" },
+        "claim": { "type": "boolean" }
+      }
+    },
+    "ev_member_spawned": {
+      "description": "`spawned_by` is the tool call id of the action that caused the spawn (null when no tool call did).",
+      "allOf": [{ "$ref": "#/$defs/event_common" }, { "$ref": "#/$defs/action_fields" }],
+      "required": ["kind", "member", "role_card", "cwd", "branch", "spawned_by"],
+      "properties": {
+        "kind": { "const": "member_spawned" },
+        "member": { "$ref": "#/$defs/agent_name" },
+        "role_card": { "$ref": "#/$defs/nullable_string" },
+        "cwd": { "type": "string" },
+        "branch": { "$ref": "#/$defs/nullable_string" },
+        "spawned_by": { "$ref": "#/$defs/nullable_string" }
+      }
+    },
+    "ev_task_started": {
+      "allOf": [{ "$ref": "#/$defs/event_common" }, { "$ref": "#/$defs/action_fields" }],
+      "required": ["kind", "task", "member"],
+      "properties": {
+        "kind": { "const": "task_started" },
+        "task": { "$ref": "#/$defs/task_id" },
+        "member": { "$ref": "#/$defs/agent_name" }
+      }
+    },
+    "ev_task_closed": {
+      "allOf": [{ "$ref": "#/$defs/event_common" }, { "$ref": "#/$defs/action_fields" }],
+      "required": ["kind", "task", "by", "summary", "evidence"],
+      "properties": {
+        "kind": { "const": "task_closed" },
+        "task": { "$ref": "#/$defs/task_id" },
+        "by": { "$ref": "#/$defs/agent_name" },
+        "summary": { "type": "string" },
+        "evidence": { "$ref": "#/$defs/nullable_string" }
+      }
+    },
+    "ev_task_stalled": {
+      "allOf": [{ "$ref": "#/$defs/event_common" }, { "$ref": "#/$defs/action_fields" }],
+      "required": ["kind", "task", "member", "last_text"],
+      "properties": {
+        "kind": { "const": "task_stalled" },
+        "task": { "$ref": "#/$defs/task_id" },
+        "member": { "$ref": "#/$defs/agent_name" },
+        "last_text": { "type": "string" }
+      }
+    },
+    "ev_task_reopened_cancelled": {
+      "allOf": [{ "$ref": "#/$defs/event_common" }, { "$ref": "#/$defs/action_fields" }],
+      "required": ["kind", "task", "by", "reason"],
+      "properties": {
+        "kind": { "enum": ["task_reopened", "task_cancelled"] },
+        "task": { "$ref": "#/$defs/task_id" },
+        "by": { "$ref": "#/$defs/agent_name" },
+        "reason": { "type": "string" }
+      }
+    },
+    "ev_decision": {
+      "description": "A refuse or defer on a real raise (TR-4a, F-7, F-8). One event per resolved action: `rule` is the first refusing (or, with no refusal, first deferring) rule in key order; `also_refused` lists the other refusing rules and `also_deferred` every other deferring rule. `text_chars` is the length of the rule-authored text (refusal reason or defer question). `tool` is the tool or pseudo-tool (`end_turn` for trial.end). `request` is the request id a defer opened (or that an approved-then-refused re-raise belongs to).",
+      "allOf": [{ "$ref": "#/$defs/event_common" }, { "$ref": "#/$defs/rule_decision_fields" }],
+      "required": ["kind", "text_chars", "tool", "tool_call_id", "request", "also_refused", "also_deferred"],
+      "properties": {
+        "kind": { "const": "decision" },
+        "effect": { "enum": ["refuse", "defer"] },
+        "text_chars": { "$ref": "#/$defs/count" },
+        "tool": { "$ref": "#/$defs/nullable_string" },
+        "tool_call_id": { "$ref": "#/$defs/nullable_string" },
+        "request": { "anyOf": [{ "$ref": "#/$defs/request_id" }, { "type": "null" }] },
+        "also_refused": { "type": "array", "items": { "$ref": "#/$defs/rule_key" }, "uniqueItems": true },
+        "also_deferred": { "type": "array", "items": { "$ref": "#/$defs/rule_key" }, "uniqueItems": true }
+      },
+      "if": { "properties": { "effect": { "const": "defer" } } },
+      "then": {
+        "properties": {
+          "hook": { "$ref": "#/$defs/defer_hook" },
+          "request": { "$ref": "#/$defs/request_id" },
+          "also_refused": { "maxItems": 0 }
+        }
+      },
+      "else": {
+        "properties": {
+          "hook": { "$ref": "#/$defs/refuse_hook" },
+          "reason": { "type": "string" }
+        }
+      }
+    },
+    "ev_notification": {
+      "description": "One notify effect on a real raise (TR-4a), dropped ones included. `reason` equals `text`.",
+      "allOf": [{ "$ref": "#/$defs/event_common" }, { "$ref": "#/$defs/rule_decision_fields" }],
+      "required": ["kind", "recipients", "text", "text_chars", "queued", "dropped"],
+      "properties": {
+        "kind": { "const": "notification" },
+        "hook": { "not": { "const": "message.route" }, "description": "Every hook accepts notify except message.route (P1 03 table 2.2; contracts/hook-effects.json)." },
+        "effect": { "const": "notify" },
+        "reason": { "type": "string" },
+        "recipients": { "$ref": "#/$defs/agent_names" },
+        "text": { "type": "string" },
+        "text_chars": { "$ref": "#/$defs/count" },
+        "queued": { "type": "boolean" },
+        "dropped": { "type": "boolean" }
+      }
+    },
+    "ev_routing": {
+      "description": "A route effect that changed the default routing of the event at `message_seq` (TR-4a, F-25 to F-27).",
+      "allOf": [{ "$ref": "#/$defs/event_common" }, { "$ref": "#/$defs/rule_decision_fields" }],
+      "required": ["kind", "message_seq", "deliver", "queue"],
+      "properties": {
+        "kind": { "const": "routing" },
+        "hook": { "const": "message.route" },
+        "effect": { "const": "route" },
+        "message_seq": { "type": "integer", "minimum": 1 },
+        "deliver": { "$ref": "#/$defs/agent_names" },
+        "queue": { "$ref": "#/$defs/agent_names" }
+      }
+    },
+    "ev_quiescent": {
+      "allOf": [{ "$ref": "#/$defs/event_common" }],
+      "required": ["kind", "waiting"],
+      "properties": {
+        "kind": { "const": "quiescent" },
+        "waiting": { "$ref": "#/$defs/agent_names" }
+      }
+    },
+    "ev_request": {
+      "description": "`request` is the request id. `request_opened` also carries the request's `hook`, `requester`, `approver`, `rule` and `question` (F-15).",
+      "allOf": [{ "$ref": "#/$defs/event_common" }, { "$ref": "#/$defs/action_fields" }],
+      "required": ["kind", "request", "state", "note"],
+      "properties": {
+        "kind": { "enum": ["request_opened", "request_closed"] },
+        "request": { "$ref": "#/$defs/request_id" },
+        "state": { "$ref": "#/$defs/request_state" },
+        "note": { "$ref": "#/$defs/nullable_string" },
+        "hook": { "$ref": "#/$defs/defer_hook" },
+        "requester": { "$ref": "#/$defs/agent_name" },
+        "approver": { "$ref": "#/$defs/agent_name" },
+        "rule": { "$ref": "#/$defs/rule_key" },
+        "question": { "$ref": "#/$defs/nullable_string" }
+      },
+      "if": { "properties": { "kind": { "const": "request_opened" } } },
+      "then": { "properties": { "state": { "const": "pending" } } },
+      "else": { "properties": { "state": { "not": { "const": "pending" } } } }
+    },
+    "ev_rule_error": {
+      "description": "A handler that threw, timed out (F-12) or returned an effect its hook does not accept (F-11).",
+      "allOf": [{ "$ref": "#/$defs/event_common" }, { "$ref": "#/$defs/action_fields" }],
+      "required": ["kind", "rule", "hook", "code", "message"],
+      "properties": {
+        "kind": { "const": "rule_error" },
+        "rule": { "$ref": "#/$defs/rule_key" },
+        "hook": { "$ref": "#/$defs/hook" },
+        "code": { "enum": ["threw", "timeout", "effect_not_accepted"] },
+        "message": { "type": "string" },
+        "member": { "$ref": "#/$defs/nullable_agent_name" }
+      }
+    },
+    "ev_limit_stop": {
+      "allOf": [{ "$ref": "#/$defs/event_common" }],
+      "required": ["kind", "limit", "reason"],
+      "properties": {
+        "kind": { "const": "limit_stop" },
+        "limit": { "type": "string" },
+        "reason": { "type": "string" }
+      }
+    },
+    "ev_note": {
+      "description": "A note, including a tool error that is not a rule decision (TR-4).",
+      "allOf": [{ "$ref": "#/$defs/event_common" }, { "$ref": "#/$defs/action_fields" }],
+      "required": ["kind", "agent", "text"],
+      "properties": {
+        "kind": { "const": "note" },
+        "agent": { "$ref": "#/$defs/agent_name" },
+        "text": { "type": "string" }
+      }
+    },
+    "event": {
+      "description": "One line of a schema 2 forum.jsonl: exactly one of the kinds of P1 02 section 6.2.",
+      "type": "object",
+      "required": ["seq", "at", "kind"],
+      "oneOf": [
+        { "$ref": "#/$defs/ev_trial_started" },
+        { "$ref": "#/$defs/ev_plan_submitted" },
+        { "$ref": "#/$defs/ev_plan_amended" },
+        { "$ref": "#/$defs/ev_thread_opened_closed" },
+        { "$ref": "#/$defs/ev_thread_joined" },
+        { "$ref": "#/$defs/ev_post" },
+        { "$ref": "#/$defs/ev_task_assigned" },
+        { "$ref": "#/$defs/ev_member_spawned" },
+        { "$ref": "#/$defs/ev_task_started" },
+        { "$ref": "#/$defs/ev_task_closed" },
+        { "$ref": "#/$defs/ev_task_stalled" },
+        { "$ref": "#/$defs/ev_task_reopened_cancelled" },
+        { "$ref": "#/$defs/ev_decision" },
+        { "$ref": "#/$defs/ev_notification" },
+        { "$ref": "#/$defs/ev_routing" },
+        { "$ref": "#/$defs/ev_quiescent" },
+        { "$ref": "#/$defs/ev_request" },
+        { "$ref": "#/$defs/ev_rule_error" },
+        { "$ref": "#/$defs/ev_limit_stop" },
+        { "$ref": "#/$defs/ev_note" }
+      ]
+    },
+    "hook_counts": {
+      "description": "TR-5 counts for one rule on one hook, per handler return on real raises (probes excluded). `allow` counts evaluations whose handler returned none of refuse, defer, route. A rule named in a decision's `also_refused` or `also_deferred` is counted too.",
+      "type": "object",
+      "required": ["evaluations", "allow", "refuse", "defer", "notify", "route", "errors"],
+      "properties": {
+        "evaluations": { "$ref": "#/$defs/count" },
+        "allow": { "$ref": "#/$defs/count" },
+        "refuse": { "$ref": "#/$defs/count" },
+        "defer": { "$ref": "#/$defs/count" },
+        "notify": { "$ref": "#/$defs/count" },
+        "route": { "$ref": "#/$defs/count" },
+        "errors": { "$ref": "#/$defs/count" }
+      }
+    },
+    "rule_stats": {
+      "description": "TR-5 per-rule entry. `enforcement` is the rule's declared class (R-13a). `chars` is the number of rule-authored characters this rule delivered (sum of `text_chars` of its decision and notification events). `max_handler_ms` is its slowest handler call. `errors` is its rule-error total.",
+      "type": "object",
+      "required": ["enforcement", "chars", "max_handler_ms", "errors", "probe_evaluations", "by_hook"],
+      "properties": {
+        "enforcement": { "enum": ["prevented", "detected", "prompt"] },
+        "chars": { "$ref": "#/$defs/count" },
+        "max_handler_ms": { "type": "number", "minimum": 0 },
+        "errors": { "$ref": "#/$defs/count" },
+        "probe_evaluations": { "$ref": "#/$defs/count" },
+        "by_hook": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/hook" },
+          "additionalProperties": { "$ref": "#/$defs/hook_counts" }
+        }
+      }
+    },
+    "usage": {
+      "description": "Usage of one agent's session (today's shape).",
+      "type": "object",
+      "properties": {
+        "input": { "$ref": "#/$defs/count" },
+        "output": { "$ref": "#/$defs/count" },
+        "cacheRead": { "$ref": "#/$defs/count" },
+        "cacheWrite": { "$ref": "#/$defs/count" },
+        "costUsd": { "type": "number", "minimum": 0 },
+        "llmCalls": { "$ref": "#/$defs/count" },
+        "compactions": { "$ref": "#/$defs/count" }
+      }
+    },
+    "member_entry": {
+      "description": "TR-5 `members[]`. `spawned_by` is the tool call id that caused the spawn (null if never spawned); `session_file` is relative to agent/decorum/.",
+      "type": "object",
+      "required": ["name", "role_card", "state", "tasks", "spawned_by", "usage", "session_file", "system_prompt_sha256", "rule_text_chars"],
+      "properties": {
+        "name": { "$ref": "#/$defs/agent_name" },
+        "role_card": { "$ref": "#/$defs/nullable_string" },
+        "state": { "$ref": "#/$defs/member_state" },
+        "tasks": { "type": "array", "items": { "$ref": "#/$defs/task_id" } },
+        "spawned_by": { "$ref": "#/$defs/nullable_string" },
+        "usage": { "$ref": "#/$defs/usage" },
+        "session_file": { "$ref": "#/$defs/nullable_string" },
+        "system_prompt_sha256": { "anyOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }] },
+        "rule_text_chars": { "$ref": "#/$defs/count" }
+      }
+    },
+    "infra_reason_kernel": {
+      "description": "The three infra reasons the kernel writes (TR-5); the collector sets any other itself (E-16).",
+      "enum": ["kernel_crash", "signal", "model_api"]
+    },
+    "summary": {
+      "description": "A forum-mode summary.json, schema 2 (TR-3, TR-5, B-6). Every count equals the fold of forum.jsonl except `evaluations`, `allow` and `probe_evaluations`.",
+      "type": "object",
+      "required": [
+        "schema_version",
+        "mode",
+        "valid",
+        "validity",
+        "infra_reason",
+        "rule_mode",
+        "rule_modes",
+        "version",
+        "kernel",
+        "rulebook",
+        "rulebook_overrides",
+        "plan",
+        "members",
+        "peak_live_members",
+        "rules",
+        "rule_errors",
+        "notifications_dropped",
+        "requests",
+        "edits",
+        "models",
+        "manager_wakes",
+        "end_reason",
+        "started_at",
+        "ended_at",
+        "duration_sec",
+        "cost_usd",
+        "model_call_retries"
+      ],
+      "properties": {
+        "schema_version": { "const": 2 },
+        "mode": { "const": "forum" },
+        "valid": { "type": "boolean" },
+        "validity": { "enum": ["valid", "rule_invalid", "infra_invalid"] },
+        "infra_reason": { "anyOf": [{ "$ref": "#/$defs/infra_reason_kernel" }, { "type": "null" }] },
+        "rule_mode": { "enum": ["enforce", "describe_only", "per_rule"] },
+        "rule_modes": {
+          "description": "Map from rule key to `describe_only` for every rule not enforced; empty under `enforce`. Always a map, never a list.",
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/rule_key" },
+          "additionalProperties": { "const": "describe_only" }
+        },
+        "version": {
+          "type": "object",
+          "required": ["name", "parent", "sha256"],
+          "properties": {
+            "name": { "type": "string" },
+            "parent": { "$ref": "#/$defs/nullable_string" },
+            "sha256": { "$ref": "#/$defs/sha256" }
+          }
+        },
+        "kernel": {
+          "type": "object",
+          "required": ["version", "sha256", "api_version", "constants"],
+          "properties": {
+            "version": { "type": "string" },
+            "sha256": { "$ref": "#/$defs/sha256" },
+            "api_version": { "type": "integer", "minimum": 1 },
+            "constants": {
+              "description": "Kernel constants of P1 02 section 9, by name (for example MANAGER_WAKES_MAX).",
+              "type": "object",
+              "propertyNames": { "pattern": "^[A-Z][A-Z0-9_]*$" }
+            }
+          }
+        },
+        "rulebook": { "$ref": "#/$defs/rulebook" },
+        "rulebook_overrides": {
+          "description": "R-25 run-time overrides, as a map from `<section>.<key>` to the value set; empty when there were none.",
+          "type": "object"
+        },
+        "plan": {
+          "type": "object",
+          "required": ["revision", "tasks"],
+          "properties": {
+            "revision": { "type": "integer", "minimum": 0 },
+            "tasks": { "type": "array", "items": { "$ref": "#/$defs/task" } }
+          }
+        },
+        "members": { "type": "array", "items": { "$ref": "#/$defs/member_entry" } },
+        "manager": {
+          "description": "Optional: the manager's own entry (name, model, thinking, session_file, usage, system_prompt_sha256, rule_text_chars).",
+          "type": "object",
+          "properties": {
+            "name": { "const": "manager" },
+            "session_file": { "$ref": "#/$defs/nullable_string" },
+            "usage": { "$ref": "#/$defs/usage" },
+            "system_prompt_sha256": { "anyOf": [{ "$ref": "#/$defs/sha256" }, { "type": "null" }] },
+            "rule_text_chars": { "$ref": "#/$defs/count" }
+          }
+        },
+        "peak_live_members": { "$ref": "#/$defs/count" },
+        "rules": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/rule_key" },
+          "additionalProperties": { "$ref": "#/$defs/rule_stats" }
+        },
+        "rule_errors": { "$ref": "#/$defs/count" },
+        "notifications_dropped": { "$ref": "#/$defs/count" },
+        "requests": {
+          "type": "object",
+          "required": ["opened", "approved", "rejected", "expired", "approved_then_refused"],
+          "properties": {
+            "opened": { "$ref": "#/$defs/count" },
+            "approved": { "$ref": "#/$defs/count" },
+            "rejected": { "$ref": "#/$defs/count" },
+            "expired": { "$ref": "#/$defs/count" },
+            "approved_then_refused": { "$ref": "#/$defs/count" }
+          }
+        },
+        "edits": {
+          "type": "object",
+          "required": ["by_tool"],
+          "properties": {
+            "by_tool": {
+              "type": "object",
+              "required": ["write", "edit", "bash"],
+              "properties": {
+                "write": { "$ref": "#/$defs/count" },
+                "edit": { "$ref": "#/$defs/count" },
+                "bash": { "$ref": "#/$defs/count" }
+              }
+            }
+          }
+        },
+        "models": {
+          "type": "object",
+          "required": ["manager", "member", "manager_thinking", "member_thinking"],
+          "properties": {
+            "manager": { "type": "string" },
+            "member": { "type": "string" },
+            "manager_thinking": { "type": "string" },
+            "member_thinking": { "type": "string" }
+          }
+        },
+        "manager_wakes": { "$ref": "#/$defs/count" },
+        "end_reason": {
+          "enum": ["manager_done", "manager_wake_limit", "limits.usd_per_trial", "limits.wall_clock_sec", "signal", "error"]
+        },
+        "started_at": { "$ref": "#/$defs/iso_time" },
+        "ended_at": { "$ref": "#/$defs/iso_time" },
+        "duration_sec": { "type": "number", "minimum": 0 },
+        "cost_usd": { "type": "number", "minimum": 0 },
+        "tokens": {
+          "type": "object",
+          "properties": {
+            "input": { "$ref": "#/$defs/count" },
+            "output": { "$ref": "#/$defs/count" },
+            "cache_read": { "$ref": "#/$defs/count" },
+            "cache_write": { "$ref": "#/$defs/count" }
+          }
+        },
+        "llm_calls": { "$ref": "#/$defs/count" },
+        "model_call_retries": {
+          "description": "B-6: model-call retries. `total` is the number of retried model calls; `exhausted` the number of calls whose retries ran out (any > 0 makes the trial infra_invalid, reason model_api, unless rule_invalid).",
+          "type": "object",
+          "required": ["total", "exhausted"],
+          "properties": {
+            "total": { "$ref": "#/$defs/count" },
+            "exhausted": { "$ref": "#/$defs/count" }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "validity": { "const": "valid" } }, "required": ["validity"] },
+          "then": {
+            "properties": {
+              "valid": { "const": true },
+              "infra_reason": { "const": null },
+              "rule_errors": { "const": 0 },
+              "end_reason": { "not": { "enum": ["error", "signal"] } },
+              "model_call_retries": { "properties": { "exhausted": { "const": 0 } } }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "validity": { "const": "rule_invalid" } }, "required": ["validity"] },
+          "then": {
+            "properties": {
+              "valid": { "const": false },
+              "infra_reason": { "const": null },
+              "rule_errors": { "minimum": 1 }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "validity": { "const": "infra_invalid" } }, "required": ["validity"] },
+          "then": {
+            "properties": {
+              "valid": { "const": false },
+              "infra_reason": { "$ref": "#/$defs/infra_reason_kernel" },
+              "rule_errors": { "const": 0 }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "infra_reason": { "const": "kernel_crash" } }, "required": ["infra_reason"] },
+          "then": { "properties": { "end_reason": { "const": "error" } } }
+        },
+        {
+          "if": { "properties": { "infra_reason": { "const": "signal" } }, "required": ["infra_reason"] },
+          "then": { "properties": { "end_reason": { "const": "signal" } } }
+        },
+        {
+          "if": { "properties": { "rule_mode": { "const": "enforce" } }, "required": ["rule_mode"] },
+          "then": { "properties": { "rule_modes": { "maxProperties": 0 } } },
+          "else": { "properties": { "rule_modes": { "minProperties": 1 } } }
+        }
+      ]
+    },
+    "comparison_summary_validity": {
+      "description": "TR-7: the three fields a single, vote or peer-review summary.json (schema 1) gains. Only these are constrained; every other field is open. `validity` is never rule_invalid in these modes.",
+      "type": "object",
+      "required": ["valid", "validity", "infra_reason"],
+      "properties": {
+        "valid": { "type": "boolean" },
+        "validity": { "enum": ["valid", "infra_invalid"] },
+        "infra_reason": { "anyOf": [{ "$ref": "#/$defs/infra_reason_kernel" }, { "type": "null" }] }
+      },
+      "if": { "properties": { "validity": { "const": "valid" } }, "required": ["validity"] },
+      "then": { "properties": { "valid": { "const": true }, "infra_reason": { "const": null } } },
+      "else": { "properties": { "valid": { "const": false }, "infra_reason": { "$ref": "#/$defs/infra_reason_kernel" } } }
+    }
+  }
+}

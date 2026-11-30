@@ -1,0 +1,189 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "decorum/evolver/contracts/manifest.schema.json",
+  "title": "Version folder manifest.json",
+  "description": "The manifest.json of a version folder (phase 1 02-architecture.md V-2; 07-evolver-interface.md E-4, E-5, E-16). Frozen in MC (WC.3). Semantics: contracts/layouts.md section 3.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "parent",
+    "parent_sha256",
+    "created_at",
+    "api_version",
+    "kernel_sha256",
+    "summary",
+    "changes",
+    "scores"
+  ],
+  "properties": {
+    "name": {
+      "$ref": "#/$defs/version_name",
+      "description": "The version folder's name; equals the folder's base name."
+    },
+    "parent": {
+      "description": "Name of the parent version. null only for the root version v000-base.",
+      "anyOf": [
+        { "$ref": "#/$defs/version_name" },
+        { "type": "null" }
+      ]
+    },
+    "parent_sha256": {
+      "description": "hash version of the parent folder when this version was created. null only for v000-base.",
+      "anyOf": [
+        { "$ref": "#/$defs/sha256" },
+        { "type": "null" }
+      ]
+    },
+    "created_at": {
+      "$ref": "#/$defs/utc_time"
+    },
+    "api_version": {
+      "description": "The kernel rule API version (API_VERSION in kernel/src/api.ts) the version was written for.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "kernel_sha256": {
+      "$ref": "#/$defs/sha256",
+      "description": "The hash kernel value the version was checked against (read from kernel.lock by new_version.sh)."
+    },
+    "summary": {
+      "type": "string",
+      "description": "One or a few sentences saying what the version is."
+    },
+    "changes": {
+      "type": "array",
+      "description": "Every difference of rulebook.yaml and rules/ from the parent (E-4). Empty for v000-base and right after new_version.sh.",
+      "items": { "$ref": "#/$defs/change" }
+    },
+    "scores": {
+      "type": "array",
+      "description": "Appended by evaluate.sh (E-16); ignored by the kernel.",
+      "items": { "$ref": "#/$defs/score" }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "name": { "const": "v000-base" } },
+        "required": ["name"]
+      },
+      "then": {
+        "properties": {
+          "parent": { "type": "null" },
+          "parent_sha256": { "type": "null" }
+        }
+      },
+      "else": {
+        "properties": {
+          "parent": { "$ref": "#/$defs/version_name" },
+          "parent_sha256": { "$ref": "#/$defs/sha256" }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "version_name": {
+      "type": "string",
+      "description": "E-5: v[0-9]{3}-[a-z0-9-]+ for versions, c-[a-z0-9-]+ for comparison rulebooks.",
+      "pattern": "^(v[0-9]{3}-[a-z0-9-]+|c-[a-z0-9-]+)$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "utc_time": {
+      "type": "string",
+      "description": "ISO 8601 UTC time with a Z suffix, seconds precision, optional fraction.",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
+    },
+    "change": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["component", "key", "what", "why"],
+      "properties": {
+        "component": {
+          "enum": ["rule", "rulebook", "thread_type"]
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "rule: the rule key (file rules/<key>.ts). rulebook: the rule or kernel-option key whose value changed (e.g. task.start); `what` names the section (forum or the thread type). thread_type: the thread type name."
+        },
+        "what": {
+          "type": "string",
+          "minLength": 1
+        },
+        "why": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The failure pattern the change addresses."
+        }
+      }
+    },
+    "score": {
+      "type": "object",
+      "description": "E-16: one entry per complete, whole-dataset evaluate.sh call without --no-manifest-write.",
+      "additionalProperties": false,
+      "required": [
+        "dataset",
+        "mode",
+        "rule_mode",
+        "rule_modes",
+        "attempts",
+        "pass_rates",
+        "mean",
+        "cost_usd",
+        "results_path"
+      ],
+      "properties": {
+        "dataset": {
+          "type": "string",
+          "description": "<dataset slug>@<first 12 hex of the content hash> (layouts.md section 6.2).",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,47}@[0-9a-f]{12}$"
+        },
+        "mode": {
+          "enum": ["forum", "single", "vote", "peer-review"]
+        },
+        "rule_mode": {
+          "enum": ["enforce", "describe_only", "per_rule"]
+        },
+        "rule_modes": {
+          "type": "object",
+          "description": "Rule key -> describe_only for every rule not enforced; {} under enforce. Always a map.",
+          "additionalProperties": { "const": "describe_only" }
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "pass_rates": {
+          "type": "array",
+          "description": "One pass rate per attempt, in attempt order (results.json summary.pass_rate_per_attempt). null when no trial of that attempt was scored.",
+          "minItems": 1,
+          "items": {
+            "anyOf": [
+              { "type": "number", "minimum": 0, "maximum": 1 },
+              { "type": "null" }
+            ]
+          }
+        },
+        "mean": {
+          "anyOf": [
+            { "type": "number", "minimum": 0, "maximum": 1 },
+            { "type": "null" }
+          ]
+        },
+        "cost_usd": {
+          "type": "number",
+          "minimum": 0
+        },
+        "results_path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Absolute path of the results.json the entry was computed from."
+        }
+      }
+    }
+  }
+}

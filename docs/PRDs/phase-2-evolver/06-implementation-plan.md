@@ -96,7 +96,8 @@ Faux backend behaviour agreed at E0 and written into `cli.md`:
 
 - Before `phase1-m4` each trial is a copy of `trial-decisions/`; a trial marked `rule_error` is a copy of
   `trial-rule-error/`. From `phase1-m4` it is the kernel's scripted trial with the given version (E-15a).
-- `DECORUM_FAUX_REWARDS` names a JSON file: task id to a list with one entry per attempt. An entry is `1`, `0`,
+- `DECORUM_FAUX_REWARDS` names a JSON file keyed by version hash (or `"*"` for any version), then task id to a
+  list with one entry per attempt (format frozen in `contracts/cli.md` section 6). An entry is `1`, `0`,
   `"rule_error"`, `"infra_error"` (every run of that trial) or `"infra_error_once"` (the first run only, so
   `--retry-infra` can be tested). A task or attempt that is not listed gets `1`.
 - `cost_usd: 0`, `grade_source: "faux"`, no kernel-hash refusal, no host lock. `results.json` has the frozen

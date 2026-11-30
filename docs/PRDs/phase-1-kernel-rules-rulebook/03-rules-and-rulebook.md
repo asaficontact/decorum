@@ -58,27 +58,30 @@ Every event carries:
 ### 2.2 The 20 hooks
 
 "Before" hooks are raised before the action and may stop it. "After" hooks report something that already
-happened and may only `notify`.
+happened and may only `notify`. Every hook except `message.route` accepts `notify` (F-4, F-10), and every hook
+accepts `allow`, which is the same as returning nothing (F-1); the column below lists `allow` only where the hook
+can also stop the action. This table is frozen as `decorum/evolver/contracts/hook-effects.json` (MC decision of
+1 December 2026, contracts `CHANGELOG.md`).
 
 | # | Hook | Kind | Raised when | Extra event fields | Effects accepted |
 |---|---|---|---|---|---|
 | H-1 | `trial.start` | after | Setup is done, before the manager's first turn | none | notify |
-| H-2 | `trial.end` | before | The manager ends its turn with no member working or waiting and an empty inbox | `open_tasks[]` | allow, refuse |
-| H-3 | `plan.submit` | before | The manager calls `submit_plan` and the plan is structurally valid | `plan` (tasks, team, threads) | allow, refuse |
-| H-4 | `plan.amend` | before | Anyone adds, updates, cancels or reopens a task, or adds a team entry | `change { kind, ... }` | allow, refuse, defer |
-| H-5 | `task.assign` | before | A task is given an owner (`assign_task`, an owner in a plan) or claimed (`claim_task`) | `assignee`, `previous_owner`, `claim` (bool) | allow, refuse, defer |
-| H-6 | `task.start` | before | The kernel is about to hand a member the brief for an assigned task | `member`, `open_dependencies[]` | allow, refuse |
-| H-7 | `task.close` | before | `close_task` is called | `summary`, `evidence`, `owner` | allow, refuse, defer |
-| H-8 | `member.spawn` | before | The kernel is about to create one or more member sessions | `members[]`, `count`, `cause` (`task`, `upfront`, or `assign_workers` until M4) | allow, refuse |
-| H-9 | `member.resume` | before | The kernel is about to wake an idle member | `member`, `cause` (event kind) | allow, refuse |
+| H-2 | `trial.end` | before | The manager ends its turn with no member working or waiting and an empty inbox | `open_tasks[]` | allow, refuse, notify |
+| H-3 | `plan.submit` | before | The manager calls `submit_plan` and the plan is structurally valid | `plan` (tasks, team, threads) | allow, refuse, notify |
+| H-4 | `plan.amend` | before | Anyone adds, updates, cancels or reopens a task, or adds a team entry | `change { kind, ... }` | allow, refuse, defer, notify |
+| H-5 | `task.assign` | before | A task is given an owner (`assign_task`, an owner in a plan) or claimed (`claim_task`) | `assignee`, `previous_owner`, `claim` (bool) | allow, refuse, defer, notify |
+| H-6 | `task.start` | before | The kernel is about to hand a member the brief for an assigned task | `member`, `open_dependencies[]` | allow, refuse, notify |
+| H-7 | `task.close` | before | `close_task` is called | `summary`, `evidence`, `owner` | allow, refuse, defer, notify |
+| H-8 | `member.spawn` | before | The kernel is about to create one or more member sessions | `members[]`, `count`, `cause` (`task`, `upfront`, or `assign_workers` until M4) | allow, refuse, notify |
+| H-9 | `member.resume` | before | The kernel is about to wake an idle member | `member`, `cause` (event kind) | allow, refuse, notify |
 | H-10 | `member.idle` | after | A member's turn ended while it still has an in-progress task | `member`, `consecutive` (count), `last_text` | notify |
-| H-11 | `thread.create` | before | `open_thread` is called, or a plan carries threads | `type`, `title`, `goal`, `tasks[]` | allow, refuse, defer |
-| H-12 | `thread.join` | before | An agent is about to become a participant | `member`, `cause` (`self`, `assignment`, `auto`, `post`) | allow, refuse, defer (cause `self` only) |
-| H-13 | `thread.read` | before | `read_thread` is called | none | allow, refuse |
-| H-14 | `thread.post` | before | `post` is called | `text`, `mentions[]`, `kind` | allow, refuse |
-| H-15 | `thread.close` | before | `close_thread` is called | `summary` | allow, refuse |
+| H-11 | `thread.create` | before | `open_thread` is called, or a plan carries threads | `type`, `title`, `goal`, `tasks[]` | allow, refuse, defer, notify |
+| H-12 | `thread.join` | before | An agent is about to become a participant | `member`, `cause` (`self`, `assignment`, `auto`, `post`) | allow, refuse, defer (cause `self` only), notify |
+| H-13 | `thread.read` | before | `read_thread` is called | none | allow, refuse, notify |
+| H-14 | `thread.post` | before | `post` is called | `text`, `mentions[]`, `kind` | allow, refuse, notify |
+| H-15 | `thread.close` | before | `close_thread` is called | `summary` | allow, refuse, notify |
 | H-16 | `message.route` | before | The kernel is about to deliver a forum event to agents | `message { kind, ... }`, `routing { deliver[], queue[] }` | route |
-| H-17 | `tool.call` | before | Any tool call by any agent, forum tools included | `tool`, `input`, `paths[]`, `mutating` (bool) | allow, refuse |
+| H-17 | `tool.call` | before | Any tool call by any agent, forum tools included | `tool`, `input`, `paths[]`, `mutating` (bool) | allow, refuse, notify |
 | H-18 | `tool.result` | after | A tool call returned | `tool`, `input`, `paths[]`, `is_error`, `output_head` (first 2,000 characters) | notify |
 | H-19 | `usage.update` | after | A model response was accounted | `delta_usd` | notify |
 | H-20 | `clock.tick` | after | Every 30 s of trial time | `elapsed_sec` | notify |
@@ -194,7 +197,8 @@ A handler may return one effect, an array of effects, or nothing.
 - **F-9** Otherwise the outcome is allow.
 - **F-10** `notify` effects from all handlers are applied whatever the outcome.
 - **F-11** An effect not accepted by the hook (table in 2.2) is discarded and logged as `rule_error` with code
-  `effect_not_accepted`; it is never silently converted to another effect.
+  `effect_not_accepted`; it is never silently converted to another effect. `allow()` is never discarded: it is
+  the same as returning nothing (F-1) and every hook accepts it.
 - **F-12** A handler that throws, or runs longer than `HANDLER_TIMEOUT_MS` (1,000), is stopped. The kernel logs
   `rule_error` with the rule key, hook and message (code `threw` or `timeout`), and treats that handler as having
   returned nothing. `summary.json` counts rule errors per rule and hook and in total (`rule_errors`), and sets
@@ -515,7 +519,7 @@ rules, so the registry, the completeness check and the reference guide treat rul
 Nineteen rule files. For each: key, scope, values (default first), the hooks it handles and exactly what it does.
 "Refuse" always carries a reason that says what is missing and what to do instead.
 
-### 8.1 Forum-scoped
+### 8.1 Forum-scoped (`task.close` and `thread.create` also thread type)
 
 | Id | Key | Values | Hooks | Behaviour |
 |---|---|---|---|---|

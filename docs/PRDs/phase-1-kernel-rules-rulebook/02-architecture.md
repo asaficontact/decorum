@@ -443,7 +443,9 @@ Every event has `seq`, `at`, `kind`. Events about an action carry `actor`, and `
   (WC.4). It fixes the setting names and behaviour of exactly six things for `run_baseline.sh`, the adapter
   and `run_prime.py`: the version; the task list; the task concurrency; the rule mode; the dry run
   (`DRY_RUN=1` prints the command and launches nothing); and the job folder (where a job is written, how its
-  path is chosen and how the caller learns it). `evaluate.sh` depends on nothing else in the launcher. The
+  path is chosen and how the caller learns it). `evaluate.sh` depends on nothing else in the launcher beyond the
+  entry points and Prime resume of `contracts/cli.md` section 7.4 and the job and trial records of
+  `contracts/layouts.md`. The
   Evolver team requests changes to the launcher, `datasets.py` and the adapter; it does not
   edit them.
 - **B-6** Job `config.json` (local and Prime) records `version`, `version_sha256`, `kernel_sha256`, `rule_mode`

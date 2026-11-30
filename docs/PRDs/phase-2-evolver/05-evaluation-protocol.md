@@ -292,20 +292,21 @@ parallel (about 90 hours on one local host, the fallback).
 - **XP-22 Invocations.** `<R>` is the run folder, `<W>` the winner's id, `<c>` the per-arm concurrency, `<x>`
   the arm's cost cap: the smaller of `budget.stage_caps_usd.test_arm`, which is 1.3 times the arm's planned
   cost ($175.50 at 3 passes), and the money left divided by the arms remaining (`02` EA-41). `<k1>`, `<k2>`, ... are the rule keys of the
-  evolved delta (XP-36). These are the only definition of the test command lines.
+  evolved delta (XP-36). `<T>` is the path of the TEST dataset file, `decorum/evolver/splits/test-30.json` (a
+  dataset argument is always a file path, `contracts/cli.md`). These are the only definition of the test command lines.
 
   ```
   common: --backend <backend> --attempts 3 --concurrency <c> --retry-infra 1 --no-manifest-write --max-cost-usd <x>
 
-  evaluate.sh <R>/candidates/<W>/version   test-30 --mode forum  --rule-mode all=enforce   <common> --out <R>/finalists/test/winner
+  evaluate.sh <R>/candidates/<W>/version   <T>     --mode forum  --rule-mode all=enforce   <common> --out <R>/finalists/test/winner
   evaluate.sh <R>/candidates/c000/version  test-30 --mode forum  --rule-mode all=enforce   <common> --out <R>/finalists/test/base
-  evaluate.sh <R>/candidates/<W>/version   test-30 --mode forum  --rule-mode <k1>=describe_only [--rule-mode <k2>=describe_only ...]
+  evaluate.sh <R>/candidates/<W>/version   <T>     --mode forum  --rule-mode <k1>=describe_only [--rule-mode <k2>=describe_only ...]
                                                                                            <common> --out <R>/finalists/test/winner-describe
-  evaluate.sh decorum/versions/c-hand      test-30 --mode forum  --rule-mode all=enforce   <common> --out <R>/finalists/test/c-hand
+  evaluate.sh decorum/versions/c-hand      <T>     --mode forum  --rule-mode all=enforce   <common> --out <R>/finalists/test/c-hand
   optional, with --attempts 1:
-  evaluate.sh decorum/versions/c-star      test-30 --mode forum  --rule-mode all=enforce   <common> --out <R>/finalists/test/c-star
-  evaluate.sh decorum/versions/c-open      test-30 --mode forum  --rule-mode all=enforce   <common> --out <R>/finalists/test/c-open
-  evaluate.sh decorum/versions/v000-base   test-30 --mode single --rule-mode all=enforce   <common> --out <R>/finalists/test/single
+  evaluate.sh decorum/versions/c-star      <T>     --mode forum  --rule-mode all=enforce   <common> --out <R>/finalists/test/c-star
+  evaluate.sh decorum/versions/c-open      <T>     --mode forum  --rule-mode all=enforce   <common> --out <R>/finalists/test/c-open
+  evaluate.sh decorum/versions/v000-base   <T>     --mode single --rule-mode all=enforce   <common> --out <R>/finalists/test/single
   ```
 
   No `--abort-after-invalid`, no `--tasks` and never `--allow-unlocked`. A crash or timeout is followed by the
@@ -581,6 +582,27 @@ never task ids of VALIDATION or TEST. Later deviations are appended, dated.
 - **Signature 2, before round 1.** It covers the whole checklist, with "setup check passed" (parts a, b1 and
   b2) and the comparison-rulebook line, which is always completed after the noise run. `evolve.py run` requires
   it and exits 2 without it.
+- **Signature format** (MC decision, `decorum/evolver/contracts/CHANGELOG.md`). Each signature is one fenced
+  block whose info string is `signature-1` or `signature-2`, holding `key: value` lines, one per key, in this
+  order. `evolve.py` reads only these blocks; a block with a missing or empty key is not a signature.
+
+  ```signature-1
+  signed_by: <full name>
+  date: <YYYY-MM-DD>
+  splits_sha256: <SHA-256 of the bytes of decorum/evolver/splits/splits.lock.json, 64 lowercase hex>
+  kernel_sha256: <kernel_sha256 of decorum/evolver/kernel.lock>
+  ```
+
+  ```signature-2
+  signed_by: <full name>
+  date: <YYYY-MM-DD>
+  splits_sha256: <as in signature 1>
+  kernel_sha256: <as in signature 1>
+  setup_check_passed: <YYYY-MM-DD, the date parts a, b1 and b2 had all passed>
+  ```
+
+  `evolve.py noise` and `evolve.py run` compare `splits_sha256` and `kernel_sha256` with the files and exit 2 on
+  a difference.
 
 - [ ] (N) Tier: full or pilot. If pilot: the owner's signature under "deviation from the agreed protocol"
       (XP-43). Run id and seed.

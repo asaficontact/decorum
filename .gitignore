@@ -12,3 +12,15 @@
 /export/
 /export-forum-majority-voting.zip
 /export-forum-majority-voting-peer-review.zip
+
+# Evolver (MC = E0, WC.7): splits, runs and results are git-ignored. The empty folders are kept by .gitkeep.
+decorum/evolver/splits/*
+decorum/evolver/runs/*
+decorum/evolver/results/*
+!decorum/evolver/splits/.gitkeep
+!decorum/evolver/runs/.gitkeep
+!decorum/evolver/results/.gitkeep
+# Python and Node caches
+__pycache__/
+.pytest_cache/
+node_modules

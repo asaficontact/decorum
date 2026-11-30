@@ -1,0 +1,42 @@
+{
+  "name": "v900-fixture",
+  "parent": "v000-base",
+  "parent_sha256": "f380985430a9175fb47f55bee98842b3c1e299b6dbfdc8037b2b7d0f2d5c75d7",
+  "created_at": "2026-12-02T10:00:00Z",
+  "api_version": 1,
+  "kernel_sha256": "78363fc35b9157e49d588ceaf169754a831d24db0192aff3c19fc91403bb2f54",
+  "summary": "Fixture version: the base rulebook with the worked-example rule task.verify set to test_run, two members at least, proposed plan changes and idle members reported to the manager.",
+  "changes": [
+    {
+      "component": "rule",
+      "key": "task.verify",
+      "what": "Added rule file task.verify.ts with its test: a task closes only after its owner ran a test command that succeeded while working on it.",
+      "why": "Fixture of the worked example (P1 07 section 6): members closed tasks without running the tests that cover them."
+    },
+    {
+      "component": "rulebook",
+      "key": "task.verify",
+      "what": "Added forum.task.verify: test_run.",
+      "why": "Turns the added rule on; its default (off) is a no-op."
+    },
+    {
+      "component": "rulebook",
+      "key": "team.min",
+      "what": "Set forum.team.min: 2.",
+      "why": "The fixture trial runs with two members (m1, m2); 3 would block trial.end."
+    },
+    {
+      "component": "rulebook",
+      "key": "plan.amend",
+      "what": "Set forum.plan.amend: propose.",
+      "why": "The fixture trial needs one deferral: a member's proposed task waits for the manager's approval."
+    },
+    {
+      "component": "rulebook",
+      "key": "member.idle",
+      "what": "Set forum.member.idle: tell_manager.",
+      "why": "The fixture trial needs one notification: the manager is told that a member is idle."
+    }
+  ],
+  "scores": []
+}

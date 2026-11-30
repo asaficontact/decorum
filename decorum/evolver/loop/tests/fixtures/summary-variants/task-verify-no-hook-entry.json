@@ -1,0 +1,200 @@
+{
+  "schema_version": 2,
+  "mode": "forum",
+  "valid": true,
+  "validity": "valid",
+  "infra_reason": null,
+  "rule_mode": "enforce",
+  "rule_modes": {},
+  "version": {
+    "name": "v900-fixture",
+    "parent": "v000-base",
+    "sha256": "9000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "kernel": {
+    "version": "0.2.0-fixture",
+    "sha256": "78363fc35b9157e49d588ceaf169754a831d24db0192aff3c19fc91403bb2f54",
+    "api_version": 1,
+    "constants": {}
+  },
+  "rulebook": {
+    "name": "base-1",
+    "description": "Manager-led forum with a plan of tasks, a general thread and work threads. The manager plans, assigns and verifies and does not edit files; members own tasks.",
+    "limits": {
+      "usd_per_trial": 10,
+      "wall_clock_sec": 9000
+    },
+    "forum": {
+      "manager.edits": false,
+      "workspace": "shared",
+      "team.min": 3,
+      "team.max": 6,
+      "team.max_live": 4,
+      "team.spawn": "on_assign",
+      "plan.amend": "manager",
+      "task.assign": "manager",
+      "task.start": "any",
+      "task.close": "self",
+      "task.files": "none",
+      "thread.create": "manager",
+      "thread.read": "all",
+      "thread.post": "all",
+      "member.idle": "quiet",
+      "member.idle_turns": 3,
+      "request.timeout_sec": 600,
+      "trial.end": "manager",
+      "role.tools": "enforce",
+      "task.verify": "test_run"
+    },
+    "thread_types": {
+      "general": {
+        "description": "Whole-team channel for questions, notices and requests. Opened at the start; everyone is in it.",
+        "auto_open": true,
+        "auto_join": true,
+        "thread.join": "open",
+        "thread.notify": "mentions",
+        "thread.tools": "inherit",
+        "thread.max_members": null
+      },
+      "work": {
+        "description": "Discussion of one or more tasks between their owners and the manager.",
+        "auto_open": false,
+        "auto_join": false,
+        "thread.join": "assigned",
+        "thread.notify": "all",
+        "thread.tools": "inherit",
+        "thread.max_members": null
+      }
+    },
+    "norms": ""
+  },
+  "rulebook_overrides": {},
+  "models": {
+    "manager": "moonshotai/kimi-k3",
+    "manager_thinking": "max",
+    "member": "moonshotai/kimi-k2.7-code",
+    "member_thinking": "high"
+  },
+  "started_at": "2026-12-02T12:00:00Z",
+  "ended_at": "2026-12-02T12:20:00Z",
+  "duration_sec": 1200,
+  "end_reason": "manager_done",
+  "cost_usd": 1.5,
+  "manager_wakes": 4,
+  "model_call_retries": {
+    "total": 0,
+    "exhausted": 0
+  },
+  "plan": {
+    "revision": 1,
+    "tasks": [
+      {
+        "id": "K1",
+        "title": "Add the --limit option",
+        "owner": "m1",
+        "depends_on": [],
+        "thread": "T2",
+        "state": "closed"
+      },
+      {
+        "id": "K2",
+        "title": "Test the --limit option",
+        "owner": "m2",
+        "depends_on": [
+          "K1"
+        ],
+        "thread": "T2",
+        "state": "closed"
+      }
+    ]
+  },
+  "members": [
+    {
+      "name": "m1",
+      "role_card": "implementer",
+      "state": "stopped",
+      "tasks": [
+        "K1"
+      ],
+      "spawned_by": "call_fixture_1",
+      "usage": {
+        "input": 1000,
+        "output": 200,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "costUsd": 0.5,
+        "llmCalls": 5,
+        "compactions": 0
+      },
+      "session_file": "sessions/m1/fixture-m1.jsonl",
+      "system_prompt_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "rule_text_chars": 640
+    },
+    {
+      "name": "m2",
+      "role_card": "tester",
+      "state": "stopped",
+      "tasks": [
+        "K2"
+      ],
+      "spawned_by": "call_fixture_2",
+      "usage": {
+        "input": 900,
+        "output": 150,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "costUsd": 0.4,
+        "llmCalls": 4,
+        "compactions": 0
+      },
+      "session_file": "sessions/m2/fixture-m2.jsonl",
+      "system_prompt_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "rule_text_chars": 640
+    }
+  ],
+  "peak_live_members": 2,
+  "rules": {
+    "task.close": {
+      "enforcement": "prevented",
+      "chars": 74,
+      "max_handler_ms": 0.3,
+      "errors": 0,
+      "probe_evaluations": 0,
+      "by_hook": {
+        "task.close": {
+          "evaluations": 2,
+          "allow": 2,
+          "refuse": 0,
+          "defer": 0,
+          "notify": 0,
+          "route": 0,
+          "errors": 0
+        }
+      }
+    },
+    "task.verify": {
+      "enforcement": "prevented",
+      "chars": 108,
+      "max_handler_ms": 0.4,
+      "errors": 0,
+      "probe_evaluations": 0,
+      "by_hook": {}
+    }
+  },
+  "rule_errors": 0,
+  "notifications_dropped": 0,
+  "requests": {
+    "opened": 0,
+    "approved": 0,
+    "rejected": 0,
+    "expired": 0,
+    "approved_then_refused": 0
+  },
+  "edits": {
+    "by_tool": {
+      "write": 1,
+      "edit": 3,
+      "bash": 0
+    }
+  }
+}
