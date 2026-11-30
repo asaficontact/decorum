@@ -909,7 +909,7 @@ top-level member **`decorum`**, the record B-6 asks for, in the same shape for b
 | `overrides` | object, `<section>.<key>` → value as given | Every `--set` override the trials receive, launcher aliases included (`MIN_WORKERS` → `forum.team.min`, `BUDGET_USD` → `limits.usd_per_trial`, …); `{}` when none |
 | `dataset` | string or null | The dataset ref `<slug>@<hash>`; null without `DATASET` |
 | `tasks` | list of task ids | The tasks launched, in order |
-| `backend` | `local` or `prime` | |
+| `backend` | `local`, `prime`, or `faux` (the faux job folder of `cli.md` section 6) | |
 | `concurrency` | integer ≥ 1 | Task concurrency |
 | `models` | `{ "manager": <model id>, "member": <model id or null> }` | `member` null only in `single` mode |
 | `thinking` | `{ "manager": <level>, "member": <level or null> }` | |
@@ -979,7 +979,7 @@ and stays open (readers ignore members they do not know). Fixture: `fixtures/job
           "uniqueItems": true,
           "items": { "$ref": "#/$defs/task_id" }
         },
-        "backend": { "enum": ["local", "prime"] },
+        "backend": { "enum": ["local", "prime", "faux"] },
         "concurrency": { "type": "integer", "minimum": 1 },
         "models": {
           "type": "object",
@@ -995,8 +995,8 @@ and stays open (readers ignore members they do not know). Fixture: `fixtures/job
           "additionalProperties": false,
           "required": ["manager", "member"],
           "properties": {
-            "manager": { "type": "string", "minLength": 1 },
-            "member": { "anyOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }] }
+            "manager": { "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"] },
+            "member": { "anyOf": [{ "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"] }, { "type": "null" }] }
           }
         },
         "host_arch": { "type": "string", "minLength": 1 },

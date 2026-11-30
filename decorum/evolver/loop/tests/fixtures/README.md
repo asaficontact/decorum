@@ -2,8 +2,10 @@
 
 Evolver-only test inputs. They are **not contracts**: nothing outside `decorum/evolver/loop/` may depend on them,
 and they change without the contract procedure. The contracts and their fixtures live in
-`decorum/evolver/contracts/` (`layouts.md`, `fixtures/`). The stand-in `kernel.lock` is the contracts fixture
-`decorum/evolver/contracts/fixtures/kernel.lock`; there is no copy here.
+`decorum/evolver/contracts/` (`layouts.md`, `fixtures/`). The contracts fixture
+`decorum/evolver/contracts/fixtures/kernel.lock` gives the lock's format only: its hashes are not the hash of any
+tree. A loop test that runs faux writes its own stand-in lock in that format, with `kernel_sha256` set to `hash
+kernel` of its tree (`contracts/cli.md` section 6).
 
 | Path | What |
 |---|---|

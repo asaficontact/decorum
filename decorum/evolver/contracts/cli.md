@@ -420,7 +420,8 @@ B-8, apply); `evaluate.sh` itself sets only the settings of section 7.
   (with `complete: false` and no trials) in the rewrite just before its first job is launched; its `job` names
   that first job.
 - `trial_dir` is the absolute path of `<trial folder>/agent/decorum`, the folder that holds (or should hold)
-  `summary.json` (trial folder layout: `layouts.md`). It exists for every trial.
+  `summary.json` (trial folder layout: `layouts.md`). The field is set for every trial; the folder may be missing
+  when the trial failed outside the kernel (`layouts.md` 8.5), and readers handle that.
 - Trials are listed in the order they finished; readers sort as they need (the Evolver sorts by attempt, then
   task id, EA-19).
 - `cost_usd` of a trial is the sum over every run of it (the scored run and the runs a retry replaced), read
@@ -570,7 +571,12 @@ rewards file gives one, 6.2).
     `--rule-mode <rule-key>=describe_only` (e.g. `task.verify=describe_only`), `--rule-mode all=describe_only`
     and `--mode single` are accepted and recorded on faux as on a real backend; under `--mode single`,
     `models.member` and `models.member_thinking` null, as the real path records them; and `cost_usd`, the
-    trial's faux cost (6.2);
+    trial's faux cost (6.2). Under `--mode single`, `vote` or `peer-review` the copied schema 2 summary is
+    replaced by a schema 1 comparison summary, as those modes write (TR-2, TR-7): `mode`, `valid`, `validity`
+    (`valid`), `infra_reason` (null), `end_reason`, `cost_usd`, `duration_sec` and `models` with their thinking
+    levels, and no `schema_version`, `rules` or `rule_errors`; it validates against
+    `trace.schema.json#/$defs/comparison_summary_validity`. A rewards-file entry `"rule_error"` (or an
+    activation override) on a call with such a mode is a usage error (exit 2): those modes load no rule;
   - in `config.json`: `task.path`, to a path whose base name is the trial's task id (`layouts.md` 8.1: the task id
     of a trial is the base name of `task.path`);
   - in `result.json`: `task_name`, to the trial's task id; `agent_result.cost_usd`, to the trial's faux cost;

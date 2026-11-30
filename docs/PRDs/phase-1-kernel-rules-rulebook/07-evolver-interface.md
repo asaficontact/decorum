@@ -346,7 +346,7 @@ contract is frozen in MC (`contracts/cli.md`, `results.schema.json`); the Evolve
     sentinels are a second call with `--tasks`, started in the same window as the candidate's call, never
     part of its job).
   - `<dataset>` is the path of a dataset file in the format frozen in WC.5 (E-15b). It is a file path, not a
-    name. `results.json` records it as `<name>@<first 12 characters of the content hash>`.
+    name. `results.json` records it as `<slug>@<first 12 characters of the content hash>`, the slug being the dataset file's stem.
   - `--attempts n` (default 1): n attempts per task. An attempt is one trial of one task. Attempt k of every
     requested task is launched as one `run_baseline.sh` job, with no overrides, so `attempts[]` has one entry
     per attempt number. A pass is one run over all tasks of a split: a call with no `--tasks` and

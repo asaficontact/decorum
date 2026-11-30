@@ -110,7 +110,7 @@ Layouts (`layouts.md`)
     (e.g. `__pycache__`, `.DS_Store`); `test_all.sh` sets `PYTHONDONTWRITEBYTECODE=1`.
 17. Dataset file: today's fields plus `schema_version`, `hash` (first 12 hex of today's `content_hash`) and
     `task_meta` (`repo`, `language`, `patch_lines` = added plus removed lines of the gold patch). The ref is
-    `<name>@<hash>`. `datasets.py` needs small additions in M3 (writing `task_meta`; upgrading old files in place,
+    `<slug>@<hash>` (decision 33). `datasets.py` needs small additions in M3 (writing `task_meta`; upgrading old files in place,
     which does not change their ref).
 18. Task text: `instruction.md` in `$SWEPRO_DIR/v2/tasks/<id>/` (or `$DEEPSWE_DIR/tasks/<id>/`) with only Pier's
     canary-line strip; metadata only from the dataset file's `task_meta`. Fixtures override `SWEPRO_DIR`. The
@@ -181,3 +181,17 @@ Added after the independent review (both evaluators, round 1)
     heading; P1 `05` WC.2, W3.9, W4.1; P1 `06` Q-M3-9, Q-M4-1; P2 `04` section 6.1 row 3 (a rule row also when
     `errors` > 0); P2 `05` XP-22 (every arm takes `<T>`; the base-won describe arm); P2 `07` Q-E5-5 (split into
     `needs_m3` and `needs_m4` parts); `parallel-work-plan.md` sections 3, 4 and 5 (Q-E0-4; E5's dependencies).
+
+Added after round 2 of the review (both evaluators GO)
+
+38. Of `testing.ts` only the exported declarations are frozen. Replacing the `declare` stubs with code (W1.4,
+    W4.18) is not a contract change; changing an exported signature is.
+39. Faux calls in `--mode single`, `vote` or `peer-review` write a schema 1 comparison summary with the TR-7
+    fields instead of the copied schema 2 one; a `"rule_error"` entry or an activation override on such a call
+    exits 2 (`cli.md` section 6.1). The job `config.json` `backend` may be `faux`, and its thinking levels use the
+    enum of `results.schema.json`.
+40. W4.1 lists what a regenerated fixture must keep and what may change (P1 `05` W4.1). `trial_dir` is always set;
+    its folder may be missing after a failure outside the kernel. `splits.lock.json`'s `name` holds the slug
+    (P2 `02` section 5.13 edited). P2 `06` E5 row and WE0.5 and P1 `07` E-15 updated to match.
+41. Left as they are: `also_deferred` is exercised by a synthetic fold test, not by a trial fixture (no base rule
+    defers on the same hook as another); `loop/hook_effects.json` is a key-sorted copy compared by parsed value.
