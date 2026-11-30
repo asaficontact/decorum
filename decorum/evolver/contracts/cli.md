@@ -569,12 +569,12 @@ rewards file gives one, 6.2).
   - in `summary.json`: the call's `version.name`, `version.sha256` and `kernel.sha256` (fixture replay only; the
     scripted trial writes them itself); the call's `mode`, `rule_mode` and `rule_modes` (section 5.2), so
     `--rule-mode <rule-key>=describe_only` (e.g. `task.verify=describe_only`), `--rule-mode all=describe_only`
-    and `--mode single` are accepted and recorded on faux as on a real backend; under `--mode single`,
-    `models.member` and `models.member_thinking` null, as the real path records them; and `cost_usd`, the
-    trial's faux cost (6.2). Under `--mode single`, `vote` or `peer-review` the copied schema 2 summary is
-    replaced by a schema 1 comparison summary, as those modes write (TR-2, TR-7): `mode`, `valid`, `validity`
-    (`valid`), `infra_reason` (null), `end_reason`, `cost_usd`, `duration_sec` and `models` with their thinking
-    levels, and no `schema_version`, `rules` or `rule_errors`; it validates against
+    and `--mode single` are accepted and recorded on faux as on a real backend; and `cost_usd`, the trial's faux
+    cost (6.2). Under `--mode single`, `vote` or `peer-review` the copied schema 2 summary is instead replaced
+    by a schema 1 comparison summary, as those modes write (TR-2, TR-7): `mode`, `valid`, `validity` (`valid`),
+    `infra_reason` (null), `end_reason`, `cost_usd`, `duration_sec` and `models` with today's schema 1 keys
+    `authority`, `worker`, `authority_thinking`, `worker_thinking` (`worker` and `worker_thinking` null under
+    `single`; the TR-5 renames apply to schema 2 only), and no `schema_version`, `rules` or `rule_errors`; it validates against
     `trace.schema.json#/$defs/comparison_summary_validity`. A rewards-file entry `"rule_error"` (or an
     activation override) on a call with such a mode is a usage error (exit 2): those modes load no rule;
   - in `config.json`: `task.path`, to a path whose base name is the trial's task id (`layouts.md` 8.1: the task id
