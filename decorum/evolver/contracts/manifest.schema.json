@@ -19,7 +19,7 @@
   "properties": {
     "name": {
       "$ref": "#/$defs/version_name",
-      "description": "The version folder's name; equals the folder's base name."
+      "description": "The version's name (layouts.md sections 1.1, 1.2). The folder holding the version is normally named the same, but need not be (e.g. the Evolver's archive copy candidates/<cNNN>/version/); the manifest name, not the folder name, names the version."
     },
     "parent": {
       "description": "Name of the parent version. null only for the root version v000-base.",

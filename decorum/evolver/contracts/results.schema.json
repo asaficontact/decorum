@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "decorum/evolver/contracts/results.schema.json",
   "title": "results.json of evaluate.sh (schema_version 1)",
-  "description": "Written by decorum/evolver/evaluate.sh (phase 1 07 E-15, E-16; contracts/cli.md section evaluate.sh). Rewritten atomically after every finished trial. A real results.json holds an absolute trial_dir; the contract fixtures hold paths relative to the folder of the fixture file.",
+  "description": "Written by decorum/evolver/evaluate.sh (phase 1 07 E-15, E-16; contracts/cli.md section evaluate.sh). First written just before the first job is launched; rewritten atomically when a job starts and after every finished trial (cli.md 5.3). A real results.json holds an absolute trial_dir; the contract fixtures hold paths relative to the folder of the fixture file.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -49,13 +49,13 @@
     "dataset": {
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9-]*@[0-9a-f]{12}$",
-      "description": "<name>@<first 12 characters of the dataset file's content hash> (format in layouts.md)."
+      "description": "The dataset ref <slug>@<first 12 characters of the dataset file's content hash> (layouts.md 6.2). <slug> is the dataset file's stem (base name without .json), which datasets.py derives from the dataset's name by slugify(name); the human name itself (which may hold spaces) is never used."
     },
     "tasks_requested": {
       "description": "null without --tasks; otherwise the task ids given to --tasks, duplicates removed, in the order given.",
       "oneOf": [
         { "type": "null" },
-        { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/task_id" } }
+        { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/task_id" } }
       ]
     },
     "mode": { "enum": ["forum", "single", "vote", "peer-review"] },
@@ -205,13 +205,13 @@
         "rule_errors": {
           "type": ["integer", "null"],
           "minimum": 0,
-          "description": "summary.json rule_errors (0 for a comparison-mode summary that has no such field); null when there is no parseable summary."
+          "description": "summary.json rule_errors (0 for a comparison-mode summary that has no such field); null when there is no parseable summary (e.g. a sandbox or no_summary trial)."
         },
-        "end_reason": { "type": ["string", "null"], "minLength": 1, "description": "summary.json end_reason; null when there is no parseable summary." },
+        "end_reason": { "type": ["string", "null"], "minLength": 1, "description": "summary.json end_reason; null when there is no parseable summary (e.g. a sandbox or no_summary trial)." },
         "cost_usd": {
           "type": ["number", "null"],
           "minimum": 0,
-          "description": "Cost of this trial in dollars, summed over every run of it (the scored run and the runs it replaced). 0 on faux. null when no run reported a cost (the Evolver then charges a fallback, EA-24)."
+          "description": "Cost of this trial in dollars, summed over every run of it (the scored run and the runs it replaced). On faux, the rewards file's cost_usd (default 0, cli.md 6.2). null when no run reported a cost (the Evolver then charges a fallback, EA-24)."
         },
         "duration_sec": { "type": ["number", "null"], "minimum": 0, "description": "Wall time of the scored run; null if unknown." },
         "grade_source": {
@@ -251,7 +251,7 @@
     "summary": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["pass_rate_per_attempt", "mean", "tasks_that_flipped", "invalid", "infra_errors", "cost_usd"],
+      "required": ["pass_rate_per_attempt", "mean", "tasks_that_flipped", "invalid", "infra_errors", "cost_usd", "infra_flagged_attempts"],
       "properties": {
         "pass_rate_per_attempt": {
           "type": "array",
@@ -278,7 +278,7 @@
         },
         "infra_flagged_attempts": {
           "type": "array",
-          "description": "Optional (always written by the collector). Attempt numbers whose trials are more than 10% infra_error after retries (E-16). Always empty when tasks_requested is not null.",
+          "description": "Always written by the collector. Attempt numbers whose trials are more than 10% infra_error after retries (E-16). Always empty when tasks_requested is not null.",
           "items": { "type": "integer", "minimum": 1 },
           "uniqueItems": true
         }

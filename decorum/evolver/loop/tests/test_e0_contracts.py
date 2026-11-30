@@ -19,6 +19,8 @@ from conftest import CONTRACTS, EVOLVER, FIXTURES, LOOP_FIXTURES, REPO_ROOT
 
 TRACE_SCHEMA = REPO_ROOT / "decorum/kernel/test/trace.schema.json"
 P2_ARCH = REPO_ROOT / "docs/PRDs/phase-2-evolver/02-architecture.md"
+P2_PROTOCOL = REPO_ROOT / "docs/PRDs/phase-2-evolver/05-evaluation-protocol.md"
+P1_RULES = REPO_ROOT / "docs/PRDs/phase-1-kernel-rules-rulebook/03-rules-and-rulebook.md"
 TRIALS = ("trial-decisions", "trial-rule-error")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 EFFECT_COUNTS = ("refuse", "defer", "notify", "route")
@@ -68,6 +70,7 @@ def test_q_e0_1_every_fixture_validates():
     manifest_v = v(load(CONTRACTS / "manifest.schema.json"))
     lock_v = v(json.loads(fenced(CONTRACTS / "layouts.md", "json kernel-lock-schema")[0]))
     rulebook_v = v(json.loads(fenced(CONTRACTS / "layouts.md", "json rulebook-schema")[0]))
+    job_v = v(json.loads(fenced(CONTRACTS / "layouts.md", "json job-config-schema")[0]))
 
     seen = set()
     for p in sorted(x for x in FIXTURES.rglob("*") if x.is_file()):
@@ -84,10 +87,12 @@ def test_q_e0_1_every_fixture_validates():
             check_v.validate(load(p))
         elif rel == "kernel.lock":
             lock_v.validate(load(p))
-        elif rel == "v900-fixture/manifest.json":
+        elif re.fullmatch(r"v[0-9]{3}-[a-z0-9-]+/manifest\.json", rel):
             manifest_v.validate(load(p))
-        elif rel == "v900-fixture/rulebook.yaml":
+        elif re.fullmatch(r"v[0-9]{3}-[a-z0-9-]+/rulebook\.yaml", rel):
             rulebook_v.validate(yaml.safe_load(p.read_text()))
+        elif rel == "job-config.json":
+            job_v.validate(load(p))
         elif rel == "faux-rewards.example.json":
             assert isinstance(load(p), dict)
         elif re.fullmatch(r"trial-[a-z-]+/agent/decorum/sessions/[a-z0-9]+/[^/]+\.jsonl", rel):
@@ -96,12 +101,13 @@ def test_q_e0_1_every_fixture_validates():
         elif re.fullmatch(r"trial-[a-z-]+/(result|config)\.json|trial-[a-z-]+/verifier/reward\.json"
                           r"|trial-[a-z-]+/agent/decorum/kernel_exit\.json", rel):
             assert isinstance(load(p), dict)
-        elif re.fullmatch(r"trial-[a-z-]+/verifier/test-output\.txt|v900-fixture/(rules|playbook|team)/.+", rel):
+        elif re.fullmatch(r"trial-[a-z-]+/verifier/test-output\.txt|v[0-9]{3}-[a-z0-9-]+/(rules|playbook|team)/.+", rel):
             pass  # decoy verifier output; version-folder content (type-checked by Q-MC-1)
         else:
             pytest.fail(f"fixture file with no schema or known role: {rel}")
     for name in ("results-complete.json", "results-incomplete.json", "check-result.json", "kernel.lock",
-                 "faux-rewards.example.json", "v900-fixture/manifest.json"):
+                 "faux-rewards.example.json", "v900-fixture/manifest.json", "v000-base/manifest.json",
+                 "job-config.json"):
         assert name in seen, name
 
 
@@ -189,15 +195,54 @@ def calls_in_p2(section_prefix: str, command: str) -> set[str]:
     return flags
 
 
+def table_flags_in_p2(section_prefix: str) -> set[str]:
+    """Flags named in the table of a section of P2 02 (6.6 lists the flags of the VALIDATION and TEST calls)."""
+    text = md_section(P2_ARCH.read_text(), section_prefix, "###")
+    return set(re.findall(r"`(--[a-z][a-z0-9-]*)", text))
+
+
+def xp22_flags() -> set[str]:
+    """Every flag of the test command lines of P2 05 XP-22, which call themselves the only definition."""
+    text = P2_PROTOCOL.read_text()
+    block = text[text.index("**XP-22"):]
+    block = re.search(r"```\n(.*?)```", block, flags=re.S).group(1)
+    for line in block.splitlines():
+        if line.strip().startswith("evaluate.sh"):
+            assert line.split()[2] == "<T>", f"XP-22 passes a dataset that is not the file path <T>: {line.strip()}"
+    return set(re.findall(r"--[a-z][a-z0-9-]*", block))
+
+
+def exit_codes(title: str, level: str = "##") -> list[str]:
+    sec = md_section(cli_text(), title, level)
+    i = sec.index("| Exit | Meaning |")
+    return re.findall(r"^\| `(\d)` \|", sec[i:], flags=re.M)
+
+
 def test_q_e0_3_cli_covers_every_call_the_loop_makes():
     nv, gate, ev = cli_flags("2."), cli_flags("3."), cli_flags("5.")
     want_nv = calls_in_p2("6.1", "new_version.sh")
     want_gate = calls_in_p2("6.2", "check.sh")
-    want_ev = calls_in_p2("6.3", "evaluate.sh") | calls_in_p2("6.6", "evaluate.sh")
+    want_ev = calls_in_p2("6.3", "evaluate.sh") | table_flags_in_p2("6.6") | xp22_flags()
     assert "--dest" in want_nv and want_nv <= nv, sorted(want_nv - nv)
     assert "--workspace" in want_gate and want_gate <= gate, sorted(want_gate - gate)
     assert want_ev and want_ev <= ev, sorted(want_ev - ev)
     assert {"--dry-run", "--rule-mode", "--resume", "--tasks", "--allow-unlocked"} <= ev
+    assert "--resume" in md_section(P2_ARCH.read_text(), "6.3", "###"), "02 6.3 resumes a call with --resume"
+    assert "--attempts" in xp22_flags() and "--rule-mode" in xp22_flags()
+    # Exit codes the host relies on: evaluate.sh (EA-17) and check.sh (02 6.2), new_version.sh (02 6.1).
+    assert sorted(set(exit_codes("5."))) == ["0", "1", "2", "3"]
+    assert sorted(set(exit_codes("3."))) == ["0", "1", "2"]
+    assert exit_codes("2.") == ["0", "1", "2"]
+
+
+def test_q_e0_3_hook_effects_equal_the_doc_table():
+    """contracts/hook-effects.json equals the hook table of P1 03 section 2.2 (the doc may only change with it)."""
+    table = {}
+    for line in P1_RULES.read_text().splitlines():
+        m = re.match(r"^\| H-\d+ \| `([a-z.]+)` \| (?:before|after) \|.*\| ([^|]+) \|$", line)
+        if m:
+            table[m.group(1)] = [e for e in ("allow", "refuse", "defer", "notify", "route") if re.search(r"\b" + e + r"\b", m.group(2))]
+    assert table == load(CONTRACTS / "hook-effects.json")["hooks"]
 
 
 def test_q_e0_3_exit_codes_launcher_and_status():
@@ -298,7 +343,7 @@ def test_q_e0_4_dataset_files_resolve(name: str):
         assert text.strip()
         assert meta["repo"] and meta["language"] and isinstance(meta["patch_lines"], int)
     if name == "fixture-2":
-        ref = f"{ds['name']}@{ds['hash']}"
+        ref = f"{name}@{ds['hash']}"  # the ref is <slug>@<hash>; the slug is the file's stem
         assert load(FIXTURES / "results-complete.json")["dataset"] == ref
 
 
@@ -314,3 +359,27 @@ def test_q_e0_4_hash_outputs_and_places():
     reward = load(FIXTURES / "trial-decisions/verifier/reward.json")
     assert reward["reward"] in (0, 1)
     assert "$JOBS_DIR/$JOB_NAME" in cli_text()
+
+
+def test_fold_counts_also_deferred():
+    """TR-5: a decision counts once for its rule and once more for each rule in also_refused / also_deferred."""
+    evs = [
+        {"kind": "decision", "rule": "a.x", "hook": "task.close", "effect": "refuse", "also_refused": ["b.y"],
+         "also_deferred": ["c.z"]},
+        {"kind": "decision", "rule": "c.z", "hook": "plan.amend", "effect": "defer", "also_refused": [],
+         "also_deferred": ["d.w"]},
+    ]
+    c = fold(evs)
+    assert c == Counter({("a.x", "task.close", "refuse"): 1, ("b.y", "task.close", "refuse"): 1,
+                         ("c.z", "task.close", "defer"): 1, ("c.z", "plan.amend", "defer"): 1,
+                         ("d.w", "plan.amend", "defer"): 1})
+
+
+def test_canary_line_is_stripped():
+    ds = load(LOOP_FIXTURES / "datasets" / "fixture-20.json")
+    with_canary = [t for t in ds["tasks"]
+                   if "canary" in (LOOP_FIXTURES / "swebench-pro/v2/tasks" / t / "instruction.md").read_text().lower()]
+    assert with_canary, "one fixture task carries a canary line"
+    for t in with_canary:
+        text, _ = resolve_task(ds, t, LOOP_FIXTURES / "swebench-pro")
+        assert "canary" not in text.lower() and text.strip() and not text.startswith("\n")

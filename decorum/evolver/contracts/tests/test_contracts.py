@@ -3,6 +3,10 @@
 Run by `base_forum/scripts/test_all.sh contracts` (pytest, jsonschema, pyyaml; TypeScript from
 DECORUM_NODE_MODULES or the kernel package's node_modules). No network, no key, no Docker. The tag signatures of
 both leads are a review step, not a test.
+
+This folder is hash-locked, the planning documents are not: so this file never reads docs/. The expected sets
+below were copied from the documents at the freeze (P1 03 section 2.2 as amended by the owner's decision; P1 07
+E-5, E-6, E-15) and change only with the contracts, by the procedure of contracts/CHANGELOG.md.
 """
 
 from __future__ import annotations
@@ -26,8 +30,6 @@ ROOT = CONTRACTS.parents[2]
 KERNEL_SRC = ROOT / "decorum" / "kernel" / "src"
 TRACE_SCHEMA = ROOT / "decorum" / "kernel" / "test" / "trace.schema.json"
 FIX = CONTRACTS / "fixtures"
-DOCS = ROOT / "docs" / "PRDs"
-P1 = DOCS / "phase-1-kernel-rules-rulebook"
 
 sys.path.insert(0, str(HERE))
 import reference_hash  # noqa: E402
@@ -43,6 +45,37 @@ LOCKED_PATHS = [
 ]
 M1_HOOKS = {"thread.read", "thread.post", "task.close", "tool.call", "member.spawn", "member.resume", "trial.end"}
 EFFECTS = ["allow", "refuse", "defer", "notify", "route"]
+# P1 03 section 2.2, the "Effects accepted" column (owner's decision at the freeze: notify on every hook but message.route).
+HOOK_TABLE = {
+    "trial.start": ["notify"],
+    "trial.end": ["allow", "refuse", "notify"],
+    "plan.submit": ["allow", "refuse", "notify"],
+    "plan.amend": ["allow", "refuse", "defer", "notify"],
+    "task.assign": ["allow", "refuse", "defer", "notify"],
+    "task.start": ["allow", "refuse", "notify"],
+    "task.close": ["allow", "refuse", "defer", "notify"],
+    "member.spawn": ["allow", "refuse", "notify"],
+    "member.resume": ["allow", "refuse", "notify"],
+    "member.idle": ["notify"],
+    "thread.create": ["allow", "refuse", "defer", "notify"],
+    "thread.join": ["allow", "refuse", "defer", "notify"],
+    "thread.read": ["allow", "refuse", "notify"],
+    "thread.post": ["allow", "refuse", "notify"],
+    "thread.close": ["allow", "refuse", "notify"],
+    "message.route": ["route"],
+    "tool.call": ["allow", "refuse", "notify"],
+    "tool.result": ["notify"],
+    "usage.update": ["notify"],
+    "clock.tick": ["notify"],
+}
+# The flags of the usage lines of P1 07 E-5, E-6 and E-15.
+DOC_FLAGS = {
+    "new_version.sh": {"--dest"},
+    "check.sh": {"--real-smoke", "--out", "--workspace"},
+    "evaluate.sh": {"--attempts", "--tasks", "--mode", "--backend", "--rule-mode", "--concurrency", "--max-cost-usd",
+                    "--abort-after-invalid", "--retry-infra", "--resume", "--out", "--no-manifest-write",
+                    "--allow-unlocked", "--dry-run"},
+}
 INFRA_REASONS = ["no_summary", "kernel_crash", "config_error", "model_api", "signal", "sandbox", "no_grade"]
 TRIALS = ["trial-decisions", "trial-rule-error"]
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -93,16 +126,6 @@ def api_interface(name: str) -> dict[str, str]:
     m = re.search(r"export interface " + name + r" \{(.*?)^\}", api_text(), flags=re.S | re.M)
     assert m, f"api.ts has no interface {name}"
     return dict(re.findall(r'^\s*"([a-z.]+)":\s*([^;]+);', m.group(1), flags=re.M))
-
-
-def doc_hook_table() -> dict[str, list[str]]:
-    """Hook -> effects from the table of P1 03 section 2.2."""
-    out = {}
-    for line in (P1 / "03-rules-and-rulebook.md").read_text().splitlines():
-        m = re.match(r"^\| H-\d+ \| `([a-z.]+)` \| (?:before|after) \|.*\| ([^|]+) \|$", line)
-        if m:
-            out[m.group(1)] = [e for e in EFFECTS if re.search(r"\b" + e + r"\b", m.group(2))]
-    return out
 
 
 def node_modules() -> Path:
@@ -301,7 +324,7 @@ def test_api_ts_declares_20_hooks_with_events_and_no_outcome():
     assert re.search(r"^export const API_VERSION = 1;", text, flags=re.M)
     hooks = api_hooks()
     assert len(hooks) == 20 and len(set(hooks)) == 20
-    assert set(hooks) == set(doc_hook_table()), "api.ts hooks differ from the table of P1 03 section 2.2"
+    assert set(hooks) == set(HOOK_TABLE), "api.ts hooks differ from the hook table (P1 03 section 2.2)"
     assert set(api_interface("HookEvents")) == set(hooks)
     assert not re.search(r"\boutcome\b", text), "state.decisions[] has `effect`, never `outcome` (S-9)"
 
@@ -311,7 +334,7 @@ def test_hook_effects_json_matches_api_and_table():
     table = data["hooks"]
     assert set(table) == set(api_hooks()) and len(table) == 20
     accepts = {h: [e for e in EFFECTS if f'"{e}"' in v] for h, v in api_interface("HookAccepts").items()}
-    doc = doc_hook_table()
+    doc = HOOK_TABLE
     for h, effs in table.items():
         assert effs == [e for e in EFFECTS if e in effs], f"{h}: effects not in canonical order"
         assert effs == accepts[h], f"{h}: hook-effects.json {effs} != api.ts {accepts[h]}"
@@ -324,24 +347,18 @@ def test_hook_status_has_one_row_per_hook():
     rows = re.findall(r"^\| H-\d+ \| `([a-z.]+)` \| ([^|]+?) \|$", (CONTRACTS / "hook-status.md").read_text(), flags=re.M)
     assert sorted(h for h, _ in rows) == sorted(api_hooks())
     for h, status in rows:
-        assert status == ("raised from M1" if h in M1_HOOKS else "declared, raised from M4"), h
+        # From M4 on (W4.13, Q-M4-13) no hook stays "declared": the 13 later hooks then read "raised from M4".
+        allowed = {"raised from M1"} if h in M1_HOOKS else {"declared, raised from M4", "raised from M4"}
+        assert status in allowed, f"{h}: {status}"
 
 
 # --------------------------------------------------------------------------------------------------- cli.md
 
 
-def doc_usage_flags(text: str, command: str) -> set[str]:
-    """Flags of the first usage line of `command` in a doc (the line may wrap over several lines)."""
-    i = text.index(f"`decorum/evolver/{command} <")
-    j = text.index("`", i + 1)
-    return set(re.findall(r"--[a-z][a-z0-9-]*", text[i:j]))
-
-
 def test_cli_lists_every_flag_of_e5_e6_e15():
-    p1 = (P1 / "07-evolver-interface.md").read_text()
     cli = (CONTRACTS / "cli.md").read_text()
     for command, title in (("new_version.sh", "2."), ("check.sh", "3."), ("evaluate.sh", "5.")):
-        want = doc_usage_flags(p1, command)
+        want = DOC_FLAGS[command]
         have = flags_in(section(cli, title))
         assert want and want <= have, f"{command}: missing {sorted(want - have)}"
     ev = flags_in(section(cli, "5."))
@@ -440,3 +457,82 @@ def test_double_refusal_and_fold():
     c = fold(events)
     for eff in ("refuse", "defer", "notify", "route"):
         assert sum(v for k, v in c.items() if k[2] == eff) >= 1, eff
+
+
+# --------------------------------------------------------------------------- root version, job config, results
+
+
+def test_v000_base_stub_is_the_parent_of_v900():
+    root, child = FIX / "v000-base", FIX / "v900-fixture"
+    assert sorted(p.name for p in root.iterdir()) == ["manifest.json", "playbook", "rulebook.yaml", "rules", "team"]
+    m = load_json(root / "manifest.json")
+    validator(load_json(CONTRACTS / "manifest.schema.json")).validate(m)
+    assert (m["name"], m["parent"], m["parent_sha256"], m["changes"]) == ("v000-base", None, None, [])
+    c = load_json(child / "manifest.json")
+    assert c["parent"] == "v000-base" and c["parent_sha256"] == reference_hash.hash_version(root)
+    # Gate step 3 (frozen_content): playbook/, team/, limits and norms equal the parent's.
+    for sub in ("playbook", "team"):
+        a = {p.relative_to(root / sub): p.read_bytes() for p in (root / sub).rglob("*") if p.is_file()}
+        b = {p.relative_to(child / sub): p.read_bytes() for p in (child / sub).rglob("*") if p.is_file()}
+        assert a == b, sub
+    ra, rb = (yaml.safe_load((d / "rulebook.yaml").read_text()) for d in (root, child))
+    assert (ra["limits"], ra["norms"]) == (rb["limits"], rb["norms"])
+    rb_schema = json.loads(fenced(CONTRACTS / "layouts.md", "json rulebook-schema")[0])
+    validator(rb_schema).validate(ra)
+
+
+def test_job_config_fixture():
+    (schema,) = fenced(CONTRACTS / "layouts.md", "json job-config-schema")
+    cfg = load_json(FIX / "job-config.json")
+    validator(json.loads(schema)).validate(cfg)
+    d = cfg["decorum"]
+    assert d["version"] == "v900-fixture" and d["version_sha256"] == reference_hash.hash_version(FIX / "v900-fixture")
+    assert d["kernel_sha256"] == load_json(FIX / "kernel.lock")["kernel_sha256"]
+    assert d["rule_modes"] == {}
+
+
+def _reward(trial: Path) -> tuple[int | None, str | None]:
+    """layouts.md section 9.4: the first place that holds a reward of 0 or 1."""
+    for place, path, source in (("regrade/reward.json", ["reward"], "regrade"),
+                                ("verifier/reward.json", ["reward"], "verifier"),
+                                ("result.json", ["verifier_result", "rewards", "reward"], "pier")):
+        f = trial / place
+        if not f.is_file():
+            continue
+        x = load_json(f)
+        for k in path:
+            x = x.get(k) if isinstance(x, dict) else None
+        if isinstance(x, (int, float)) and not isinstance(x, bool) and x in (0, 1):
+            return int(x), source
+    return None, None
+
+
+def test_results_complete_trials_rederive_from_their_folders():
+    """Every trial of results-complete.json is what the collector (cli.md 5.7, layouts.md 8.5 and 9.4) derives."""
+    r = load_json(FIX / "results-complete.json")
+    for a in r["attempts"]:
+        for t in a["trials"]:
+            trial = (FIX / t["trial_dir"]).parents[1]
+            assert trial.is_dir(), t["trial_dir"]
+            cfg = load_json(trial / "config.json")
+            assert Path(cfg["task"]["path"]).name == t["task"]
+            summ = trial / "agent/decorum/summary.json"
+            reward, source = _reward(trial)
+            if not summ.is_file():
+                exit_file = trial / "agent/decorum/kernel_exit.json"
+                want = ("infra_error", "infra_invalid", "sandbox" if not exit_file.is_file() else None)
+                assert (t["outcome"], t["validity"]) == want[:2], t
+                if want[2]:
+                    assert t["infra_reason"] == want[2]
+                continue
+            s = load_json(summ)
+            if s["rule_errors"] > 0:
+                assert (t["outcome"], t["validity"], t["infra_reason"]) == ("invalid", "rule_invalid", None)
+            elif s["validity"] == "infra_invalid":
+                assert (t["outcome"], t["infra_reason"]) == ("infra_error", s["infra_reason"])
+            elif reward is None:
+                assert (t["outcome"], t["infra_reason"]) == ("infra_error", "no_grade")
+            else:
+                assert (t["outcome"], t["reward"], t["grade_source"]) == (("passed", 1, source) if reward else ("failed", 0, source))
+                assert t["cost_usd"] == s["cost_usd"] and t["end_reason"] == s["end_reason"]
+            assert t["rule_errors"] == s["rule_errors"]

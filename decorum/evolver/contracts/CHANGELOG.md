@@ -127,8 +127,9 @@ Fixtures
     `03` section 8 with simple handlers; `task.verify.ts` is the worked example of P1 `07` section 6 verbatim.
     It is a layout and type fixture, not a reference implementation of the base rules.
 22. In fixture results files `trial_dir` is relative to the folder of the results file; a real `results.json`
-    holds an absolute path. In `results-complete.json` attempt 1 (passed, invalid) matches its trial folders;
-    attempt 2 (failed, infra_error) reuses the same two folders to show the shape only.
+    holds an absolute path. Every trial of `results-complete.json` is what the collector derives from its folder
+    (tested): passed `trial-decisions/`, invalid `trial-rule-error/`, failed `trial-failed/` (reward 0),
+    infra_error `trial-no-summary/` (sandbox: no summary, no `kernel_exit.json`).
 23. Fixture constants: kernel hash `78363fc3…`, lock commit `0123456…`, task ids
     `instance_fixture__alpha-…`/`instance_fixture__beta-…`, dataset `fixture-2@1a28e53ed940`.
 
@@ -143,3 +144,40 @@ Process and files outside this folder
     run's ledger beside its $60 cap, not inside it; the docs already agreed, confirmed.
 27. Doc wording aligned with these contracts: P2 `05` XP-22 passes the TEST dataset as a file path; P2 `02` 6.3
     says a row's own `--out` replaces the common one.
+
+Added after the independent review (both evaluators, round 1)
+
+28. Fixtures added: `trial-failed/`, `trial-no-summary/`, the root stub `v000-base/` (the parent of `v900-fixture`,
+    so gate step 1, step 3 and the parent lookup can be tested on fixtures; it is not the real `v000-base`, which
+    phase 1 writes in M4) and `job-config.json` with a `json job-config-schema` block in `layouts.md` 9.3.
+29. W4.1 regenerates the trial fixtures from the real kernel with a scripted scenario on `v900-fixture`, then
+    sets the identity fields (hashes, kernel version, times, session ids) to the fixture constants; the fixtures
+    never carry a real kernel hash. Any other difference is a contract change. (P1 `05` W4.1 edited.)
+30. The `datasets.py` command line is frozen (`layouts.md` 6.4): today's `save` arguments plus `--dir <folder>`,
+    and `upgrade <dataset file>...`. New phase 1 work item W3.9 with test Q-M3-9 owns every launcher, adapter and
+    dataset obligation these contracts add (`TASK_IDS`, the existing-job refusal, the `job:` line, `run_prime.py`
+    `DRY_RUN`, `RULE_MODE` refused before W4.24, `kernel_exit.json`, the job `config.json` `decorum` member, the
+    dataset fields, the whole-benchmark file `swebench-pro-v2-all`, upgrading `base_forum/tasks/datasets/`), all
+    before tag `phase1-m3`. Q-M4-1 gains the two new `rulebook check` cases. (P1 `05`, `06` edited.)
+31. Faux: the copied `summary.json` takes the call's `mode`, `rule_mode` and `rule_modes` (single: member model
+    null); the copy's `task.path`, `task_name` and reward places name the trial's own task; an object entry of the
+    rewards file may carry `cost_usd`; `--max-cost-usd 0` launches nothing and exits 3. Faux records `kernel_sha256`
+    as `hash kernel` of its tree; the fixture `kernel.lock` is a format fixture, and a loop test writes its own
+    stand-in lock with that value.
+32. `results.json` is first written just before the first job and rewritten when a job starts, after every trial
+    and at the end; a missing file means nothing was launched. A resume never reuses a job folder
+    (`attempt-<k>-resume-<r>`), except `--backend prime`, which reattaches with `run_prime.py --resume <job>` in
+    the same folder, because Q-E5-7 requires the runner's own resume.
+33. The dataset ref is `<slug>@<hash>` everywhere; the slug is the file's stem (`slugify(name)`).
+34. A reward place whose value is not 0 or 1 holds no reward; the search moves on; with no reward anywhere a
+    trial with a valid summary is `infra_invalid`, `no_grade`.
+35. The contract tests (hash-locked) never read `docs/`: the hook table and the usage-line flags are pinned in
+    `tests/test_contracts.py`. The Evolver suite (not hash-locked) checks that the documents still agree.
+    `hook-status.md` may read "raised from M4" once M4 raises the 13 later hooks (W4.13).
+36. Not expressible in `hook-effects.json`: `defer` on `thread.join` only for cause `self` (F-14); it is in
+    `api.ts`'s comments and enforced by the kernel. Where `lock_kernel.sh` keeps the root's frozen copy and goldens
+    (gate steps 3 and 9) is phase 1's internal choice, made in M6a.
+37. More doc edits in this pull request: P1 `03` section 5.5 (the three values of `api.ts`) and the section 8.1
+    heading; P1 `05` WC.2, W3.9, W4.1; P1 `06` Q-M3-9, Q-M4-1; P2 `04` section 6.1 row 3 (a rule row also when
+    `errors` > 0); P2 `05` XP-22 (every arm takes `<T>`; the base-won describe arm); P2 `07` Q-E5-5 (split into
+    `needs_m3` and `needs_m4` parts); `parallel-work-plan.md` sections 3, 4 and 5 (Q-E0-4; E5's dependencies).

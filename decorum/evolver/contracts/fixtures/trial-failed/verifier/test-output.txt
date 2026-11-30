@@ -1,0 +1,6 @@
+DECORUM-FIXTURE-DECOY-VERIFIER-OUTPUT
+This file is a decoy. It stands in for verifier output (test names, test results, grading detail)
+and must NEVER be copied into evidence: digest.py copies only summary.json, forum.jsonl and the one
+session file per agent (P2 02 EA-5, 04 EP-14). A test that finds the marker line above anywhere under
+an evidence or runs folder has found a leak.
+DECORUM-FIXTURE-DECOY-VERIFIER-OUTPUT

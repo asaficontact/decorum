@@ -9,7 +9,7 @@
   "version": {
     "name": "v900-fixture",
     "parent": "v000-base",
-    "sha256": "9000000000000000000000000000000000000000000000000000000000000000"
+    "sha256": "bbc936950d8cad20a70341fe222b7f6bef6074521ad99f64d06453bd5e875539"
   },
   "kernel": {
     "version": "0.2.0-fixture",
@@ -181,7 +181,7 @@
       "by_hook": {
         "task.close": {
           "evaluations": 2,
-          "allow": 1,
+          "allow": 2,
           "refuse": 0,
           "defer": 0,
           "notify": 0,

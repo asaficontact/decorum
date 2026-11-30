@@ -6,7 +6,8 @@
 # repository owner; when a role is filled, replace the handle on that role's lines only.
 #   PHASE1  = the phase 1 lead and the kernel owner
 #   EVOLVER = the Evolver lead and engineers A and B
-#   BOTH    = both leads: a pull request needs an approval from each (contract files; section 7 procedure)
+#   BOTH    = both leads: by the procedure of section 7 a pull request needs an approval from each. CODEOWNERS can only
+#             request reviews; the two approvals are checked by the reviewers and by branch protection on main
 # Later lines take precedence over earlier ones (GitHub rule), so the specific paths come last.
 
 # ---- Default: phase 1 owns everything not listed below -------------------------------------------------- PHASE1
@@ -32,7 +33,8 @@
 /docs/PRDs/phase-1-kernel-rules-rulebook/      @asaficontact
 
 # ---- Evolver team ---------------------------------------------------------------------------------------- EVOLVER
-# Promoted versions v<NNN>-<slug>/ are written only by the manual promotion commit on evolver/main.
+# Promoted versions decorum/versions/v<NNN>-<slug>/ (other than v000-base) belong to the Evolver team (parallel-work-plan.md
+# section 6). CODEOWNERS has no character ranges, so each promoted folder gets its own line in the promotion pull request.
 /decorum/evolver/evaluate.sh                   @asaficontact
 /decorum/evolver/collect.py                    @asaficontact
 /decorum/evolver/loop/                         @asaficontact
@@ -41,6 +43,7 @@
 
 # ---- Both leads (contract change procedure, parallel-work-plan.md section 7) ---------------------------------- BOTH
 /decorum/kernel/src/api.ts                     @asaficontact
+/decorum/kernel/src/testing.ts                 @asaficontact
 /decorum/kernel/test/trace.schema.json         @asaficontact
 /decorum/evolver/contracts/                    @asaficontact
 /docs/PRDs/parallel-work-plan.md               @asaficontact

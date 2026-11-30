@@ -15,8 +15,9 @@ E-13, E-15b, E-16; phase 2 `02-architecture.md` 2, 5.13, 9.1; `04-proposer-and-e
 
 Conventions: "MUST" is a requirement a test may check. Paths are POSIX. JSON files are UTF-8. A "hash" is 64
 lowercase hexadecimal characters (SHA-256) unless a 12-character prefix is named. Extractable blocks: the
-fenced blocks with info strings `json rulebook-schema`, `json hash-vectors`, `json kernel-lock-schema` and
-`json dataset-schema` each hold exactly one JSON document; a test extracts them by info string.
+fenced blocks with info strings `json rulebook-schema`, `json hash-vectors`, `json kernel-lock-schema`,
+`json dataset-schema` and `json job-config-schema` each hold exactly one JSON document; a test extracts them by
+info string.
 
 ---
 
@@ -84,6 +85,18 @@ the Evolver's own records map each id to a version name. A name matching neither
   `04-tools-prompts-and-content.md` section 4 (C-5 to C-8). A card that fails to parse is a configuration error.
 - Nothing else. Frozen in phase 1 (E-2).
 
+### 1.6 Fixture version folders
+
+Two version folders under `fixtures/` are fixtures of this contract, not versions that run:
+
+| Folder | What it is | `hash version` |
+|---|---|---|
+| `fixtures/v000-base/` | A stub of the root version, so the gate's step 1 (parent lookup, `parent_sha256`), step 3 (frozen content: `limits`, `norms`, `playbook/`, `team/` equal to the parent's) and any other parent lookup can be tested on fixtures. Its `rulebook.yaml` is the base rulebook of P1 `03` section 9; `rules/` is `v900-fixture`'s without `task.verify`; `playbook/` and `team/` are byte-identical to `v900-fixture`'s; `parent` and `parent_sha256` are null. It is **not** the real `decorum/versions/v000-base/`, which phase 1 writes in M4 (its rule files, playbook and role cards will differ) | `9a83724cf3c3b4d36707aec8cb799de59dc753b748a5044356ac03f7d053054e` |
+| `fixtures/v900-fixture/` | The fixture version every trial fixture ran: the stub's rulebook with `task.verify: test_run` added and three base values changed (its `manifest.json` `changes` lists them). Its `parent_sha256` is the stub's hash above | `bbc936950d8cad20a70341fe222b7f6bef6074521ad99f64d06453bd5e875539` |
+
+A test that needs the parent of `v900-fixture` by name copies both folders side by side (1.1: lookup by folder
+name). Both hashes are fixed: a change to either folder is a contract change.
+
 ---
 
 ## 2. Rulebook schema (`rulebook.yaml`)
@@ -149,8 +162,8 @@ Caps checked elsewhere: each rule `describe` sentence is at most 200 characters,
 
 ### 2.5 JSON Schema of the parsed rulebook
 
-It accepts the base rulebook of P1 `03` section 9 and that rulebook with `task.verify: test_run` added under
-`forum` (`fixtures/v900-fixture/rulebook.yaml`).
+It accepts the base rulebook of P1 `03` section 9 (`fixtures/v000-base/rulebook.yaml`) and that rulebook with
+`task.verify: test_run` added under `forum` (`fixtures/v900-fixture/rulebook.yaml`).
 
 ```json rulebook-schema
 {
@@ -512,7 +525,8 @@ who sees step 2 fail on such a file deletes it.
 ## 5. `kernel.lock` (E-7)
 
 - Location: `decorum/evolver/kernel.lock`. Fixture: `decorum/evolver/contracts/fixtures/kernel.lock`
-  (constants of the freeze; the stand-in lock of the Evolver's tests).
+  (constants of the freeze; a FORMAT fixture: its hashes are not the hash of any tree. A loop test that runs faux
+  writes its stand-in lock in this format with `kernel_sha256` = `hash kernel` of its tree, `cli.md` section 6).
 - Written only by `lock_kernel.sh` (a person, after a reviewed kernel change); read by `new_version.sh`
   (`kernel_sha256`), `check.sh` steps 1 and 2, `evaluate.sh` (kernel-hash check) and the Evolver's `init`.
 - A JSON object with exactly these members, 2-space indented, trailing newline:
@@ -580,9 +594,9 @@ on each. A lock taken before `generate.sh` exists cannot be written: all seven k
 
 ## 6. Dataset file (WC.5, E-15b)
 
-The file `base_forum/scripts/datasets.py save` writes: `base_forum/tasks/datasets/<slug>.json` for shared
-datasets, `decorum/evolver/splits/<slug>.json` for the Evolver's splits (git-ignored; E-15b; `datasets.py` needs
-an option naming the target folder, requested in 6.4). `evaluate.sh <dataset>` takes the path of such a file
+The file `base_forum/scripts/datasets.py save` writes (6.4): `base_forum/tasks/datasets/<slug>.json` for shared
+datasets (the default folder), `decorum/evolver/splits/<slug>.json` for the Evolver's splits (git-ignored;
+E-15b; written with `--dir decorum/evolver/splits`). `evaluate.sh <dataset>` takes the path of such a file
 (cli.md).
 
 ### 6.1 Fields
@@ -602,8 +616,10 @@ Today's fields are kept with their meaning; three are added (`schema_version`, `
 | `task_meta` | object: task id → `{ repo, language, patch_lines }` | Added. Exactly one entry per id of `tasks`, no other key (6.3) |
 
 A task id matches `[A-Za-z0-9][A-Za-z0-9._-]*` (at most 255 characters), so it is a safe folder name. The
-file's **slug** is its base name without `.json`; it matches `[a-z0-9][a-z0-9-]{0,47}` and is what
-`datasets.py` derives from `name` (`slugify`).
+file's **slug** is its stem (base name without `.json`); it matches `[a-z0-9][a-z0-9-]{0,47}` and is what
+`datasets.py` derives from `name` (`slugify(name)`): e.g. name `Ansible smoke` → slug `ansible-smoke`, name
+`Collaborator's 10` → slug `collaborators-10`. `name` is the human name (it may hold spaces and capitals); a ref
+and a file path use the slug, never `name`.
 
 ### 6.2 Content hash and the dataset ref
 
@@ -614,9 +630,13 @@ file's **slug** is its base name without `.json`; it matches `[a-z0-9][a-z0-9-]{
 - It covers `benchmark` and the ordered ids only: not `name`, `description`, `how`, `created_at` or
   `task_meta`. The stored field holds those 12 characters (the full 64 are never stored).
 - Every reader recomputes it and refuses a file whose stored `hash` differs (exit 2 for a command).
-- The **dataset ref** is `<slug>@<hash>`, e.g. `fixture-2@1a28e53ed940`. `results.json` `dataset`, the
-  manifest `scores[].dataset`, the launcher's kwarg `dataset=` and `splits.lock.json` use it. Two refs are equal
-  exactly when the same benchmark tasks were listed in the same order.
+- The **dataset ref** is `<slug>@<hash>`: the file's slug (6.1), `@`, and its stored 12-character `hash`, e.g.
+  `fixture-2@1a28e53ed940`. `results.json` `dataset`, the manifest `scores[].dataset`, the job `config.json`
+  `decorum.dataset` (9.3) and the launcher's kwarg `dataset=` hold the ref. `splits.lock.json` (P2 `02` section
+  5.13) does not store the ref string: each `splits.<split>` entry records `{ name, hash, tasks }` with the
+  split file's slug in `name`, its 12-character `hash` in `hash` and the task count in `tasks`; a reader forms the
+  ref as `<name>@<hash>` of that entry. Two refs are equal exactly when the same benchmark tasks were listed in
+  the same order.
 
 ### 6.3 `task_meta`: repository, language, reference-patch size
 
@@ -636,14 +656,39 @@ Where `datasets.py save` takes them from (the writer; readers never recompute th
 
 ### 6.4 Writers, readers and files from before MC
 
-- `datasets.py save` writes all nine fields. This, the option to save into another folder (`--dir <folder>`)
-  and the upgrade below are P1 changes to `datasets.py` requested by the Evolver team (B-5); the names
-  `--dir` and `upgrade` are proposals the P1 team may rename. The writer never changes a saved dataset's `tasks`.
-- A file written before MC has the six old fields only. Adding `schema_version`, `hash` and `task_meta` to it
-  does not change its ref (the hash covers neither), so `datasets.py` upgrades such files in place
-  (`datasets.py upgrade <slug|path>`, or on the next save); this is the one permitted rewrite of a saved file.
-- The launcher reads `benchmark` and `tasks` and accepts both forms. Every Evolver reader (`evaluate.sh`,
-  `make_splits.py`, `digest.py`, `leak.py`) requires `schema_version: 1` and refuses an old-form file.
+The `datasets.py` command line for writing dataset files is frozen here (B-5: P1 changes requested by the
+Evolver team). Two forms:
+
+```
+python3 base_forum/scripts/datasets.py save --name <name> [--benchmark swebenchpro|deepswe]
+    (--tasks <task id>... | --tasks-file <file> | --from-job <job folder>) [--description <text>] [--dir <folder>]
+python3 base_forum/scripts/datasets.py upgrade <dataset file>...
+```
+
+- **`save`** keeps today's arguments exactly (`--name` required; `--benchmark`, required unless `--from-job`
+  supplies it; exactly one of `--tasks`, `--tasks-file`, `--from-job`; `--description`, default empty) and adds
+  one: **`--dir <folder>`**, the folder the file is written into, default `base_forum/tasks/datasets`. The
+  file is `<folder>/<slugify(name)>.json`; the name-uniqueness check and the refusal to overwrite apply within
+  that folder. It writes all nine fields of 6.1 (`task_meta` as 6.3 says). It never changes a saved file's
+  `tasks`. Exit 0 when the file was written; 2 on any refusal (unknown task, duplicate name, file exists, no
+  catalog entry or reference patch for a task, I/O error), with the reason on standard error; argparse usage
+  errors exit 2 as today.
+- **`upgrade <dataset file>...`** takes one or more paths of dataset files and rewrites each old-form file in
+  place, adding `schema_version: 1`, `hash` (6.2) and `task_meta` (6.3) and changing no other field. The ref
+  does not change (the hash covers neither of the added fields). A file already in the new form is checked
+  (6.2 hash, `task_meta` ids) and left byte-for-byte unchanged. Exit 0 when every file named is in the new form
+  afterwards; 2 if any file is missing, does not parse, or cannot be upgraded (a task the catalog or the task
+  root lacks), with the reason on standard error. This is the one permitted rewrite of a saved file.
+- **Who and when.** Phase 1 implements both in M3 (work item W3.9, test Q-M3-9). Before tag `phase1-m3` it
+  (a) saves the whole-benchmark file of section 7, name `SWEBench Pro V2 all`, slug `swebench-pro-v2-all`
+  (`base_forum/tasks/datasets/swebench-pro-v2-all.json`, benchmark `swebenchpro`, the 642 task ids of
+  `base_forum/tasks/catalog/swebenchpro.json` in the catalog's order), and (b) runs `upgrade` on every file in
+  `base_forum/tasks/datasets/` (`ansible-smoke.json` included), so every committed dataset file is in the new
+  form at `phase1-m3`.
+- **Readers.** The launcher reads `benchmark` and `tasks` and accepts both forms. Every Evolver reader
+  (`evaluate.sh`, `make_splits.py`, `digest.py`, `leak.py`) requires `schema_version: 1` and keeps refusing an
+  old-form file (exit 2 for a command), also after `phase1-m3`; it never upgrades a file itself. Before
+  `phase1-m3` the Evolver's tests use the loop's own fixture dataset files, which are in the new form.
 - The job's `dataset.json` (section 9.2) is a copy of the dataset object plus `slug`; it is not a dataset file.
 
 ### 6.5 JSON Schema
@@ -709,8 +754,9 @@ and nothing else.
 
 - **Metadata** (repository, language, reference-patch size) of a task id comes only from the dataset file the
   id was read from: `task_meta[<id>]` (6.3). The split script, which picks tasks before any split exists, reads
-  the candidates' metadata from a dataset file that lists the whole benchmark (saved once with
-  `datasets.py save`, e.g. name `SWE-bench Pro V2 all`), not from the catalog directly.
+  the candidates' metadata from the dataset file that lists the whole benchmark,
+  `base_forum/tasks/datasets/swebench-pro-v2-all.json` (name `SWEBench Pro V2 all`, saved by phase 1 before
+  `phase1-m3`, 6.4), not from the catalog directly.
 - **Instruction text**: the task folder is `<task root>/<task id>/`, where the task root depends on the
   dataset's `benchmark` and the launcher's existing variables (today's `run_baseline.sh` and `run_prime.py`):
 
@@ -725,9 +771,8 @@ and nothing else.
   the blank lines that follow them. No other change (no trimming, no line-ending change). No task folder of the
   current SWE-bench Pro V2 or DeepSWE checkout has such a line, so today the text is the file's content. This is
   the text the manager receives (the adapter writes it to the kernel's `--instruction-file`).
-- **Override for fixtures and tests**: set `SWEPRO_DIR` (or `DEEPSWE_DIR`) to a folder laid out the same way.
-  The Evolver's fixtures use `SWEPRO_DIR=decorum/evolver/loop/tests/fixtures/swebench-pro`
-  (`<id>/instruction.md` under its `v2/tasks/`). There is no other override.
+- **Override for fixtures and tests**: set `SWEPRO_DIR` (or `DEEPSWE_DIR`) to another folder; tests point
+  `SWEPRO_DIR` at a folder laid out the same way (`v2/tasks/<id>/instruction.md`). There is no other override.
 - A missing task folder or `instruction.md` is an error for every reader (exit 2 for a command); a missing
   `task_meta` entry likewise.
 - The task folder is the benchmark's Harbor task (`task.toml`, `instruction.md`, `environment/`, `solution/`,
@@ -753,6 +798,8 @@ and nothing else.
 
 Written by the kernel (through the adapter) into `<trial>/agent/decorum/`; the Prime coordinator syncs the same
 tree. The kernel writes no trace file with an extension other than `.json`, `.jsonl`, `.txt`, `.log` (B-4).
+After a failure outside the kernel (8.5) the folder, and `agent/` itself, may be missing altogether; a reader
+treats a missing folder as a folder with none of the entries below.
 
 | Path under `agent/decorum/` | Status | Content |
 |---|---|---|
@@ -793,9 +840,27 @@ The trial record is `result.json` and `agent/decorum/kernel_exit.json` of the tr
 - **"The kernel exited 2"** (`config_error`): `kernel_exit.json` exists and its `exit_code` is 2.
 - **"A failure outside the kernel"** (`sandbox`): `kernel_exit.json` does not exist, `summary.json` does not
   exist, and either `result.json` has a non-null `exception_info` or the job has ended without a `result.json`
-  in the trial folder. (The kernel never started or the container died under it.)
+  in the trial folder. (The kernel never started or the container died under it.) Such a trial folder is
+  guaranteed to hold only `config.json` (and `result.json` in the first case); everything else of 8.2 and 8.3
+  may be missing: `agent/` (or `agent/decorum/`, or any of its entries: `forum.jsonl`, `sessions/`,
+  `stdout.txt`, `runtime.log`), `verifier/` and any reward place of 9.4. Whatever of these exists is not read
+  for the classification, which is `infra_invalid`, `infra_reason: sandbox` (cli.md 5.7 order 2) whether or
+  not a reward place holds a reward. Fixture: `fixtures/trial-no-summary/` (8.6).
 - **Cost fallback** when no `summary.json` reports one: `result.json` `agent_result.cost_usd` (a number), else
   none.
+
+### 8.6 Trial fixtures
+
+Whole trial folders under `fixtures/`. Each stands for a trial folder of the same stand-in Prime job
+`fixture-2-20261202T100000Z` (its job `config.json` is `fixtures/job-config.json`, 9.3; `fixtures/` itself is not
+a job folder); mode `forum`, version `v900-fixture`:
+
+| Folder | Task | What it holds | Collector result (cli.md 5.7) |
+|---|---|---|---|
+| `trial-decisions/` | TASK_A (`instance_fixture__alpha-1111…-v0000…`) | A complete trial: `summary.json`, `forum.jsonl`, three sessions, `kernel_exit.json` (0), reward 1 in `verifier/reward.json` and `result.json` | `valid`, `outcome: passed`, `grade_source: verifier` |
+| `trial-failed/` | TASK_A | Byte-identical to `trial-decisions/` except the grade: `verifier/reward.json` reward 0 (`f2p_passed` 1 of `f2p_total` 3) and `result.json` `verifier_result.rewards.reward` 0 | `valid`, `outcome: failed`, `grade_source: verifier` |
+| `trial-rule-error/` | TASK_B (`instance_fixture__beta-2222…-v0000…`) | A complete trial whose `task.verify` handler threw once (`rule_errors: 1`); reward 0 | `rule_invalid`, `outcome: invalid` |
+| `trial-no-summary/` | TASK_B | A failure outside the kernel: only `config.json` and `result.json` (`verifier_result: null`, non-null `exception_info` in the Prime coordinator's shape `{ exception_type, exception_message }`); no `agent/`, no `verifier/` | `infra_invalid`, `infra_reason: sandbox`, `outcome: infra_error`, no reward |
 
 ---
 
@@ -859,6 +924,107 @@ top-level member **`decorum`**, the record B-6 asks for, in the same shape for b
   on resume. Readers that need `decorum` before the job ends take the values they launched with.
 - A job whose `config.json` has no `decorum` and whose `agents[0].kwargs` has `rulebook` and no `version` is a
   pre-phase-1 job (B-7).
+- `task_images` has one key per id of `tasks`. `models.member` and `thinking.member` are null exactly in
+  `single` mode. The schema below cannot express these two rules or the equalities above; readers check them.
+
+JSON Schema of a job `config.json` from M3. Only `decorum` is frozen: the top level is the backend's own config
+and stays open (readers ignore members they do not know). Fixture: `fixtures/job-config.json`, the Prime job
+`fixture-2-20261202T100000Z` the trial fixtures of 8.6 belong to (version `v900-fixture`, `rule_mode: enforce`,
+`rule_modes: {}`, the fixture models and thinking levels).
+
+```json job-config-schema
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:decorum:contracts:layouts:job-config",
+  "title": "Job config.json (from M3): the decorum member (B-6)",
+  "description": "The top level is the backend's own job config (Pier's or run_prime.py's) and stays open; only the decorum member is frozen (layouts.md section 9.3).",
+  "type": "object",
+  "required": ["decorum"],
+  "properties": {
+    "decorum": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version", "version", "version_dir", "version_sha256", "kernel_sha256", "mode", "rule_mode",
+        "rule_modes", "overrides", "dataset", "tasks", "backend", "concurrency", "models", "thinking",
+        "host_arch", "pi_version", "task_images", "created_at"
+      ],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "version": { "type": "string", "pattern": "^(v[0-9]{3}-[a-z0-9-]+|c-[a-z0-9-]+)$" },
+        "version_dir": { "type": "string", "pattern": "^/" },
+        "version_sha256": { "$ref": "#/$defs/sha256" },
+        "kernel_sha256": { "$ref": "#/$defs/sha256" },
+        "mode": { "enum": ["forum", "single", "vote", "peer-review"] },
+        "rule_mode": { "enum": ["enforce", "describe_only", "per_rule"] },
+        "rule_modes": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/key" },
+          "additionalProperties": { "const": "describe_only" }
+        },
+        "overrides": {
+          "type": "object",
+          "propertyNames": { "type": "string", "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_.-]*$" },
+          "additionalProperties": { "type": ["string", "number", "boolean", "null"] }
+        },
+        "dataset": {
+          "anyOf": [
+            { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,47}@[0-9a-f]{12}$" },
+            { "type": "null" }
+          ]
+        },
+        "tasks": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/task_id" }
+        },
+        "backend": { "enum": ["local", "prime"] },
+        "concurrency": { "type": "integer", "minimum": 1 },
+        "models": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["manager", "member"],
+          "properties": {
+            "manager": { "type": "string", "minLength": 1 },
+            "member": { "anyOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }] }
+          }
+        },
+        "thinking": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["manager", "member"],
+          "properties": {
+            "manager": { "type": "string", "minLength": 1 },
+            "member": { "anyOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }] }
+          }
+        },
+        "host_arch": { "type": "string", "minLength": 1 },
+        "pi_version": { "type": "string", "minLength": 1 },
+        "task_images": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/task_id" },
+          "additionalProperties": {
+            "anyOf": [
+              { "type": "string", "pattern": "^[^@\\s]+@sha256:[0-9a-f]{64}$" },
+              { "type": "null" }
+            ]
+          }
+        },
+        "created_at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "key": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$", "maxLength": 64 },
+    "task_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$" }
+  }
+}
+```
 
 ### 9.4 Reward places (E-16)
 
@@ -873,8 +1039,11 @@ Relative to the trial folder, in this order; the first place that holds a reward
 - A place "holds a reward" when the file exists, parses as a JSON object, and the value at the path above is a
   number (JSON `true`/`false` are not numbers). Otherwise the next place is tried; a file that exists without a
   reward does not stop the search.
-- The reward is 1 for a value equal to 1 and 0 for a value equal to 0; any other number is an error the
-  collector reports (and the trial gets no reward from that place).
+- The reward is 1 for a value equal to 1 and 0 for a value equal to 0. Any other number (e.g. `0.5`, `2`,
+  `-1`) means that place holds no reward: the collector logs the bad value with the trial and the place in
+  `evaluate.log`, and the search moves on to the next place. If no place yields a reward, the trial gets no
+  reward (`reward` and `grade_source` null) and, when its summary is valid, it is `infra_invalid` with
+  `infra_reason: no_grade` (cli.md 5.7 order 6).
 - `grade_source` in `results.json`: `regrade`, `verifier`, `pier` for places 1, 2, 3.
 - `verifier/reward.txt` is not a reward place.
 

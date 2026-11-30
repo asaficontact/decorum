@@ -1,0 +1,64 @@
+{
+  "backend": "prime",
+  "job_name": "fixture-2-20261202T100000Z",
+  "n_concurrent_trials": 2,
+  "agents": [
+    {
+      "import_path": "decorum_pier:DecorumForum",
+      "model_name": "moonshotai/kimi-k3",
+      "kwargs": {
+        "version": "v900-fixture",
+        "worker_model": "moonshotai/kimi-k2.7-code",
+        "authority_thinking": "max",
+        "worker_thinking": "high",
+        "commit": false,
+        "dataset": "fixture-2@1a28e53ed940"
+      }
+    }
+  ],
+  "datasets": [
+    {
+      "path": "/work/decorum/base_forum/.swebench-pro/v2/tasks",
+      "task_names": [
+        "instance_fixture__alpha-1111111111111111111111111111111111111111-v0000000000000000000000000000000000000000",
+        "instance_fixture__beta-2222222222222222222222222222222222222222-v0000000000000000000000000000000000000000"
+      ]
+    }
+  ],
+  "n_attempts": 1,
+  "kernel_sha256": "78363fc35b9157e49d588ceaf169754a831d24db0192aff3c19fc91403bb2f54",
+  "version_sha256": "bbc936950d8cad20a70341fe222b7f6bef6074521ad99f64d06453bd5e875539",
+  "decorum": {
+    "schema_version": 1,
+    "version": "v900-fixture",
+    "version_dir": "/work/decorum/decorum/versions/v900-fixture",
+    "version_sha256": "bbc936950d8cad20a70341fe222b7f6bef6074521ad99f64d06453bd5e875539",
+    "kernel_sha256": "78363fc35b9157e49d588ceaf169754a831d24db0192aff3c19fc91403bb2f54",
+    "mode": "forum",
+    "rule_mode": "enforce",
+    "rule_modes": {},
+    "overrides": {},
+    "dataset": "fixture-2@1a28e53ed940",
+    "tasks": [
+      "instance_fixture__alpha-1111111111111111111111111111111111111111-v0000000000000000000000000000000000000000",
+      "instance_fixture__beta-2222222222222222222222222222222222222222-v0000000000000000000000000000000000000000"
+    ],
+    "backend": "prime",
+    "concurrency": 2,
+    "models": {
+      "manager": "moonshotai/kimi-k3",
+      "member": "moonshotai/kimi-k2.7-code"
+    },
+    "thinking": {
+      "manager": "max",
+      "member": "high"
+    },
+    "host_arch": "arm64",
+    "pi_version": "0.85.1",
+    "task_images": {
+      "instance_fixture__alpha-1111111111111111111111111111111111111111-v0000000000000000000000000000000000000000": "registry.example.invalid/fixture/alpha@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "instance_fixture__beta-2222222222222222222222222222222222222222-v0000000000000000000000000000000000000000": null
+    },
+    "created_at": "2026-12-02T09:57:00Z"
+  }
+}

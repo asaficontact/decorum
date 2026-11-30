@@ -1,7 +1,7 @@
 {
   "name": "v900-fixture",
   "parent": "v000-base",
-  "parent_sha256": "f380985430a9175fb47f55bee98842b3c1e299b6dbfdc8037b2b7d0f2d5c75d7",
+  "parent_sha256": "9a83724cf3c3b4d36707aec8cb799de59dc753b748a5044356ac03f7d053054e",
   "created_at": "2026-12-02T10:00:00Z",
   "api_version": 1,
   "kernel_sha256": "78363fc35b9157e49d588ceaf169754a831d24db0192aff3c19fc91403bb2f54",

@@ -216,7 +216,7 @@ One file per attempt. It is what the proposer reads first; raw files are for fol
 |---|---|---|---|
 | 1 | `# <task> · <cNNN> · attempt N` | One line: stage, result (`PASS`, `FAIL`, `RULE_ERROR`, `INFRA`), validity, end reason, cost, duration, rule mode, version name | `attempt.json`, `summary.json` |
 | 2 | `## Signals` | One line of counts, always printed in full and in this order: stalls, reopens, refusals, deferrals, requests with their final states, notifications sent and dropped, unclosed tasks, rule errors, manager wakes, peak live members | section 7.3 definitions |
-| 3 | `## Rule decisions` | Table: rule, value, hook, evaluations, allow, refuse, defer, notify, route, errors. One row per rule and hook with at least one evaluation that was not an allow, sorted by rule then hook. A last row sums all other rules | `summary.json` `rules` |
+| 3 | `## Rule decisions` | Table: rule, value, hook, evaluations, allow, refuse, defer, notify, route, errors. One row per rule and hook with at least one evaluation that was not an allow or with `errors` > 0 (a handler that threw is also counted as an allow, TR-5), sorted by rule then hook. A last row sums all other rules | `summary.json` `rules` |
 | 4 | `## Plan` | Table of tasks: id, title, owner, depends on, thread, final state, reopened. Then one line for the team (member, role card) | first `plan_submitted`; `summary.json` `plan`, `members` |
 | 5 | `## Timeline` | One entry per event, in `seq` order (6.2) | `forum.jsonl` |
 | 6 | `## End` | End reason, tasks left open, pending requests; then one line `**END** { ... }` with `end_reason`, `validity`, `rule_errors`, `cost_usd`, `duration_sec`, `pass` | `summary.json`, `attempt.json` |

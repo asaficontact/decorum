@@ -282,7 +282,7 @@ export interface TrialStartEvent extends EventBase<"trial.start"> {}
 
 /**
  * H-2 `trial.end` (before): the manager ends its turn with no member working or waiting and an empty inbox.
- * Accepts: allow, refuse. A refusal sends the manager back with the reason (after the wake-limit check).
+ * Accepts: allow, refuse, notify. A refusal sends the manager back with the reason (after the wake-limit check).
  */
 export interface TrialEndEvent extends EventBase<"trial.end"> {
 	/** Ids of tasks that are neither closed nor cancelled. */
@@ -291,7 +291,7 @@ export interface TrialEndEvent extends EventBase<"trial.end"> {
 
 /**
  * H-3 `plan.submit` (before): the manager calls `submit_plan` and the plan is structurally valid.
- * Accepts: allow, refuse.
+ * Accepts: allow, refuse, notify.
  */
 export interface PlanSubmitEvent extends EventBase<"plan.submit"> {
 	readonly plan: PlanSubmission;
@@ -299,7 +299,7 @@ export interface PlanSubmitEvent extends EventBase<"plan.submit"> {
 
 /**
  * H-4 `plan.amend` (before): anyone adds, updates, cancels or reopens a task, or adds a team entry. Raised
- * once per change. Accepts: allow, refuse, defer.
+ * once per change. Accepts: allow, refuse, defer, notify.
  */
 export interface PlanAmendEvent extends EventBase<"plan.amend"> {
 	readonly change: PlanChange;
@@ -307,7 +307,7 @@ export interface PlanAmendEvent extends EventBase<"plan.amend"> {
 
 /**
  * H-5 `task.assign` (before): a task is given an owner (`assign_task`, an owner in a plan) or claimed
- * (`claim_task`). Accepts: allow, refuse, defer.
+ * (`claim_task`). Accepts: allow, refuse, defer, notify.
  */
 export interface TaskAssignEvent extends EventBase<"task.assign"> {
 	readonly assignee: string;
@@ -318,7 +318,7 @@ export interface TaskAssignEvent extends EventBase<"task.assign"> {
 
 /**
  * H-6 `task.start` (before): the kernel is about to hand a member the brief for an assigned task. Raised by
- * the kernel only (`actor.role` is `kernel`). A refusal leaves the task pending. Accepts: allow, refuse.
+ * the kernel only (`actor.role` is `kernel`). A refusal leaves the task pending. Accepts: allow, refuse, notify.
  */
 export interface TaskStartEvent extends EventBase<"task.start"> {
 	readonly member: string;
@@ -326,7 +326,7 @@ export interface TaskStartEvent extends EventBase<"task.start"> {
 	readonly open_dependencies: readonly string[];
 }
 
-/** H-7 `task.close` (before): `close_task` is called. Accepts: allow, refuse, defer. */
+/** H-7 `task.close` (before): `close_task` is called. Accepts: allow, refuse, defer, notify. */
 export interface TaskCloseEvent extends EventBase<"task.close"> {
 	readonly summary: string;
 	/** Null when not given (`evidence` is always optional in the tool schema, T-4). */
@@ -338,7 +338,7 @@ export interface TaskCloseEvent extends EventBase<"task.close"> {
 /**
  * H-8 `member.spawn` (before): the kernel is about to create one or more member sessions. Raised once per
  * action with every member it would spawn, so a refusal is all-or-nothing; from M4 `count` is 1.
- * Accepts: allow, refuse.
+ * Accepts: allow, refuse, notify.
  */
 export interface MemberSpawnEvent extends EventBase<"member.spawn"> {
 	readonly members: readonly TeamEntry[];
@@ -349,7 +349,7 @@ export interface MemberSpawnEvent extends EventBase<"member.spawn"> {
 /**
  * H-9 `member.resume` (before): the kernel is about to wake an idle member. A refusal keeps the triggering
  * message in the member's inbox; the hook is raised again when another member becomes idle or closes a
- * task. Accepts: allow, refuse.
+ * task. Accepts: allow, refuse, notify.
  */
 export interface MemberResumeEvent extends EventBase<"member.resume"> {
 	readonly member: string;
@@ -371,7 +371,7 @@ export interface MemberIdleEvent extends EventBase<"member.idle"> {
 
 /**
  * H-11 `thread.create` (before): `open_thread` is called, or a plan carries threads. Scope resolves with the
- * requested `type` (R-5). Accepts: allow, refuse, defer.
+ * requested `type` (R-5). Accepts: allow, refuse, defer, notify.
  */
 export interface ThreadCreateEvent extends EventBase<"thread.create"> {
 	readonly type: string;
@@ -382,7 +382,7 @@ export interface ThreadCreateEvent extends EventBase<"thread.create"> {
 
 /**
  * H-12 `thread.join` (before): an agent is about to become a participant. With cause `post`, a refusal
- * refuses the join only, not the post. Accepts: allow, refuse, defer (defer with cause `self` only, F-14).
+ * refuses the join only, not the post. Accepts: allow, refuse, defer (defer with cause `self` only, F-14), notify.
  */
 export interface ThreadJoinEvent extends EventBase<"thread.join"> {
 	/** The agent that would join. */
@@ -390,10 +390,10 @@ export interface ThreadJoinEvent extends EventBase<"thread.join"> {
 	readonly cause: JoinCause;
 }
 
-/** H-13 `thread.read` (before): `read_thread` is called; also probed for routing and listing (F-29, F-30). Accepts: allow, refuse. */
+/** H-13 `thread.read` (before): `read_thread` is called; also probed for routing and listing (F-29, F-30). Accepts: allow, refuse, notify. */
 export interface ThreadReadEvent extends EventBase<"thread.read"> {}
 
-/** H-14 `thread.post` (before): `post` is called. Accepts: allow, refuse. */
+/** H-14 `thread.post` (before): `post` is called. Accepts: allow, refuse, notify. */
 export interface ThreadPostEvent extends EventBase<"thread.post"> {
 	/** The text being posted (the only place post text reaches a rule). */
 	readonly text: string;
@@ -401,7 +401,7 @@ export interface ThreadPostEvent extends EventBase<"thread.post"> {
 	readonly kind: PostKind;
 }
 
-/** H-15 `thread.close` (before): `close_thread` is called. Accepts: allow, refuse. */
+/** H-15 `thread.close` (before): `close_thread` is called. Accepts: allow, refuse, notify. */
 export interface ThreadCloseEvent extends EventBase<"thread.close"> {
 	readonly summary: string;
 }
@@ -417,7 +417,7 @@ export interface MessageRouteEvent extends EventBase<"message.route"> {
 
 /**
  * H-17 `tool.call` (before): any tool call by any agent, forum tools included. `write` and `edit` can be
- * prevented; a `bash` command cannot (the kernel does not parse shell commands). Accepts: allow, refuse.
+ * prevented; a `bash` command cannot (the kernel does not parse shell commands). Accepts: allow, refuse, notify.
  */
 export interface ToolCallEvent extends EventBase<"tool.call"> {
 	readonly tool: string;
@@ -452,7 +452,7 @@ export interface UsageUpdateEvent extends EventBase<"usage.update"> {
 	readonly delta_usd: number;
 }
 
-/** H-20 `clock.tick` (after): every 30 s of trial time (TICK_SEC); none after the trial stops. Accepts: notify. */
+/** H-20 `clock.tick` (after): every 30 s of trial time (TICK_SEC in kernel/src/constants.ts, W1.2); none after the trial stops. Accepts: notify. */
 export interface ClockTickEvent extends EventBase<"clock.tick"> {
 	readonly elapsed_sec: number;
 }
@@ -741,7 +741,7 @@ export interface EffectRecord {
 
 /**
  * The state view (section 4): a read-only snapshot of the trial passed to every handler, deeply frozen.
- * Lists are capped at STATE_HISTORY_MAX (200) entries. Helpers are pure.
+ * Lists are capped at STATE_HISTORY_MAX (200; kernel/src/constants.ts, W1.2) entries. Helpers are pure.
  */
 export interface StateView {
 	/** S-1. The only clock a rule may read (R-1). */

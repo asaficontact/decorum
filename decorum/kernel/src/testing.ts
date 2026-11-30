@@ -54,7 +54,7 @@ export declare class RuleLoadError extends Error {
 /**
  * Calls the factory with the kernel's effect constructors and validates the declaration as the registry
  * does: key, scope, enforcement, value spec, default in the spec, a `describe` sentence per enum value
- * within DESCRIBE_MAX_CHARS, and only known hook names in `on` (R-12 to R-14, R-16). Throws RuleLoadError.
+ * within DESCRIBE_MAX_CHARS (kernel/src/constants.ts, W1.2), and only known hook names in `on` (R-12 to R-14, R-16). Throws RuleLoadError.
  */
 export declare function loadRule<V extends RuleValue>(factory: RuleFactory<V>): Rule<V>;
 
@@ -137,13 +137,13 @@ export interface HandlerOutcome<H extends HookName> {
 	readonly effects: readonly AcceptedEffect<H>[];
 	/** This handler alone resolved as the kernel would (F-7 to F-9). */
 	readonly outcome: "allow" | "refuse" | "defer";
-	/** The refusal reason, after truncation to RULE_TEXT_MAX_CHARS (F-13), or null. */
+	/** The refusal reason, after truncation to RULE_TEXT_MAX_CHARS (kernel/src/constants.ts, W1.2) (F-13), or null. */
 	readonly reason: string | null;
 	readonly refusal: RefuseEffect | null;
 	readonly deferral: DeferEffect | null;
 	readonly notifications: readonly NotifyEffect[];
 	readonly routing: RouteEffect | null;
-	/** Effects discarded under F-11 or F-17, a throw, or a timeout (HANDLER_TIMEOUT_MS). */
+	/** Effects discarded under F-11 or F-17, a throw, or a timeout (HANDLER_TIMEOUT_MS (kernel/src/constants.ts, W1.2)). */
 	readonly errors: readonly HandlerError[];
 	readonly ms: number;
 }

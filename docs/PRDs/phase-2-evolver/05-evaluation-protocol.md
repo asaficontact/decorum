@@ -299,10 +299,12 @@ parallel (about 90 hours on one local host, the fallback).
   common: --backend <backend> --attempts 3 --concurrency <c> --retry-infra 1 --no-manifest-write --max-cost-usd <x>
 
   evaluate.sh <R>/candidates/<W>/version   <T>     --mode forum  --rule-mode all=enforce   <common> --out <R>/finalists/test/winner
-  evaluate.sh <R>/candidates/c000/version  test-30 --mode forum  --rule-mode all=enforce   <common> --out <R>/finalists/test/base
+  evaluate.sh <R>/candidates/c000/version  <T>     --mode forum  --rule-mode all=enforce   <common> --out <R>/finalists/test/base
   evaluate.sh <R>/candidates/<W>/version   <T>     --mode forum  --rule-mode <k1>=describe_only [--rule-mode <k2>=describe_only ...]
                                                                                            <common> --out <R>/finalists/test/winner-describe
   evaluate.sh decorum/versions/c-hand      <T>     --mode forum  --rule-mode all=enforce   <common> --out <R>/finalists/test/c-hand
+  only if the base won VALIDATION (XP-19), in place of the two winner arms:
+  evaluate.sh <R>/candidates/c000/version  <T>     --mode forum  --rule-mode all=describe_only <common> --out <R>/finalists/test/base-describe
   optional, with --attempts 1:
   evaluate.sh decorum/versions/c-star      <T>     --mode forum  --rule-mode all=enforce   <common> --out <R>/finalists/test/c-star
   evaluate.sh decorum/versions/c-open      <T>     --mode forum  --rule-mode all=enforce   <common> --out <R>/finalists/test/c-open

@@ -427,8 +427,10 @@ export default rule;
 
 ### 5.5 API surface
 
-`kernel/src/api.ts` is the only kernel file a rule author needs. It exports types only: `RuleFactory`, `Rule`,
-`HookName`, one event type per hook, `StateView`, `Effect`. It carries `API_VERSION` (an integer). The file is
+`kernel/src/api.ts` is the only kernel file a rule author needs. It exports types: `RuleFactory`, `Rule`,
+`HookName`, one event type per hook, `StateView`, `Effect`. Its only values are three constants: `API_VERSION`
+(an integer) and the name lists `HOOKS` and `EFFECTS`, for the kernel and its tests; a rule file never imports a
+value (type imports only). The file is
 written and frozen at `API_VERSION = 1` in milestone MC (WC.2), with the exported signatures of
 `kernel/src/testing.ts`, so the Evolver team can build against it before the kernel implements it. A version's
 `manifest.json` records the API version it was written for; the kernel refuses a version whose API version it

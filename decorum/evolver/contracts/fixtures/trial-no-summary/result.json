@@ -1,0 +1,29 @@
+{
+  "task_name": "instance_fixture__beta-2222222222222222222222222222222222222222-v0000000000000000000000000000000000000000",
+  "config": {
+    "task": {
+      "path": "/work/decorum/jobs/fixture-2-20261202T100000Z/.tasks/instance_fixture__beta-2222222222222222222222222222222222222222-v0000000000000000000000000000000000000000"
+    },
+    "agent": {
+      "import_path": "decorum_pier:DecorumForum",
+      "model_name": "moonshotai/kimi-k3",
+      "kwargs": {
+        "version": "v900-fixture",
+        "worker_model": "moonshotai/kimi-k2.7-code",
+        "authority_thinking": "max",
+        "worker_thinking": "high",
+        "commit": false,
+        "dataset": "fixture-2@1a28e53ed940"
+      }
+    },
+    "backend": "prime"
+  },
+  "backend": "prime",
+  "started_at": "2026-12-02T11:58:00.000Z",
+  "verifier_result": null,
+  "exception_info": {
+    "exception_type": "RuntimeError",
+    "exception_message": "Fixture placeholder: the sandbox could not be started, so the kernel never ran."
+  },
+  "finished_at": "2026-12-02T11:59:10.000Z"
+}

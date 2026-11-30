@@ -150,7 +150,7 @@ Steps 7 to 11 are dynamic: they run only if the static steps passed, and stop at
 | 2 | kernel hash | `kernel_hash` | 120 s | Recomputes `main.ts hash tree <path>` (V-3) for every hash-locked path (section 3.3) and compares each with the value `kernel.lock` records for that path; `main.ts hash kernel` must equal the lock's `kernel_sha256`. No git history is needed, and a change to a hash-locked path fails here whether it is committed or not. In a checkout (no `--workspace`) in which the lock commit is reachable it also runs `git diff --quiet <lock commit> -- <the seven paths>`, so a kernel edit committed together with a new lock is caught; when the lock commit is not reachable that part is not run and the record's message says so. With `--workspace`: hashes only, no git command, and the two `kernel.lock` tooling paths (`decorum/evolver/lock_kernel.sh`, `decorum/evolver/generate.sh`) are not compared, because they are not in the workspace |
 | 3 | frozen content | `frozen_content`, then `outside_change` | 120 s | Two parts, one record each. `frozen_content`: `limits`, `norms`, `playbook/` and `team/` equal the parent's (the root is compared with the copy recorded by `lock_kernel.sh`). `outside_change`: the tree has no uncommitted change (a modified, staged, deleted or untracked file that is not git-ignored, as `git status --porcelain` lists them) outside the version folder, ignoring other folders under `decorum/versions/`, `decorum/evolver/hook-requests/`, `decorum/evolver/guides/`, `decorum/evolver/reference/`, `decorum/evolver/evaluate.sh`, `decorum/evolver/collect.py`, `decorum/evolver/loop/`, and the git-ignored `results/`, `runs/`, `splits/`. Only uncommitted changes count; a committed change to a hash-locked path is step 2's job. With `--workspace` this record is `skip`, code `workspace` |
 | 4 | static checks | `static_checks` | 120 s | Each rule file: file name equals `<key>.ts`; only type imports; default export is the last statement; no forbidden identifier (R-10); strippable syntax (R-11); a sibling test file exists. `changes` covers every difference from the parent (E-4) |
-| 5 | type check | `type_check` | 120 s | `tsc --noEmit` over the kernel API (`decorum/kernel/src/api.ts`, `testing.ts`) and the version's `rules/*.ts`, with exactly these compiler options, so the result does not depend on where the version folder lies or on any `package.json` above it: `--strict --target es2024 --module preserve --moduleResolution bundler --allowImportingTsExtensions --verbatimModuleSyntax --erasableSyntaxOnly --skipLibCheck --noEmit --types node` (types from the kernel's `node_modules`). Rule files import `../../../kernel/src/api.ts` and test files `../../../kernel/src/testing.ts`; for a folder outside `decorum/versions/` the gate type-checks a copy placed at `$TMPDIR/<x>/decorum/versions/<name>/` beside a read-only link to the tree's `decorum/kernel` |
+| 5 | type check | `type_check` | 120 s | `tsc --noEmit` over the kernel API (`decorum/kernel/src/api.ts`, `testing.ts`) and the version's `rules/*.ts`, with exactly these compiler options, so the result does not depend on where the version folder lies or on any `package.json` above it: `--strict --target es2024 --module preserve --moduleResolution bundler --allowImportingTsExtensions --verbatimModuleSyntax --erasableSyntaxOnly --skipLibCheck --noEmit --types node --typeRoots <node_modules>/@types`, where `<node_modules>` is the kernel's `node_modules` (`decorum/kernel/node_modules` of the tree) or, when the tree has none, `DECORUM_NODE_MODULES`; types come only from there. Rule files import `../../../kernel/src/api.ts` and test files `../../../kernel/src/testing.ts`; for a folder outside `decorum/versions/` the gate type-checks a copy placed at `$TMPDIR/<x>/decorum/versions/<name>/` beside a read-only link to the tree's `decorum/kernel` |
 | 6 | rulebook check | `rulebook_check` | 120 s | `main.ts rulebook check`: schema, completeness, text caps (R-13, R-17 to R-22) |
 | 7 | rule tests | `rule_tests` | 120 s | `node --test` over `rules/*.test.ts` |
 | 8 | default check | `default_check` | 120 s | For every rule key that does not exist in `v000-base`: every handler, called under the rule's default value on each matching entry of the recorded corpus, returns allow and no other effect (R-3). Built-in keys are skipped |
@@ -283,7 +283,7 @@ node decorum/kernel/src/main.ts hash kernel | hash version <dir> | hash tree <pa
 ```
 
 ```output hash version
-f380985430a9175fb47f55bee98842b3c1e299b6dbfdc8037b2b7d0f2d5c75d7
+9a83724cf3c3b4d36707aec8cb799de59dc753b748a5044356ac03f7d053054e
 ```
 
 ```output hash tree
@@ -315,7 +315,7 @@ decorum/evolver/evaluate.sh <version> <dataset> [--attempts n] [--tasks id,id,�
 | Argument | Meaning |
 |---|---|
 | `<version>` | A version name under `decorum/versions/` of the tree, or a directory path to a version folder (anywhere). One call evaluates one version |
-| `<dataset>` | The **path of a dataset file** in the format of `layouts.md` (WC.5, E-15b). It is a file path, not a name. `results.json` records it as `<name>@<first 12 characters of the content hash>` |
+| `<dataset>` | The **path of a dataset file** in the format of `layouts.md` (WC.5, E-15b). It is a file path, not a name. `results.json` records it as `<slug>@<first 12 characters of the content hash>`, the dataset ref of `layouts.md` 6.2: `<slug>` is the dataset file's stem (its base name without `.json`), which `datasets.py` derives from the dataset's `name` by `slugify(name)`; `name` itself is a human name that may hold spaces and is never used in the ref |
 
 | Flag | Value | Default | Meaning |
 |---|---|---|---|
@@ -325,11 +325,11 @@ decorum/evolver/evaluate.sh <version> <dataset> [--attempts n] [--tasks id,id,�
 | `--backend` | `local`, `prime` or `faux` | `local` | `local` launches through `run_baseline.sh`; `prime` through `base_forum/scripts/run_prime.py`; `faux` is free (section 6). Both real backends launch only through the launcher section (section 7) |
 | `--rule-mode` | `all=enforce`, `all=describe_only` or `<rule-key>=describe_only` | `all=enforce` | Repeatable (P0), passed to the launcher and from it to the kernel (K-7a, W4.24). See section 5.2 |
 | `--concurrency` | `n` | `2` (`local`), `10` (`prime`), `1` (`faux`) | Task concurrency (trials at once), passed to the launcher and recorded as `concurrency` |
-| `--max-cost-usd` | `x` | no cap | Launch no further trial once the recorded cost (`summary.cost_usd`) reaches x dollars; `stopped: "max_cost"`, exit 3 |
+| `--max-cost-usd` | `x` | no cap | Launch no further trial once the recorded cost (`summary.cost_usd`) reaches x dollars; `stopped: "max_cost"`, exit 3. `0` launches no trial (section 5.4) |
 | `--abort-after-invalid` | `n` | no limit | Stop as soon as more than n trials are `invalid` or `infra_error` (after retries); `stopped: "too_many_invalid"`, exit 3. `0` stops at the first |
 | `--retry-infra` | `n` | `0` | Re-run each `infra_error` trial up to n times; only the last run is scored; `infra_retries` records the count. An `invalid` trial is never re-run |
 | `--resume` | - | - | With `--out` naming a folder whose `results.json` has `complete: false`, run only the missing trials (section 5.4). Requires `--out` |
-| `--out` | `dir` | `decorum/evolver/results/<version name>/<dataset name>@<hash>/<UTC timestamp YYYYMMDDTHHMMSSZ>/` of the tree | Write there instead. Without `--resume` the folder must not already hold a `results.json` (exit 2) |
+| `--out` | `dir` | `decorum/evolver/results/<version name>/<slug>@<hash>/<UTC timestamp YYYYMMDDTHHMMSSZ>/` of the tree | Write there instead. Without `--resume` the folder must not already hold a `results.json` (exit 2) |
 | `--no-manifest-write` | - | - | Do not append to the version's `manifest.json` `scores` |
 | `--allow-unlocked` | - | - | Non-faux backends only: allow a call while `decorum/evolver/kernel.lock` does not exist; `results.json` then carries `unlocked: true`. Has no effect when `kernel.lock` exists (the kernel-hash check then applies) or with `--backend faux` |
 | `--dry-run` | - | - | Check everything a real call checks before it launches, print the launcher command of each job, and stop (section 5.5) |
@@ -385,9 +385,15 @@ B-8, apply); `evaluate.sh` itself sets only the settings of section 7.
 
 ### 5.3 `results.json`
 
-- Written to `<out>/results.json` and **rewritten atomically (temporary file in `<out>`, then rename) after
-  every finished trial**, so it is always a whole, valid file. Schema: `results.schema.json`; fixtures
-  `fixtures/results-complete.json` and `fixtures/results-incomplete.json`. The shape of E-15:
+- **When it is written.** `<out>/results.json` is **first written just before the first job is launched**, with
+  `complete: false`, `stopped: null`, the attempt's `attempts[]` entry (`complete: false`, no trials) and the
+  summary of no trials. It is then **rewritten atomically (temporary file in `<out>`, then rename) when a job
+  starts** (a new `attempts[]` entry, or a retry or resume job of an existing one), **after every finished
+  trial**, and once more when the call ends (setting `complete` or `stopped`), so it is always a whole, valid
+  file. **A missing `results.json` therefore means nothing was launched.** The one call that writes it without
+  launching a job is `--max-cost-usd 0` (5.4): it writes it once, with `stopped: "max_cost"` and `attempts: []`.
+  Schema: `results.schema.json`; fixtures `fixtures/results-complete.json` and
+  `fixtures/results-incomplete.json`. The shape of E-15:
 
 ```json
 { "schema_version": 1, "complete": false, "stopped": null, "unlocked": false,
@@ -407,10 +413,12 @@ B-8, apply); `evaluate.sh` itself sets only the settings of section 7.
 
 - The numbers are placeholders. `models` and `thinking` are the model ids and thinking levels of the job, read
   from its `config.json` (B-6); `member` is null only in `--mode single`. With `--backend faux` they are the
-  launcher's defaults (manager `moonshotai/kimi-k3`, `max`; member `moonshotai/kimi-k2.7-code`, `high`).
+  launcher's defaults (manager `moonshotai/kimi-k3`, `max`; member `moonshotai/kimi-k2.7-code`, `high`; member
+  null under `--mode single`).
 - `version` is the version name (section 1.2). `complete` is true only when every requested trial of every
-  attempt has its final result; it is never true while `stopped` is non-null. An `attempts[]` entry appears when
-  its job starts.
+  attempt has its final result; it is never true while `stopped` is non-null. An `attempts[]` entry is added
+  (with `complete: false` and no trials) in the rewrite just before its first job is launched; its `job` names
+  that first job.
 - `trial_dir` is the absolute path of `<trial folder>/agent/decorum`, the folder that holds (or should hold)
   `summary.json` (trial folder layout: `layouts.md`). It exists for every trial.
 - Trials are listed in the order they finished; readers sort as they need (the Evolver sorts by attempt, then
@@ -418,25 +426,38 @@ B-8, apply); `evaluate.sh` itself sets only the settings of section 7.
 - `cost_usd` of a trial is the sum over every run of it (the scored run and the runs a retry replaced), read
   from each run's `summary.json`, else from the launcher's trial record (`layouts.md`); null when no run
   reported a cost. `summary.cost_usd` is the sum of the trials' `cost_usd` (null as 0).
+- `duration_sec` of a trial is the scored run's `summary.json` `duration_sec`, else the seconds from
+  `result.json` `started_at` to `finished_at`, else null. `rule_errors` and `end_reason` come from `summary.json`
+  and are null when the scored run has no parseable summary (a `sandbox` or `no_summary` trial).
 - **What `<out>` holds**: `results.json`, `evaluate.log` (the collector's log), and `jobs/<job>/` (the job
   folders of section 7.3). The collector copies nothing out of trial folders (no verifier output). Besides
   `<out>` and `$TMPDIR`, a call writes only the `scores` entry of section 5.6.
 
 ### 5.4 Resume, retries and caps
 
-- `--resume` requires `--out`. If `<out>/results.json` has `complete: false`, only the missing trials run
-  (a trial in progress at the crash is missing). If it has `complete: true`, nothing runs and the exit is 0. If
-  `<out>` holds no `results.json` (a crash before the first trial finished), the call starts from the beginning.
+- `--resume` requires `--out`. If `<out>` holds no `results.json`, nothing was launched (5.3) and the call starts
+  from the beginning. If it has `complete: true`, nothing runs and the exit is 0. If it has `complete: false`,
+  only the missing trials run. Before deciding what is missing, the resume collects, from the job folders the
+  call already wrote under `<out>/jobs/`, every trial that finished there (its trial folder holds `result.json`)
+  but is not yet in `results.json` (a kill between a trial's end and the rewrite), so no finished trial is run
+  again and none is lost. A trial with no `result.json` in a job that was killed was in progress and is missing.
   The resumed call must name the same version (same `version_sha256`), dataset, mode, rule mode and backend as
   the recorded one; otherwise exit 2. A resume after a cap stop clears `stopped` (the caller passes the new
   `--max-cost-usd`).
-- How missing trials are launched: `local` starts a new job per attempt with only the missing tasks; `prime`
-  calls the runner's own resume on the attempt's job (`run_prime.py --resume <job folder>`, section 7.4), which
-  never starts another solution for a completed trial; `faux` re-runs the missing trials.
-- `--retry-infra n`: after an attempt's job ends, its `infra_error` trials are launched again (a new job with
-  only those tasks), up to n times per trial. Only the last run is scored.
+- **Job names; a job folder is never reused.** Attempt k's first job is `attempt-<k>`; a retry round is
+  `attempt-<k>-retry-<r>` and a resume `attempt-<k>-resume-<r>`, with r = 1, 2, … the next number of that kind
+  not yet used under `<out>/jobs/`. A resume (also one after a cap stop, and a restart of a call whose
+  `results.json` is missing) never launches into an existing job folder: it launches `attempt-<k>` for an
+  attempt with no `attempts[]` entry yet, and `attempt-<k>-resume-<r>` with only the missing tasks for an
+  attempt that has one. This holds for `local` and `faux`. The one exception is `prime`: it calls the runner's
+  own resume on the attempt's last job (`run_prime.py --resume <job folder>`, section 7.4), which continues that
+  job in its own folder and never starts another solution for a completed trial.
+- `--retry-infra n`: after an attempt's job ends, its `infra_error` trials are launched again (a new job
+  `attempt-<k>-retry-<r>` with only those tasks), up to n times per trial. Only the last run is scored.
 - `--max-cost-usd x`: once `summary.cost_usd` reaches x no further trial is started; trials already running
-  finish and are collected; then `stopped: "max_cost"`, `complete: false`, exit 3.
+  finish and are collected; then `stopped: "max_cost"`, `complete: false`, exit 3. `--max-cost-usd 0` launches
+  no trial: the call checks everything, writes `results.json` once with `stopped: "max_cost"`,
+  `complete: false`, `attempts: []`, and exits 3.
 - `--abort-after-invalid n`: as soon as more than n trials are `invalid` or `infra_error` after their retries,
   the call stops starting trials, ends its running job, keeps what finished, and writes
   `stopped: "too_many_invalid"`, `complete: false`, exit 3.
@@ -461,7 +482,7 @@ Unless `--no-manifest-write` is given, and only when `complete` is true and `tas
 `evaluate.sh` appends one entry to the version folder's `manifest.json` `scores` (schema: `manifest.schema.json`):
 
 ```json
-{ "dataset": "<name>@<hash>", "mode": "forum", "rule_mode": "enforce", "rule_modes": {}, "attempts": 1,
+{ "dataset": "<slug>@<hash>", "mode": "forum", "rule_mode": "enforce", "rule_modes": {}, "attempts": 1,
   "pass_rates": [0.65], "mean": 0.65, "cost_usd": 29.4, "results_path": "<absolute path of results.json>" }
 ```
 
@@ -529,7 +550,8 @@ the Prime resume of 7.4, and the job folder layout and trial records of `layouts
 ## 6. Faux backend
 
 Owner: the Evolver team (WE5.2; switched to the scripted trial in WE6.2). Source: E-15a; phase 2 `02` section
-6.4; phase 2 `06` E0 (faux bullets). `--backend faux`: no Docker, no model key, no verifier, no cost.
+6.4; phase 2 `06` E0 (faux bullets). `--backend faux`: no Docker, no model key, no verifier, no money spent (a trial records a cost only when the
+rewards file gives one, 6.2).
 
 ### 6.1 What a faux trial is
 
@@ -538,18 +560,43 @@ Owner: the Evolver team (WE5.2; switched to the scripted trial in WE6.2). Source
 - **From `phase1-m4`** (work item WE6.2, on phase 1's W4.18): each trial is the kernel's `--faux smoke` scripted
   trial run on the host against a temporary git repository (under `$TMPDIR`) with the given version, mode and rule
   mode, so the version's rule files really run.
-- The trial folder is written into a faux job folder `<out>/jobs/attempt-<k>/` laid out as a launcher job
-  (`layouts.md`), so `trial_dir` exists for every trial.
-- Before writing, the faux backend sets in the copied `summary.json` the call's `version.name`,
-  `version.sha256` and `kernel.sha256`, so the trial and `results.json` agree (fixture replay only).
+- The trial folder is written into a faux job folder `<out>/jobs/<job>/` laid out as a launcher job
+  (`layouts.md`), so `trial_dir` exists for every trial. `<job>` is named as for a real backend (section 7.2,
+  `job folder`; section 5.4): `attempt-<k>`, `attempt-<k>-retry-<r>` for a retry round,
+  `attempt-<k>-resume-<r>` for a resume.
+- Before writing, the faux backend sets in the copy, so the trial, its task and `results.json` agree:
+  - in `summary.json`: the call's `version.name`, `version.sha256` and `kernel.sha256` (fixture replay only; the
+    scripted trial writes them itself); the call's `mode`, `rule_mode` and `rule_modes` (section 5.2), so
+    `--rule-mode <rule-key>=describe_only` (e.g. `task.verify=describe_only`), `--rule-mode all=describe_only`
+    and `--mode single` are accepted and recorded on faux as on a real backend; under `--mode single`,
+    `models.member` and `models.member_thinking` null, as the real path records them; and `cost_usd`, the
+    trial's faux cost (6.2);
+  - in `config.json`: `task.path`, to a path whose base name is the trial's task id (`layouts.md` 8.1: the task id
+    of a trial is the base name of `task.path`);
+  - in `result.json`: `task_name`, to the trial's task id; `agent_result.cost_usd`, to the trial's faux cost;
+  - the reward places (`layouts.md` 9.4), per the rewards file: `verifier/reward.json` `reward` and `result.json`
+    `verifier_result.rewards.reward` are set to the trial's reward; a copy holds no `regrade/`. A trial of task
+    B therefore never reads as task A anywhere in its folder.
 - A trial marked `infra_error` (or the first run of one marked `infra_error_once`) has its `summary.json`
   removed, so the collector classes it `infra_invalid` with `infra_reason: no_summary` through its normal path.
+  Such a run has no reward: its `verifier/reward.json` is removed and `result.json` `verifier_result` is null,
+  and `results.json` records `reward: null`, `grade_source: null`.
 - An activation override (6.2) is written into the trial's `summary.json`.
-- Every trial: `cost_usd: 0`, `grade_source: "faux"`, `reward` from the rewards file (6.2); the reward places of
-  `layouts.md` are not read. No kernel-hash check (and so no `--allow-unlocked` concern), no host lock.
-  `results.json` has the frozen schema and is rewritten after each trial, as for a real backend. Every other flag
-  behaves as for a real backend.
-- The Evolver records a faux trial's zero cost as `cost_source: results`, `usd: 0` (EA-24, EA-25).
+- Every trial: `cost_usd` is the faux cost of 6.2 (0 unless an object entry gives `cost_usd`), read by the
+  collector through its normal path (`summary.json`, else `result.json` `agent_result.cost_usd`), so
+  `--max-cost-usd` stops a faux call as it stops a real one; `grade_source: "faux"` and `reward` from the rewards
+  file (6.2) for every run that has a reward; the collector takes the reward from the rewards file, not from
+  the reward places. No kernel-hash check (and so no `--allow-unlocked` concern), no host lock. `results.json`
+  has the frozen schema and is written and rewritten as for a real backend (5.3). Every other flag behaves as for
+  a real backend.
+- **Kernel hash.** A faux call records as `kernel_sha256` (in `results.json` and in each trial's `summary.json`
+  `kernel.sha256`) `hash kernel` of the tree it runs in (5.1), as a real call does; it reads no `kernel.lock`. A
+  test of the Evolver loop that runs faux behind a stand-in `kernel.lock` therefore writes that stand-in with
+  `kernel_sha256` set to this value. The stand-in takes its format (members, order, the seven `paths` keys) from
+  the contracts fixture `fixtures/kernel.lock` (phase 2 `06` WE0.5); the fixture is a format fixture, and its
+  constants are not the hash of any tree.
+- The Evolver records a faux trial's cost as `cost_source: results`, `usd` the recorded `cost_usd` (0 unless the
+  rewards file gives one) (EA-24, EA-25).
 
 ### 6.2 The rewards file (`DECORUM_FAUX_REWARDS`)
 
@@ -570,7 +617,7 @@ reward 1. Set to a file that is missing, does not parse, or breaks the rules bel
   | `"rule_error"` | The trial is a rule error: a copy of `trial-rule-error/` (`rule_invalid`, `outcome: invalid`), recorded with reward 0. Never retried |
   | `"infra_error"` | The trial is `infra_invalid` on every run (so it stays `infra_error` after retries) |
   | `"infra_error_once"` | The trial is `infra_invalid` on its first run only; a re-run under `--retry-infra` behaves as `1` |
-  | `{ "reward": 0 or 1, "activation": [ { "rule", "hook", "effect", "count" } ] }` | Valid trial with that reward. `activation` is optional; each item sets `rules.<rule>.by_hook.<hook>.<effect>` to `count` in the trial's `summary.json` (creating the rule and hook with all other counts 0 and `evaluations` equal to `count` if absent). `rule` is a rule key, `hook` a hook name, `effect` one of `allow`, `refuse`, `defer`, `notify`, `route`, `count` an integer ≥ 0. Items apply in order. `forum.jsonl` is not changed, so the fold invariant of TR-5 does not hold for an overridden count |
+  | `{ "reward": 0 or 1, "activation": [ { "rule", "hook", "effect", "count" } ], "cost_usd": x }` | Valid trial with that reward. `activation` and `cost_usd` are optional; no other member is allowed. `cost_usd` is a number ≥ 0, the trial's faux cost in dollars (default 0): it is written into the trial's `summary.json` and `result.json` (6.1), so it is the trial's `cost_usd` in `results.json`, counts in `summary.cost_usd`, and lets `--max-cost-usd` be tested on faux; every other entry kind costs 0. Each `activation` item sets `rules.<rule>.by_hook.<hook>.<effect>` to `count` in the trial's `summary.json` (creating the rule and hook with all other counts 0 and `evaluations` equal to `count` if absent). `rule` is a rule key, `hook` a hook name, `effect` one of `allow`, `refuse`, `defer`, `notify`, `route`, `count` an integer ≥ 0. Items apply in order. `forum.jsonl` is not changed, so the fold invariant of TR-5 does not hold for an overridden count |
 
 - A task that is not listed, and an attempt beyond the end of its list, get `1`.
 - This one format satisfies both descriptions in the docs: a file whose only key is `"*"` is exactly "task id →
@@ -578,17 +625,17 @@ reward 1. Set to a file that is missing, does not parse, or breaks the rules bel
   version hash, then task, with an optional activation override (rule, hook, effect, count)" (phase 2 `02` 6.4,
   WE0.2, WE5.7).
 
-Example (the fixture; `9000…0000` is the placeholder hash of `v900-fixture`):
+Example (the fixture, with the task ids shortened; the first key is `hash version` of `v900-fixture`):
 
 ```json
 {
-  "9000000000000000000000000000000000000000000000000000000000000000": {
+  "bbc936950d8cad20a70341fe222b7f6bef6074521ad99f64d06453bd5e875539": {
     "<TASK_A>": [1, { "reward": 1, "activation": [{ "rule": "task.verify", "hook": "task.close", "effect": "refuse", "count": 2 }] }],
     "<TASK_B>": ["rule_error", "infra_error_once"]
   },
   "*": {
     "<TASK_A>": [0, "infra_error"],
-    "<TASK_B>": [{ "reward": 0 }, 1]
+    "<TASK_B>": [{ "reward": 0, "cost_usd": 0.5 }, 1]
   }
 }
 ```
@@ -613,11 +660,11 @@ does not edit the launcher files. `evaluate.sh` depends on nothing else in the l
 | Thing | run_baseline.sh | Pier adapter | run_prime.py | Works from | Behaviour |
 |---|---|---|---|---|---|
 | `version` | `VERSION` | `version` | `VERSION` | `phase1-m3` (W3.3 to W3.5) | A name under `decorum/versions/` or a directory path. Default `v000-base0` until M4, then `v000-base`. Replaces `RULEBOOK` / kwarg `rulebook`: setting `RULEBOOK` exits 2 with a message naming `VERSION`. The adapter uploads the version folder (B-2); `run_prime.py` snapshots it into `<job>/.runtime/version` (B-4). The version name feeds the default job name. `evaluate.sh` passes the absolute path of the version folder |
-| `task list` | `DATASET` and `TASK_IDS` | - (`run_baseline.sh` passes one Pier `-i <task id>` per task, and the kwarg `dataset=<name>@<hash>`) | `DATASET` and `TASK_IDS` | `phase1-m3` (W3.5, W3.4) | `DATASET` is a dataset name (as today) or the path of a dataset file in the `layouts.md` format; it sets the benchmark and the ordered task list, and the job records it as `<name>@<hash>`. `TASK_IDS` is an explicit list of task ids, comma-separated, no spaces: run only these tasks of the dataset, in the order given. An id not in the dataset exits 2. `TASK_IDS` without `DATASET`, and `TASK_IDS` with `N_TASKS` or `TASKS`, exit 2. `evaluate.sh` always passes `DATASET=<dataset file path>`, and `TASK_IDS` whenever it runs a subset (`--tasks`, a resume, a retry) |
+| `task list` | `DATASET` and `TASK_IDS` | - (`run_baseline.sh` passes one Pier `-i <task id>` per task, and the kwarg `dataset=<slug>@<hash>`) | `DATASET` and `TASK_IDS` | `phase1-m3` (W3.5, W3.4) | `DATASET` is a dataset name (as today) or the path of a dataset file in the `layouts.md` format; it sets the benchmark and the ordered task list, and the job records it as the dataset ref `<slug>@<hash>` (`<slug>` the dataset file's stem, `layouts.md` 6.2). `TASK_IDS` is an explicit list of task ids, comma-separated, no spaces: run only these tasks of the dataset, in the order given. An id not in the dataset exits 2. `TASK_IDS` without `DATASET`, and `TASK_IDS` with `N_TASKS` or `TASKS`, exit 2. `evaluate.sh` always passes `DATASET=<dataset file path>`, and `TASK_IDS` whenever it runs a subset (`--tasks`, a resume, a retry) |
 | `task concurrency` | `CONCURRENCY` | - (Pier `-n <n>`) | `CONCURRENCY` | today; contract from `phase1-m3` (W3.5) | Trials at once, a whole number ≥ 1 (Prime: 1 to 30). Default 2. Recorded in the job `config.json` (B-6) |
 | `rule mode` | `RULE_MODE` | `rule_mode` | `RULE_MODE` | `phase1-m4` (W4.24) | One or more space-separated entries, each `all=enforce`, `all=describe_only` or `<rule-key>=describe_only`; unset or empty means `all=enforce`. `run_baseline.sh` passes it as `--ak "rule_mode=<entries>"`; `run_prime.py` puts it in the agent kwargs; the adapter adds one `--rule-mode <entry>` per entry to the kernel command (B-1). A malformed entry or a rule key the version does not have exits 2 before any trial starts. The job `config.json` records `rule_mode` (`enforce`, `describe_only`, `per_rule`) and the map `rule_modes` (B-6). From `phase1-m3` until W4.24 lands, a value other than empty or `all=enforce` exits 2 (so a rule mode is never silently dropped) |
 | `dry run` | `DRY_RUN=1` | - | `DRY_RUN=1` | `run_baseline.sh` today; with version `phase1-m3`, with rule mode `phase1-m4`; `run_prime.py` `phase1-m3` (W3.4) | Any non-empty value. Runs every check of a real launch, prints the job line and the command (7.3), launches nothing, creates no job folder, exit 0 (or 2 on a failed check). `run_baseline.sh` prints the shell-quoted `pier run …` command, which carries `--ak version=…`, one `-i` per task, `-n <concurrency>`, `-o <JOBS_DIR> --job-name <JOB_NAME>` and, from M4, `--ak rule_mode=…`. `run_prime.py` prints one line `plan: <JSON>` with keys `version`, `dataset`, `tasks`, `concurrency`, `rule_mode`, `job`; it makes no network call and needs no `PRIME_API_KEY` |
-| `job folder` | `JOBS_DIR` and `JOB_NAME` | - (Pier `-o <JOBS_DIR> --job-name <JOB_NAME>`) | `JOBS_DIR` and `JOB_NAME` | today; refusal of an existing folder from `phase1-m3` (W3.5) | The job is written to exactly `$JOBS_DIR/$JOB_NAME`. `JOBS_DIR` default `base_forum/jobs`; `JOB_NAME` must match `[A-Za-z0-9][A-Za-z0-9_-]{0,120}`, default `<benchmark>-<mode>-<version or dataset>-<UTC time>` (local) and `prime-<UTC time>` (Prime). A launch whose job folder already exists exits 2. The caller learns the path deterministically: it sets both (`evaluate.sh` passes `JOBS_DIR=<out>/jobs` and `JOB_NAME=attempt-<k>`, `attempt-<k>-retry-<r>` or `attempt-<k>-resume-<r>`), and both launchers also print the line `job: <absolute job path>`. The folder's layout (`config.json`, one trial folder per task, the trial records) is defined in `layouts.md` |
+| `job folder` | `JOBS_DIR` and `JOB_NAME` | - (Pier `-o <JOBS_DIR> --job-name <JOB_NAME>`) | `JOBS_DIR` and `JOB_NAME` | today; refusal of an existing folder from `phase1-m3` (W3.5) | The job is written to exactly `$JOBS_DIR/$JOB_NAME`. `JOBS_DIR` default `base_forum/jobs`; `JOB_NAME` must match `[A-Za-z0-9][A-Za-z0-9_-]{0,120}`, default `<benchmark>-<mode>-<version or dataset>-<UTC time>` (local) and `prime-<UTC time>` (Prime). A launch whose job folder already exists exits 2. The caller learns the path deterministically: it sets both (`evaluate.sh` passes `JOBS_DIR=<out>/jobs` and `JOB_NAME=attempt-<k>`, `attempt-<k>-retry-<r>` or `attempt-<k>-resume-<r>`, named as section 5.4 says, so it never names an existing folder), and both launchers also print the line `job: <absolute job path>`. The folder's layout (`config.json`, one trial folder per task, the trial records) is defined in `layouts.md` |
 
 The model and thinking settings keep their names (`AUTHORITY_MODEL`, `WORKER_MODEL`, `AUTHORITY_THINKING`,
 `WORKER_THINKING`; kwargs `authority_thinking`, `worker_model`, `worker_thinking`; B-8). They are not part of this
@@ -648,8 +695,13 @@ job: /abs/path/to/out/jobs/attempt-1
 ## 8. Appendix: every call the Evolver makes
 
 Every call below is expressible with the flags of this file (Q-E0-3). `<x>`, `<c>` and the other placeholders
-are those of the source section. A dataset argument is always a file path (`<D>`, `<V-file>`, `<T-file>`: the
-`datasets.evolve`, `datasets.validation`, `datasets.test` files under `decorum/evolver/splits/`).
+are those of the source section. A dataset argument is always a file path (`<D>`, `<V-file>`, `<T>`: the
+`datasets.evolve`, `datasets.validation`, `datasets.test` files under `decorum/evolver/splits/`; `<T>` is
+`decorum/evolver/splits/test-30.json`, phase 2 `05` XP-22). A call marked `needs_m3` or `needs_m4` is
+expressible from that phase 1 milestone on: before W4.24 (`phase1-m4`) the launcher accepts only an empty
+`RULE_MODE` or `all=enforce` (section 7.2), and a `<rule-key>=describe_only` entry needs a version that has that
+rule key (section 5.2), so `task.close=describe_only` is run on `v000-base` (which has the rule `task.close`),
+never on `v000-base0`.
 
 ### 8.1 `new_version.sh` (phase 2 `02` 6.1)
 
@@ -689,21 +741,22 @@ evaluate.sh <run>/candidates/c000/version <D> --dry-run                         
 evaluate.sh <run>/candidates/<cNNN>/version <V-file> --mode forum --rule-mode all=enforce --backend <backend> --attempts 2 --concurrency <c> --retry-infra 1 --no-manifest-write --max-cost-usd <x> --out <run>/finalists/validation/<cNNN>
 
 common: --backend <backend> --attempts 3 --concurrency <c> --retry-infra 1 --no-manifest-write --max-cost-usd <x>
-evaluate.sh <R>/candidates/<W>/version   <T-file> --mode forum  --rule-mode all=enforce <common> --out <R>/finalists/test/winner
-evaluate.sh <R>/candidates/c000/version  <T-file> --mode forum  --rule-mode all=enforce <common> --out <R>/finalists/test/base
-evaluate.sh <R>/candidates/<W>/version   <T-file> --mode forum  --rule-mode <k1>=describe_only [--rule-mode <k2>=describe_only ...] <common> --out <R>/finalists/test/winner-describe
-evaluate.sh <R>/candidates/c000/version  <T-file> --mode forum  --rule-mode all=describe_only <common> --out <R>/finalists/test/<describe arm>   (if the base won, XP-19)
-evaluate.sh decorum/versions/c-hand      <T-file> --mode forum  --rule-mode all=enforce <common> --out <R>/finalists/test/c-hand
+evaluate.sh <R>/candidates/<W>/version   <T> --mode forum  --rule-mode all=enforce <common> --out <R>/finalists/test/winner
+evaluate.sh <R>/candidates/c000/version  <T> --mode forum  --rule-mode all=enforce <common> --out <R>/finalists/test/base
+evaluate.sh <R>/candidates/<W>/version   <T> --mode forum  --rule-mode <k1>=describe_only [--rule-mode <k2>=describe_only ...] <common> --out <R>/finalists/test/winner-describe
+evaluate.sh <R>/candidates/c000/version  <T> --mode forum  --rule-mode all=describe_only <common> --out <R>/finalists/test/base-describe   (if the base won, XP-19)
+evaluate.sh decorum/versions/c-hand      <T> --mode forum  --rule-mode all=enforce <common> --out <R>/finalists/test/c-hand
 optional, with --attempts 1:
-evaluate.sh decorum/versions/c-star      <T-file> --mode forum  --rule-mode all=enforce <common> --out <R>/finalists/test/c-star
-evaluate.sh decorum/versions/c-open      <T-file> --mode forum  --rule-mode all=enforce <common> --out <R>/finalists/test/c-open
-evaluate.sh decorum/versions/v000-base   <T-file> --mode single --rule-mode all=enforce <common> --out <R>/finalists/test/single
+evaluate.sh decorum/versions/c-star      <T> --mode forum  --rule-mode all=enforce <common> --out <R>/finalists/test/c-star
+evaluate.sh decorum/versions/c-open      <T> --mode forum  --rule-mode all=enforce <common> --out <R>/finalists/test/c-open
+evaluate.sh decorum/versions/v000-base   <T> --mode single --rule-mode all=enforce <common> --out <R>/finalists/test/single
 ```
 
 ### 8.5 Setup check and integration (phase 2 `05` section 5, `07` Q-E5-5, Q-E5-7)
 
 ```
 evaluate.sh <c-hand|c-star|c-open path> <D> --tasks <t1>,<t2>,<t3> --attempts 1 (+ common)            setup-check part (c)
-evaluate.sh v000-base0 <dataset file> --backend local --tasks a,b --concurrency 2 --rule-mode task.verify=describe_only --allow-unlocked --dry-run
-evaluate.sh v000-base0 <dataset file> --backend prime --tasks a,b --concurrency 10 --rule-mode all=enforce --allow-unlocked --dry-run
+evaluate.sh v000-base0 <dataset file> --backend local --tasks a,b --concurrency 2 --rule-mode all=enforce --allow-unlocked --dry-run                  Q-E5-5 (a), needs_m3
+evaluate.sh v000-base <dataset file> --backend local --tasks a,b --concurrency 2 --rule-mode task.close=describe_only --allow-unlocked --dry-run      Q-E5-5 (b), needs_m4
+evaluate.sh v000-base0 <dataset file> --backend prime --tasks a,b --concurrency 10 --rule-mode all=enforce --allow-unlocked --dry-run                 Q-E5-7, needs_m3
 ```

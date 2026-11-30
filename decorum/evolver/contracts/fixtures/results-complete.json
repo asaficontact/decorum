@@ -39,8 +39,8 @@
           "infra_retries": 0,
           "rule_errors": 0,
           "end_reason": "manager_done",
-          "cost_usd": 1.25,
-          "duration_sec": 912,
+          "cost_usd": 0.05296,
+          "duration_sec": 570.0,
           "grade_source": "verifier"
         },
         {
@@ -54,8 +54,8 @@
           "infra_retries": 0,
           "rule_errors": 1,
           "end_reason": "manager_done",
-          "cost_usd": 0.95,
-          "duration_sec": 640,
+          "cost_usd": 0.026504,
+          "duration_sec": 270.0,
           "grade_source": "verifier"
         }
       ]
@@ -68,7 +68,7 @@
       "trials": [
         {
           "task": "instance_fixture__alpha-1111111111111111111111111111111111111111-v0000000000000000000000000000000000000000",
-          "trial_dir": "trial-decisions/agent/decorum",
+          "trial_dir": "trial-failed/agent/decorum",
           "reward": 0,
           "outcome": "failed",
           "valid": true,
@@ -77,13 +77,13 @@
           "infra_retries": 0,
           "rule_errors": 0,
           "end_reason": "manager_done",
-          "cost_usd": 1.1,
-          "duration_sec": 1003,
+          "cost_usd": 0.05296,
+          "duration_sec": 570.0,
           "grade_source": "verifier"
         },
         {
           "task": "instance_fixture__beta-2222222222222222222222222222222222222222-v0000000000000000000000000000000000000000",
-          "trial_dir": "trial-rule-error/agent/decorum",
+          "trial_dir": "trial-no-summary/agent/decorum",
           "reward": null,
           "outcome": "infra_error",
           "valid": false,
@@ -92,8 +92,8 @@
           "infra_retries": 1,
           "rule_errors": null,
           "end_reason": null,
-          "cost_usd": 0.4,
-          "duration_sec": 75,
+          "cost_usd": null,
+          "duration_sec": 70,
           "grade_source": null
         }
       ]
@@ -108,7 +108,7 @@
     "tasks_that_flipped": 1,
     "invalid": 1,
     "infra_errors": 1,
-    "cost_usd": 3.7,
+    "cost_usd": 0.132424,
     "infra_flagged_attempts": [
       2
     ]

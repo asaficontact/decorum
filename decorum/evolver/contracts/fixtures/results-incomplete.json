@@ -39,8 +39,8 @@
           "infra_retries": 0,
           "rule_errors": 0,
           "end_reason": "manager_done",
-          "cost_usd": 1.25,
-          "duration_sec": 912,
+          "cost_usd": 0.05296,
+          "duration_sec": 570.0,
           "grade_source": "verifier"
         }
       ]
@@ -54,7 +54,7 @@
     "tasks_that_flipped": 0,
     "invalid": 0,
     "infra_errors": 0,
-    "cost_usd": 1.25,
+    "cost_usd": 0.05296,
     "infra_flagged_attempts": []
   }
 }
