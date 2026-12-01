@@ -9,9 +9,9 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
 |---|---|
 | Updated | 2026-12-01 |
 | Branch base | `phase1-contracts` (`1fa23a9`) |
-| Last tag | `evolver-e3` (also `evolver-e1`, `evolver-e2`) |
-| In progress | Confirmation review of the final-review fixes; combined suite on `evolver/main` |
-| Next | Merge the integration; final review of the whole branch; tags `evolver-e4`, `evolver-e5`; full `test_all.sh`; PR `evolver/main` -> `main` |
+| Last tag | `evolver-e5` (and `evolver-e1` to `evolver-e4`) |
+| In progress | PR `evolver/main` -> `main` for the owner's review |
+| Next | E6 free integration at `phase1-m4`; paid steps only on the owner's go-ahead (see below) |
 | Phase 1 tags seen | `phase1-contracts`, `phase1-m0`, `phase1-m1`, `phase1-m3` (merged into `evolver/main`) |
 
 ## Milestones
@@ -21,8 +21,8 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
 | E1 archive, fake backend, loop skeleton | merged (PR #14) | `evolver-e1` | `init`, `run`, `noise`, `status`, `raise-cap`, `release-hold` on fakes; kill anywhere and resume | GO round 2 (32-run kill fuzz clean) |
 | E2 selection, gates, acceptance, simulation | done | `evolver-e2` | whole rounds with real gates on fakes; promote; readjudicate; acceptance simulation; MDE | GO: coverage + adversarial |
 | E3 evidence | done (#16, #24, e3-fixes merged); follow-up tracked: terminal collection of pending infra trials | `evolver-e3` | full evidence folder from fake trials; held-out leak test end to end | GO round 2 |
-| E4 workspace, real proposer | merged (#26); loop integration running; Q-E4-10 to rerun when Docker is up; paid Q-E4-8 awaits the owner | | real exported workspace, container command, isolation gate | GO after 4 review rounds (kill safety, cost, Linux chmod) |
-| E5 `evaluate.sh`, collector, splits | merged (#20), stop file (R-E-2) merged; `needs_m3` tests green at `phase1-m3` (Q-E5-5 (a) dry launch through `run_baseline.sh`; Q-E5-4 real splits 20/20/30, byte-identical to `datasets.py save`); loop over faux in integration | | `evaluate.sh --backend faux|local`, dry runs | GO (round 2) |
+| E4 workspace, real proposer | done; integrated into the loop; Q-E4-10 (live, $0) to rerun when Docker is up; paid Q-E4-8 awaits the owner | `evolver-e4` | real exported workspace, container command, isolation gate, PROPOSE/REPAIR in the loop | GO (4 module rounds, loop review GO, confirmation GO) |
+| E5 `evaluate.sh`, collector, splits | done; loop over `evaluate.sh` on faux; stop file; `needs_m3` tests green | `evolver-e5` | `evaluate.sh --backend faux|local`, dry runs, real splits | GO (fixes confirmed) |
 | E6 real trials | waits for `phase1-m4` | | | |
 | E7 real gate, setup check | waits for `phase1-m6a` | | | |
 | E8, E9 | E9 code merged (#23); E8 configs, pre-registration template, runbook merged (#22); E7/E8 free commands building; paid steps only on the owner's go-ahead | | `finalists`, `test`, `report` on fakes | E9 GO (round 2) |
@@ -76,6 +76,12 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
 - Known limit until `phase1-m4` brings STOP support to `run_baseline.sh`: with a launcher that ignores `<job>/STOP`
   and tasks still queued, a trial started after the cost cap is ended with the job and re-run by `--resume`
   (overrun about `concurrency ×` one trial); trials running at the cap always finish and are recorded.
+
+- 2026-12-01: confirmation review of all final-review fixes GO; two low items fixed. Guide text for phase 1 (the
+  two forms of the expected decision, guide 04's stage 0 section, 10 corrections to the pasted WE5.8 text) handed
+  over in `docs/PRDs/status/handover/guides-text-for-phase1.md`. Full `base_forum/scripts/test_all.sh` on the final
+  head: every suite green, zero skips (runtime 313, typecheck 1, adapter 37, scripts 187, viewer-py 127,
+  viewer-node 19, contracts 26, evolver 874, gate 59). Tags `evolver-e4`, `evolver-e5`; PR to `main` opened.
 
 ## Decisions made where the docs are silent
 
