@@ -31,8 +31,8 @@ base_forum/
 ## How a trial runs
 
 Pier starts the task's sandbox (no network except the model provider's API), uploads the runtime (`decorum/kernel`,
-and the version folder `decorum/versions/v000-base0` once it exists) and the rulebook, and runs
-`node /installed-agent/decorum/kernel/src/main.ts run` with the task's instruction.
+`decorum/prompts` and the version folder, `decorum/versions/v000-base` by default), and runs
+`node /installed-agent/decorum/kernel/src/main.ts run --version-dir ...` with the task's instruction.
 
 The image installer reuses existing system tools and installs only missing prerequisites. It checks that curl,
 xz, git, ripgrep and fd run before the sandbox's network closes; existing tools are not requested for upgrade.

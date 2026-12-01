@@ -231,6 +231,44 @@ Successors of today's `runtime.test.ts` (26 tests) and `prompts.test.ts` (3 test
 | `prompts.test.ts`: prompt follows rule values | The reference guide changes with values (Q-M4-18) |
 | `prompts.test.ts`: worker prompt carries persona, thread, agreement | Snapshot of `member.md.j2` and `brief.md.j2` |
 
+Deviations recorded at M4 (integration, 1 December 2026):
+
+- Q-M2-1: `kernel/test/prompt-corpus.test.ts` and `kernel/test/prompt-corpus/` are deleted (owner cut 5: M2 folded
+  into M4, Q-M2-1 dropped); the base-0 prompts it pinned are gone. Its successor is Q-M4-18 (template snapshots).
+- `prompts.test.ts` is deleted: its three tests pinned base-0's forum prompts (`authoritySystemPrompt`,
+  `workerSystemPrompt`), removed with forum v2; the successors are in `templates.test.ts` (the last three rows of
+  the table above). It held no comparison-mode prompt test; those are Q-M4-23's part in `templates.test.ts`.
+- `rules.test.ts`: the six base-0 rulebook parser tests are deleted with the parser (`rulebook.ts` keeps only the
+  comparison modes' legacy shape); R-17 to R-22 are `registry.test.ts`, the budget flags as `--set` aliases are
+  `cli.test.ts`. Kept: the limits check. The forum-numbering test is replaced by a Forum v2 thread and post test.
+- `rules-behaviour-base0.test.ts` (base-0 `posting` and the resume half of the live cap) is deleted, fully covered
+  by `rules-behaviour.test.ts` ("thread.post", "team.max_live") and `lifecycle.test.ts` (refused resume retried).
+- The runtime successors that live in another file are listed in `runtime.test.ts`'s header.
+- Q-M1-8, rule-key lint: the allowed file is `options.ts` only. The detector reads the base-1 keys from
+  `versions/v000-base/rules`: reads of `forum[...]` / `thread_types[...][...]` for every rule key, and strings
+  equal to a rule key that is not also a hook name (object-literal keys and longer text are not flagged).
+- Q-M1-10 runs on base-1 (v000-base's 19 rules plus v900-fixture's `task.verify` at `test_run`).
+- Forum goldens (Q-M1-2, Q-M2-5, Q-M3-7 successors): `forum.golden.json` was re-recorded once on base-1
+  (`smoke-forum` plus nine scripted scenarios). For schema 2 the normaliser drops what depends on timing: event
+  timestamps and `message_seq`; in the summary, model calls, wakes, per-agent usage, prompt hashes,
+  `edits.by_tool.bash` (shared-checkout overlap) and the rule counts of `tool.call`, `tool.result`,
+  `usage.update` and `member.resume`; in forum views, the results of `list_tasks`, `list_threads` and
+  `read_thread` (snapshots of state other agents change). New happens-before pairs for schema 2:
+  refused-decision-then-agent, plan-then-spawn, start-then-close, stop-vs-close. The sensitivity test (c) runs
+  on `forum-manager-refusal`.
+- Q-M4-23: the pinned comparison goldens are byte-identical; the in-process harness gives the comparison modes
+  base-0's rulebook (`rulebook.ts` `BASE_RULEBOOK`), and the CLI smoke from `v000-base` ignores only
+  `rulebook.name` and `rulebook.description` (the legacy view of base-1 equals base-0's otherwise).
+- Prime (deferred): `run_prime.py` and the adapter's legacy `rulebook` kwarg now use the default version
+  `v000-base`; `PRIME_LEGACY_VERSION` is gone with `v000-base0`.
+- Q-M4-13: `coverage.test.ts` stays parked (`.pending`). Run once on the integrated build (no hook is declared
+  only any more), its collection lacks: the `(task.assign, defer)` pair applied; the values `request.timeout_sec
+  30` and `team.max 0` in force; tool errors of `wait`, `amend_plan`, `assign_task`, `reopen_task`, `decide` and
+  `merge_member` in a real trial (they are tested on the fake-forum harness, which the collector does not see).
+  Enabling it also runs the whole suite a second time inside `test_all.sh`.
+- Kernel fix found by the no-lost-wake successor: the manager's `wait` returns with the no-work notice when its
+  last working member goes idle while it waits (before, only the wait's timeout ended it).
+
 ### M5 — Readers
 
 | Id | Test | Pass condition |
