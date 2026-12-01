@@ -61,7 +61,7 @@ import collect
 from loop import dataset_file, decisions, evolve, hashes, leak, workspace
 from loop import proposer as proposer_lib
 from loop.archive import Archive, ArchiveError, read_json, write_text_atomic
-from loop.backend import Backend, CheckResult, EvalRequest, git_head, run_process_group
+from loop.backend import Backend, CheckResult, EvalRequest, ScriptCommands, git_head
 
 EVOLVER = Path(__file__).resolve().parents[1]
 TREE = EVOLVER.parents[1]
@@ -184,50 +184,9 @@ class ReplayDecisions(decisions.GateDecisions):
         return self._corpus
 
 
-class LocalScriptCommands:
-    """Phase 1's real `check.sh` and `new_version.sh` (02 sections 6.1, 6.2; `contracts/cli.md` 2, 3; EA-54), as
-    E7's `backend.ScriptCommands` runs them (used instead when `loop.backend` has it)."""
-
-    def __init__(self, tree: Path, *, log_dir: Path, gate_timeout_sec: float):
-        self.tree, self.log_dir, self.gate_timeout_sec = Path(tree).resolve(), Path(log_dir), gate_timeout_sec
-
-    def environment(self, env: dict | None = None) -> dict:
-        packages = self.tree / "decorum" / "kernel" / "node_modules"
-        own = {"DECORUM_NODE_MODULES": str(packages)} if packages.is_dir() else {}
-        return {**os.environ, **own, **(env or {})}
-
-    def check(self, version_dir: Path, out_dir: Path, env: dict, workspace: bool = False) -> CheckResult:
-        out_dir = Path(out_dir)
-        out_dir.mkdir(parents=True, exist_ok=True)
-        command = [str(self.tree / "decorum" / "evolver" / "check.sh"), str(Path(version_dir).resolve()),
-                   "--out", str(out_dir.resolve())]
-        exit_code, timed_out = run_process_group(command, log_path=out_dir / "stdout.log",
-                                                 timeout_sec=self.gate_timeout_sec, poll_sec=5.0,
-                                                 env=self.environment(env), cwd=self.tree)
-        if timed_out:
-            return CheckResult(None, True, [])
-        if exit_code not in (0, 1):
-            return CheckResult(2 if exit_code is None else exit_code, False, [])
-        try:
-            records = json.loads((out_dir / "check-result.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return CheckResult(2, False, [])
-        return CheckResult(exit_code, False, records if isinstance(records, list) else [])
-
-    def new_version(self, parent: str, name: str, dest: Path, cwd: Path) -> int:
-        dest = Path(dest).resolve()
-        script = dest.parent / "evolver" / "new_version.sh"  # the tree `dest` belongs to (the workspace's copy)
-        exit_code, _ = run_process_group([str(script), parent, name, "--dest", str(dest)],
-                                         log_path=self.log_dir / "new_version.log", timeout_sec=60, poll_sec=5.0,
-                                         env=self.environment(), cwd=Path(cwd))
-        return 2 if exit_code is None else exit_code
-
-
-def script_commands(tree: Path, log_dir: Path, gate_timeout_sec: float):
-    from loop import backend as backend_lib
-    if hasattr(backend_lib, "ScriptCommands"):  # E7 merged: use its class
-        return backend_lib.ScriptCommands(tree, log_dir=log_dir, gate_timeout_sec=gate_timeout_sec)
-    return LocalScriptCommands(tree, log_dir=log_dir, gate_timeout_sec=gate_timeout_sec)
+def script_commands(tree: Path, log_dir: Path, gate_timeout_sec: float) -> ScriptCommands:
+    """Phase 1's real `check.sh` and `new_version.sh` as the loop runs them (E7's `backend.ScriptCommands`, WE7.1)."""
+    return ScriptCommands(tree, log_dir=log_dir, gate_timeout_sec=gate_timeout_sec)
 
 
 class ReplayBackend(Backend):
