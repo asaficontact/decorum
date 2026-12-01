@@ -459,6 +459,8 @@ export function notify(rt: ForumRuntime, n: Notification, from: NotifyFrom): Sch
 		queued,
 		dropped,
 	});
+	// rule_text_chars: every agent the event lists (as the fold of forum.jsonl counts it, TR-5).
+	for (const r of ev.recipients) addRuleTextChars(rt, r, n.text.length);
 	if (dropped) {
 		rt.stats.notifications_dropped++;
 		return ev;
@@ -467,7 +469,6 @@ export function notify(rt: ForumRuntime, n: Notification, from: NotifyFrom): Sch
 		const c = st.caps.get(capKey(r));
 		st.caps.set(capKey(r), { last: now, count: (c?.count ?? 0) + 1 });
 		if (!isKnownAgent(rt, r)) continue;
-		addRuleTextChars(rt, r, n.text.length);
 		const item: InboxItem = { seq: ev.seq, kind: "notification", line: lineFor(ev, r), event: ev };
 		if (queued) queueTo(rt, r, item);
 		else deliverTo(rt, r, item);

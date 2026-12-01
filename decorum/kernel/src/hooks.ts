@@ -426,16 +426,16 @@ export class HookBus {
 			const run = this.callRule(rule, value, event, JSON.stringify(event), stateJson, false);
 			const c = this.countsFor(run.rule, hook);
 			c.evaluations++;
-			c.errors += run.errors.length;
 			for (const e of run.errors) this.logRuleError(event, e);
 			const r = run.accepted.find((e) => e.effect === "route");
-			if (r === undefined || r.effect !== "route") {
+			const next = r === undefined || r.effect !== "route" ? null : normaliseRouting({ deliver: r.deliver, queue: r.queue }, known);
+			// A route that leaves the routing as it was is logged nowhere (F-27: `routing` only for a change), so it
+			// counts as allow: summary == fold of forum.jsonl (TR-5).
+			if (next === null || sameRouting(next, current)) {
 				c.allow++;
 				continue;
 			}
 			c.route++;
-			const next = normaliseRouting({ deliver: r.deliver, queue: r.queue }, known);
-			if (sameRouting(next, current)) continue;
 			current = next;
 			const ev = this.host.emit({
 				kind: "routing",
@@ -530,7 +530,6 @@ export class HookBus {
 			if (route) c.route++;
 			c.notify += run.accepted.filter((x) => x.effect === "notify").length;
 			if (!refuse && !defer && !route) c.allow++;
-			c.errors += run.errors.length;
 		}
 	}
 
@@ -621,10 +620,11 @@ export class HookBus {
 
 	/** Logs a rule error as a `rule_error` event and a runtime.log line, and counts it (`rule_errors`, the rule's `errors`). */
 	private logRuleError(event: HookEvents[HookName], e: RuleError): void {
-		const stats = this.host.stats();
-		stats.rule_errors++;
-		const rs = stats.rules[e.rule];
-		if (rs !== undefined) rs.errors++;
+		// Every logged rule error counts once in the trial total, the rule's total and its hook's `errors` (probes and
+		// asynchronous errors included), so the summary equals the fold of forum.jsonl (TR-5).
+		this.host.stats().rule_errors++;
+		this.statsFor(e.rule).errors++;
+		this.countsFor(e.rule, e.hook).errors++;
 		this.host.emit({ kind: "rule_error", ...actionFieldsOf(event), member: memberOf(event.actor), rule: e.rule, hook: e.hook, code: e.code, message: e.message });
 		this.host.log(ruleErrorText(event.actor.name, e));
 	}
