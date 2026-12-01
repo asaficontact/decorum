@@ -1,6 +1,6 @@
 // The rule-test harness (W1.4): testing.ts at the handler level, natively and through the sandbox.
 // The v900-fixture rule tests (decorum/evolver/contracts/fixtures/v900-fixture/rules/*.test.ts) and the
-// v000-base0 rule tests exercise it further.
+// v000-base rule tests exercise it further.
 import assert, { AssertionError } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -33,6 +33,7 @@ import {
 	resolveValue,
 	runScriptedTrial,
 	say,
+	scriptedTrialModule,
 	valuesOf,
 } from "../src/testing.ts";
 
@@ -151,23 +152,23 @@ test("makeState: defaults per entry, merged rulebook, limits and histories cappe
 	assert.equal(s.minutesSince(NOW), 10);
 });
 
-test("makeState reads ../rulebook.yaml of the test file; a legacy rulebook has no thread types (type \"legacy\")", () => {
-	const dir = join(TMP, "v-legacy");
+test("makeState reads ../rulebook.yaml of the test file (v000-base's base-1 rulebook); a thread defaults to its first thread type", () => {
+	const dir = join(TMP, "v-base1");
 	mkdirSync(join(dir, "rules"), { recursive: true });
-	copyFileSync(join(REPO, "base_forum", "rulebooks", "base-0.yaml"), join(dir, "rulebook.yaml"));
+	copyFileSync(join(REPO, "decorum", "versions", "v000-base", "rulebook.yaml"), join(dir, "rulebook.yaml"));
 	const testing = new URL("../src/testing.ts", import.meta.url).href;
 	writeFileSync(
 		join(dir, "rules", "probe.test.ts"),
 		`import assert from "node:assert/strict";
 import { test } from "node:test";
 import { makeState } from ${JSON.stringify(testing)};
-test("legacy", () => {
+test("base-1", () => {
 	const s = makeState({ threads: [{ id: "T1" }] });
-	assert.equal(s.rulebook.name, "base-0");
-	assert.equal(s.rulebook.forum.visibility, "all");
-	assert.equal(s.rulebook.forum["budget.max_live_workers"], 4);
-	assert.deepEqual(s.rulebook.thread_types, {});
-	assert.equal(s.thread("T1").type, "legacy");
+	assert.equal(s.rulebook.name, "base-1");
+	assert.equal(s.rulebook.forum["team.max_live"], 4);
+	assert.deepEqual(Object.keys(s.rulebook.thread_types), ["general", "work"]);
+	assert.equal(s.rulebook.thread_types.work["thread.join"], "assigned");
+	assert.equal(s.thread("T1").type, "general");
 });
 `,
 	);
@@ -177,6 +178,11 @@ test("legacy", () => {
 	const r = spawnSync(process.execPath, ["--test", "--test-reporter=tap", join(dir, "rules", "probe.test.ts")], { encoding: "utf8", timeout: 60_000, env });
 	assert.equal(r.status, 0, r.stdout + r.stderr);
 	assert.match(r.stdout, /# pass 1/);
+	// a rulebook in the base-0 format of M1 to M3 (v000-base0's, deleted at M4 W4.14) is refused, naming the file
+	copyFileSync(join(REPO, "base_forum", "rulebooks", "base-0.yaml"), join(dir, "rulebook.yaml"));
+	const old = spawnSync(process.execPath, ["--test", "--test-reporter=tap", join(dir, "rules", "probe.test.ts")], { encoding: "utf8", timeout: 60_000, env });
+	assert.notEqual(old.status, 0);
+	assert.match(old.stdout + old.stderr, /unknown top-level section "visibility"/);
 });
 
 test("callHandler natively and through the sandbox gives the same outcomes", () => {
@@ -289,10 +295,26 @@ test("loadRule and loadRuleFile throw RuleLoadError naming the problem (and the 
 	assert.deepEqual(loaded.on["task.close"]!(makeEvent("task.close", { actor: member("m2"), owner: "m1" }), makeState(), "self"), [{ effect: "refuse", reason: "Only the task's owner or the manager can close it." }]);
 });
 
-test("level 2 until M4: call, calls and say build actions; runScriptedTrial rejects", async () => {
+test("level 2: call, calls and say build actions; runScriptedTrial refuses a folder that is not a version", async () => {
 	assert.deepEqual(call("wait", { timeout_sec: 60 }), { calls: [{ tool: "wait", input: { timeout_sec: 60 } }] });
 	assert.deepEqual(call("ls"), { calls: [{ tool: "ls", input: {} }] });
 	assert.deepEqual(calls({ tool: "a", input: {} }, { tool: "b", input: { x: 1 } }), { calls: [{ tool: "a", input: {} }, { tool: "b", input: { x: 1 } }] });
 	assert.deepEqual(say("Done."), { text: "Done." });
-	await assert.rejects(runScriptedTrial({ versionDir: TMP, manager: () => say("x") }), /milestone M4/);
+	await assert.rejects(runScriptedTrial({ versionDir: TMP, manager: () => say("x") }), /is not a version folder/);
+});
+
+test("level 2 (W4.18): runScriptedTrial reaches the trial only through a dynamic import with a run-time-computed specifier", async () => {
+	// The lints (lint.test.ts: testing.ts's closure, the rule machinery) read literal specifiers only; this test pins
+	// that testing.ts names neither faux.ts nor trial.ts literally and that the computed specifier loads the machinery.
+	const { importsOf, importClosure, importGraph } = await import("./lint-lib.ts");
+	const literal = importsOf("testing.ts").map((e) => e.target);
+	assert.ok(!literal.includes("faux.ts") && !literal.includes("trial.ts"), literal.join(", "));
+	const closure = importClosure("testing.ts", importGraph());
+	for (const f of ["faux.ts", "trial.ts", "agents.ts", "hooks.ts"]) assert.ok(!closure.has(f), `${f} is in testing.ts's static closure`);
+	const src = (await import("node:fs")).readFileSync(join(HERE, "..", "src", "testing.ts"), "utf8");
+	assert.match(src, /await import\(scriptedTrialModule\(\)\)/, "runScriptedTrial imports the computed specifier");
+	const spec = scriptedTrialModule();
+	assert.equal(fileURLToPath(spec), join(HERE, "..", "src", "faux.ts"));
+	const machinery = (await import(spec)) as { runFauxTrial?: unknown };
+	assert.equal(typeof machinery.runFauxTrial, "function");
 });

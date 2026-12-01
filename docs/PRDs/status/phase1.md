@@ -1,6 +1,6 @@
 # Phase 1 status
 
-Updated 2026-12-01.
+Updated 2026-12-01 (evening). Tags pushed: `phase1-m0`, `phase1-m1`, `phase1-m3` (all merged to `main`). M4 tagged `phase1-m4` (Evolver E6 can start). `phase1-m6a` tagged: kernel locked (E7 and the noise run may start under 05 section 0's conditions).
 
 ## Milestones
 | Milestone | State | Tag |
@@ -9,6 +9,10 @@ Updated 2026-12-01.
 | M0 | done 2026-12-01 (PR #12; evaluators: coverage GO, quality GO, re-review GO). Runnable: `test_all.sh` with goldens, prompt corpus, legacy reader snapshots, injectable scheduler. Counts in `baseline-test-counts.md` | `phase1-m0` |
 | M1 | **done 2026-12-01** (evaluators: coverage GO; quality NO-GO → fixed → re-review GO). Kernel in `decorum/kernel`, hook bus (7 hooks raised), `node:vm` rule sandbox (synchronous rules, R-16f), registry, `testing.ts`, `v000-base0` rule files, lint + mutation tests, Docker faux smoke passed. Note for M6a: rule `*.test.ts` run natively (unsandboxed) under `node --test`, so the gate's rule_tests step must run in a contained environment | `phase1-m1` |
 | M3 | **done 2026-12-01**: version folders (`--version-dir`, manifest, `hash kernel|version|tree`), B-2 upload layout, launcher `VERSION`, job `config.json` `decorum` member, `kernel_exit.json`, viewer versions, retry refuses pre-phase-1 jobs. Prime parts deferred (P1-N1). Docker faux smoke passed on the new layout | `phase1-m3` |
+| M4 | **done 2026-12-01**: Forum v2 — base-1 (`v000-base`, 19 rules), all 20 hooks raised, plan and tasks, member lifecycle, requests/defer, routing and notifications, trace schema 2, rule modes (`enforce`, `describe_only`), templates, K-7, shell-edit detection, rename to manager/member; contract PR #30 (fixtures, hook-status). Review NO-GO → fixed (wake limit, model-API validity, spawn failure, crash paths) → re-review GO. Real runs: Docker faux smoke valid; paid ansible-smoke reward 1; partial base-1 hard-20 pass 8/9 valid (provider balance ran out) | `phase1-m4` |
+| M6a | **done 2026-12-01**: `new_version.sh`, `lock_kernel.sh`, `generate.sh` stub (cut 2), `check.sh` all steps (rule tests contained: own process group, scrubbed env, macOS sandbox-exec / Linux unshare), corpus (E-8, 470+ pairs), draft guides + hand-written references with the Evolver team's text (Q-M6-8 docs test). **Kernel locked**: `decorum/evolver/kernel.lock` kernel_sha256 `209b4dcf…`, lock commit `d575ac0`. Gate on real `v000-base` exits 0 (checkout and `--workspace` export). No kernel/prompt/contract/gate-script commit may land until the Evolver's test ends | `phase1-m6a` |
+| M5 | **done 2026-12-01**: schema-2 readers (viewer, watch.py, summarize.py, trace_schema.py) tested on real kernel trials, the Docker trial and a redacted paid trial; README rewritten (W5.7, commands tested); viewer checklist all 9 items pass — awaiting the owner's signature (`viewer-checklist.md`). W5.5/W5.6 deferred (cuts 3, 1) | — |
+| M6b | in progress: `c-star` and `c-open` (W6.7 P1) pass the gate; hashes in `comparison-rulebooks.md`. Waiting: `c-hand` (after the Evolver's noise run), the person's dry run (W6.8, O-3) and the Evolver's agent dry run (E7), then guide revision (W6.6) | `phase1-m6` later |
 
 `test_all.sh` is green on `main` in a clean worktree (no `base_forum/.env` needed).
 
@@ -21,6 +25,9 @@ Updated 2026-12-01.
 - Schedule fallback: **pilot**.
 - Capability cuts 6-8: none taken.
 
+## Benchmarks (owner-approved, cap $50)
+- 2026-12-01: paid ansible-smoke reward 1 ($0.94). base-1 on the Oct hard-20 set: stopped by the Moonshot balance; 9 valid trials, 8 passed; 4 infra_invalid (model_api), 7 not started; $17.43 spent. Resume plan in the orchestrator notes; waits for the owner to recharge.
+
 ## Requests to the Evolver team
 - **P1-N1 (notice, 2026-12-01): Prime deferred.** By owner decision the `run_prime.py` launcher obligations of
   `contracts/cli.md` section 7 (W3.4, the Prime parts of W3.7, W3.9 and W4.24) do not arrive at `phase1-m3`/`m4`;
@@ -29,6 +36,7 @@ Updated 2026-12-01.
   `docs/PRDs/phase-1-kernel-rules-rulebook/future-work/prime-support.md`.
 - **P1-N2 (notice, 2026-12-01): generated references deferred.** `decorum/evolver/generate.sh` will be a stub (exit
   2) in the lock, so the seven hash-locked paths stay as frozen. Guide 04 / references are hand-written.
+- **P1-N5 (notice, 2026-12-01): rule tests coupled to base values.** Six single value changes fail gate step 7 unless the candidate edits the matching built-in test (list in `comparison-rulebooks.md`); workaround: set the value under a thread type the test doesn't check. Asked whether you want a fix before the noise run (would touch v000-base and possibly relock).
 - **P1-N4 (notice, 2026-12-01): rule code is synchronous (R-16f).** The sandbox rejects rule files containing
   `async`/`await` or `import()` (load error naming the file) and offers no `Promise` global, because a timeout in a
   promise job aborts the Node process. Every v900-fixture rule loads unchanged. Please make sure the proposer

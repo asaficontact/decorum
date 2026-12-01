@@ -44,23 +44,24 @@ EXTRA = [
 UNKNOWN = {"seq": 35, "at": "2026-12-02T10:10:00.000Z", "kind": "vote_cast", "actor": {"name": "m1", "role": "member"}, "ballot": "yes-please"}
 
 # What watch.py's line for each kind must contain: the actor, then the kind's key fields (Q-M5-3). Keyed by the
-# event's seq in trial-decisions plus EXTRA, so each kind is checked on a real line.
+# event's seq in trial-decisions plus EXTRA, so each kind is checked on a real line. (Seqs and texts follow the
+# contract fixtures regenerated from the real kernel at M4, W4.1.)
 KEY_FIELDS: dict[str, tuple[int, list[str]]] = {
     "trial_started": (1, ["kernel", "v900-fixture", "base-1", "0.2.0-fixture"]),
-    "thread_opened": (4, ["manager", "T2", "[work]", "alpha change"]),
-    "plan_submitted": (3, ["manager", "r1", "K1", "m1", "K2", "m2", "implementer", "tester"]),
+    "thread_opened": (3, ["manager", "T2", "[work]", "alpha change"]),
+    "plan_submitted": (4, ["manager", "r1", "K1", "m1", "K2", "m2", "implementer", "tester"]),
     "task_assigned": (5, ["manager", "K1", "m1", "T2"]),
     "member_spawned": (7, ["kernel", "m1", "implementer", "K1"]),
     "thread_joined": (8, ["kernel", "m1", "T1", "[general]", "auto"]),
     "task_started": (10, ["kernel", "m1", "K1"]),
-    "post": (17, ["m2", "T2", "question", "[placeholder question]"]),
+    "post": (18, ["m2", "T2", "question", "[placeholder question]"]),
     "routing": (16, ["manager", "thread.notify", '"mentions"', "#15", "m1"]),
-    "decision": (18, ["m2", "close_task", "K1", "task.close", '"self"', "task.verify", "Only the task's owner"]),
+    "decision": (17, ["m2", "close_task", "K1", "task.close", '"self"', "task.verify", "Only the task's owner"]),
     "notification": (20, ["m2", "member.idle", '"tell_manager"', "manager", "2 turns in a row"]),
-    "request_opened": (22, ["m2", "R1", "manager", "plan.amend", "Cover the empty-input case"]),
+    "request_opened": (22, ["m2", "R1", "manager", "plan.amend", "Accept the change add_task?"]),
     "plan_amended": (23, ["m2", "r2", "add_task", "K3"]),
     "request_closed": (24, ["manager", "R1", "approved", "[placeholder note]"]),
-    "task_closed": (25, ["m1", "K1", "[placeholder summary]", "evidence"]),
+    "task_closed": (26, ["m1", "K1", "[placeholder summary]", "evidence"]),
     "task_cancelled": (28, ["manager", "K3", "[placeholder reason]"]),
     "thread_closed": (29, ["manager", "T2", "[work]", "[placeholder closing summary]"]),
     "task_reopened": (30, ["manager", "K1", "the empty input still fails"]),
@@ -128,7 +129,7 @@ def test_watch_prints_the_rule_error_and_the_invalid_end_of_a_rule_invalid_trial
 def test_watch_on_a_schema2_trial_prints_its_tool_calls_but_not_the_forum_tools_twice(every_kind: Path) -> None:
     out = run(["watch.py", str(every_kind), "--once"], every_kind).stdout
     calls = [line.strip() for line in out.splitlines() if " › " in line]
-    assert "m1 › bash python -m pytest tests/test_core.py -q" in calls and "m2 › read_thread T2" in calls
+    assert "m1 › bash npm test" in calls and "m1 › edit alpha/core.py" in calls and "m2 › bash npm test" in calls
     assert not [c for c in calls if any(f" › {t} " in c + " " for t in ("close_task", "submit_plan", "post", "decide", "propose_task"))]
 
 
@@ -164,6 +165,39 @@ def test_summarize_does_not_throw_on_an_unknown_kind(every_kind: Path) -> None:
     p = run(["summarize.py", str(every_kind)], every_kind)
     assert p.returncode == 0 and not p.stderr, p.stderr
     assert summary_rows(p.stdout)[0]["validity"] == "valid"
+
+
+KERNEL_JOBS = {  # the kernel's own trials dropped into the viewer's schema 2 fixtures (build_fixtures.py there)
+    "faux-smoke-v000-base-20261201T100000Z": ("smoke-task", "1.00", "3/3", "manager_done"),
+    "faux-deadlock-v000-base-20261201T110000Z": ("smoke-task", "0.00", "3/3", "manager_done"),
+    "faux-rules-v000-base-20261201T120000Z": ("smoke-task", "1.00", "3/3", "manager_done"),
+    "faux-deepswe-forum-v000-base-20261201T075006Z": ("onedump-dump-encryption-pipeline", "0.00", "3/3", "manager_done"),
+    "base1-hard20-20261201": ("instance_NodeBB__NodeBB-087e6020e490b4a1759f38c1ad03869511928263-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e",
+                              "1.00", "3/4", "limits.usd_per_trial"),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("job", list(KERNEL_JOBS))
+def test_watch_and_summarize_read_the_kernels_own_trials(staged: Path, job: str) -> None:
+    """Q-M5-3 on real kernel output: the scripted trials, the Docker smoke trial and a real trial."""
+    task, reward, tasks, end = KERNEL_JOBS[job]
+    w = run(["watch.py", str(staged / "pier-jobs" / job), "--once"], staged)
+    assert w.returncode == 0 and not w.stderr, w.stderr
+    assert "v000-base" in w.stdout and "base-1" in w.stdout and f"trial ended: {end}" in w.stdout
+    s = run(["summarize.py", str(staged / "pier-jobs" / job)], staged)
+    assert s.returncode == 0 and not s.stderr, s.stderr
+    [row] = summary_rows(s.stdout)
+    assert (row["task"], row["reward"], row["tasks"], row["validity"], row["end_reason"]) == (task, reward, tasks, "valid", end)
+    assert "1 schema 2 trial(s) of version v000-base: 0 invalid" in s.stdout
+
+
+def test_watch_prints_the_kernels_refusal_and_deferrals_with_their_rule_values(staged: Path) -> None:
+    out = run(["watch.py", str(staged / "pier-jobs" / "faux-rules-v000-base-20261201T120000Z"), "--once", "--quiet"], staged).stdout
+    lines = out.splitlines()
+    assert [x for x in lines if all(f in x for f in ("kernel", "task.start", '"deps_done"', "K3", "still open: K1"))]
+    for m, k, r in (("m1", "K1", "R1"), ("m2", "K2", "R2"), ("m3", "K3", "R3")):
+        assert [x for x in lines if all(f in x for f in (m, "close_task", k, "task.close", '"manager"'))], k
+        assert [x for x in lines if all(f in x for f in ("manager", r, "approved"))], r
 
 
 # ---------- trace_schema.py (W5.1) ----------

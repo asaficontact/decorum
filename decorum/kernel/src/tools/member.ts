@@ -1,53 +1,59 @@
-// A worker's forum tools (tools/shared.ts has the thread tools every agent gets).
+// A member's forum tools (04 section 1.4): the shared ones plus claim_task, close_task and propose_task.
 
-import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { actorOf, threadRef } from "../hooks.ts";
-import { workspaceOption } from "../options.ts";
 import type { ForumRuntime } from "../trial.ts";
-import { commitAll } from "../workspace.ts";
-import type { ForumHost } from "./shared.ts";
-import { text, threadTools, throwIfRefused } from "./shared.ts";
+import { claimTask, closeTask, proposeTask } from "./actions.ts";
+import type { ForumToolSpec } from "./shared.ts";
+import { forumTool, sharedToolSpecs } from "./shared.ts";
 
-export function workerTools(host: ForumHost, agent: string): ToolDefinition[] {
-	// T-4: `evidence` is optional whatever the rulebook says; under `closing: evidence` the rule refuses a finish
-	// without it (task.close).
-	const finish = defineTool({
-		name: "finish",
-		label: "Finish",
-		description: "End your assignment and report to the authority.",
+/** close_task: the member's and the manager's (`evidence` always optional in the schema, T-4). */
+export function closeTaskSpec(rt: ForumRuntime, agent: string, who: "member" | "all"): ForumToolSpec {
+	return {
+		name: "close_task",
+		label: "Close task",
+		args: "task, summary, evidence?",
+		who,
+		description: "Close a task with a report: each requirement done or not, the files changed, anything left open. evidence: the commands you ran to check the work and what they printed.",
 		parameters: Type.Object({
-			summary: Type.String({ description: "What you did, what is left, anything the authority must know" }),
-			evidence: Type.Optional(Type.String({ description: "Commands you ran to check the work and what they printed" })),
+			task: Type.String({ description: "Task id, e.g. K1" }),
+			summary: Type.String({ description: "What was done, what is left, anything the manager must know" }),
+			evidence: Type.Optional(Type.String({ description: "Commands run to check the work and what they printed" })),
 		}),
-		execute: async (_id, p) => {
-			const evidence = (p as { evidence?: string }).evidence;
-			const thread = host.forum.assignmentOf(agent)?.thread;
-			throwIfRefused(
-				host.raise(
-					"task.close",
-					{ actor: actorOf(agent), thread: thread === undefined ? null : threadRef(thread), task: null, summary: p.summary, evidence: evidence ?? null, owner: agent },
-					{ agent, tool: "finish" },
-				),
-			);
-			return text(host.finishWorker(agent, p.summary, evidence));
-		},
-	});
-	return [...threadTools(host, agent), finish as unknown as ToolDefinition];
+		run: (p, id) => closeTask(rt, agent, p, id),
+	};
 }
 
-// ---------- what the runtime does for these tools (ForumHost; moved from runtime.ts unchanged) ----------
+export function memberToolSpecs(rt: ForumRuntime, agent: string): ForumToolSpec[] {
+	return [
+		...sharedToolSpecs(rt, agent),
+		{
+			name: "claim_task",
+			label: "Claim task",
+			args: "task",
+			who: "member",
+			description: "Claim a pending task that has no owner; it becomes yours.",
+			parameters: Type.Object({ task: Type.String({ description: "Task id" }) }),
+			run: (p, id) => claimTask(rt, agent, p, id),
+		},
+		closeTaskSpec(rt, agent, "member"),
+		{
+			name: "propose_task",
+			label: "Propose task",
+			args: "title, goal, depends_on, files",
+			who: "member",
+			description: "Propose a new task for the plan (it has no owner until assigned or claimed).",
+			parameters: Type.Object({
+				title: Type.String({ description: "Short title" }),
+				goal: Type.String({ description: "What done means" }),
+				depends_on: Type.Array(Type.String(), { description: "Task ids it depends on" }),
+				files: Type.Array(Type.String(), { description: "Repository-relative globs it changes" }),
+			}),
+			run: (p, id) => proposeTask(rt, agent, p, id),
+		},
+	];
+}
 
-export function finishWorker(rt: ForumRuntime, agent: string, summary: string, evidence: string | undefined): string {
-	const w = rt.agents.get(agent)!;
-	if (w.finished) return "You have already finished; the authority has your report. End your turn now.";
-	let note = "";
-	if (workspaceOption(rt.rulebook) === "isolated") {
-		const c = commitAll(w.cwd, `${agent}: ${summary.split("\n")[0]!.slice(0, 72)}`);
-		note = c.committed ? ` Your uncommitted changes were committed on ${w.branch}.` : "";
-	}
-	rt.forum.finish(agent, "finished", summary, evidence);
-	w.finished = true;
-	return `Finished; the authority has your report.${note} End your turn now.`;
+export function memberTools(rt: ForumRuntime, agent: string): ToolDefinition[] {
+	return memberToolSpecs(rt, agent).map((s) => forumTool(rt, agent, s));
 }

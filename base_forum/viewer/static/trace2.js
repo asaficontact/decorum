@@ -212,6 +212,10 @@
       const c1 = el("td");
       c1.append(el("b", "", t.id), ` ${t.title || ""}`);
       if (t.reopened) c1.append(el("span", "row-sub", ` reopened ${t.reopened}×`));
+      // The goal and the closing summary (or the cancel reason) as the cell's tooltip: from summary.json's plan once the
+      // trial ends. While it runs, a task added by plan_amended is known by its id and title only (M4): the title shows.
+      const about = [t.goal, t.summary && (t.state === "closed" || t.state === "cancelled") ? `${TASK_WORD[t.state]}: ${t.summary}` : ""].filter(Boolean);
+      if (about.length) c1.title = about.join("\n\n");
       const owner = el("td");
       if (t.owner) owner.append(who(t.owner)); else owner.append("–");
       const th = el("td");

@@ -7,17 +7,21 @@
   "engines": { "node": ">=24.5" },
   "bin": { "decorum-forum": "src/main.ts" },
   "scripts": {
-    "test": "node --import ./test/isolate-git.ts --test test/*.test.ts '../versions/**/rules/*.test.ts'",
+    "test": "node --import ./test/isolate-git.ts --test 'test/!(coverage).test.ts' '../versions/**/rules/*.test.ts'",
+    "test:coverage": "node --import ./test/isolate-git.ts --test test/coverage.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "0.85.1",
     "@earendil-works/pi-ai": "0.85.1",
+    "ajv": "8.20.0",
+    "nunjucks": "3.2.4",
     "typebox": "1.3.7",
     "yaml": "2.9.0"
   },
   "devDependencies": {
     "@types/node": "24.10.1",
+    "@types/nunjucks": "3.2.6",
     "typescript": "5.9.3"
   }
 }

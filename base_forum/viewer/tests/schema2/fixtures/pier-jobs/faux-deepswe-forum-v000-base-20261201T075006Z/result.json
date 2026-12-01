@@ -1,0 +1,81 @@
+{
+    "id": "f553a8f2-9ee6-474c-a19c-6fccb2b90fc2",
+    "started_at": "2026-12-01T02:50:10.869568",
+    "updated_at": "2026-12-01T02:53:53.571742",
+    "finished_at": "2026-12-01T02:53:53.571742",
+    "n_total_trials": 1,
+    "stats": {
+        "n_completed_trials": 1,
+        "n_errored_trials": 0,
+        "n_running_trials": 0,
+        "n_pending_trials": 0,
+        "n_cancelled_trials": 0,
+        "n_retries": 0,
+        "evals": {
+            "decorum-forum__kimi-k3__tasks": {
+                "n_trials": 1,
+                "n_errors": 0,
+                "metrics": [
+                    {
+                        "f2p": 0.0,
+                        "f2p_passed": 0.0,
+                        "f2p_total": 82.0,
+                        "p2p": 1.0,
+                        "p2p_passed": 6.0,
+                        "p2p_total": 6.0,
+                        "partial": 0.06818181818181818,
+                        "reward": 0.0
+                    }
+                ],
+                "pass_at_k": {},
+                "reward_stats": {
+                    "reward": {
+                        "0": [
+                            "onedump-dump-encryption-pipeline__Da4sTgx"
+                        ]
+                    },
+                    "f2p_total": {
+                        "82": [
+                            "onedump-dump-encryption-pipeline__Da4sTgx"
+                        ]
+                    },
+                    "f2p_passed": {
+                        "0": [
+                            "onedump-dump-encryption-pipeline__Da4sTgx"
+                        ]
+                    },
+                    "p2p_total": {
+                        "6": [
+                            "onedump-dump-encryption-pipeline__Da4sTgx"
+                        ]
+                    },
+                    "p2p_passed": {
+                        "6": [
+                            "onedump-dump-encryption-pipeline__Da4sTgx"
+                        ]
+                    },
+                    "f2p": {
+                        "0.0": [
+                            "onedump-dump-encryption-pipeline__Da4sTgx"
+                        ]
+                    },
+                    "p2p": {
+                        "1.0": [
+                            "onedump-dump-encryption-pipeline__Da4sTgx"
+                        ]
+                    },
+                    "partial": {
+                        "0.06818181818181818": [
+                            "onedump-dump-encryption-pipeline__Da4sTgx"
+                        ]
+                    }
+                },
+                "exception_stats": {}
+            }
+        },
+        "n_input_tokens": 360740,
+        "n_cache_tokens": 140200,
+        "n_output_tokens": 770,
+        "cost_usd": 0.125823
+    }
+}

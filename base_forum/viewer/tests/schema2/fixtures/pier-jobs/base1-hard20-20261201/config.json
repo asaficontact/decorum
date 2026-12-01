@@ -1,0 +1,124 @@
+{
+    "job_name": "base1-hard20-20261201",
+    "jobs_dir": "/redacted/decorum-phase1-jobs",
+    "n_attempts": 1,
+    "timeout_multiplier": 1.0,
+    "agent_timeout_multiplier": null,
+    "verifier_timeout_multiplier": null,
+    "agent_setup_timeout_multiplier": null,
+    "environment_build_timeout_multiplier": null,
+    "debug": false,
+    "n_concurrent_trials": 4,
+    "quiet": false,
+    "retry": {
+        "max_retries": 0,
+        "include_exceptions": null,
+        "exclude_exceptions": [
+            "VerifierTimeoutError",
+            "RewardFileNotFoundError",
+            "AgentTimeoutError",
+            "VerifierOutputParseError",
+            "RewardFileEmptyError"
+        ],
+        "wait_multiplier": 1.0,
+        "min_wait_sec": 1.0,
+        "max_wait_sec": 60.0
+    },
+    "environment": {
+        "type": "docker",
+        "import_path": null,
+        "force_build": false,
+        "delete": true,
+        "cpu_enforcement_policy": "auto",
+        "memory_enforcement_policy": "auto",
+        "override_cpus": null,
+        "override_memory_mb": null,
+        "override_storage_mb": null,
+        "override_gpus": null,
+        "suppress_override_warnings": false,
+        "mounts": null,
+        "env": {},
+        "kwargs": {}
+    },
+    "verifier": {
+        "override_timeout_sec": null,
+        "max_timeout_sec": null,
+        "env": {},
+        "disable": false
+    },
+    "metrics": [],
+    "agents": [
+        {
+            "name": null,
+            "import_path": "decorum_pier:DecorumForum",
+            "model_name": "moonshotai/kimi-k3",
+            "override_timeout_sec": null,
+            "override_setup_timeout_sec": null,
+            "max_timeout_sec": null,
+            "kwargs": {
+                "version": "v000-base",
+                "authority_thinking": "max",
+                "commit": false,
+                "wall_clock_sec": 2880,
+                "worker_model": "moonshotai/kimi-k2.7-code",
+                "worker_thinking": "high",
+                "dataset": "swe-pro-hard-mix-20-14vh-4h-2m@8d02c6a1daca",
+                "budget_usd": 2.3
+            },
+            "env": {}
+        }
+    ],
+    "datasets": [
+        {
+            "path": "/redacted/decorum-p1-smoke4/base_forum/.swebench-pro/pier-tasks",
+            "name": null,
+            "version": null,
+            "ref": null,
+            "registry_url": null,
+            "registry_path": null,
+            "overwrite": false,
+            "download_dir": null,
+            "task_names": [
+                "instance_NodeBB__NodeBB-087e6020e490b4a1759f38c1ad03869511928263-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e"
+            ],
+            "exclude_task_names": null,
+            "n_tasks": null,
+            "sample_seed": null
+        }
+    ],
+    "tasks": [],
+    "artifacts": [],
+    "decorum": {
+        "schema_version": 1,
+        "version": "v000-base",
+        "version_dir": "/redacted/decorum-p1-smoke4/decorum/versions/v000-base",
+        "version_sha256": "c81d739827a3e4309fb8803dbd9b3a38e3c9ca898f25794bb014cc7497af12c4",
+        "kernel_sha256": "f5b4c1df74d37fe3e752ab8a8759394a8d3202c62ea575e863f0551b3fb45977",
+        "mode": "forum",
+        "rule_mode": "enforce",
+        "rule_modes": {},
+        "overrides": {
+            "limits.usd_per_trial": 2.3
+        },
+        "dataset": "swe-pro-hard-mix-20-14vh-4h-2m@8d02c6a1daca",
+        "tasks": [
+            "instance_NodeBB__NodeBB-087e6020e490b4a1759f38c1ad03869511928263-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e"
+        ],
+        "backend": "local",
+        "concurrency": 4,
+        "models": {
+            "manager": "moonshotai/kimi-k3",
+            "member": "moonshotai/kimi-k2.7-code"
+        },
+        "thinking": {
+            "manager": "max",
+            "member": "high"
+        },
+        "host_arch": "arm64",
+        "pi_version": "0.85.1",
+        "task_images": {
+            "instance_NodeBB__NodeBB-087e6020e490b4a1759f38c1ad03869511928263-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e": null
+        },
+        "created_at": "2026-12-01T08:11:32Z"
+    }
+}

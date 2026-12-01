@@ -12,14 +12,15 @@ import { createAssistantMessageEventStream, fauxProvider } from "@earendil-works
 import type { AssistantMessageEventStream, Context, Provider } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { registerFaux } from "../../src/faux.ts";
-import type { ForumEvent } from "../../src/forum.ts";
+import type { LegacyEvent as ForumEvent } from "../../src/modes/legacy_trace.ts";
 import { resolveModel } from "../../src/models.ts";
+import { AGENT_MARKER_RE } from "../../src/constants.ts";
 import type { Rulebook } from "../../src/rulebook.ts";
-import { BASE_RULEBOOK, loadRulebook, withBudget } from "../../src/rulebook.ts";
+import { BASE_RULEBOOK } from "../../src/rulebook.ts";
 import type { CommitPolicy, Mode, RuntimeOptions, Summary } from "../../src/trial.ts";
 import { ForumRuntime } from "../../src/trial.ts";
 import type { Policy } from "../helpers.ts";
-import { gitRepo, say, tempDir, V0_DIR } from "../helpers.ts";
+import { BASE_DIR, gitRepo, say, tempDir } from "../helpers.ts";
 import "../isolate-git.ts";
 import { ManualScheduler } from "../../src/scheduler.ts";
 
@@ -177,16 +178,20 @@ export async function runSmoke(o: SmokeOptions): Promise<Capture> {
 	// registerFaux only registers its provider; the provider is instrumented on the way in.
 	registerFaux({ registerNativeProvider: (p: Provider) => modelRuntime.registerNativeProvider(instrument(p, calls, o.jitter ?? null)) } as unknown as ModelRuntime);
 	if (prevTelemetry === undefined) delete process.env.PI_TELEMETRY;
-	const authorityModel = await resolveModel(modelRuntime, "faux/authority");
-	const workerModel = o.mode === "single" ? authorityModel : await resolveModel(modelRuntime, "faux/worker");
+	// forum mode: the scripted manager and members (faux/manager, faux/member); the comparison modes keep theirs
+	const forum = o.mode === "forum";
+	const authorityModel = await resolveModel(modelRuntime, forum ? "faux/manager" : "faux/authority");
+	const workerModel = o.mode === "single" ? authorityModel : await resolveModel(modelRuntime, forum ? "faux/member" : "faux/worker");
 	const runtime = new ForumRuntime({
 		instruction: o.instruction ?? "Write smoke files.",
 		repo,
 		outDir: out,
 		mode: o.mode,
-		// as main.ts builds it from `--version-dir v000-base0` (W3.1): the version's rulebook.yaml, no budget flags
-		rulebook: withBudget(loadRulebook(join(V0_DIR, "rulebook.yaml")), {}),
-		versionDir: V0_DIR,
+		// forum mode loads v000-base (base-1) itself, as main.ts's `--version-dir v000-base`; the comparison modes get
+		// base-0's rulebook, the one their pinned goldens recorded (main.ts gives them base-1's legacy view, which
+		// differs only in name and description: golden.test.ts's CLI comparison ignores those two, Q-M4-23)
+		...(forum ? {} : { rulebook: BASE_RULEBOOK }),
+		versionDir: BASE_DIR,
 		modelRuntime,
 		authorityModel,
 		workerModel,
@@ -208,6 +213,9 @@ export async function runSmoke(o: SmokeOptions): Promise<Capture> {
 
 function agentOf(ctx: Context): string {
 	const sys = String(ctx.systemPrompt ?? "");
+	// forum mode (from M4): the TP-10 marker; the comparison modes below, unchanged (their goldens are pinned)
+	const m = AGENT_MARKER_RE.exec(sys);
+	if (m) return m[1]!;
 	const w = /worker "([a-z0-9-]+)"/.exec(sys);
 	if (w) return w[1]!;
 	if (sys.includes('You are "authority"')) return "authority";
@@ -224,7 +232,10 @@ function seenOf(ctx: Context): string {
 
 export interface ScriptedOptions {
 	mode?: Mode;
+	/** The comparison modes' legacy rulebook (base-0's, with these changes). */
 	rulebook?: Partial<Omit<Rulebook, "budget">> & { budget?: Partial<Rulebook["budget"]> };
+	/** Forum mode: rulebook overrides of v000-base as `--set` takes them (default `forum.team.min=0`). */
+	set?: readonly string[];
 	/** Files of the scratch repository (default: README.md). */
 	files?: Record<string, string>;
 	/** Runtime options; a function receives the repository's path (for an instruction that names it). */
@@ -236,7 +247,7 @@ export async function runScripted(policies: Record<string, Policy>, o: ScriptedO
 	const cost = { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 0 };
 	const work = tempDir("decorum-work-");
 	const rt = await ModelRuntime.create({ authPath: join(work, "auth.json"), modelsPath: join(work, "models.json") });
-	const faux = fauxProvider({ provider: "faux", models: [{ id: "authority", cost }, { id: "worker", cost }] });
+	const faux = fauxProvider({ provider: "faux", models: ["authority", "worker", "manager", "member"].map((id) => ({ id, cost })) });
 	const calls: RawCall[] = [];
 	rt.registerNativeProvider(instrument(faux.provider, calls, o.jitter ?? null));
 	faux.setResponses(
@@ -244,7 +255,9 @@ export async function runScripted(policies: Record<string, Policy>, o: ScriptedO
 			const who = agentOf(ctx);
 			const p = policies[who] ?? policies["*"];
 			if (!p) return say(`(no policy for ${who})`);
-			return p({ step: ctx.messages.filter((m) => m.role === "assistant").length, seen: seenOf(ctx), ctx });
+			// `made` (the agent's tool calls so far) is read by the forum v2 scenarios only
+			const made = ctx.messages.flatMap((m) => (m.role === "assistant" ? m.content.flatMap((b) => (b.type === "toolCall" ? [{ tool: b.name, input: (b.arguments ?? {}) as { [key: string]: unknown } }] : [])) : []));
+			return p({ step: ctx.messages.filter((m) => m.role === "assistant").length, seen: seenOf(ctx), ctx, made });
 		}),
 	);
 	const repo = gitRepo(o.files);
@@ -252,16 +265,17 @@ export async function runScripted(policies: Record<string, Policy>, o: ScriptedO
 	const rulebook: Rulebook = { ...BASE_RULEBOOK, ...o.rulebook, budget: { ...BASE_RULEBOOK.budget, min_workers_total: 0, ...o.rulebook?.budget } };
 	const mode = o.mode ?? "forum";
 	const extra = typeof o.extra === "function" ? o.extra(repo) : (o.extra ?? {});
+	const forum = mode === "forum";
 	const runtime = new ForumRuntime({
 		instruction: "Do the task.",
 		repo,
 		outDir: out,
 		mode,
-		rulebook,
-		versionDir: V0_DIR,
+		...(forum ? { set: [...(o.set ?? ["forum.team.min=0"])] } : { rulebook }),
+		versionDir: BASE_DIR,
 		modelRuntime: rt,
-		authorityModel: rt.getModel("faux", "authority")!,
-		workerModel: rt.getModel("faux", "worker")!,
+		authorityModel: rt.getModel("faux", forum ? "manager" : "authority")!,
+		workerModel: rt.getModel("faux", forum ? "member" : "worker")!,
 		authorityThinking: "off",
 		workerThinking: "off",
 		workDir: work,

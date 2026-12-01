@@ -8,10 +8,17 @@
 #      decorum/versions/v000-base exist.
 #   2. Runs the kernel tests (in decorum/kernel: `npm test`); refuses (exit 1) when they fail.
 #   3. Regenerates what the lock covers and the gate compares with: the forum goldens
-#      (`GOLDEN_RECORD=1 node test/golden/record.ts forum`; the pinned comparison-mode goldens are never re-recorded,
-#      and the script refuses if their bytes changed), the event-and-state corpus (E-8), and the root's frozen copy
-#      decorum/kernel/test/golden/v000-base-frozen/ (rulebook.yaml, playbook/, team/ of decorum/versions/v000-base;
-#      gate step 3 compares the root with it, cli.md 3.1). All of them lie under decorum/kernel, a hash-locked path.
+#      (`GOLDEN_RECORD=1 node test/golden/record.ts forum --keep-equivalent`; the pinned comparison-mode goldens are
+#      never re-recorded, and the script refuses if their bytes changed), the event-and-state corpus (E-8:
+#      `node test/golden/corpus.ts record --keep-valid` writes test/golden/corpus.jsonl), and the root's frozen copy
+#      decorum/kernel/test/golden/v000-base-frozen/
+#      (manifest.json, rulebook.yaml, rules/, playbook/, team/ of decorum/versions/v000-base; gate step 3 compares the
+#      root with it, cli.md 3.1, and step 9 runs it as the root's run A, E-6a). All of them lie under decorum/kernel, a
+#      hash-locked path. A forum trial interleaves its agents differently from run to run and the corpus is sampled on
+#      a real clock, so neither re-recording is ever the same bytes: the committed file is kept when it is still
+#      current (every forum golden compares equal to the fresh run; the corpus still meets E-8 against the current API
+#      types and holds every gate scenario), and only a file that is not current is rewritten (then step 4 refuses
+#      until the new file is reviewed and committed).
 #   4. Refuses (exit 1) while any hash-locked path holds an uncommitted change or a file git does not track
 #      (untracked or ignored; node_modules excepted; layouts.md 4.7): the hashes must be those of the lock commit.
 #      A regeneration that changed a file therefore stops here: review and commit the change, then run again.
@@ -19,6 +26,10 @@
 #      kernel_sha256 (`hash kernel`), commit (HEAD), locked_at (now, UTC), paths (`hash tree` of each locked path).
 #   6. With --relock-versions: sets kernel_sha256 of every manifest under decorum/versions/ to the new lock's value
 #      and re-runs check.sh on each version folder; exit 1 if a gate run fails (the lock is written either way).
+#      The new kernel.lock is not committed yet, so a full gate run would fail its `outside_change` record on it (and
+#      skip every dynamic step); the gate runs with `--workspace --out <scratch>`, which records `outside_change` as a
+#      skip and runs every other step (hashes against the new lock, frozen content, static checks, rule tests,
+#      default check, base equivalence, smoke). Commit kernel.lock and the manifests, then the full gate passes.
 #
 # Exit: 0 the lock was written (and, with --relock-versions, every gate run passed); 1 refused (kernel tests failed,
 # a hash-locked path is not clean, a regeneration step failed or is not available, a gate run failed); 2 usage or
@@ -98,24 +109,29 @@ pinned_digest() {
 
 regenerate_forum_goldens() {
   say "re-recording the forum goldens (test/golden/record.ts forum)"
-  (cd "$KERNEL" && GOLDEN_RECORD=1 node test/golden/record.ts forum) >&2 || refuse "re-recording the forum goldens failed"
+  (cd "$KERNEL" && GOLDEN_RECORD=1 node test/golden/record.ts forum --keep-equivalent) >&2 || refuse "re-recording the forum goldens failed"
 }
 
-# PENDING (W6.2): the event-and-state corpus recorder (E-8) does not exist yet, so a real lock cannot be taken. Wire
-# the recorder here when W6.2 lands: corpus_recorder_ready checks it exists (before the slow golden re-recording),
-# regenerate_corpus runs it.
+# The event-and-state corpus (W6.2, E-8): test/golden/corpus.ts records it from the gate's scripted scenarios run
+# against v000-base (it needs forum v2) and refuses to write a recording that misses a hook (Q-M6-3).
+CORPUS_RECORDER="test/golden/corpus.ts"
 corpus_recorder_ready() {
-  refuse "the corpus recorder (W6.2, E-8: kernel/test/golden/corpus.jsonl) is not implemented yet"
+  [ -f "$KERNEL/$CORPUS_RECORDER" ] || refuse "the corpus recorder $CORPUS_RECORDER is missing (W6.2, E-8)"
+  [ -f "$KERNEL/src/gate_scenarios.ts" ] || refuse "the gate's scenarios (src/gate_scenarios.ts) are missing (W6.2, E-8)"
 }
 regenerate_corpus() {
-  refuse "the corpus recorder (W6.2, E-8: kernel/test/golden/corpus.jsonl) is not implemented yet"
+  say "re-recording the event-and-state corpus (test/golden/corpus.ts record --keep-valid -> test/golden/corpus.jsonl)"
+  (cd "$KERNEL" && node "$CORPUS_RECORDER" record --keep-valid) >&2 || refuse "re-recording the corpus failed"
 }
 
 refresh_frozen_copy() {
+  # The whole root version folder: step 3 compares the root's rulebook limits and norms, playbook/ and team/ with it;
+  # step 9 runs it (rules/ and rulebook.yaml) as the root's run A (E-6a).
   local src="$ROOT/decorum/versions/v000-base" dst="$ROOT/$FROZEN_COPY"
   rm -rf "$dst" && mkdir -p "$dst" || refuse "cannot rewrite $FROZEN_COPY"
-  cp "$src/rulebook.yaml" "$dst/rulebook.yaml" && cp -R "$src/playbook" "$dst/playbook" && cp -R "$src/team" "$dst/team" \
-    || refuse "copying v000-base's rulebook.yaml, playbook/ and team/ to $FROZEN_COPY failed"
+  cp "$src/manifest.json" "$dst/manifest.json" && cp "$src/rulebook.yaml" "$dst/rulebook.yaml" && cp -R "$src/rules" "$dst/rules" \
+    && cp -R "$src/playbook" "$dst/playbook" && cp -R "$src/team" "$dst/team" \
+    || refuse "copying v000-base (manifest.json, rulebook.yaml, rules/, playbook/, team/) to $FROZEN_COPY failed"
 }
 
 PINNED_BEFORE="$(pinned_digest)"
@@ -185,6 +201,8 @@ say "wrote decorum/evolver/kernel.lock (kernel $KERNEL_SHA, commit $COMMIT)"
 # ---- 6. --relock-versions ----
 [ "$RELOCK_VERSIONS" -eq 1 ] || exit 0
 FAILED=0
+GATE_OUT="$(mktemp -d "${TMPDIR:-/tmp}/lock-kernel-gate.XXXXXX")" || env_error "cannot create a scratch folder under \$TMPDIR"
+trap 'rm -rf "$GATE_OUT"' EXIT
 for dir in "$ROOT"/decorum/versions/*/; do
   dir="${dir%/}"
   [ -f "$dir/manifest.json" ] || continue
@@ -196,7 +214,8 @@ for dir in "$ROOT"/decorum/versions/*/; do
     writeFileSync(file + ".tmp", JSON.stringify(m, null, 2) + "\n");
     renameSync(file + ".tmp", file);
   ' "$dir/manifest.json" "$KERNEL_SHA" || { say "updating $dir/manifest.json failed"; FAILED=1; continue; }
-  say "gate: $(basename "$dir")"
-  bash "$ROOT/decorum/evolver/check.sh" "$dir" >&2 || { say "the gate failed on $(basename "$dir")"; FAILED=1; }
+  say "gate: $(basename "$dir") (--workspace: the new kernel.lock is not committed yet)"
+  bash "$ROOT/decorum/evolver/check.sh" "$dir" --workspace --out "$GATE_OUT/$(basename "$dir")" >&2 \
+    || { say "the gate failed on $(basename "$dir")"; FAILED=1; }
 done
 exit "$FAILED"

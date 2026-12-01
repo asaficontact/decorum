@@ -1,7 +1,9 @@
 """Turn a decorum trial (summary.json + one pi session file per agent) into one ATIF trajectory.
 
-The authority is the root trajectory; each worker is an embedded subagent trajectory, referenced from the
-assign_workers call that started it. The forum itself (forum.jsonl) stays beside the trajectory as the
+Schema 2 (forum mode from M4, TR-5): the manager is the root trajectory; each member is an embedded subagent
+trajectory, referenced from the manager's tool call that spawned it (``members[].spawned_by``, the tool call id).
+Schema 1 (before M4): the authority is the root; each worker is referenced from the assign_workers call that started
+it (read from the tool result's text). The forum itself (forum.jsonl) stays beside the trajectory as the
 trial's coordination trace. In a vote or a peer review (EvoMAS's systems) the aggregator is the root and every other
 agent is its subagent.
 """
@@ -43,8 +45,11 @@ def _iso(ms: Any) -> str | None:
     return datetime.fromtimestamp(ms / 1000, tz=UTC).isoformat()
 
 
-def session_steps(path: Path, worker_names: set[str]) -> tuple[list[Step], dict[str, Any]]:
-    """Steps from one pi session file, plus the session's id and summed usage."""
+def session_steps(
+    path: Path, worker_names: set[str], spawns: dict[str, list[str]] | None = None
+) -> tuple[list[Step], dict[str, Any]]:
+    """Steps from one pi session file, plus the session's id and summed usage. ``spawns`` maps a tool call id to the
+    members it spawned (schema 2); without it, workers are found in assign_workers results (schema 1)."""
     steps: list[Step] = []
     session_id: str | None = None
     totals = {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "cost": 0.0, "calls": 0, "peak": 0}
@@ -117,7 +122,10 @@ def session_steps(path: Path, worker_names: set[str]) -> tuple[list[Step], dict[
                 continue
             text = _text(msg.get("content"))
             refs = None
-            if msg.get("toolName") == "assign_workers" and not msg.get("isError"):
+            if spawns is not None:
+                spawned = spawns.get(msg.get("toolCallId") or "") or []
+                refs = [SubagentTrajectoryRef(trajectory_id=n) for n in spawned] or None
+            elif msg.get("toolName") == "assign_workers" and not msg.get("isError"):
                 started = [
                     n for n in re.findall(r"\b([a-z][a-z0-9-]{0,23})\b", text.split(" on ")[0]) if n in worker_names
                 ]
@@ -136,6 +144,8 @@ def session_steps(path: Path, worker_names: set[str]) -> tuple[list[Step], dict[
 
 
 def build_trajectory(summary: dict[str, Any], out_dir: Path, *, agent_name: str, version: str) -> Trajectory:
+    if summary.get("schema_version") == 2:
+        return build_trajectory_v2(summary, out_dir, agent_name=agent_name, version=version)
     agents = summary.get("agents") or []
     workers = {a["name"] for a in agents if a.get("role") == "worker"}
     built: dict[str, tuple[list[Step], dict[str, Any]]] = {}
@@ -204,4 +214,105 @@ def build_trajectory(summary: dict[str, Any], out_dir: Path, *, agent_name: str,
         },
     )
     root.notes = f"decorum {summary.get('mode')} trial, rulebook {(summary.get('rulebook') or {}).get('name')}, ended: {summary.get('end_reason')}. Forum trace: agent/decorum/forum.jsonl."
+    return root
+
+
+def _final_metrics(usage: dict[str, Any], steps: list[Step], peak: Any) -> FinalMetrics:
+    u = usage or {}
+    return FinalMetrics(
+        total_prompt_tokens=(u.get("input", 0) + u.get("cacheRead", 0) + u.get("cacheWrite", 0)) or None,
+        total_completion_tokens=u.get("output") or None,
+        total_cached_tokens=u.get("cacheRead") or None,
+        total_cost_usd=u.get("costUsd"),
+        total_steps=len(steps),
+        extra={"llm_calls": u.get("llmCalls"), "peak_context_tokens": peak or None},
+    )
+
+
+def build_trajectory_v2(summary: dict[str, Any], out_dir: Path, *, agent_name: str, version: str) -> Trajectory:
+    """A schema 2 forum trial (TR-5): the manager at the root, each member an embedded subagent linked from the
+    manager's tool call named by its ``spawned_by``. A member whose ``spawned_by`` matches no manager tool call is
+    still embedded, with no reference to it."""
+    manager = summary.get("manager") or {"name": "manager"}
+    members = summary.get("members") or []
+    names = {m["name"] for m in members}
+    spawns: dict[str, list[str]] = {}
+    for m in members:
+        if m.get("spawned_by"):
+            spawns.setdefault(m["spawned_by"], []).append(m["name"])
+    models = summary.get("models") or {}
+
+    def steps_of(entry: dict[str, Any], spawn_map: dict[str, list[str]] | None) -> tuple[list[Step], dict[str, Any]]:
+        f = entry.get("session_file")
+        if f and (out_dir / f).exists():
+            return session_steps(out_dir / f, names, spawn_map if spawn_map is not None else {})
+        return [], {"session_id": None}
+
+    m_steps, m_t = steps_of(manager, spawns)
+    subs: list[Trajectory] = []
+    peaks = [m_t.get("peak") or 0]
+    for m in members:
+        steps, t = steps_of(m, {})
+        peaks.append(t.get("peak") or 0)
+        subs.append(
+            Trajectory(
+                schema_version="ATIF-v1.7",
+                session_id=t.get("session_id") or m["name"],
+                trajectory_id=m["name"],
+                agent=Agent(
+                    name=f"{agent_name}:{m['name']}",
+                    version=version,
+                    model_name=models.get("member"),
+                    extra={
+                        "role": "member",
+                        "role_card": m.get("role_card"),
+                        "state": m.get("state"),
+                        "tasks": m.get("tasks"),
+                        "spawned_by": m.get("spawned_by"),
+                        "thinking": models.get("member_thinking"),
+                    },
+                ),
+                steps=steps or [Step(step_id=1, source="system", message=f"{m['name']} produced no session messages")],
+                final_metrics=_final_metrics(m.get("usage") or {}, steps, t.get("peak")),
+            )
+        )
+    root = Trajectory(
+        schema_version="ATIF-v1.7",
+        session_id=m_t.get("session_id") or manager.get("name") or "manager",
+        agent=Agent(
+            name=agent_name,
+            version=version,
+            model_name=manager.get("model") or models.get("manager"),
+            extra={"role": "manager", "thinking": manager.get("thinking") or models.get("manager_thinking")},
+        ),
+        steps=m_steps or [Step(step_id=1, source="system", message="the manager produced no session messages")],
+    )
+    if subs:
+        root.subagent_trajectories = subs
+    tok = summary.get("tokens") or {}
+    rulebook = (summary.get("rulebook") or {}).get("name")
+    root.final_metrics = FinalMetrics(
+        total_prompt_tokens=(tok.get("input", 0) + tok.get("cache_read", 0) + tok.get("cache_write", 0)) or None,
+        total_completion_tokens=tok.get("output") or None,
+        total_cached_tokens=tok.get("cache_read") or None,
+        total_cost_usd=summary.get("cost_usd"),
+        total_steps=len(m_steps) + sum(len(s.steps) for s in subs if s.steps and s.steps[0].source != "system"),
+        extra={
+            "peak_context_tokens": max(peaks) or None,
+            "llm_calls": summary.get("llm_calls"),
+            "end_reason": summary.get("end_reason"),
+            "mode": summary.get("mode"),
+            "rulebook": rulebook,
+            "version": (summary.get("version") or {}).get("name"),
+            "valid": summary.get("valid"),
+            "validity": summary.get("validity"),
+            "rule_mode": summary.get("rule_mode"),
+            "rule_errors": summary.get("rule_errors"),
+            "members": len(members),
+        },
+    )
+    root.notes = (
+        f"decorum {summary.get('mode')} trial (trace schema 2), rulebook {rulebook}, {len(members)} members, "
+        f"ended: {summary.get('end_reason')}, validity: {summary.get('validity')}. Forum trace: agent/decorum/forum.jsonl."
+    )
     return root

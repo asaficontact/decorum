@@ -1,0 +1,10 @@
+{
+  "name": "Schema 2 smoke",
+  "benchmark": "deepswe",
+  "description": "The scripted trials of the schema 2 reader fixtures.",
+  "how": "build_fixtures.py",
+  "created_at": "2026-12-01T00:00:00+00:00",
+  "tasks": [
+    "smoke-task"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+	"name": "m3",
+	"persona": "You write and run tests. You prove each requirement with a failing-then-passing test, never weaken an existing test, and report the exact commands you ran with their output.",
+	"role_card": {
+		"name": "tester",
+		"tools": "inherit"
+	},
+	"cwd": "/app",
+	"branch": null,
+	"commit_policy": "commit",
+	"playbook": "# How you work\n\n(fixture playbook text)",
+	"reference_guide": "# Reference guide\n\n(fixture reference guide text)"
+}

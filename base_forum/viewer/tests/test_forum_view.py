@@ -1176,6 +1176,16 @@ def test_the_catalog_has_both_benchmarks_with_their_saved_lists(jobs: Path) -> N
     assert d["save"] is True and isinstance(d["setups"], list)
 
 
+
+def test_the_catalog_opens_in_a_checkout_without_an_env_file(jobs: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A fresh checkout has no base_forum/.env: the New run sheet still opens (Prime shows as not configured, and the
+    version selector lists decorum/versions/)."""
+    monkeypatch.setenv("ENV_FILE", str(tmp_path / "no-such.env"))
+    monkeypatch.delenv("PRIME_API_KEY", raising=False)
+    d = fv.Store([jobs]).catalog()
+    assert d["backends"]["prime"]["configured"] is False
+    assert "v000-base" in [v["name"] for v in d["versions"]] and d["default_version"] == "v000-base"
+
 def test_prime_run_creation_routes_thirty_tasks_without_local_docker(jobs, monkeypatch):
     store, calls = starter(jobs, monkeypatch)
     monkeypatch.setattr(fv.run_prime, "connection_status", lambda: {"configured": True, "installed": True, "max_concurrency": 30, "benchmarks": ["swebenchpro"]})
@@ -1381,8 +1391,8 @@ def test_a_run_started_from_the_page_writes_its_tasks_and_hands_run_baseline_its
 def test_the_new_run_sheet_lists_the_version_folders(jobs: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """W3.6, Q-M3-8: the catalog lists decorum/versions/* (folders named like a version) with the default."""
     d = fv.Store([jobs]).catalog()
-    assert "v000-base0" in [v["name"] for v in d["versions"]] and d["default_version"] == "v000-base0"
-    base0 = next(v for v in d["versions"] if v["name"] == "v000-base0")
+    assert "v000-base" in [v["name"] for v in d["versions"]] and d["default_version"] == "v000-base"
+    base0 = next(v for v in d["versions"] if v["name"] == "v000-base")
     assert base0["parent"] is None and base0["summary"]
     vs = tmp_path / "versions"
     for name in ("v001-b", "v000-a", "c-hand", "notes", ".hidden"):
@@ -1396,7 +1406,7 @@ def test_the_new_run_sheet_lists_the_version_folders(jobs: Path, tmp_path: Path,
         {"name": "v000-a", "summary": "", "parent": None},
         {"name": "v001-b", "summary": "B", "parent": "v000-a"},
     ]
-    assert d["default_version"] == "c-hand", "without v000-base0 the first listed version is the default"
+    assert d["default_version"] == "c-hand", "without v000-base the first listed version is the default"
 
 
 def test_start_sends_version_to_run_baseline_and_lists_the_run_with_it(
@@ -1405,14 +1415,19 @@ def test_start_sends_version_to_run_baseline_and_lists_the_run_with_it(
     """W3.6, Q-M3-8: start() hands run_baseline.sh VERSION (cli.md 7.2), the default when none is posted, never RULEBOOK;
     the starting run shows the version instead of the hard-coded base-0."""
     store, calls = starter(jobs, monkeypatch)
-    r = store.start(start_body(version="v000-base0"))
+    # a versions folder with the root and one child (v000-base0 was deleted at M4; any listed non-default name works)
+    versions = jobs.parent / "versions"
+    for name in ("v000-base", "v001-tight"):
+        (versions / name).mkdir(parents=True)
+    monkeypatch.setattr(fv, "VERSIONS_DIR", versions)
+    r = store.start(start_body(version="v001-tight"))
     env = calls[0][0]
-    assert env["VERSION"] == "v000-base0" and "RULEBOOK" not in env
+    assert env["VERSION"] == "v001-tight" and "RULEBOOK" not in env
     [run] = store.runs()
-    assert run["job"] == r["job"] and run["version"] == "v000-base0" and run["rulebook"] is None
+    assert run["job"] == r["job"] and run["version"] == "v001-tight" and run["rulebook"] is None
     store.start(start_body(name="no version posted"))
-    assert calls[1][0]["VERSION"] == fv.DEFAULT_VERSION == "v000-base0"
-    for bad in ("v999-missing", "../v000-base0", 3, ""):
+    assert calls[1][0]["VERSION"] == fv.DEFAULT_VERSION == "v000-base"
+    for bad in ("v999-missing", "../v001-tight", 3, ""):
         with pytest.raises(ValueError, match="version must be one of decorum/versions/"):
             store.start(start_body(version=bad, name="bad"))
     assert len(calls) == 2

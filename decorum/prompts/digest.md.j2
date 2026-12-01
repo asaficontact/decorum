@@ -1,0 +1,15 @@
+{#
+decorum-template: digest.md.j2
+Rendered for: messages delivered to an agent (04 section 1.5). Each line is already formatted by the kernel
+(for example "[T2] m1: <text>", "[K3] closed by m1: <summary>", "[rule task.close] <text>").
+@var lines: list[string] -- The delivered lines, oldest first; never empty.
+@var status: string|null -- The member status line, or null when there is none to show.
+-#}
+[forum] {% if lines | length == 1 %}New message{% else %}{{ lines | length }} new messages{% endif %}:
+{% for l in lines %}
+{{ l }}
+{% endfor %}
+{% if status %}
+
+{{ status }}
+{% endif %}

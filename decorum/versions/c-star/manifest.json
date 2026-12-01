@@ -1,0 +1,24 @@
+{
+  "name": "c-star",
+  "parent": "v000-base",
+  "parent_sha256": "c81d739827a3e4309fb8803dbd9b3a38e3c9ca898f25794bb014cc7497af12c4",
+  "created_at": "2026-12-01T12:11:05Z",
+  "api_version": 1,
+  "kernel_sha256": "209b4dcf49689cfafb835733b65a75686e63d3c4aaa3f6a9baeb0a4bca284e11",
+  "summary": "Comparison rulebook c-star (P1 07 E-17, P1): base-1 with rulebook.yaml changed only, so the team is a star around the manager. There is no general thread; only the manager opens threads (thread.create: manager) and members join a thread only by assignment (thread.join: assigned), both already base values for the work type; and a member reads only the threads it is in (thread.read: participants). Members talk only to the manager. Same rules, playbook and team library as v000-base.",
+  "changes": [
+    {
+      "component": "thread_type",
+      "key": "general",
+      "what": "Removed thread type general (auto-opened, auto-joined whole-team channel). work is the only thread type left.",
+      "why": "Comparison rulebook definition (P1 07 E-17): c-star has no general thread. Removing the type also means no thread of it can be opened later, so every thread is a work thread between task owners and the manager."
+    },
+    {
+      "component": "rulebook",
+      "key": "thread.read",
+      "what": "Added thread_types.work.thread.read: participants (forum.thread.read stays all; with general removed, work is the only type and its value decides every read).",
+      "why": "Comparison rulebook definition (P1 07 E-17): c-star sets thread.read: participants; a member reads only the threads it is in (the manager always may). Set under the work type, not under forum, because the unchanged built-in test rules/thread.read.test.ts asserts that a general-type thread resolves to the forum value all."
+    }
+  ],
+  "scores": []
+}

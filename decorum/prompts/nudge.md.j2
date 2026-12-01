@@ -1,0 +1,9 @@
+{#
+decorum-template: nudge.md.j2
+Rendered for: the kernel's re-prompt to a member whose turn ended with its task in progress (H-10); replaces
+WORKER_NUDGE. Exempt from the notification caps. The stall after member.idle_turns is stated by that option's
+describe sentence, not here.
+@var task: {id: string, title: string} -- The member's task in progress.
+@var consecutive: int -- How many idle turns in a row this member has had on the task, this one included.
+-#}
+[kernel] You ended your turn with task {{ task.id }} ("{{ task.title }}") still in progress; this is idle turn {{ consecutive }} in a row. If the work is done and verified, close it with close_task and your report. If you are blocked, post in the task's thread naming who can unblock you (@manager, or the member whose work you need), then call wait. If the task cannot be done, close it and say why in the summary.

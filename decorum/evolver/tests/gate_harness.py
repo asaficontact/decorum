@@ -8,6 +8,10 @@ Every test runs the scripts in a throw-away copy of this repository, never in th
   copy's `hash kernel`, commits, and locks the copy with `lock_kernel.sh` (twice: the first run writes the root's
   frozen copy and stops until it is committed). The kernel tests and the golden/corpus regeneration are replaced
   by the script's test-tree overrides; the lock is otherwise the real script's output.
+- Real-root mode: `build_locked_tree(dest, scratch, real_root=True)` keeps this repository's own
+  `decorum/versions/v000-base` (base-1 with its nineteen built-in rules) as the root instead of the contract fixtures,
+  and locks the copy with the real regeneration (forum goldens and corpus; only the kernel tests are replaced), so the
+  positive cases of Q-M6-1, Q-M6-4 and Q-M6-6 also run on the root the Evolver starts from.
 - `Tree` wraps one copy: run `check.sh`, `new_version.sh`, `lock_kernel.sh`; edit, commit, read the lock.
 - Exported-copy mode: `Tree.export(dest)` makes the proposer's kind of tree from `git archive HEAD` without the two
   `kernel.lock` tooling scripts, with a fresh one-commit repository (`git_init=True`) or no git at all.
@@ -15,8 +19,11 @@ Every test runs the scripts in a throw-away copy of this repository, never in th
 - Read-only-tree mode: `read_only(root)` makes every file and folder under a tree read-only (restored on exit);
   `snapshot(root)` lists every entry with size, mtime and mode, to show a run changed nothing.
 
-Phase 1 kernel parts that land in M4 are not exercised here: until then check.sh records the not-yet-implemented
-steps as `fail` with code `not_implemented` (`PENDING_FAILS`), and these tests assert exactly that.
+- Version builders (`add_rule`, `edit_rulebook`, `add_change`): a child version that adds or changes a rule file with its
+  test, its rulebook value and its `changes` entries, so that it reaches the step under test (P1 06 section 7).
+
+Every step of the gate is exercised. Steps 9 and 10 (and the scripted rule test of `v900-fixture` in step 7) run
+scripted forum trials, so the tests that reach them need forum v2 (M4 stream C).
 """
 
 from __future__ import annotations
@@ -57,8 +64,6 @@ STEPS = [
 ]
 STATIC = STEPS[:7]
 DYNAMIC = STEPS[7:]
-# Static steps (or parts) that record `fail`, code `not_implemented`, until their kernel part lands (M4).
-PENDING_FAILS = {"static_checks", "rulebook_check"}
 GENERATE_MESSAGE = "generated references are deferred (docs/PRDs/phase-1-kernel-rules-rulebook/future-work/generated-references.md)"
 
 GIT_ID = ["-c", "user.name=gate-harness", "-c", "user.email=gate-harness@example.invalid", "-c", "commit.gpgsign=false"]
@@ -95,34 +100,46 @@ def write_json(path: Path, value) -> None:
     path.write_text(json.dumps(value, indent=2) + "\n")
 
 
-def _ignore(src: str, names: list[str]) -> set[str]:
-    rel = Path(src).resolve().relative_to(SOURCE_ROOT).as_posix()
-    out = {n for n in names if n in ("node_modules", "__pycache__", ".pytest_cache", ".DS_Store")}
-    if rel in ("decorum/evolver/results", "decorum/evolver/runs", "decorum/evolver/splits"):
-        out |= {n for n in names if n != ".gitkeep"}
-    if rel == "decorum/evolver":
-        out |= {"kernel.lock"}  # the copy gets its own lock
-    if rel == "decorum/versions":
-        out |= {"v000-base", "v900-fixture"}  # replaced by the contract fixtures below
-    return out
+def _ignorer(real_root: bool):
+    def _ignore(src: str, names: list[str]) -> set[str]:
+        rel = Path(src).resolve().relative_to(SOURCE_ROOT).as_posix()
+        out = {n for n in names if n in ("node_modules", "__pycache__", ".pytest_cache", ".DS_Store")}
+        if rel in ("decorum/evolver/results", "decorum/evolver/runs", "decorum/evolver/splits"):
+            out |= {n for n in names if n != ".gitkeep"}
+        if rel == "decorum/evolver":
+            out |= {"kernel.lock"}  # the copy gets its own lock
+        if rel == "decorum/versions":
+            # replaced by the contract fixtures below (real-root mode: the real root only, no other version)
+            out |= {n for n in names if n != "package.json" and not (real_root and n == "v000-base")}
+        return out
+
+    return _ignore
 
 
-def build_locked_tree(dest: Path, scratch: Path) -> None:
+def build_locked_tree(dest: Path, scratch: Path, real_root: bool = False) -> None:
     """A locked copy of this repository's decorum/ tree at `dest` (see the module docstring)."""
     dest.mkdir(parents=True)
     shutil.copy2(SOURCE_ROOT / ".gitignore", dest / ".gitignore")
-    shutil.copytree(SOURCE_ROOT / "decorum", dest / "decorum", ignore=_ignore, symlinks=True)
+    shutil.copytree(SOURCE_ROOT / "decorum", dest / "decorum", ignore=_ignorer(real_root), symlinks=True)
     shutil.rmtree(dest / ROOT_FROZEN_COPY, ignore_errors=True)
     versions = dest / "decorum" / "versions"
-    for name in ("v000-base", "v900-fixture"):
-        shutil.copytree(FIXTURES / name, versions / name)
+    names = ("v000-base",) if real_root else ("v000-base", "v900-fixture")
+    if not real_root:
+        for name in names:
+            shutil.copytree(FIXTURES / name, versions / name)
     prompts = dest / "decorum" / "prompts"
     if not prompts.exists():
         prompts.mkdir()
         (prompts / "README.md").write_text("Placeholder of the gate harness: decorum/prompts/ is created in M4.\n")
     env = base_env(scratch)
+    if real_root:
+        # The recorders import the kernel's npm packages from beside it (git-ignored; hash tree skips node_modules).
+        (dest / "decorum" / "kernel" / "node_modules").symlink_to(node_modules())
     kernel_sha = reference_hash.hash_kernel(dest / "decorum")
-    for name in ("v000-base", "v900-fixture"):
+    # Real-root mode regenerates the forum goldens and the corpus as the real lock does (it keeps the committed files
+    # when they are current, so the second run finds the tree clean); the kernel tests are still replaced.
+    overrides = {"LOCK_KERNEL_TEST_CMD": "true"} if real_root else LOCK_OVERRIDES
+    for name in names:
         m = json.loads((versions / name / "manifest.json").read_text())
         m["kernel_sha256"] = kernel_sha
         write_json(versions / name / "manifest.json", m)
@@ -130,12 +147,12 @@ def build_locked_tree(dest: Path, scratch: Path) -> None:
     git(dest, "add", "-A", env=env)
     git(dest, "commit", "-q", "-m", "harness: base tree", env=env)
     lock = dest / "decorum" / "evolver" / "lock_kernel.sh"
-    first = subprocess.run([str(lock)], capture_output=True, text=True, env={**env, **LOCK_OVERRIDES})
+    first = subprocess.run([str(lock)], capture_output=True, text=True, env={**env, **overrides})
     if first.returncode != 1 or "v000-base-frozen" not in first.stderr:
         raise RuntimeError(f"lock_kernel.sh first run: expected the frozen-copy refusal, got {first.returncode}: {first.stderr}")
     git(dest, "add", "-A", env=env)
     git(dest, "commit", "-q", "-m", "harness: the root's frozen copy", env=env)
-    second = subprocess.run([str(lock)], capture_output=True, text=True, env={**env, **LOCK_OVERRIDES})
+    second = subprocess.run([str(lock)], capture_output=True, text=True, env={**env, **overrides})
     if second.returncode != 0:
         raise RuntimeError(f"lock_kernel.sh second run failed ({second.returncode}): {second.stderr}")
     git(dest, "add", "-A", env=env)
@@ -257,15 +274,37 @@ class Tree:
 
 
 def fake_git_path(scratch: Path) -> tuple[str, Path]:
-    """A PATH whose first `git` records its arguments and fails; returns (PATH value, log file)."""
+    """A PATH whose first `git` records every call (arguments, then a tab and the working folder) and runs the real
+    git; returns (PATH value, log file). `git_calls_on(log, root, allowed)` lists the calls that touched a tree."""
     bindir = scratch / "fake-git-bin"
     bindir.mkdir(parents=True, exist_ok=True)
     log = scratch / "fake-git.log"
     log.touch()
+    real = shutil.which("git")
     script = bindir / "git"
-    script.write_text(f'#!/bin/sh\necho "git $*" >> "{log}"\nexit 97\n')
+    script.write_text(f'#!/bin/sh\nprintf "git %s\\t%s\\n" "$*" "$(pwd -P)" >> "{log}"\nexec "{real}" "$@"\n')
     script.chmod(0o755)
     return f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}", log
+
+
+def git_calls_on(log: Path, root: Path, allowed: tuple[Path, ...] = ()) -> list[str]:
+    """Recorded git calls (fake_git_path) that ran in `root` or named it with -C, outside the `allowed` folders (the
+    gate's $TMPDIR, where its trials keep their scratch repositories)."""
+    root_r = root.resolve()
+    ok = [a.resolve() for a in allowed]
+    out = []
+    for line in log.read_text().splitlines():
+        args, _, cwd = line.partition("\t")
+        parts = args.split()
+        target = Path(parts[parts.index("-C") + 1]) if "-C" in parts[:-1] else Path(cwd)
+        try:
+            t = target.resolve()
+        except OSError:
+            t = target
+        inside = t == root_r or root_r in t.parents
+        if inside and not any(t == a or a in t.parents for a in ok):
+            out.append(line)
+    return out
 
 
 def snapshot(root: Path) -> dict[str, tuple]:
@@ -297,3 +336,75 @@ def read_only(root: Path):
         for f in files:
             if not f.is_symlink():
                 f.chmod(stat.S_IMODE(f.lstat().st_mode) | 0o200)
+
+
+# ---- what a run must show ----
+
+
+def assert_static_ok(res: Result, *, workspace: bool = False) -> None:
+    """Every static step passed (outside_change is skipped with code workspace under --workspace)."""
+    for step in STATIC:
+        recs = res.step(step)
+        if step == "outside_change" and workspace:
+            assert [(r["status"], r["code"]) for r in recs] == [("skip", "workspace")], res.explain()
+        else:
+            assert [r["status"] for r in recs] == ["pass"], (step, recs, res.explain())
+
+
+def assert_passes(res: Result, *, workspace: bool = False) -> None:
+    """The gate passed: exit 0, every step passed, step 11 skipped (not requested)."""
+    assert res.rc == 0, res.explain()
+    assert_static_ok(res, workspace=workspace)
+    for step in DYNAMIC[:-1]:
+        assert [r["status"] for r in res.step(step)] == ["pass"], (step, res.step(step), res.explain())
+    assert [(r["status"], r["code"]) for r in res.step("real_smoke")] == [("skip", "not_requested")]
+
+
+# ---- version builders (P1 06 section 7: a rule misbehaves only under a value its fixture's rulebook sets) ----
+
+RULE_HEADER = 'import type { RuleFactory } from "../../../kernel/src/api.ts";\n'
+PASSING_TEST = 'import { test } from "node:test";\n\ntest("loads", () => {});\n'
+
+
+def rule_source(key: str, on: str, *, default: str = "off", top: str = "", tail: str = "", header: str = RULE_HEADER) -> str:
+    """A rule with values off and on; `on` is the text of its handlers object (allow, refuse, notify in scope)."""
+    return (
+        f"{header}{top}\n"
+        "const rule: RuleFactory = ({ allow, refuse, notify }) => ({\n"
+        f'  key: "{key}",\n'
+        '  scope: ["forum"],\n'
+        '  enforcement: "prevented",\n'
+        '  value: { kind: "enum", values: ["off", "on"] },\n'
+        f'  default: "{default}",\n'
+        f'  describe: {{ off: "{key}: off.", on: "{key}: on." }},\n'
+        f"  on: {on},\n"
+        "});\n"
+        "export default rule;\n"
+        f"{tail}"
+    )
+
+
+def add_change(v: Path, component: str, key: str) -> None:
+    m = json.loads((v / "manifest.json").read_text())
+    if not any(c["component"] == component and c["key"] == key for c in m["changes"]):
+        m["changes"].append({"component": component, "key": key, "what": f"{component} {key} (gate harness fixture)", "why": "A negative case of P1 06 section 7."})
+    write_json(v / "manifest.json", m)
+
+
+def edit_rulebook(v: Path, key: str, value: str | None) -> None:
+    """Set (or, with None, remove) `forum.<key>` in the version's rulebook.yaml, and list the change."""
+    lines = (v / "rulebook.yaml").read_text().split("\n")
+    lines = [l for l in lines if not l.startswith(f"  {key}:")]
+    if value is not None:
+        lines.insert(lines.index("forum:") + 1, f"  {key}: {value}")
+    (v / "rulebook.yaml").write_text("\n".join(lines))
+    add_change(v, "rulebook", key)
+
+
+def add_rule(v: Path, key: str, source: str, *, test: str = PASSING_TEST, value: str | None = "\"off\"") -> None:
+    """Add or replace rules/<key>.ts and its test, with its `changes` entry; `value` is set in the rulebook (None: untouched)."""
+    (v / "rules" / f"{key}.ts").write_text(source)
+    (v / "rules" / f"{key}.test.ts").write_text(test)
+    add_change(v, "rule", key)
+    if value is not None:
+        edit_rulebook(v, key, value)

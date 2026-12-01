@@ -25,14 +25,6 @@ export const VERSION_FOLDER_ENTRIES = {
 /** API versions this kernel runs (V-4): only the one in api.ts. */
 export const SUPPORTED_API_VERSIONS: readonly number[] = [API_VERSION];
 
-/**
- * Versions besides `v000-base` whose manifest may have a null parent. `v000-base0` (W1.6 to W4.14) is the root of
- * phase 1 until `v000-base` exists and is outside the frozen contract until it is deleted (contracts CHANGELOG
- * item 19): the schema allows a null parent only for `v000-base`, so without this exception the kernel could not run
- * the only version there is. Remove with `v000-base0` in W4.14.
- */
-export const LEGACY_ROOT_VERSIONS: readonly string[] = ["v000-base0"];
-
 export interface ManifestChange {
 	component: "rule" | "rulebook" | "thread_type";
 	key: string;
@@ -113,10 +105,7 @@ function scoreProblems(s: unknown, where: string): string[] {
 	return out;
 }
 
-/**
- * Every way `value` breaks manifest.schema.json (empty when it is a valid manifest), with the one exception of
- * LEGACY_ROOT_VERSIONS: such a version may have a null parent and parent_sha256 (both null, or neither).
- */
+/** Every way `value` breaks manifest.schema.json (empty when it is a valid manifest). */
 export function manifestProblems(value: unknown): string[] {
 	if (!isObject(value)) return ["manifest: must be a JSON object"];
 	const m = value;
@@ -124,9 +113,7 @@ export function manifestProblems(value: unknown): string[] {
 	const bad = (k: string, what: string) => k in m && out.push(`manifest.${k}: ${what}`);
 	if (!(isString(m.name) && VERSION_NAME.test(m.name))) bad("name", "must match v[0-9]{3}-[a-z0-9-]+ or c-[a-z0-9-]+");
 	// allOf/if-then-else: v000-base has a null parent and parent_sha256; every other version has both.
-	const root = m.name === "v000-base";
-	const legacyRoot = isString(m.name) && LEGACY_ROOT_VERSIONS.includes(m.name) && m.parent === null && m.parent_sha256 === null;
-	if (root || legacyRoot) {
+	if (m.name === "v000-base") {
 		if (m.parent !== null) bad("parent", `must be null for ${m.name}`);
 		if (m.parent_sha256 !== null) bad("parent_sha256", `must be null for ${m.name}`);
 	} else {

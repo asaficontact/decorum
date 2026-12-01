@@ -5,7 +5,8 @@
 //   3. the happens-before pairs (HAPPENS_BEFORE below) are the same, i.e. every pair that holds in one holds in the other;
 //
 // and, beside the trace, the summary, the agents' views (system-prompt hashes and delivered messages) and the final
-// tree's file list are equal. Fields listed as additive for a comparison are dropped from both sides first.
+// tree's file list are equal. Fields listed as additive for a comparison (the caller's `ignore`, and each mode's
+// ADDITIVE_SUMMARY_FIELDS) are dropped from both sides first.
 // Objects are compared with sorted keys: a refactor that writes the same fields in another order changes nothing.
 
 import type { CallView, ForumView, Golden, TraceEntry } from "./normalise.ts";
@@ -33,6 +34,17 @@ export function canonical(v: unknown): string {
 	}
 	return JSON.stringify(v);
 }
+
+/**
+ * Fields added to a mode's summary.json after its goldens were pinned, ignored for that mode in every comparison
+ * (test plan section 2: "fields listed as additive"; Q-M4-23). TR-7 (W4.19 part 2): the comparison modes'
+ * summary.json gains `valid`, `validity` and `infra_reason`; their values are checked by test/trace.test.ts.
+ */
+export const ADDITIVE_SUMMARY_FIELDS: Readonly<Record<string, readonly string[]>> = {
+	single: ["valid", "validity", "infra_reason"],
+	vote: ["valid", "validity", "infra_reason"],
+	"peer-review": ["valid", "validity", "infra_reason"],
+};
 
 function without(v: unknown, path: string[]): unknown {
 	if (!path.length) return v;
@@ -71,7 +83,7 @@ const field = (e: TraceEntry, ...path: string[]): unknown => path.reduce<unknown
 
 /** The thread an event belongs to, if any. */
 function threadOf(e: TraceEntry): string | undefined {
-	const t = field(e, "thread", "id") ?? field(e, "post", "thread") ?? field(e, "assignment", "thread");
+	const t = field(e, "thread", "id") ?? field(e, "post", "thread") ?? field(e, "assignment", "thread") ?? field(e, "thread");
 	return typeof t === "string" ? t : undefined;
 }
 
@@ -147,6 +159,54 @@ export const HAPPENS_BEFORE: Array<{ name: string; describe: string; pairs: (es:
 	},
 ];
 
+// Schema 2 (forum mode from M4): the pairs above that name schema 1 kinds find none; these find schema 2's.
+HAPPENS_BEFORE.push(
+	{
+		name: "refused-decision-then-agent",
+		describe: "a refused or deferred action's decision precedes the next event of the agent that acted",
+		pairs: (es) =>
+			es.flatMap((e, i) => {
+				if (kind(e) !== "decision" || !["refuse", "defer"].includes(String(field(e, "effect")))) return [];
+				const next = es.slice(i + 1).find((x) => x.agent === e.agent);
+				return next ? [[e, next] as [Entry, Entry]] : [];
+			}),
+	},
+	{
+		name: "plan-then-spawn",
+		describe: "the accepted plan precedes every member's spawn",
+		pairs: (es) => {
+			const p = es.findIndex((e) => kind(e) === "plan_submitted");
+			if (p < 0) return [];
+			// recorded in the order the two occurred
+			return es.flatMap((e, i) => (kind(e) === "member_spawned" ? [(p < i ? [es[p]!, e] : [e, es[p]!]) as [Entry, Entry]] : []));
+		},
+	},
+	{
+		name: "start-then-close",
+		describe: "a task's start precedes its close",
+		pairs: (es) =>
+			es.flatMap((e, i) => {
+				if (kind(e) !== "task_started") return [];
+				const close = es.slice(i + 1).find((x) => kind(x) === "task_closed" && field(x, "task") === field(e, "task"));
+				return close ? [[e, close] as [Entry, Entry]] : [];
+			}),
+	},
+	{
+		name: "stop-vs-close",
+		describe: "a trial stop (limit_stop) and each task's close occur in the same order",
+		pairs: (es) => {
+			const out: Array<[Entry, Entry]> = [];
+			for (let i = 0; i < es.length; i++) {
+				for (let j = i + 1; j < es.length; j++) {
+					const [a, b] = [es[i]!, es[j]!];
+					if ((kind(a) === "limit_stop" && kind(b) === "task_closed") || (kind(a) === "task_closed" && kind(b) === "limit_stop")) out.push([a, b]);
+				}
+			}
+			return out;
+		},
+	},
+);
+
 export function happensBefore(trace: TraceEntry[]): string[] {
 	const es = identify(trace);
 	return HAPPENS_BEFORE.flatMap((r) => r.pairs(es).map(([a, b]) => `${r.name}: ${a.id} < ${b.id}`)).sort();
@@ -218,7 +278,8 @@ export function compare(golden: Golden, actual: Golden, opts: CompareOptions = {
 	if (lost.length || gained.length) diffs.push(`trace: happens-before pairs differ${lost.length ? `; no longer holds: ${lost.slice(0, 3).join("; ")}` : ""}${gained.length ? `; newly holds: ${gained.slice(0, 3).join("; ")}` : ""}`);
 
 	// beside the trace
-	const sd = firstDiff(withoutAll(golden.summary, opts.ignore?.summary), withoutAll(actual.summary, opts.ignore?.summary));
+	const summaryIgnore = [...(opts.ignore?.summary ?? []), ...(ADDITIVE_SUMMARY_FIELDS[golden.mode] ?? [])];
+	const sd = firstDiff(withoutAll(golden.summary, summaryIgnore), withoutAll(actual.summary, summaryIgnore));
 	if (sd) diffs.push(`summary: ${sd}`);
 	for (const agent of opts.skipViews ? [] : [...new Set([...Object.keys(golden.views), ...Object.keys(actual.views)])].sort()) {
 		const d = firstDiff(golden.views[agent] as CallView[] | ForumView | undefined, actual.views[agent] as CallView[] | ForumView | undefined, agent);

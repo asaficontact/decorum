@@ -1,8 +1,8 @@
 // Version folders (V-1, V-2, V-4; W3.1, W3.2; Q-M3-1): manifest.json against manifest.schema.json's semantics, the
-// api_version check, the kernel-hash warning, the entry check of layouts.md 1.1, and decorum/versions/v000-base0.
+// api_version check, the kernel-hash warning, the entry check of layouts.md 1.1, and decorum/versions/v000-base.
 
 import assert from "node:assert/strict";
-import { cpSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -14,7 +14,7 @@ import { tempDir } from "./helpers.ts";
 
 const DECORUM = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const FIXTURES = join(DECORUM, "evolver", "contracts", "fixtures");
-const BASE0 = join(DECORUM, "versions", "v000-base0");
+const BASE = join(DECORUM, "versions", "v000-base");
 const SHA = "a".repeat(64);
 const SHA_B = "b".repeat(64);
 
@@ -98,11 +98,10 @@ test("every schema violation is named", () => {
 	assert.throws(() => parseManifest("{not json"), /not valid JSON/);
 });
 
-test("only v000-base, and the legacy root v000-base0, may have a null parent", () => {
+test("only v000-base may have a null parent (the legacy root v000-base0 was deleted at M4, W4.14)", () => {
 	assert.deepEqual(manifestProblems(child({ name: "v000-base", parent: null, parent_sha256: null })), []);
-	assert.deepEqual(manifestProblems(child({ name: "v000-base0", parent: null, parent_sha256: null })), []);
-	assert.deepEqual(manifestProblems(child({ name: "v000-base0" })), [], "v000-base0 with a parent is an ordinary version");
-	assert.ok(manifestProblems(child({ name: "v000-base0", parent: null })).length > 0, "a null parent needs a null parent_sha256");
+	assert.ok(manifestProblems(child({ name: "v000-base0", parent: null, parent_sha256: null })).length > 0, "no legacy root any more");
+	assert.deepEqual(manifestProblems(child({ name: "v000-base0" })), [], "a version of that name with a parent is an ordinary version");
 	assert.ok(manifestProblems(child({ name: "v001-other", parent: null, parent_sha256: null })).length > 0);
 });
 
@@ -169,20 +168,21 @@ test("Q-M3-1 loader: a valid folder loads; each broken folder is a VersionError 
 	assert.throws(() => loadVersion(f, kernel), /not a folder/);
 });
 
-test("W3.2: decorum/versions/v000-base0 is a complete version folder with a valid manifest", () => {
-	assert.deepEqual(readdirSync(BASE0).sort(), ["manifest.json", "playbook", "rulebook.yaml", "rules", "team"]);
-	assert.deepEqual(readdirSync(join(BASE0, "playbook")), ["README.md"]);
-	assert.deepEqual(readdirSync(join(BASE0, "team")), ["README.md"]);
-	const m = parseManifest(readFileSync(join(BASE0, "manifest.json"), "utf8"));
-	assert.equal(m.name, "v000-base0");
+test("W4.14: decorum/versions/v000-base is the complete root version folder with a valid manifest", () => {
+	assert.deepEqual(readdirSync(BASE).sort(), ["manifest.json", "playbook", "rulebook.yaml", "rules", "team"]);
+	assert.deepEqual(readdirSync(join(BASE, "playbook")).sort(), ["examples", "manager.md", "member.md"]);
+	assert.deepEqual(readdirSync(join(BASE, "team")).sort(), ["implementer.md", "investigator.md", "reviewer.md", "tester.md"]);
+	const m = parseManifest(readFileSync(join(BASE, "manifest.json"), "utf8"));
+	assert.equal(m.name, "v000-base");
 	assert.equal(m.parent, null);
 	assert.equal(m.parent_sha256, null);
 	assert.equal(m.api_version, API_VERSION);
 	assert.deepEqual(m.changes, []);
 	assert.deepEqual(m.scores, []);
-	// The kernel moves on under the version (M3 to M4 are kernel work), so its kernel_sha256 is not compared here:
-	// a mismatch only warns (V-4), and lock_kernel.sh --relock-versions rewrites it.
-	const v = loadVersion(BASE0, m.kernel_sha256);
-	assert.equal(v.sha256, hashVersion(BASE0));
+	// The kernel moves on under the version, so its kernel_sha256 is not compared here: a mismatch only warns (V-4),
+	// and lock_kernel.sh --relock-versions rewrites it.
+	const v = loadVersion(BASE, m.kernel_sha256);
+	assert.equal(v.sha256, hashVersion(BASE));
 	assert.deepEqual(v.warnings, []);
+	assert.ok(!existsSync(join(DECORUM, "versions", "v000-base0")), "v000-base0 is deleted (W4.14)");
 });

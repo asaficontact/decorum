@@ -5,13 +5,14 @@
 #   base_forum/scripts/run_baseline.sh                          # DeepSWE: the 10 baseline tasks, forum mode
 #   BENCHMARK=swebenchpro base_forum/scripts/run_baseline.sh    # SWE-bench Pro V2: the 10 tasks in tasks/swebenchpro-10.tsv
 #   MODE=single base_forum/scripts/run_baseline.sh              # the same tasks, one agent, no forum
-#   VERSION=path/to/version base_forum/scripts/run_baseline.sh  # another version folder (default v000-base0)
+#   VERSION=path/to/version base_forum/scripts/run_baseline.sh  # another version folder (default v000-base)
+#   RULE_MODE="task.close=describe_only thread.join=describe_only" base_forum/scripts/run_baseline.sh   # two rules described only
 #   MODE=vote WORKERS=5 base_forum/scripts/run_baseline.sh      # EvoMAS's majority vote: 5 workers, one aggregator
 #   MODE=peer-review WORKERS=6 base_forum/scripts/run_baseline.sh   # EvoMAS's peer review: 6 creators, reviewers, revisers
 #   DATASET=collaborators-10 MODE=vote base_forum/scripts/run_baseline.sh   # a named dataset (tasks/datasets/)
 #   DATASET=path/to/set.json TASK_IDS=id1,id2 base_forum/scripts/run_baseline.sh   # two tasks of a dataset file
 #   N_TASKS=1 base_forum/scripts/run_baseline.sh                # just the first task, to check the setup
-#   DRY_RUN=1 base_forum/scripts/run_baseline.sh                # check, print the pier command and stop (no Docker,
+#   DRY_RUN=1 base_forum/scripts/run_baseline.sh                # check, print the Pier command and stop (no Docker,
 #                                                               # no Pier, no clone, no env file needed)
 #   FAUX=smoke N_TASKS=1 base_forum/scripts/run_baseline.sh     # scripted agents, no key, no cost: checks Docker + Pier
 #
@@ -23,16 +24,17 @@
 #   WORKER_MODEL [moonshotai/kimi-k2.7-code]
 #   AUTHORITY_THINKING [max]           off | minimal | low | medium | high | xhigh | max (the leaderboard ran K3 at max)
 #   WORKER_THINKING [high]
-#   VERSION [v000-base0]               the version the kernel runs: a name under decorum/versions/, or the path of a
+#   VERSION [v000-base]                the version the kernel runs: a name under decorum/versions/, or the path of a
 #                                      version folder (RULEBOOK is gone: setting it is an error that names VERSION)
 #   TASKS [per benchmark]              a TSV whose first column is the task id (# lines and the header are skipped)
 #   N_TASKS [all]                      run only the first N tasks of the list
 #   CONCURRENCY [2]                    trials at once, a whole number >= 1
-#   MIN_WORKERS, MAX_WORKERS          the fewest and most workers per task (default: the version's rulebook, 3 and 6
-#                                      in v000-base0)
+#   MIN_WORKERS, MAX_WORKERS          the fewest and most members per task (default: the version's rulebook, 3 and 6
+#                                      in v000-base)
 #   MAX_LIVE_WORKERS, BUDGET_USD       workers at once, and the spend cap per task in dollars (default: the version's
 #                                      rulebook); recorded as overrides forum.team.min, forum.team.max,
-#                                      forum.team.max_live and limits.usd_per_trial
+#                                      forum.team.max_live and limits.usd_per_trial; the adapter passes them to the
+#                                      kernel as these --set overrides (R-25, B-5)
 #   WORKERS [5 vote, 6 peer-review]    vote and peer-review mode: the agents in each layer (1-20; EvoMAS's pools have 6)
 #   AGGREGATOR_RESERVE [0.15, 0.45]    vote and peer-review mode: the share of the dollars and the clock kept for the
 #                                      read-only layers after the coding agents
@@ -40,7 +42,11 @@
 #                                      (decorum/evolver/contracts/layouts.md section 6): its tasks and its benchmark,
 #                                      instead of TASKS and BENCHMARK; the run records it as <slug>@<hash>
 #   TASK_IDS                           with DATASET: only these of its tasks, comma-separated, no spaces, in this order
-#   RULE_MODE                          empty or all=enforce (the only rule mode until phase 1 W4.24)
+#   RULE_MODE [all=enforce]            one or more space-separated entries all=enforce, all=describe_only or
+#                                      <rule-key>=describe_only (cli.md 5.2, 7.2): passed as --ak rule_mode=..., one
+#                                      kernel --rule-mode per entry; recorded as rule_mode and rule_modes in the job
+#                                      config. A malformed entry or a rule key the version lacks exits 2; outside
+#                                      forum mode only all=enforce
 #   RETRIES [0]                        retry a trial that fails on infrastructure (Docker, network, a crash) up to N
 #                                      times during the run; Pier never retries a timeout or a grading error this way.
 #                                      After a run, scripts/retry_failed.py retries any failed task, timeouts included.
@@ -52,13 +58,18 @@
 #                                      the job is written to exactly $JOBS_DIR/$JOB_NAME, which must not exist yet;
 #                                      the launcher prints it as the line "job: <absolute path>"
 #
+# Stop file (cli.md section 7.5): Pier is started through the adapter's entry point base_forum/pier_adapter/pier-launch
+# (the arguments of `pier run`; Pier pinned to datacurve-pier 0.3.1). While $JOBS_DIR/$JOB_NAME/STOP exists no
+# further trial starts (a start after the first CONCURRENCY waits 10 s after the last trial end, then checks); trials
+# already running finish. At the end the launcher prints "stopped: <n> task(s) not started: <ids>" and exits 3.
+#
 # The job's config.json (Pier's) gains the member `decorum` (B-6, contracts/layouts.md section 9.3): the version, its
 # folder, both content hashes, the mode, rule mode, overrides, dataset, tasks and the run environment. It is built
 # before Pier starts (a real launch needs node on PATH, or DECORUM_NODE, for the kernel's `main.ts hash`) and added to
 # config.json when Pier exits.
 #
 # The launcher contract (settings, messages, exit codes) is decorum/evolver/contracts/cli.md section 7: this script
-# exits 2 on its own checks, otherwise with Pier's exit code.
+# exits 2 on its own checks, 3 when the stop file kept a task from starting, otherwise with Pier's exit code.
 # Time: each task's own agent time limit ([agent] timeout_sec in its task.toml) is enforced by Pier; the runtime is told
 # to stop 120 s before the shortest one, so it always writes its summary and hands over its work before Pier stops it.
 # Commits: DeepSWE grades the committed diff, so the authority commits. SWE-bench Pro grades the working tree, so
@@ -78,6 +89,8 @@ fi
 [ "${BACKEND:-local}" = local ] || { echo 'BACKEND must be local or prime' >&2; exit 2; }
 
 die() { echo "run_baseline: $*" >&2; exit 2; }
+# Pier's entry point with the stop file (cli.md 7.5): `pier run`'s arguments, Pier's own Python.
+PIER_LAUNCH="$BASE/pier_adapter/pier-launch"
 
 # RULEBOOK was replaced by VERSION in phase 1 M3 (cli.md section 7.2): a rulebook is never silently dropped.
 [ -z "${RULEBOOK:-}" ] || die "RULEBOOK is no longer read: set VERSION to a version name under decorum/versions/ or the path of a version folder (RULEBOOK '$RULEBOOK')"
@@ -87,12 +100,8 @@ tmp_files=()
 cleanup() { if [ "${#tmp_files[@]}" -gt 0 ]; then rm -f "${tmp_files[@]}"; fi; }
 trap cleanup EXIT
 
-# Only all=enforce until phase 1 W4.24 brings the other rule modes: a rule mode is never silently dropped.
-rule_entries=(); read -r -a rule_entries <<<"${RULE_MODE:-}" || true  # space-separated entries
-case "${rule_entries[*]+"${rule_entries[*]}"}" in
-  ''|all=enforce) ;;
-  *) die "RULE_MODE '${RULE_MODE}' is not supported yet: only empty or all=enforce until phase 1 W4.24" ;;
-esac
+# The rule mode (W4.24): space-separated entries, checked against the version below.
+rule_entries=(); read -r -a rule_entries <<<"${RULE_MODE:-}" || true
 
 # TASK_IDS picks tasks of a dataset, in its own order (cli.md section 7.2, task list).
 TASK_IDS="${TASK_IDS:-}"
@@ -123,11 +132,14 @@ AUTHORITY_MODEL="${AUTHORITY_MODEL:-moonshotai/kimi-k3}"
 WORKER_MODEL="${WORKER_MODEL:-moonshotai/kimi-k2.7-code}"
 AUTHORITY_THINKING="${AUTHORITY_THINKING:-max}"
 WORKER_THINKING="${WORKER_THINKING:-high}"
-VERSION="${VERSION:-v000-base0}"
+VERSION="${VERSION:-v000-base}"
 # <name> TAB <absolute folder> TAB <the adapter kwarg: the name, or the absolute folder for a path>
 version_line="$(python3 "$BASE/scripts/job_record.py" version "$VERSION" 2>&1)" || die "VERSION: ${version_line#job_record: }"
 VERSION_NAME="${version_line%%$'\t'*}"; version_rest="${version_line#*$'\t'}"
 VERSION_DIR="${version_rest%%$'\t'*}"; VERSION_KWARG="${version_rest#*$'\t'}"
+# The rule mode, checked before anything launches (cli.md 7.2): its record {"rule_mode", "rule_modes"} for the job.
+rule_record="$(python3 "$BASE/scripts/job_record.py" rule-mode --version-dir "$VERSION_DIR" --mode "${MODE:-forum}" ${rule_entries[@]+"${rule_entries[@]}"} 2>&1)" \
+  || die "${rule_record#job_record: }"
 N_TASKS="${N_TASKS:-}"
 CONCURRENCY="${CONCURRENCY:-2}"
 [[ "$CONCURRENCY" =~ ^[0-9]{1,4}$ ]] && [ "$CONCURRENCY" -ge 1 ] || die "CONCURRENCY must be a whole number of at least 1, got '$CONCURRENCY'"
@@ -196,7 +208,9 @@ if [ "$BENCHMARK" = deepswe ]; then TASK_ROOT="$DEEPSWE_DIR/tasks"; else TASK_RO
 
 # A dry run stops before anything that needs Pier, Docker, the network or the env file (cli.md section 7.2).
 if [ -z "${DRY_RUN:-}" ]; then
-  command -v pier >/dev/null || die "pier is not installed: uv tool install datacurve-pier --with-editable \"$BASE/pier_adapter\""
+  command -v pier >/dev/null || die "pier is not installed: uv tool install datacurve-pier==0.3.1 --with-editable \"$BASE/pier_adapter\""
+  # the stop file hooks Pier's private trial queue: the installed Pier must be the pinned one (exit 2 otherwise)
+  "$PIER_LAUNCH" --check || die "the Pier entry point cannot start this Pier (above)"
   command -v docker >/dev/null && docker info >/dev/null 2>&1 || die "Docker is not running"
   if [ -z "${FAUX:-}" ]; then
     [ -f "$ENV_FILE" ] || die "no env file at $ENV_FILE: create it with MOONSHOT_API_KEY=... (see base_forum/README.md)"
@@ -259,7 +273,7 @@ WALL_CLOCK_SEC=$((limit - MARGIN_SEC))
 # The task images are linux/amd64; on Apple silicon Docker runs them under emulation.
 export DOCKER_DEFAULT_PLATFORM="${DOCKER_DEFAULT_PLATFORM:-linux/amd64}"
 
-cmd=(pier run -p "$TASK_ROOT" "${include[@]}"
+cmd=("$PIER_LAUNCH" run -p "$TASK_ROOT" "${include[@]}"
   --agent-import-path "$AGENT" -m "$AUTHORITY_MODEL"
   --ak "version=$VERSION_KWARG" --ak "authority_thinking=$AUTHORITY_THINKING"
   --ak "commit=$COMMIT" --ak "wall_clock_sec=$WALL_CLOCK_SEC"
@@ -280,6 +294,8 @@ if [ "$MODE" = vote ] || [ "$MODE" = peer-review ]; then
   if [ -n "${AGGREGATOR_RESERVE:-}" ]; then cmd+=(--ak "aggregator_reserve=$AGGREGATOR_RESERVE"); fi
 fi
 if [ -n "$DATASET_REF" ]; then cmd+=(--ak "dataset=$DATASET_REF"); fi
+if [ "${#rule_entries[@]}" -gt 0 ]; then cmd+=(--ak "rule_mode=${rule_entries[*]}"); fi
+rule_args=(); for e in ${rule_entries[@]+"${rule_entries[@]}"}; do rule_args+=(--rule-mode "$e"); done
 if [ "$MODE" != single ] && [ -n "${MAX_LIVE_WORKERS:-}" ]; then
   cmd+=(--ak "max_live_workers=$MAX_LIVE_WORKERS"); overrides+=(--override "forum.team.max_live=$MAX_LIVE_WORKERS")
 fi
@@ -296,7 +312,7 @@ if [ -z "${DRY_RUN:-}" ]; then
   python3 "$BASE/scripts/job_record.py" build --out "$record" --version-dir "$VERSION_DIR" --mode "$MODE" \
     --tasks "$(IFS=,; echo "${ids[*]}")" --concurrency "$CONCURRENCY" \
     --manager-model "$AUTHORITY_MODEL" --manager-thinking "$AUTHORITY_THINKING" ${member[@]+"${member[@]}"} \
-    ${DATASET_REF:+--dataset "$DATASET_REF"} ${overrides[@]+"${overrides[@]}"} || exit 2
+    ${DATASET_REF:+--dataset "$DATASET_REF"} ${overrides[@]+"${overrides[@]}"} ${rule_args[@]+"${rule_args[@]}"} || exit 2
 fi
 
 case "$MODE" in
@@ -307,6 +323,7 @@ case "$MODE" in
 esac
 echo "job: $JOB_DIR"
 echo "job $JOB_NAME: $BENCHMARK${DATASET_REF:+, dataset $DATASET_REF}, ${#ids[@]} tasks, mode $MODE, version $VERSION_NAME ($VERSION_DIR), $team"
+echo "rule mode: $rule_record"
 echo "time limit: the tasks' ${limit} s (the runtime stops by ${WALL_CLOCK_SEC} s at the latest, sooner if the rulebook says so); commit: $COMMIT; sandbox: ${CPUS:-task default} CPUs, ${MEMORY_MB:-task default} MB"
 printf '%q ' "${cmd[@]}"; echo
 [ -n "${DRY_RUN:-}" ] && exit 0
@@ -325,10 +342,19 @@ trap 'add_record; cleanup' EXIT
 
 mkdir -p "$JOBS_DIR"
 echo "watch it live: python3 $BASE/viewer/forum_view.py --open --jobs $JOBS_DIR   (or in a terminal: python3 $BASE/scripts/watch.py $JOB_DIR)"
+# the entry point appends here each task the stop file kept from starting
+stop_report="$(mktemp "${TMPDIR:-/tmp}/decorum-stopped.XXXXXX")"
+tmp_files+=("$stop_report")
 rc=0
-"${cmd[@]}" || rc=$?
+DECORUM_STOP_REPORT="$stop_report" "${cmd[@]}" || rc=$?
 add_record
 [ "$rc" -eq 0 ] || echo "run_baseline: pier exited with $rc; the summary below says which tasks have no result"
+not_started=()
+for id in "${ids[@]}"; do if grep -qxF -- "$id" "$stop_report"; then not_started+=("$id"); fi; done
+if [ "${#not_started[@]}" -gt 0 ]; then
+  echo "stopped: ${#not_started[@]} task(s) not started: $(IFS=,; echo "${not_started[*]}")"
+  rc=3
+fi
 echo
 # a task list given as TASKS carries its own reference columns; a dataset's list has none, so the benchmark's are used
 python3 "$BASE/scripts/summarize.py" "$JOB_DIR" --reference "$([ -n "$DATASET_REF" ] && echo "$REFERENCE" || echo "$TASKS")" || true

@@ -1,0 +1,7 @@
+{#
+decorum-template: refusal.md.j2
+Rendered for: a refused action, returned as the tool's error text (T-2). The prefix is fixed by T-2.
+@var rule: string -- The key of the refusing rule (the first refusing rule in key order, F-7).
+@var reason: string -- The rule's refusal reason, truncated by the kernel (F-13).
+-#}
+Refused by the rulebook ({{ rule }}): {{ reason }}
