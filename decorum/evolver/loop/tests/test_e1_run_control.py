@@ -234,7 +234,7 @@ def test_q_e1_13_failed_noise_health_check_holds_the_rounds(tmp_path, monkeypatc
 
 def test_q_e1_13_too_few_never_tasks_means_no_rounds(tmp_path, monkeypatch):
     """Q-E1-13, 05 XP-13: with fewer than 2 never-passed tasks the health check fails, and even after a release
-    the run starts no round: the base is the result, so `run` records the stop `no_never_tasks` (02 section 5.2)
+    the run starts no round: the base is the result, so `run` records the stop `noise_remedy` (02 section 5.2)
     and exits 0, which lets `finalists` start later (EA-9)."""
     one_never = scenario(versions={"v000-base": {"tasks": {NEVER[0]: {"rewards": [0, 0]}}}})
     env = Env(tmp_path, monkeypatch, scen=one_never)
@@ -243,6 +243,6 @@ def test_q_e1_13_too_few_never_tasks_means_no_rounds(tmp_path, monkeypatch):
     assert env.evolve("run") == evolve.HOLD
     assert env.evolve("release-hold", "--reason", "owner informed") == 0
     assert env.evolve("run") == 0
-    assert env.state()["stop"]["reason"] == "no_never_tasks"
+    assert env.state()["stop"]["reason"] == "noise_remedy"
     assert env.evolve("run") == 0
     assert env.state()["round"] == 0 and sorted(p.name for p in (env.run_dir / "candidates").iterdir()) == ["c000"]

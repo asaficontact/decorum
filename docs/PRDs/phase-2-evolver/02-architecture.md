@@ -384,7 +384,7 @@ and R25).
 | `models_baseline` | list of strings | The distinct model ids the provider returned in the first paid call of the run (EA-46) |
 | `run_cap_usd` | number | The hard cap in force: `budget.run_usd` at `init`, later only raised by `evolve.py raise-cap` |
 | `cap_raises` | list of `{ at, from_usd, to_usd, reason }` | One entry per `raise-cap` |
-| `stop` | null or `{ reason, at }` | `budget`, `max_full_passes`, `max_rounds`, `stop_file`, `no_never_tasks`, `proposer_unavailable` |
+| `stop` | null or `{ reason, at }` | `budget`, `max_full_passes`, `max_rounds`, `stop_file`, `no_never_tasks` (SEL-6), `proposer_unavailable`, `noise_remedy` (the remedy of `05` XP-13: the noise run found fewer than 2 never-passed or fewer than 5 always-passed tasks, so no round starts and the base is the result) |
 
 ```json
 { "schema_version": 1, "run_id": "r1", "phase": "rounds", "kernel_sha256": "ab12...", "lock_commit": "9f3c...",

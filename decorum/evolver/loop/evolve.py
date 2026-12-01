@@ -358,6 +358,10 @@ def _startup(ctx: Ctx) -> None:
     """EA-14, EA-15: a crash in `select` (a candidate folder without `meta.json`, or `state.current` naming a
     folder that was never created) becomes `void:interrupted`, and its id is not reused; then the flagged list
     and the in-progress candidate must agree with `state.json`."""
+    for old in ctx.archive.candidates_dir.glob("c*/.version.old"):  # killed between the two renames of _snapshot
+        if not (old.parent / "version").exists():
+            old.replace(old.parent / "version")
+            ctx.log.event("snapshot_restored", level="warning", candidate=old.parent.name)
     current = ctx.state()["current"]
     if current and not (ctx.archive.candidates_dir / current).is_dir():
         (ctx.archive.candidates_dir / current).mkdir(parents=True)  # killed between state.json and the folder
@@ -976,28 +980,36 @@ def _st_decide(ctx: Ctx, cid: str) -> str:
 
 
 def _st_fresh(ctx: Ctx, cid: str) -> str:
-    _fresh_pass(ctx, cid, retry=False)
+    if ctx.archive.get(cid)["fresh"]["state"] == "none":  # its marker, `meta.fresh`, is not yet written
+        _fresh_pass(ctx, cid, resume_stopped=False)
     return "record"
 
 
-def _fresh_pass(ctx: Ctx, cid: str, *, retry: bool) -> None:
+def _fresh_pass(ctx: Ctx, cid: str, *, resume_stopped: bool) -> None:
     """G3.5, EA-51: one fresh full pass of a flagged version. Incomplete (infra-broken or `too_many_invalid`), it
     is pending and retried once before the next SELECT; failing again it is `failed`. Not admitted or stopped by
-    `max_cost`, the version stays flagged and pending and the run stops with `budget`. A flag is never removed."""
+    `max_cost`, the version stays flagged and pending and the run stops with `budget`; such a pass does not use up
+    the one retry, which stays available after `raise-cap`. So `meta.fresh.tries` counts the fresh calls that
+    ended other than on the budget. A flag is never removed."""
     meta = ctx.archive.get(cid)
     spec = CallSpec("fresh", 1, cid, None, ctx.config["eval"]["concurrency_full"],
                     ctx.config["eval"]["abort_after_invalid"])
-    results = _evaluate_state(ctx, cid, [spec], resume_stopped=retry)
+    results = _evaluate_state(ctx, cid, [spec], resume_stopped=resume_stopped)
     pending = set(ctx.state()["fresh_pending"])
+    tries = meta["fresh"]["tries"]
     budget = results is None
     if budget:
-        fresh = {"state": "pending", "tries": meta["fresh"]["tries"]}
+        fresh = {"state": "pending", "tries": tries}
     else:
         _collect(ctx, cid, results[0], "fresh")
         status = results[0].status
         budget = status == "max_cost"
-        state = "done" if status == "complete" else "failed" if retry and not budget else "pending"
-        fresh = {"state": state, "tries": 2 if retry else 1}
+        if budget:
+            fresh = {"state": "pending", "tries": tries}
+        else:
+            tries += 1
+            fresh = {"state": "done" if status == "complete" else "failed" if tries >= 2 else "pending",
+                     "tries": tries}
     ctx.backend.fault_point("fresh:before_marker")
     ctx.archive.update(cid, fresh=fresh)
     if fresh["state"] == "pending":
@@ -1009,6 +1021,18 @@ def _fresh_pass(ctx: Ctx, cid: str, *, retry: bool) -> None:
     ctx.log.event("fresh", candidate=cid, state="fresh", fresh=fresh)
     if budget:
         _stop(ctx, "budget")
+
+
+def _retry_fresh_passes(ctx: Ctx) -> None:
+    """EA-51: before SELECT each pending fresh pass is retried once (`--resume`). A retry that hits the budget stops
+    the run; the passes after it are not tried (the stop is logged once)."""
+    for cid in ctx.state()["fresh_pending"]:
+        if ctx.archive.get(cid)["fresh"]["state"] != "pending":  # killed between meta.json and state.json
+            ctx.archive.update_state(fresh_pending=[c for c in ctx.state()["fresh_pending"] if c != cid])
+            continue
+        _fresh_pass(ctx, cid, resume_stopped=True)
+        if ctx.state()["stop"]:
+            return
 
 
 def _st_record(ctx: Ctx, cid: str) -> str:
@@ -1096,8 +1120,7 @@ def run_rounds(ctx: Ctx, limit: int | None) -> int:
         if reason:
             _stop(ctx, reason)
             return _stop_exit(reason)
-        for pending in st["fresh_pending"]:  # EA-51: each pending fresh pass is retried once before SELECT
-            _fresh_pass(ctx, pending, retry=True)
+        _retry_fresh_passes(ctx)  # EA-51
         if ctx.state()["stop"] or ctx.state()["hold"]:
             continue  # a retry stopped the run, or set a hold (EA-46): the top of the loop exits
         selection = ctx.decisions.select_parent(st["round"] + 1)
@@ -1369,6 +1392,8 @@ def cmd_noise(args: argparse.Namespace) -> int:
 def cmd_run(args: argparse.Namespace) -> int:
     """EA-9 `run`: needs a complete noise run and no `noise_health` hold; with fewer than 2 never-passed or 5
     always-passed tasks there are no rounds (05 XP-13). The setup-check and signature gates are E7's."""
+    if args.rounds is not None and args.rounds < 0:
+        raise Exit(ENV, f"--rounds {args.rounds}: the number of rounds to start is 0 or more")
     with _session(args.run) as ctx:
         _startup(ctx)
         st = ctx.state()
@@ -1379,10 +1404,10 @@ def cmd_run(args: argparse.Namespace) -> int:
             raise Exit(HOLD, f"paused by the hold noise_health: {st['hold']['detail']}")
         counts = read_json(classes)["counts"]
         if not st["stop"] and (counts["never"] < 2 or counts["always"] < 5):
-            # 05 XP-13 remedy: no rounds; the base is the result. 02 section 5.2 has one stop reason for it.
+            # 05 XP-13 remedy: no rounds; the base is the result (stop reason noise_remedy, 02 section 5.2).
             ctx.log.say(f"no rounds: the noise run found {counts['never']} never-passed and {counts['always']} "
                         "always-passed tasks (at least 2 and 5, 05 XP-13); the base is the result")
-            _stop(ctx, "no_never_tasks")
+            _stop(ctx, "noise_remedy")
             return OK
         ctx.archive.update_state(phase="rounds")
         return run_rounds(ctx, args.rounds)
@@ -1436,6 +1461,8 @@ def cmd_raise_cap(args: argparse.Namespace) -> int:
         st = archive.state()
         if not reason:
             raise Exit(ENV, "raise-cap needs --reason")
+        if not math.isfinite(args.usd):
+            raise Exit(ENV, f"--usd {args.usd} is not a finite amount")
         if archive.config()["run"]["kind"] == "setup":
             raise Exit(ENV, "a setup run refuses raise-cap (EA-50)")
         if args.usd <= st["run_cap_usd"] or args.usd < archive.spent():
