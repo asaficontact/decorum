@@ -57,9 +57,10 @@ An **attempt** is one trial of one version on one EVOLVE task (`attempt.json`). 
   re-run of `v` as a parent (stage `full` with `for_candidate` set, G2.7), which is an unselected full pass.
   The candidate's own stage 2 pass (stage `full`, `for_candidate` null) is the pass that selected it: it is
   evidence, never score. `r_v(t)` = passes / scored, over the score attempts of `v` on `t`.
-- **SC-2** **Version score** `score(v)` = sum of `r_v(t)` over the 20 EVOLVE tasks. So the score of a flagged
-  version is the mean, over its fresh passes only, of the per-pass totals, and the score of the base is the
-  same mean over its noise passes (plus any drift re-run of either). Canary, confirm, sentinel and stage 2 attempts
+- **SC-2** **Version score** `score(v)` = sum of `r_v(t)` over the 20 EVOLVE tasks. When every score trial is
+  scored, this equals the mean of the per-pass totals over the score passes: the fresh passes only for a flagged
+  version, the noise passes for the base (plus any drift re-run of either). When a trial is unscored the two
+  differ, and the sum of `r_v(t)` is normative. Canary, confirm, sentinel and stage 2 attempts
   never enter a score; classes still use every scored attempt (CLS-1). Scores are kept as exact fractions
   (`fractions.Fraction`). **Scored on what it has:** while a flagged version has no score attempt on a task `t`
   (its fresh pass is pending, failed or stopped part-way, `02` EA-51), `r_v(t)` falls back to its stage 2 trial
@@ -68,8 +69,10 @@ An **attempt** is one trial of one version on one EVOLVE task (`attempt.json`). 
 - **SC-3** **Parent mean on a task set** `S`: `mean_p(S)` = sum of `r_p(t)` for `t` in `S`. With `S` = all tasks
   it is `score(p)`.
 
-Example. `c000`, five noise passes with totals 14, 13, 15, 14, 13: `score` = 13.8. Task `flipt-a1` has pattern
-`00000`: `never`. Task `qute-h8` has `11-01` (one infra error): `k = 4`, `s = 3`, `flaky`, `r = 0.75`. Later a
+Example. `c000`, five noise passes with totals 13, 14, 14, 14, 13 and two unscored trials: 11 tasks `11111`, 4
+`00000`, `qute-h8` `11-01`, `navi-p4` `1-000` and three tasks with 3 passes of 5, so `score` = 11 + 0.75 + 0.25 +
+3 x 0.6 = 13.8 (the mean of the totals, 13.6, would count the unscored trials as fails). Task `flipt-a1` has
+pattern `00000`: `never`. Task `qute-h8` has `11-01` (one infra error): `k = 4`, `s = 3`, `flaky`, `r = 0.75`. Later a
 sentinel trial of `c000` on `vuls-c3` (`11111`) fails: `k = 6`, `s = 5`, so `vuls-c3` becomes `flaky` for `c000`,
 while `r` and the score do not change. Candidate `c004` (parent `c000`) is flagged with a stage 2 total of 15;
 its fresh pass totals 14, so `score(c004)` = 14, not 14.5. On task `ol-j9` `c004` has two scored attempts,
@@ -144,12 +147,12 @@ candidate. The reject reason is the code of the first finding in the order below
 **G0.5 size limits.** Compare the parent and child folders.
 
 ```
-rule_files     = number of paths rules/<key>.ts (not *.test.ts) added, deleted or with different bytes       # <= 2
-rulebook_keys  = number of changed entries, where an entry is                                                # <= 3
+rule_files     = number of paths rules/<key>.ts (not *.test.ts) added, deleted or with different bytes       # <= 3
+rulebook_keys  = number of changed entries, where an entry is                                                # <= 5
                    forum.<key>                      (added, removed or value differs)
                    thread_types.<type>              (the whole type added or removed: counts 1)
                    thread_types.<type>.<key>        (inside a type present in both; description counts)
-changed_lines  = sum over rulebook.yaml and every rules/<key>.ts (not tests, not manifest.json) of           # <= 150
+changed_lines  = sum over rulebook.yaml and every rules/<key>.ts (not tests, not manifest.json) of           # <= 400
                    deleted lines + inserted lines, from difflib.SequenceMatcher(autojunk=False) opcodes
                    on the files' lines (a new or deleted file counts all its lines)
 ```
@@ -355,7 +358,8 @@ Steps:
 - **G3.2** Write `meta.confirm.tasks` and then run one `evaluate.sh --tasks ... --attempts 1 --retry-infra 1`
   call for the candidate on: the qualifying fixes, the lost tasks, and the always-passed tasks that were
   unscored in the full pass (`unscored_always`, P12). At most 2 + 1 + 3 = 6 trials. Collect with stage
-  `confirm`. Infra-broken call: `void:confirm_infra`. A fix that is not qualifying is never re-run (R17); the
+  `confirm`. Infra-broken call: `void:confirm_infra`. An infra-broken retry call of G3.3 does not void by
+  itself: its tasks stay `unscored` and G3.4 decides. A fix that is not qualifying is never re-run (R17); the
   unscored always-passed tasks are the one addition to R17.
 - **G3.3** Map each task to `pass`, `fail` or `unscored` (`infra_invalid` after the call's own retry). If any
   task is `unscored`, run one retry call on exactly those tasks (`confirm-2`, recorded in
@@ -393,7 +397,7 @@ carries the numbers (`02` EA-8).
 
 ### Worked examples
 
-Parent `c000`: 5 noise passes, totals 14, 13, 15, 14, 13, mean 13.8. Never: `flipt-a1`, `nodebb-b2`, `ol-j9`,
+Parent `c000`: the 5 noise passes of the example of section 1, score 13.8. Never: `flipt-a1`, `nodebb-b2`, `ol-j9`,
 `tele-k1`. Always: 11 tasks, among them `vuls-c3`, `ansible-d4`, `gin-e5`. Flaky: 5. The check plan names
 `flipt-a1` and `nodebb-b2`, expected `task.verify` / `task.close` / `refuse` / `min_count` 1; under the parent
 that count is 0 in every traced attempt on both tasks (CP-7 holds). Sentinels unless stated: 5 scored, the
@@ -409,7 +413,7 @@ parent failed both treatment tasks, 0 flips, cumulative rate above 80%.
 | 6 | Total 14. `flipt-a1` passed with 0 refusals on it (the canary's activation was on `nodebb-b2`) | yes | 0 | - | not run | `rejected:no_qualifying_fix` |
 | 7 | Total 14. `flipt-a1` passed, 1 refusal. Lost: `vuls-c3`, `ansible-d4` | yes | yes | 2 | not run | `rejected:too_many_losses` |
 | 8 | Total 14 on 19 scored tasks; `qute-h8` (`r` = 0.75, flaky) is `infra_invalid`. `flipt-a1` passed, 1 refusal | 14 >= 13.8 - 0.75 = 13.05 | yes | 0 | `flipt-a1` unscored; retried once; unscored again | `void:confirm_infra` |
-| 9 | As 1, but 2 always-sentinels flip (`vuls-c3`, `ansible-d4`): the hold `sentinel_drift` is set. Parent re-run total 11, and it fails `vuls-c3` and passes `flipt-a1` | mean is now (14+13+15+14+13+11)/6 = 13.33; 15 >= 13.33 | `flipt-a1` is now flaky for the parent: not a fix. 0 | - | not run | `rejected:no_qualifying_fix`; the next round waits for `release-hold` |
+| 9 | As 1, but 2 always-sentinels flip (`vuls-c3`, `ansible-d4`): the hold `sentinel_drift` is set. Parent re-run total 11, and it fails `vuls-c3` and passes `flipt-a1` | the re-run also passes `qute-h8` and the always tasks but `vuls-c3` and `ansible-d4`, so over 6 score passes the mean is now 13.33 (sum of `r`); 15 >= 13.33 | `flipt-a1` is now flaky for the parent: not a fix. 0 | - | not run | `rejected:no_qualifying_fix`; the next round waits for `release-hold` |
 | 10 | As 1, but the parent passes `flipt-a1` in its treatment sentinel trial | yes | `flipt-a1` is flaky in the D-snapshot (SENT-3): not a fix. 0 | - | not run | `rejected:no_qualifying_fix` |
 | 11 | As 1 | yes | yes | yes | `flipt-a1` pass with 0 refusals (no signature), `vuls-c3` pass | `rejected:fix_not_repeated` |
 | 12 | Total 14 on 19 scored tasks; the always-passed `gin-e5` is `infra_invalid`. `flipt-a1` passed, 1 refusal. Lost: `vuls-c3` | 14 >= 13.8 - 1 = 12.8 | yes | 1 | `gin-e5` is re-run in the confirmation call and fails: a late loss, 2 losses | `rejected:too_many_losses` |
@@ -442,7 +446,7 @@ Every candidate is kept in the archive with its evidence, whatever the outcome, 
 | `void:interrupted` | Host crash in `select` or `propose` | no | no | no | |
 | `void:workspace_failed` | `new_version.sh` failed | no | no | no | Run stops, exit 2 |
 | `void:proposer_failed` | Session did not start | no | no | no | Two in a row stop the run |
-| `void:evidence_modified` | Diff guard | no | no | no | Run stops for the operator |
+| `void:evidence_modified` | Diff guard | no | no | no | Run stops for the operator, exit 2 |
 | `void:canary_infra` | G1.2, G1.4 | no | no | no | |
 | `void:infra_broken` | G2.3, G2.4 | no | no | no | |
 | `void:treatment_unscored` | G2.5 | no | no | no | |
@@ -463,20 +467,32 @@ Every candidate is kept in the archive with its evidence, whatever the outcome, 
 
 ## 8. Simulated operating characteristics
 
-No figure for this acceptance rule has been reproduced yet. The design review simulated an earlier form of the
-rule; its figures are quoted here only as **design-review simulation, not reproduced**:
+**Figures (E2, Q-E2-13).** `loop/tests/sim/acceptance.py` ran the rule as written above, through the real
+`select.py` and `gates.py`, with `FakeBackend` in its memory mode as the outcome source; seed 20261201, 20,000
+rounds per scenario and candidate, `reference_model.yaml` and `loop/tests/sim/acceptance.yaml` as checked in,
+`signature_rate` 1.0. The report is `loop/tests/sim/reports/acceptance.json`. Share of candidates flagged, with
+the 95% Monte Carlo interval (Wilson; the standard error is at most 0.35 points):
 
-| Scenario (design-review simulation, not reproduced) | Flagged |
-|---|---|
-| No effect (false accept) | about 11% |
-| True 2-task fix (power) | about 58% |
-| True 3-task fix (power) | about 73% |
-| Harmful | about 2% |
+| Candidate (E2 simulation, seed 20261201, 20,000 rounds per cell) | A: base, 5 noise passes | B: pilot base, 3 noise passes | C: second-generation parent |
+|---|---|---|---|
+| `null` (false accept) | 2.2% [2.0, 2.4] | 5.9% [5.6, 6.2] | 0.3% [0.2, 0.4] |
+| `fix-2` (power) | 55.4% [54.7, 56.1] | 56.5% [55.8, 57.1] | 40.1% [39.4, 40.8] |
+| `fix-3` (power) | 79.0% [78.5, 79.6] | 73.7% [73.0, 74.3] | 58.4% [57.7, 59.0] |
+| `harm-2` | 0.4% [0.4, 0.5] | 1.2% [1.1, 1.4] | 0.1% [0.0, 0.1] |
+| `trade` | 13.4% [12.9, 13.9] | 12.5% [12.0, 12.9] | 7.7% [7.4, 8.1] |
 
-They must not be used as properties of the rule as written above: since that simulation the rule gained CP-7,
-the pooled "never" (CLS-6), treatment sentinels (SENT-3), the signature in the confirmation trial (ACC-4), late
-losses (G3.3) and the fresh-only score (SC-1). The figures E2 obtains **replace** these four numbers in every
-document; until then every document quotes them only with the label above (D10).
+No null false accept exceeds 15% (SIM-5): the highest is 5.9%, in the pilot. The report also gives, per cell,
+the share rejected by each condition (CP-7 rejects none: the simulated plan satisfies it by construction, SIM-1),
+the mean spend per round (28 to 46 trials besides the noise run), the drift trigger with no drift present (0.6%
+of rounds in A, 1.2% in B, 1.9% in C, all through 2 flips) and the figures with `drift_flips` 1 and 3 (no figure
+moves by more than 1.6 points). Modelled as follows where this section is silent: each round is the parent's
+first round as a parent (sentinel cursor 0, empty drift window, so the rate trigger, which needs 9 trials, cannot
+fire); the model has no infra or rule errors, so no void outcome occurs; the five effects of a round share the
+parent and its noise run (common random numbers); in C the parent is the first `fix-2` candidate of the base that
+the rule flags in a scenario A round, and the effects act on tasks it did not change (`sf-02`, `sf-03`, `fl-02`).
+
+The design review simulated an earlier form of the rule (about 11% false accept, 58% and 73% power, 2% for a
+harmful change). Those figures are replaced by the table above and are not a target (SIM-3).
 
 **The reference model (D10).** `loop/tests/sim/reference_model.yaml` is created by the Evolver team in work item
 WE2.10 with these design-review parameters:
@@ -548,7 +564,7 @@ Drift trigger values (`meta.sentinel.trigger`): `flips`, `rate`. Hold reasons (`
 |---|---|
 | The parent has no never-passed task | It is exhausted (SEL-4) and is not selected. If every flagged version is exhausted the run stops with `no_never_tasks` (SEL-6): ACC-2 could never hold |
 | The parent has exactly one never-passed task | The check plan names that one task (CP-2). The canary has 2 trials. Everything else is unchanged |
-| The parent has no always-passed task | PRES-1 uses the task with the highest `r_p` (ties: lowest id) and records `meta.canary.preservation_fallback: true`. No always-sentinels are run; the treatment sentinels still are. ACC-3 and ACC-4b hold trivially |
+| The parent has no always-passed task | PRES-1 uses the task with the highest `r_p` among those that are not treatment tasks (ties: lowest id) and records `meta.canary.preservation_fallback: true`. No always-sentinels are run; the treatment sentinels still are. ACC-3 and ACC-4b hold trivially |
 | Fewer than 3 always-passed tasks | `n = len(A)` always-sentinels (SENT-2), each task once. The flip trigger stays at 2 flips; with one always task only the rate trigger can fire |
 | The parent has exactly one never-passed task | One treatment sentinel instead of two (SENT-3): 4 parent trials in the round |
 | The parent passes a treatment task in its sentinel trial | The task is `flaky` in the D-snapshot and cannot be a fix (SENT-3, worked example 10). If both treatment tasks are passed, ACC-2 cannot hold: `rejected:no_qualifying_fix` |

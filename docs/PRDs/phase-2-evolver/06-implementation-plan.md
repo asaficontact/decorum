@@ -153,7 +153,10 @@ for a hold. Gate outcomes are scripted by the scenario until E2. **Entry:** `pha
 `readjudicate`; `promote` in a scratch repository; the simulation and the MDE. Their figures go to the project
 owner and replace the design-review figures (11%, 58%, 73%, 2%; 11 and 14 points) in every document; until
 then those are quoted only as "design-review simulation, not reproduced". If null false accept exceeds 15% in
-any of the three scenarios, the owner decides before E8. **Cost:** none.
+any of the three scenarios, the owner decides before E8. Done for the acceptance figures (Q-E2-13, seed
+20261201, 20,000 rounds per cell, `loop/tests/sim/reports/acceptance.json`): null false accept 2.2% (A), 5.9%
+(B), 0.3% (C), none above 15%; power 55.4%, 56.5%, 40.1% (fix-2) and 79.0%, 73.7%, 58.4% (fix-3); harm-2 0.4%,
+1.2%, 0.1%; trade 13.4%, 12.5%, 7.7% (`03` section 8). **Cost:** none.
 
 ---
 
@@ -187,7 +190,7 @@ behind the frozen CLI contract.
 | WE4.2 | `changed_paths` on the workspace's own one-commit repository, `diff_guard`, `evidence_digest`, `snapshot` (EA-32 e); `collect_hook_requests` from `out/hook-requests/` and filing by the host at RECORD (EA-44, EP-41), as files under `hook-requests/` on branch `evolver/main` | `loop/workspace.py` | HE `worktree.py` `changed_paths` (COPY), `validate_harness_only` (ADAPT) | 0.75 | Q-E4-3 |
 | WE4.3 | `build_env` from an allow-list with a synthetic `HOME` and `TMPDIR` inside the workspace, key-collision check, `build_command`, `run` in its own process group with timeout, `repair` by resuming the same session (EA-32 a, b, g, h) | `loop/proposer.py` | HW2 `loop.py` `run_claude_code` (ADAPT; it passes all of `os.environ` and kills only the direct child); HE `orchestration.py` `_run_editor` (ADAPT) | 1.0 | Q-E4-2, Q-E4-4, Q-E4-6 |
 | WE4.4 | `parse_cost`: CLI field, then tokens with the price table, then the fallback; never 0 (EA-23) | `loop/proposer.py` | HW2 `loop.py` `claude_code_cost` (ADAPT; it prices unknown models at 0) | 0.5 | Q-E4-5 |
-| WE4.5 | `proposer_prompt.md` and its rendering to `TASK.md` (`04` section 11), the repair-turn prompt (`04` section 12) | `loop/proposer_prompt.md`, `loop/proposer.py` | HW2 `proposer_prompt.md` (line map in `04` section 11); no critic text | 0.75 | Q-E4-7 |
+| WE4.5 | `proposer_prompt.md` and its rendering to `TASK.md` (`04` section 11), the repair-turn prompt (`04` section 12) | `loop/proposer_prompt.md`, `loop/proposer.py` | HW2 `proposer_prompt.md` (adapted; `loop/proposer_prompt.md` is normative, `04` section 11); no critic text | 0.75 | Q-E4-7 |
 | WE4.6 | Confirm the CLI flag spellings and the shell sandbox; one real session in the container against fixture evidence, probing git objects, absolute paths, `HOME`, the environment, sibling files and the network | `loop/proposer.py`, `loop/config.yaml` | `02` section 9.2 | 0.5 | Q-E4-8 |
 | WE4.7 | Container isolation (Docker, already a project dependency; EA-48). The session runs in a container with only the workspace mounted read-write; inside it `evidence/` and every repository path other than the child folder and `out/` are read-only; synthetic `HOME`; the allow-listed environment; `TMPDIR` inside the workspace; network egress limited to the model API endpoint. If the egress allow-list cannot be built, the fallback is: no `WebFetch` or `WebSearch` tools and shell network denied by the CLI sandbox setting. `meta.json` records `isolation_level` (`container`, `container_open_net` or `host_user`). A paid round is refused unless the level is `container` or `preregistration.md` holds the owner's written acceptance of the level in use | `loop/proposer.py`, `loop/workspace.py`, `loop/container/` (image definition and egress rules) | NEW; RoboPhD `build_evolution_env` and Meta-Harness `build_command` (INSPIRATION, `08` section 4) | 1.25 | Q-E4-9, Q-E4-10, Q-E4-8 |
 | WE4.8 | The gate in the workspace (EA-54). The proposer's own run inside the workspace calls `check.sh --workspace`: step 2 recomputes the hash over the hash-locked paths and compares it with `kernel.lock` (no git history is needed; `lock_kernel.sh` and `generate.sh` are absent there and are not compared), and of step 3 the record `frozen_content` still runs while `outside_change` is skipped with code `workspace`, because the host's diff guard (`03` G0.2) enforces it. The host then runs the full `check.sh` of the main checkout on its own copy of the child under `host/<cNNN>/stage0/`, a version folder outside `decorum/versions/` that `cli.md` accepts. `check.sh` writes only to `--out` and `$TMPDIR`, which the host points at a scratch folder inside the workspace. Faked until `phase1-m6a` | `loop/backend.py`, `loop/workspace.py` | `contracts/cli.md` | 0.25 | Q-E4-1, Q-E7-7 |
@@ -428,9 +431,9 @@ the wait for the kernel.
 - Earliest finish, counting weekdays only and ignoring holidays: pilot about day 25 (Mon 4 Jan 2027) to day 34
   (Fri 15 Jan); full protocol about day 31 (Tue 12 Jan) to day 40 (Mon 25 Jan). The range is phase 1's range
   for M1 and M4.
-- What a 13 December report can state from this team: the design, the design-review simulation figures
-  labelled "not reproduced" (the E2 simulation, Q-E2-13, ends about day 12, after that date), and the fake
-  rounds. It must say that no candidate has been evaluated.
+- What a 13 December report can state from this team: the design, the acceptance figures of the E2
+  simulation (Q-E2-13, `03` section 8), the design-review simulation figures that remain labelled "not
+  reproduced", and the fake rounds. It must say that no candidate has been evaluated.
 - If E7 or E8 slip, phase 1 does not wait: M6b closes on the person's half of the dry run, M7 reports the
   baseline, `c-star` and `c-open` on EVOLVE only, and the Evolver's results follow when E8 and E9 end. The
   mechanics of this fallback:

@@ -72,7 +72,7 @@ Path prefixes (every path below is absolute once the prefix is expanded):
 |---|---|---|---|---|
 | `$HW2/hw2/loop.py` | `unchanged` | 155-156 | ADAPT | Compare version folders (G0.3) |
 | `$HW2/evolve.py` | `_changed_text` | 69-98 | ADAPT | Keep the `SequenceMatcher(autojunk=False)` count (91-97); skip rule tests; count `rules/` apart from `rulebook.yaml` and `manifest.json`; add the rulebook key diff, which no source has (G0.5) |
-| `$HW2/evolve.py` | limits | 31-32, 293-296 | ADAPT | 3 files and 120 lines become 2 rule files, 3 rulebook keys, 150 lines |
+| `$HW2/evolve.py` | limits | 31-32, 293-296 | ADAPT | 3 files and 120 lines become 3 rule files, 5 rulebook keys, 400 lines |
 | `$HW2/evolve.py` | `check` (plan validation) | 302-334 | ADAPT | Remove `preservation_task` and its check (332-334); add `expected`; treatment tasks must be 0 of k (HW2 lines 328-331 only reject reward 1.0); keep "two distinct EVOLVE tasks" (315-321); add CP-4, CP-7, the two forms of `expected` (appearance and removal; `allow` is not permitted) and G0.9 |
 | `$HW2/hw2/loop.py` | `task_names_in` | 159-162 | INSPIRATION | Substring test misfires on short names; use the audit below |
 | `$HE/evolvers/shared/leakage_audit.py` | `audit`, `parse_added_lines`, `_token_spans` | 93-161, 57-72, 81-90 | ADAPT (as `loop/leak.py`) | Replace its tokeniser with the G0.7 one: tokens are lowercase runs of `[a-z0-9_]`. The module splits spans on whitespace (`_token_spans`, 81-90) and matches ids with the boundary class `[A-Za-z0-9_-]` (38-40), which is case-sensitive and treats `-` as part of a token; neither is G0.7. Keep the structure: whole-token matching, the 8-token window (154-159) and `parse_added_lines` as is. `train_task_ids` becomes all task ids of the three splits; `task_basenames` becomes repository names; input is the added lines of a parent-to-child diff. `leak.py` loads the task text of all three splits on the host, through the task-id resolution of `contracts/layouts.md`, and never returns held-out text |
@@ -129,7 +129,7 @@ fresh.
 |---|---|---|---|---|
 | `$HW2/hw2/loop.py`, `$HW2/report.md` | `best`; result tables | 96-99 | INSPIRATION | The paired bootstrap (written in E2, `06` WE2.11) and the best-of-N bound are new work |
 | `$HW1/oe_support.py` | `MockLLM` | 133-153 | INSPIRATION | A seeded offline proposer, for `fake/proposer.py` |
-| `$HW2/proposer_prompt.md` | whole prompt | 1-122 | ADAPT | Paragraph-by-paragraph table and the finished draft are in `04` section 11 |
+| `$HW2/proposer_prompt.md` | whole prompt | 1-122 | ADAPT | Adapted into `loop/proposer_prompt.md`, the normative text (`04` section 11 summarises it) |
 
 The simulation runs `fake/backend.py` in memory (a mode of that one class), not a second class. The paired bootstrap
 of `finalists.py` is written in E2 (`06` WE2.11), because the minimum-detectable-effect computation needs it.

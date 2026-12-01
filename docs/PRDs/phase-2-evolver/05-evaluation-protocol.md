@@ -59,7 +59,7 @@ run; XP-41 says what the noise run needs when parts (b1) and (b2) are late.
   |---|---|---|
   | The `ansible-smoke` repository | VALIDATION and TEST (it may be in EVOLVE) | Used for real smoke runs during development |
   | The task or tasks of the `ansible-smoke` dataset itself | All three splits | Run many times while building |
-  | Every task run during development before the freeze (the October hard set; its list is under `docs/` or a datasets path, to be filled at E5, `06` WE5.6) | VALIDATION and TEST (they may be in EVOLVE) | The kernel, playbook and prompts were written with those traces in view |
+  | Every task run during development before the freeze (the October hard set: `base_forum/tasks/datasets/swe-pro-hard-mix-20-14vh-4h-2m.json`, ref `swe-pro-hard-mix-20-14vh-4h-2m@8d02c6a1daca`; `make_splits.py --dev-tasks`) | VALIDATION and TEST (they may be in EVOLVE) | The kernel, playbook and prompts were written with those traces in view |
   | Tasks whose image does not build or whose reference patch does not pass the verifier on our backend | All three splits | An environment fault is not a task. This check uses no agent run |
 
 - **XP-4 Stratification.** No agent result is used. Every draw is made without a random generator: the
@@ -377,13 +377,24 @@ exist, and each is quoted with its label wherever the MDE is stated:
 |---|---|---|---|---|
 | Design-review approximation (one-sided 5%, no effect heterogeneity), percentage points. It is optimistic | 19 | 14 | 11 | 9 |
 | Independent check with the pre-registered two-sided bootstrap | | about 17 to 21 (the pilot) | about 14 to 18 | |
-| Computed in E2 with the real analysis code (XP-40) | | <MDE from E2> | <MDE from E2> | |
+| Computed in E2 with the real analysis code (XP-40), sparse fixes (a share of tasks goes to p = 0.9) | | about 21 | about 18 | |
+| The same, diffuse effects (a logit shift with a per-task spread) | | about 16 | about 13 | |
 
-- **XP-40 MDE from E2.** Step E2 computes the MDE with the real analysis code of `finalists.py` (the
-  two-sided paired bootstrap of this section, 30 tasks, 3 passes per arm, and the pilot's 2), on task models
-  from `reference_model.yaml`, with effects that differ between tasks (`06` WE2.11; `07` Q-E2-22). That
-  figure replaces the placeholder "<MDE from E2>" here, in sections 13, 17 and 19, and in the other documents,
-  before signature 2 of the pre-registration (section 18). Until then no single MDE is stated as fact.
+- **XP-40 MDE from E2.** Step E2 computes the MDE with the real analysis code of `finalists.py` (the two-sided
+  paired bootstrap of this section, 30 tasks, 3 passes per arm, and the pilot's 2), on task models from
+  `reference_model.yaml`, with effects that differ between tasks (`06` WE2.11; `07` Q-E2-22). That figure replaced
+  the placeholder "<MDE from E2>" here, in sections 13, 17 and 19, and in the other documents, before signature 2
+  of the pre-registration (section 18). E2 has computed it (`loop/tests/sim/reports/mde.json`; seed 20261201,
+  2,000 simulated tests per effect and design, 10,000 resamples, the `mde` block of `reference_model.yaml`). The
+  figure depends on how the effect is spread over tasks, so two are stated, each with its model, the conservative
+  one first. **Sparse fixes** (a share of the tasks below p = 0.9 goes to p = 0.9, the shape of the reference
+  model's fix-2 and fix-3): 17.9 points at 3 passes and 21.3 at 2, quoted as about 18 and about 21. **Diffuse
+  effects** (a logit shift with a per-task spread of 1.0 on the logit scale): 13.4 and 15.9, quoted as about 13
+  and about 16. With no effect, the share of intervals that exclude zero in either direction is 7.3% and 5.8%
+  (sparse runs: 7.95% and 5.45%; pooled 7.6% and 5.6%); the share above zero is 3.5% and 2.75% (4.05% and 2.3%;
+  pooled 3.8% and 2.5%). This exceeds the design figure of 6%; the owner decided (O-3, 2026-12-01) to keep this
+  percentile bootstrap and state its measured calibration: `07` Q-E2-22 now bounds the null rate at 9% two-sided
+  and 5% above zero (`docs/PRDs/status/handover/owner-decision-mde-calibration.md`).
 
 Rules of reporting:
 
@@ -445,7 +456,7 @@ Refusal reasons and notices of the evolved rules never appear in that arm, becau
 | C1, C2 and C3 all above zero (XP-37) | "The claim is supported in this experiment: this evolved rulebook beat the base and one hand-written rulebook by a large margin, and enforcing its evolved rules added to describing them." |
 | Any of C1, C2, C3 not above zero | "The claim is not supported by this experiment." Then each comparison in the words of its row below, as shown or not shown |
 | C1 interval above zero | "The evolved rulebook passed more held-out tasks than the base (estimate, interval)." |
-| C1 interval includes zero | "No difference between the evolved rulebook and the base was detected. The test could detect about <MDE from E2> points; smaller effects are not excluded." |
+| C1 interval includes zero | "No difference between the evolved rulebook and the base was detected. The test could detect about 18 points if the gain is concentrated on a few tasks, or about 13 if it is spread over many (pilot: about 21 or 16); smaller effects are not excluded." |
 | C1 interval below zero | "The evolved rulebook passed fewer held-out tasks than the base." Reported as the main result |
 | C2 above zero | "The evolved rulebook beat one hand-written fixed rulebook." Not "fixed topologies" in general |
 | C2 includes zero or below | "The evolved rulebook was not shown to beat a hand-written fixed rulebook." |
@@ -556,7 +567,8 @@ The fallback of resolution R5, on the M4 and M6a kernel. Everything not listed i
 | Planned comparisons | C1, C2, C3 | C1 only; the primary analysis of XP-37 cannot be made |
 | Minimum detectable effect: design-review approximation (optimistic) | 11 points | 14 points |
 | The same: independent check with the two-sided bootstrap | About 14 to 18 points | About 17 to 21 points |
-| The same: computed in E2 (XP-40) | <MDE from E2> | <MDE from E2> |
+| The same: computed in E2 (XP-40), sparse fixes | About 18 points | About 21 points |
+| The same: computed in E2 (XP-40), diffuse effects | About 13 points | About 16 points |
 | Best-of-N bound | N = 1 to 3 | N = 1 to 2 |
 | Planned cost | About $1,260 | About $525 |
 | Hard cap of the run | $1,400 | $600 |
@@ -638,8 +650,10 @@ never task ids of VALIDATION or TEST. Later deviations are appended, dated.
 
 ## 19. What cannot be concluded at this budget
 
-- **Small effects.** The minimum detectable effect of the test is <MDE from E2> points (XP-40). Until E2 has
-  run, two sets of figures exist: the design-review approximation, 11 points at 3 passes and 14 in the pilot
+- **Small effects.** The minimum detectable effect of the test, computed in E2 with the real analysis code
+  (XP-40), is about 18 points at 3 passes and about 21 in the pilot when the gain comes from fixing a share of
+  tasks (sparse fixes), and about 13 and 16 when it is spread over many tasks (diffuse effects). Two earlier sets of figures stay quoted
+  with their labels: the design-review approximation, 11 points at 3 passes and 14 in the pilot
   (one-sided 5%, no effect heterogeneity; optimistic), and an independent check with the pre-registered
   two-sided bootstrap, about 14 to 18 points at 3 passes and about 17 to 21 in the pilot. The expected true
   gain of the search is about 8 points on EVOLVE (*design-review simulation*, not reproduced) and probably
