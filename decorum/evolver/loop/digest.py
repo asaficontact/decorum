@@ -1162,6 +1162,12 @@ def check_layout(run_dir: Path) -> list[str]:
             evolve = set(state["dataset"]["tasks"])
         except (TypeError, KeyError):
             problems.append("state.json: does not parse or names no dataset.tasks")
+        try:  # EA-11, EA-15: every allocated id has its folder (but the one being created in select)
+            allocated = [f"c{n:03d}" for n in range(int(state["next_candidate"])) if f"c{n:03d}" != state["current"]]
+        except (TypeError, KeyError, ValueError):
+            allocated = []
+        present = set(_entries(candidates))
+        problems += [f"candidates/{c}: missing (allocated by state.json)" for c in allocated if c not in present]
     for cid in _entries(candidates):
         problems += _check_candidate(candidates / cid, cid, evolve)
     return problems

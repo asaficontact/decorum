@@ -436,16 +436,19 @@ def _isolation(ctx: Ctx, cid: str | None) -> str:
 
 def _startup(ctx: Ctx) -> None:
     """EA-14, EA-15: a crash in `select` (a candidate folder without `meta.json`, or `state.current` naming a
-    folder that was never created) becomes `void:interrupted`, and its id is not reused; then the flagged list
-    and the in-progress candidate must agree with `state.json`."""
+    folder that was never created) becomes `void:interrupted`, and its id is not reused, but only when nothing
+    beyond `select` exists for it (else exit 2); every id below `state.next_candidate` must have its folder; then
+    the flagged list and the in-progress candidate must agree with `state.json`."""
     for old in ctx.archive.candidates_dir.glob("c*/.version.old"):  # killed between the two renames of _snapshot
         if not (old.parent / "version").exists():
             old.replace(old.parent / "version")
             ctx.log.event("snapshot_restored", level="warning", candidate=old.parent.name)
     current = ctx.state()["current"]
     if current and not (ctx.archive.candidates_dir / current).is_dir():
+        _refuse_if_past_select(ctx, current, "its folder is missing")
         (ctx.archive.candidates_dir / current).mkdir(parents=True)  # killed between state.json and the folder
     for cid in ctx.archive.meta_less_ids():
+        _refuse_if_past_select(ctx, cid, "its meta.json is missing")
         # the round of a crash in select is the one state.json counted with it; another orphan's is unknown
         rnd = ctx.state()["round"] if cid == current else None
         if ctx.archive.decision(cid) is None:  # no meta.json, so no parent: the one decision without a D-snapshot
@@ -461,12 +464,29 @@ def _startup(ctx: Ctx) -> None:
             ctx.archive.update_state(current=None)
     st = ctx.state()
     current = st["current"]
+    missing = [f"c{n:03d}" for n in range(int(st["next_candidate"]))
+               if not (ctx.archive.candidates_dir / f"c{n:03d}").is_dir()]
+    if missing:
+        raise Exit(ENV, f"candidate folder(s) {', '.join(missing)} are missing although state.json allocated them "
+                        f"(next_candidate {st['next_candidate']}); restore them from a copy of the run (EA-15)")
     metas = ctx.archive.all()
     stray = [m["id"] for m in metas if m["status"] == "in_progress" and m["id"] != current]
     flagged = sorted(m["id"] for m in metas if m["status"] == "flagged" and m["id"] != current)
     if stray or flagged != sorted(f for f in st["flagged"] if f != current):
         raise Exit(ENV, f"meta.json files disagree with state.json (flagged {flagged} against {st['flagged']}, "
                         f"in progress {stray}) (EA-15)")
+
+
+def _refuse_if_past_select(ctx: Ctx, cid: str, what: str) -> None:
+    """EA-14, EA-15: a candidate without its folder or `meta.json` is a crash in `select` only when nothing beyond
+    `select` exists for it; its `host/<id>/` folder or a ledger entry shows that it got further, and the run folder
+    was damaged: exit 2, nothing rewritten."""
+    entries = [e["id"] for e in ctx.archive.spend()["entries"] if e["candidate"] == cid]
+    host = (ctx.archive.host_dir / cid).exists()
+    if host or entries:
+        raise Exit(ENV, f"{cid}: {what}, yet " + ("host/" + cid + "/ exists" if host else "")
+                   + (" and " if host and entries else "") + (f"the ledger holds {', '.join(entries)}" if entries else "")
+                   + ": it got past select, so this is no select crash; restore the candidate folder (EA-15)")
 
 
 # ------------------------------------------------------------------------------------------------ calls
