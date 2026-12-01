@@ -36,7 +36,11 @@ BUNDLE = Path("host") / "handover"
 
 
 class HandoverError(Exception):
-    pass
+    """A bundle that must not be handed over (exit 1); `code` 2 when the check itself cannot be made."""
+
+    def __init__(self, message: str, code: int = 1):
+        super().__init__(message)
+        self.code = code
 
 
 def _sha256(path: Path) -> str:
@@ -44,14 +48,22 @@ def _sha256(path: Path) -> str:
 
 
 def _held_out_ids(archive: Archive, tree: Path) -> set[str]:
-    """The task ids of the run's VALIDATION and TEST splits, when their files are present."""
+    """The task ids of the run's VALIDATION and TEST splits. Without both split files the scan for held-out ids
+    cannot be made, so the bundle is refused (exit 2) rather than handed over unscanned."""
     ids: set[str] = set()
     datasets = archive.config().get("datasets") or {}
     for key in ("validation", "test"):
         name = datasets.get(key)
+        if not name:
+            raise HandoverError(f"the run names no {key.upper()} dataset (datasets.{key}), so the bundle cannot be "
+                                "scanned for its task ids; a hand-over is made from a main run", code=2)
         path = tree / "decorum" / "evolver" / "splits" / f"{name}.json"
-        if name and path.is_file():
-            ids |= set(read_json(path).get("tasks") or [])
+        try:
+            tasks = read_json(path)["tasks"]
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            raise HandoverError(f"decorum/evolver/splits/{name}.json ({key.upper()}) is missing or unreadable, so the "
+                                f"bundle cannot be scanned for its task ids ({type(e).__name__})", code=2) from e
+        ids |= set(tasks)
     return ids - set(archive.state()["dataset"]["tasks"])
 
 
@@ -77,6 +89,7 @@ def build(run_dir: Path, tree: Path) -> Path:
     attempts = [a for a in digest.read_attempts(c000) if a.data["stage"] == "noise"]
     if not attempts:
         raise HandoverError("c000 has no noise attempts")
+    _held_out_ids(archive, tree)  # refuse before anything is written when the held-out scan cannot be made
     dest = run_dir / BUNDLE
     tmp = dest.with_name(".handover.tmp")
     shutil.rmtree(tmp, ignore_errors=True)
@@ -164,7 +177,7 @@ def cmd_handover(args: argparse.Namespace) -> int:
             dest = build(archive.run_dir, evolve._tree(archive.run_dir))
     except HandoverError as e:
         print(f"evolve.py handover: {e}", file=sys.stderr)
-        return 1
+        return e.code
     except evolve.Exit as e:
         print(f"evolve.py handover: {e.message}", file=sys.stderr)
         return e.code
