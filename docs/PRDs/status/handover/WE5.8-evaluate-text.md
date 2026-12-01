@@ -116,7 +116,8 @@ whole-benchmark dataset file; it writes `evolve-20.json`, `validation-20.json`, 
 
 ```
 python3 decorum/evolver/loop/make_splits.py --seed "<seed string>" --dataset-revision "<SWE-bench Pro revision>" \
-  --env-faults <file of task ids whose environment is broken>   # once, by the person who builds the splits
+  --env-faults <file of task ids whose environment is broken>   # once, by the person who builds the splits; add
+  # --dev-tasks <dataset file> for every set of tasks run during development (default: the October hard set)
 ```
 
 ---

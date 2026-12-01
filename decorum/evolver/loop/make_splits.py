@@ -2,11 +2,12 @@
 """Build the three frozen splits (docs/PRDs/phase-2-evolver/05-evaluation-protocol.md section 2, XP-1 to XP-7).
 
     python3 decorum/evolver/loop/make_splits.py --seed <string> --dataset-revision <text> --env-faults <file>
-        [--benchmark <dataset file>] [--smoke <dataset file>] [--dev-tasks <dataset file>] [--out-dir <folder>]
+        [--benchmark <dataset file>] [--smoke <dataset file>] [--dev-tasks <dataset file>]... [--out-dir <folder>]
 
 Inputs are dataset files only (layouts.md 6, new form) and one task list; no result file is read. The candidates
 and their metadata come from the whole-benchmark file (layouts.md 7); `--smoke` names the `ansible-smoke` dataset,
-`--dev-tasks` the tasks run during development before the freeze (the October hard set), `--env-faults` a text
+`--dev-tasks` (repeatable) the tasks run during development before the freeze (default: the October hard set,
+`base_forum/tasks/datasets/swe-pro-hard-mix-20-14vh-4h-2m.json`), `--env-faults` a text
 file of task ids (one per line, `#` lines ignored) whose image does not build or whose reference patch fails the
 verifier. Every draw orders candidates by SHA-256 of `<seed>:<candidate>` (no random generator):
 
@@ -92,7 +93,7 @@ def read_task_list(path: Path) -> set[str]:
     return {s.strip() for s in lines if s.strip() and not s.strip().startswith("#")}
 
 
-def build(seed: str, bench: Dataset, smoke: Dataset, dev: Dataset, env_faults: set[str]) -> Plan:
+def build(seed: str, bench: Dataset, smoke: Dataset, dev: list[Dataset], env_faults: set[str]) -> Plan:
     """The three splits of XP-1 to XP-4 (no I/O)."""
     unknown = sorted(env_faults - set(bench.tasks))
     if unknown:
@@ -100,7 +101,8 @@ def build(seed: str, bench: Dataset, smoke: Dataset, dev: Dataset, env_faults: s
     repo_of = {t: bench.task_meta[t]["repo"] for t in bench.tasks}
     smoke_repos = sorted({smoke.task_meta[t]["repo"] for t in smoke.tasks})
     everywhere = set(smoke.tasks) | env_faults
-    held_out = set(dev.tasks) | {t for t in bench.tasks if repo_of[t] in smoke_repos}
+    dev_tasks = {t for d in dev for t in d.tasks}
+    held_out = dev_tasks | {t for t in bench.tasks if repo_of[t] in smoke_repos}
     all_splits = [s for s, _, _ in SPLITS]
     exclusions = [
         {"what": f"the repository of the {smoke.slug} dataset: {', '.join(smoke_repos)}", "from": list(HELD_OUT),
@@ -108,9 +110,9 @@ def build(seed: str, bench: Dataset, smoke: Dataset, dev: Dataset, env_faults: s
          "count": sum(repo_of[t] in smoke_repos for t in bench.tasks)},
         {"what": f"the tasks of the {smoke.slug} dataset ({smoke.ref})", "from": all_splits,
          "reason": "run many times while building", "count": len(set(smoke.tasks) & set(bench.tasks))},
-        {"what": f"the tasks run during development before the freeze ({dev.ref})", "from": list(HELD_OUT),
-         "reason": "the kernel, playbook and prompts were written with those traces in view",
-         "count": len(set(dev.tasks) & set(bench.tasks))},
+        {"what": f"the tasks run during development before the freeze ({', '.join(d.ref for d in dev)})",
+         "from": list(HELD_OUT), "reason": "the kernel, playbook and prompts were written with those traces in view",
+         "count": len(dev_tasks & set(bench.tasks))},
         {"what": "the tasks whose image does not build or whose reference patch fails the verifier",
          "from": all_splits, "reason": "an environment fault is not a task", "count": len(env_faults)},
     ]
@@ -201,7 +203,8 @@ def main(argv: list[str]) -> int:
     p.add_argument("--env-faults", required=True, type=Path, help="task ids whose environment is broken (XP-3)")
     p.add_argument("--benchmark", type=Path, default=DATASETS / "swebench-pro-v2-all.json")
     p.add_argument("--smoke", type=Path, default=DATASETS / "ansible-smoke.json")
-    p.add_argument("--dev-tasks", type=Path, default=DATASETS / "swe-pro-hard-mix-20-14vh-4h-2m.json")
+    p.add_argument("--dev-tasks", type=Path, action="append",
+                   help="repeatable; default: the October hard set, swe-pro-hard-mix-20-14vh-4h-2m.json")
     p.add_argument("--out-dir", type=Path, default=TREE / "decorum" / "evolver" / "splits")
     a = p.parse_args(argv)
     try:
@@ -211,7 +214,8 @@ def main(argv: list[str]) -> int:
         taken = [str(t) for t in targets if t.exists()]
         if taken:
             raise DatasetError(f"already written: {', '.join(taken)}; the splits are built once")
-        bench, smoke, dev = (dataset_file.load(f) for f in (a.benchmark, a.smoke, a.dev_tasks))
+        bench, smoke = dataset_file.load(a.benchmark), dataset_file.load(a.smoke)
+        dev = [dataset_file.load(f) for f in a.dev_tasks or [DATASETS / "swe-pro-hard-mix-20-14vh-4h-2m.json"]]
         plan = build(a.seed, bench, smoke, dev, read_task_list(a.env_faults))
         for tasks in plan.splits.values():
             for t in tasks:

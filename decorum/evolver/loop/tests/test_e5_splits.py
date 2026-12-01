@@ -27,6 +27,7 @@ SCRIPT = EVOLVER / "loop" / "make_splits.py"
 SEED = "decorum-e5-test-seed"
 REPOS = {"org/alpha": ("python", 16), "org/beta": ("go", 14), "org/gamma": ("js", 18), "org/delta": ("python", 12),
          "org/epsilon": ("go", 20), "org/zeta": ("ts", 10), "org/eta": ("js", 15), "org/smoke": ("python", 14)}
+HELD = ("validation", "test")
 SPLITS = {"evolve": ("evolve-20", 20), "validation": ("validation-20", 20), "test": ("test-30", 30)}
 DATASET_SCHEMA = json.loads(re.search(r"```json dataset-schema\n(.*?)```", (CONTRACTS / "layouts.md").read_text(),
                                       re.S)[1])
@@ -164,6 +165,21 @@ def test_q_e5_4_quotas_and_median_draw():
     assert make_splits.draw("s", by_size, 6) is None  # 3 from a lower half of 2: not possible
     assert make_splits.sha_order("s", ["a", "b", "c"]) == sorted(
         "abc", key=lambda x: hashlib.sha256(f"s:{x}".encode()).hexdigest())
+
+
+def test_q_e5_4_several_development_sets_are_all_held_out(bench):
+    meta = bench["meta"]
+    second = sorted(t for t in meta if meta[t]["repo"] == "org/zeta")[:4]
+    extra = write_dataset(bench["tmp"] / "datasets" / "dev-two.json", "Dev two", second, meta)
+    out = bench["tmp"] / "splits"
+    assert run_splits(bench, out, "--dev-tasks", str(extra)).returncode == 0  # a second --dev-tasks
+    held_out = set(split_tasks(out)["validation"] + split_tasks(out)["test"])
+    assert not held_out & set(second)
+    load_ = dataset_file.load
+    plan = make_splits.build(SEED, load_(bench["bench"]), load_(bench["smoke"]), [load_(bench["dev"]), load_(extra)],
+                             set(bench["faults"]))
+    assert plan.exclusions[2]["count"] == 10 and "dev-two@" in plan.exclusions[2]["what"]
+    assert not {t for s in HELD for t in plan.splits[s]} & (set(second) | set(bench["dev_tasks"]))
 
 
 def test_q_e5_4_refusals_exit_2(bench):
