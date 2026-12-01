@@ -13,7 +13,6 @@ In your workspace you always run it with `--workspace` and an output folder, on 
 base version itself:
 
 ```sh
-# pending: W6.3 (gate steps 4 to 11 are completed with M4/M6a; until then they are recorded as not implemented)
 decorum/evolver/check.sh decorum/versions/v000-base --workspace --out ../out/check-base
 ```
 

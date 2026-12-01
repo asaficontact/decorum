@@ -8,6 +8,10 @@ Every test runs the scripts in a throw-away copy of this repository, never in th
   copy's `hash kernel`, commits, and locks the copy with `lock_kernel.sh` (twice: the first run writes the root's
   frozen copy and stops until it is committed). The kernel tests and the golden/corpus regeneration are replaced
   by the script's test-tree overrides; the lock is otherwise the real script's output.
+- Real-root mode: `build_locked_tree(dest, scratch, real_root=True)` keeps this repository's own
+  `decorum/versions/v000-base` (base-1 with its nineteen built-in rules) as the root instead of the contract fixtures,
+  and locks the copy with the real regeneration (forum goldens and corpus; only the kernel tests are replaced), so the
+  positive cases of Q-M6-1, Q-M6-4 and Q-M6-6 also run on the root the Evolver starts from.
 - `Tree` wraps one copy: run `check.sh`, `new_version.sh`, `lock_kernel.sh`; edit, commit, read the lock.
 - Exported-copy mode: `Tree.export(dest)` makes the proposer's kind of tree from `git archive HEAD` without the two
   `kernel.lock` tooling scripts, with a fresh one-commit repository (`git_init=True`) or no git at all.
@@ -96,34 +100,46 @@ def write_json(path: Path, value) -> None:
     path.write_text(json.dumps(value, indent=2) + "\n")
 
 
-def _ignore(src: str, names: list[str]) -> set[str]:
-    rel = Path(src).resolve().relative_to(SOURCE_ROOT).as_posix()
-    out = {n for n in names if n in ("node_modules", "__pycache__", ".pytest_cache", ".DS_Store")}
-    if rel in ("decorum/evolver/results", "decorum/evolver/runs", "decorum/evolver/splits"):
-        out |= {n for n in names if n != ".gitkeep"}
-    if rel == "decorum/evolver":
-        out |= {"kernel.lock"}  # the copy gets its own lock
-    if rel == "decorum/versions":
-        out |= {"v000-base", "v900-fixture"}  # replaced by the contract fixtures below
-    return out
+def _ignorer(real_root: bool):
+    def _ignore(src: str, names: list[str]) -> set[str]:
+        rel = Path(src).resolve().relative_to(SOURCE_ROOT).as_posix()
+        out = {n for n in names if n in ("node_modules", "__pycache__", ".pytest_cache", ".DS_Store")}
+        if rel in ("decorum/evolver/results", "decorum/evolver/runs", "decorum/evolver/splits"):
+            out |= {n for n in names if n != ".gitkeep"}
+        if rel == "decorum/evolver":
+            out |= {"kernel.lock"}  # the copy gets its own lock
+        if rel == "decorum/versions":
+            # replaced by the contract fixtures below (real-root mode: the real root only, no other version)
+            out |= {n for n in names if n != "package.json" and not (real_root and n == "v000-base")}
+        return out
+
+    return _ignore
 
 
-def build_locked_tree(dest: Path, scratch: Path) -> None:
+def build_locked_tree(dest: Path, scratch: Path, real_root: bool = False) -> None:
     """A locked copy of this repository's decorum/ tree at `dest` (see the module docstring)."""
     dest.mkdir(parents=True)
     shutil.copy2(SOURCE_ROOT / ".gitignore", dest / ".gitignore")
-    shutil.copytree(SOURCE_ROOT / "decorum", dest / "decorum", ignore=_ignore, symlinks=True)
+    shutil.copytree(SOURCE_ROOT / "decorum", dest / "decorum", ignore=_ignorer(real_root), symlinks=True)
     shutil.rmtree(dest / ROOT_FROZEN_COPY, ignore_errors=True)
     versions = dest / "decorum" / "versions"
-    for name in ("v000-base", "v900-fixture"):
-        shutil.copytree(FIXTURES / name, versions / name)
+    names = ("v000-base",) if real_root else ("v000-base", "v900-fixture")
+    if not real_root:
+        for name in names:
+            shutil.copytree(FIXTURES / name, versions / name)
     prompts = dest / "decorum" / "prompts"
     if not prompts.exists():
         prompts.mkdir()
         (prompts / "README.md").write_text("Placeholder of the gate harness: decorum/prompts/ is created in M4.\n")
     env = base_env(scratch)
+    if real_root:
+        # The recorders import the kernel's npm packages from beside it (git-ignored; hash tree skips node_modules).
+        (dest / "decorum" / "kernel" / "node_modules").symlink_to(node_modules())
     kernel_sha = reference_hash.hash_kernel(dest / "decorum")
-    for name in ("v000-base", "v900-fixture"):
+    # Real-root mode regenerates the forum goldens and the corpus as the real lock does (it keeps the committed files
+    # when they are current, so the second run finds the tree clean); the kernel tests are still replaced.
+    overrides = {"LOCK_KERNEL_TEST_CMD": "true"} if real_root else LOCK_OVERRIDES
+    for name in names:
         m = json.loads((versions / name / "manifest.json").read_text())
         m["kernel_sha256"] = kernel_sha
         write_json(versions / name / "manifest.json", m)
@@ -131,12 +147,12 @@ def build_locked_tree(dest: Path, scratch: Path) -> None:
     git(dest, "add", "-A", env=env)
     git(dest, "commit", "-q", "-m", "harness: base tree", env=env)
     lock = dest / "decorum" / "evolver" / "lock_kernel.sh"
-    first = subprocess.run([str(lock)], capture_output=True, text=True, env={**env, **LOCK_OVERRIDES})
+    first = subprocess.run([str(lock)], capture_output=True, text=True, env={**env, **overrides})
     if first.returncode != 1 or "v000-base-frozen" not in first.stderr:
         raise RuntimeError(f"lock_kernel.sh first run: expected the frozen-copy refusal, got {first.returncode}: {first.stderr}")
     git(dest, "add", "-A", env=env)
     git(dest, "commit", "-q", "-m", "harness: the root's frozen copy", env=env)
-    second = subprocess.run([str(lock)], capture_output=True, text=True, env={**env, **LOCK_OVERRIDES})
+    second = subprocess.run([str(lock)], capture_output=True, text=True, env={**env, **overrides})
     if second.returncode != 0:
         raise RuntimeError(f"lock_kernel.sh second run failed ({second.returncode}): {second.stderr}")
     git(dest, "add", "-A", env=env)
