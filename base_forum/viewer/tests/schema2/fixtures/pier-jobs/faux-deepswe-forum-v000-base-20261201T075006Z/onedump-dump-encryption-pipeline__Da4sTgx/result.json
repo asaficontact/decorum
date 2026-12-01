@@ -1,0 +1,156 @@
+{
+    "id": "2f29b835-56b1-43e2-b552-bb82552bf03f",
+    "task_name": "datacurve/onedump-dump-encryption-pipeline",
+    "trial_name": "onedump-dump-encryption-pipeline__Da4sTgx",
+    "trial_uri": "file:///redacted/decorum-phase1-jobs/faux-deepswe-forum-v000-base-20261201T075006Z/onedump-dump-encryption-pipeline__Da4sTgx",
+    "task_id": {
+        "path": "/redacted/decorum/base_forum/.deep-swe/tasks/onedump-dump-encryption-pipeline"
+    },
+    "source": "tasks",
+    "task_checksum": "788421bd33ab38528e8b2d8e24964ad85ce36e12c46c29350d1283ff08296467",
+    "config": {
+        "task": {
+            "path": "/redacted/decorum/base_forum/.deep-swe/tasks/onedump-dump-encryption-pipeline",
+            "git_url": null,
+            "git_commit_id": null,
+            "name": null,
+            "ref": null,
+            "overwrite": false,
+            "download_dir": null,
+            "source": "tasks"
+        },
+        "trial_name": "onedump-dump-encryption-pipeline__Da4sTgx",
+        "trials_dir": "/redacted/decorum-phase1-jobs/faux-deepswe-forum-v000-base-20261201T075006Z",
+        "timeout_multiplier": 1.0,
+        "agent_timeout_multiplier": null,
+        "verifier_timeout_multiplier": null,
+        "agent_setup_timeout_multiplier": null,
+        "environment_build_timeout_multiplier": null,
+        "agent": {
+            "name": null,
+            "import_path": "decorum_pier:DecorumForum",
+            "model_name": "moonshotai/kimi-k3",
+            "override_timeout_sec": null,
+            "override_setup_timeout_sec": null,
+            "max_timeout_sec": null,
+            "kwargs": {
+                "version": "v000-base",
+                "authority_thinking": "max",
+                "commit": true,
+                "wall_clock_sec": 10680,
+                "worker_model": "moonshotai/kimi-k2.7-code",
+                "worker_thinking": "high",
+                "faux": "smoke"
+            },
+            "env": {}
+        },
+        "environment": {
+            "type": "docker",
+            "import_path": null,
+            "force_build": false,
+            "delete": true,
+            "cpu_enforcement_policy": "auto",
+            "memory_enforcement_policy": "auto",
+            "override_cpus": 4,
+            "override_memory_mb": 8192,
+            "override_storage_mb": null,
+            "override_gpus": null,
+            "suppress_override_warnings": false,
+            "mounts": null,
+            "env": {},
+            "kwargs": {}
+        },
+        "verifier": {
+            "override_timeout_sec": null,
+            "max_timeout_sec": null,
+            "env": {},
+            "disable": false
+        },
+        "artifacts": [],
+        "job_id": "f553a8f2-9ee6-474c-a19c-6fccb2b90fc2"
+    },
+    "agent_info": {
+        "name": "decorum-forum",
+        "version": "0.1.0",
+        "model_info": {
+            "name": "kimi-k3",
+            "provider": "moonshotai"
+        }
+    },
+    "agent_result": {
+        "n_input_tokens": 360740,
+        "n_cache_tokens": 140200,
+        "n_output_tokens": 770,
+        "cost_usd": 0.125823,
+        "peak_context_tokens": 16730,
+        "summarization_count": null,
+        "n_agent_steps": 16,
+        "rollout_details": null,
+        "metadata": {
+            "decorum": {
+                "schema_version": 2,
+                "mode": "forum",
+                "rulebook": "base-1",
+                "version_name": "v000-base",
+                "end_reason": "manager_done",
+                "valid": true,
+                "validity": "valid",
+                "infra_reason": null,
+                "rule_mode": "enforce",
+                "rule_modes": {},
+                "rulebook_overrides": {},
+                "members": 3,
+                "peak_live_members": 3,
+                "tasks": 3,
+                "plan_revision": 1,
+                "rule_errors": 0,
+                "requests": {
+                    "opened": 0,
+                    "approved": 0,
+                    "rejected": 0,
+                    "expired": 0,
+                    "approved_then_refused": 0
+                },
+                "manager_wakes": 0,
+                "version": "v000-base",
+                "version_dir": "/redacted/decorum-p1-smoke4/decorum/versions/v000-base",
+                "version_sha256": "c81d739827a3e4309fb8803dbd9b3a38e3c9ca898f25794bb014cc7497af12c4",
+                "kernel_sha256": "f5b4c1df74d37fe3e752ab8a8759394a8d3202c62ea575e863f0551b3fb45977",
+                "dataset": null
+            }
+        }
+    },
+    "verifier_result": {
+        "rewards": {
+            "reward": 0,
+            "f2p_total": 82,
+            "f2p_passed": 0,
+            "p2p_total": 6,
+            "p2p_passed": 6,
+            "f2p": 0.0,
+            "p2p": 1.0,
+            "partial": 0.06818181818181818
+        }
+    },
+    "exception_info": null,
+    "started_at": "2026-12-01T07:50:10.890990Z",
+    "finished_at": "2026-12-01T07:53:53.568850Z",
+    "environment_setup": {
+        "started_at": "2026-12-01T07:50:10.973823Z",
+        "finished_at": "2026-12-01T07:50:51.330987Z"
+    },
+    "agent_setup": {
+        "started_at": "2026-12-01T07:50:51.331069Z",
+        "finished_at": "2026-12-01T07:50:54.183976Z"
+    },
+    "agent_execution": {
+        "started_at": "2026-12-01T07:50:54.184388Z",
+        "finished_at": "2026-12-01T07:50:58.625267Z"
+    },
+    "verifier": {
+        "started_at": "2026-12-01T07:51:02.648220Z",
+        "finished_at": "2026-12-01T07:53:53.568826Z"
+    },
+    "n_agent_steps": 16,
+    "step_results": null
+}

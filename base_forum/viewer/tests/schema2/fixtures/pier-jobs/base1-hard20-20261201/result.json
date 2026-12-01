@@ -1,0 +1,53 @@
+{
+    "id": "99b29a5e-1a6f-410a-86dd-eb2e80f9be51",
+    "started_at": "2026-12-01T03:11:33.589610",
+    "updated_at": "2026-12-01T04:58:33.672349",
+    "finished_at": "2026-12-01T04:58:33.672349",
+    "n_total_trials": 1,
+    "stats": {
+        "n_completed_trials": 1,
+        "n_errored_trials": 0,
+        "n_running_trials": 0,
+        "n_pending_trials": 0,
+        "n_cancelled_trials": 0,
+        "n_retries": 0,
+        "evals": {
+            "decorum-forum__kimi-k3__pier-tasks": {
+                "n_trials": 13,
+                "n_errors": 0,
+                "metrics": [
+                    {
+                        "mean": 0.6153846153846154
+                    }
+                ],
+                "pass_at_k": {},
+                "reward_stats": {
+                    "reward": {
+                        "1.0": [
+                            "instance_NodeBB__NodeBB-445b70de__p6Zafto",
+                            "instance_NodeBB__NodeBB-04998908__PfNF4QA",
+                            "instance_NodeBB__NodeBB-0e07f3c9__zaWHHtB",
+                            "instance_NodeBB__NodeBB-00c70ce7__5ssLia6",
+                            "instance_internetarchive__openli__XLxiPNU",
+                            "instance_NodeBB__NodeBB-f1a80d48__NUAk7aQ",
+                            "instance_NodeBB__NodeBB-8168c6c4__dBPqZqE",
+                            "instance_NodeBB__NodeBB-087e6020__HGhxsX3"
+                        ],
+                        "0.0": [
+                            "instance_element-hq__element-web__YVqkEqQ",
+                            "instance_ansible__ansible-de5858__WKXeTEM",
+                            "instance_navidrome__navidrome-87__6zFzwyx",
+                            "instance_qutebrowser__qutebrowse__bFYdoCb",
+                            "instance_ansible__ansible-b748ed__ur7rvzn"
+                        ]
+                    }
+                },
+                "exception_stats": {}
+            }
+        },
+        "n_input_tokens": 39130341,
+        "n_cache_tokens": 36657408,
+        "n_output_tokens": 547584,
+        "cost_usd": 16.47551484
+    }
+}

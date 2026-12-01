@@ -3,12 +3,13 @@
 Where the trials come from:
 
   * CONTRACT_JOBS: the trial fixtures frozen at MC (decorum/evolver/contracts/fixtures/trial-*, layouts.md 8.6), read
-    in place and never copied into the repository a second time. They are hand-written, not run, and stand in until
-    the kernel writes schema 2 (M4).
-  * fixtures/pier-jobs/<job>/<trial>/: whole job folders dropped in as they are. This is where the trial folders of
-    the M4 kernel's scripted trials go (`run_baseline.sh` with FAUX=smoke, or the M4 Docker smoke for Q-M5-6): copy
-    the job folder here, write one expected/<job>--<trial>.json per schema 2 trial in it, and every test of this
-    folder runs on it too. A schema 2 trial without an expectation file fails test_every_schema2_trial_has_an_expectation.
+    in place and never copied into the repository a second time (regenerated from the real kernel at M4, W4.1).
+  * fixtures/pier-jobs/<job>/<trial>/: whole job folders dropped in as they are, written by build_fixtures.py (this
+    folder): three trials of the real kernel on v000-base with the faux provider (smoke, deadlock, and smoke with
+    two --set rule values that give a refusal and three deferrals), the trial folder of the M4 Docker smoke (Q-M5-6)
+    and one trimmed, redacted real trial. Each schema 2 trial has one hand-checked expected/<job>--<trial>.json and
+    every test of this folder runs on it too. A schema 2 trial without an expectation file fails
+    test_every_staged_trial_has_an_expectation_and_every_expectation_a_trial.
 
 Staging pins what the legacy snapshots pin (legacy/legacy_snapshots.py): every modification time is FIXED_MTIME, and
 the named datasets are read from fixtures/datasets/.

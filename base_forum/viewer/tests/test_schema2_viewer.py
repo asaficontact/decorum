@@ -209,10 +209,10 @@ def test_a_trial_without_its_summary_yet_folds_the_same_plan_from_its_events(sta
         d = store.detail(JOB_A, t, 0)
         assert d["trial"]["status"] == "running" and d["trial"]["schema"] == 2
         assert (d["trial"]["version"], d["trial"]["rulebook"]) == ("v900-fixture", "base-1")
-        # Not in the events: goal and instructions; started_at (the kernel stamps the task's start when it decides it,
-        # its task_started event follows the member's spawn a few ms later); and the summary of a task a member
-        # proposed and the manager cancelled (plan_amended names an added task by id and title only, since M4).
-        strip = lambda p: [{k: v for k, v in x.items() if k not in ("goal", "instructions", "started_at") and not (k == "summary" and x["state"] == "cancelled")} for x in p["tasks"]]  # noqa: E731
+        # Not in the events: goal and instructions (plan_amended names an added task by id and title only, since M4);
+        # started_at (the kernel stamps the task's start when it decides it, its task_started event follows the
+        # member's spawn a few ms later). A cancelled task's summary is its cancel reason, in the events too.
+        strip = lambda p: [{k: v for k, v in x.items() if k not in ("goal", "instructions", "started_at")} for x in p["tasks"]]  # noqa: E731
         assert strip(d["plan"]) == strip(done[t]["plan"])
         for k in ("threads", "decisions", "decisions_by_rule", "requests", "rule_errors"):
             assert d[k] == done[t][k], k
@@ -260,3 +260,90 @@ def test_team_analysis_insights_and_search_work_across_legacy_and_schema2_runs(s
     finally:
         monkeypatch.undo()
         time.tzset()
+
+
+# ---------- the kernel's own trials: scripted (M4 faux), the Docker smoke (Q-M5-6), a real trial ----------
+
+SMOKE_JOB, DEADLOCK_JOB, RULES_JOB = (
+    "faux-smoke-v000-base-20261201T100000Z", "faux-deadlock-v000-base-20261201T110000Z", "faux-rules-v000-base-20261201T120000Z")  # fmt: skip
+DOCKER_JOB, DOCKER_TRIAL = "faux-deepswe-forum-v000-base-20261201T075006Z", "onedump-dump-encryption-pipeline__Da4sTgx"
+REAL_JOB = "base1-hard20-20261201"
+KERNEL_JOBS = (SMOKE_JOB, DEADLOCK_JOB, RULES_JOB, DOCKER_JOB, REAL_JOB)
+
+
+def kernel_trials(staged: Path) -> list[tuple[str, str]]:
+    return [(j, t) for j, t in sf.trials(staged) if j in KERNEL_JOBS]
+
+
+def test_the_kernel_trials_are_all_staged(staged: Path) -> None:
+    assert {j for j, _ in kernel_trials(staged)} == set(KERNEL_JOBS)
+
+
+def test_each_kernel_trial_reads_back_what_its_trace_and_summary_say(server: str, staged: Path) -> None:
+    """Independent of the expectation files: the backend's plan, members, threads, decisions and requests are those of
+    the trial's own forum.jsonl and summary.json."""
+    for job, trial in kernel_trials(staged):
+        dec = staged / "pier-jobs" / job / trial / "agent" / "decorum"
+        events = trace_schema.read_events(dec / "forum.jsonl")
+        summary = trace_schema.read_json(dec / "summary.json")
+        of = lambda kind: [e for e in events if e["kind"] == kind]  # noqa: E731
+        d = get(server, "/api/trial", job=job, trial=trial)
+        assert d["schema"] == 2 and len(d["events"]) == len(events), (job, trial)
+        assert [t["id"] for t in d["plan"]["tasks"]] == [t["id"] for t in summary["plan"]["tasks"]]
+        assert [(t["state"], t["owner"]) for t in d["plan"]["tasks"]] == [(t["state"], t["owner"]) for t in summary["plan"]["tasks"]]
+        assert [a["name"] for a in d["agents"]] == ["manager", *(m["name"] for m in summary["members"])]
+        assert [a["role_card"] for a in d["agents"][1:]] == [m["role_card"] for m in summary["members"]]
+        assert [t["id"] for t in d["threads"]] == [e["thread"]["id"] for e in of("thread_opened")]
+        assert [x["seq"] for x in d["decisions"]] == [e["seq"] for e in of("decision")]
+        assert [(x["rule"], x["value"], x["effect"]) for x in d["decisions"]] == [(e["rule"], e["value"], e["effect"]) for e in of("decision")]
+        assert [r["id"] for r in d["requests"]] == [e["request"] for e in of("request_opened")]
+        assert d["validity"]["valid"] == summary["valid"] and d["trial"]["end_reason"] == summary["end_reason"]
+
+
+def test_q_m5_6_the_docker_smoke_trial_opens_with_its_plan_members_and_decisions(server: str) -> None:
+    """Q-M5-6: the trial folder the M4 Docker smoke wrote (a redacted copy) opens in the viewer backend and returns its
+    plan, members and decisions."""
+    run = next(r for r in get(server, "/api/runs")["runs"] if r["job"] == DOCKER_JOB)
+    assert (run["version"], run["mode"], run["benchmark"], run["faux"]) == ("v000-base", "forum", "DeepSWE", True)
+    d = get(server, "/api/trial", job=DOCKER_JOB, trial=DOCKER_TRIAL)
+    assert (d["trial"]["schema"], d["trial"]["version"], d["trial"]["rulebook"]) == (2, "v000-base", "base-1")
+    assert [(t["id"], t["owner"], t["state"], t["thread"], t["depends_on"]) for t in d["plan"]["tasks"]] == [
+        ("K1", "m1", "closed", "T2", []), ("K2", "m2", "closed", "T3", []), ("K3", "m3", "closed", "T4", ["K1"])]  # fmt: skip
+    assert [(a["name"], a["role"], a["role_card"]) for a in d["agents"]] == [
+        ("manager", "manager", None), ("m1", "member", "implementer"), ("m2", "member", "implementer"), ("m3", "member", "tester")]  # fmt: skip
+    assert d["decisions"] == [] and d["decisions_by_rule"] == {} and d["requests"] == [] and d["rule_errors"] == []
+    assert d["trial"]["tests"] == {"f2p_passed": 0, "f2p_total": 82, "p2p_passed": 6, "p2p_total": 6}
+
+
+def test_the_scripted_trials_fold_the_same_state_from_their_events_alone(staged: Path, tmp_path: Path) -> None:
+    """While a kernel trial runs only forum.jsonl exists: its fold gives the plan (but goal, instructions and start
+    times, which the events do not carry), threads, decisions and requests the finished trial gives."""
+    for job in (SMOKE_JOB, DEADLOCK_JOB, RULES_JOB, DOCKER_JOB):
+        done = fv.Store([staged / "pier-jobs"])
+        [(_, trial)] = [x for x in kernel_trials(staged) if x[0] == job]
+        jobs = tmp_path / job
+        shutil.copytree(staged / "pier-jobs" / job, jobs / job)
+        (jobs / job / trial / "agent" / "decorum" / "summary.json").unlink()
+        (jobs / job / trial / "agent" / "decorum" / "forum.jsonl").touch()
+        running = fv.Store([jobs]).detail(job, trial, 0)
+        final = done.detail(job, trial, 0)
+        strip = lambda p: [{k: v for k, v in x.items() if k not in ("goal", "instructions", "started_at")} for x in p["tasks"]]  # noqa: E731
+        assert running["trial"]["status"] == "running"
+        assert strip(running["plan"]) == strip(final["plan"]), job
+        for k in ("threads", "decisions", "decisions_by_rule", "requests", "rule_errors"):
+            assert running[k] == final[k], (job, k)
+
+
+def test_the_kernel_runs_name_their_version_and_search_finds_their_posts_and_decisions(server: str) -> None:
+    runs = {r["job"]: r for r in get(server, "/api/runs")["runs"]}
+    for job in KERNEL_JOBS:
+        assert (runs[job]["version"], runs[job]["rulebook"], runs[job]["status"], runs[job]["invalid"]) == ("v000-base", "base-1", "finished", 0), job
+    assert runs[RULES_JOB]["counts"] == {"running": 0, "passed": 1, "not_passed": 0, "ungraded": 0, "failed": 0}
+    assert runs[DEADLOCK_JOB]["counts"]["not_passed"] == 1
+    assert runs[REAL_JOB]["dataset"]["slug"] == "swe-pro-hard-mix-20-14vh-4h-2m"
+    release = get(server, "/api/search", q="RELEASE: go ahead")["hits"]
+    assert [(h["job"], h["kind"], h["author"], h["thread"]) for h in release] == [(DEADLOCK_JOB, "post", "manager", "T1")]
+    deferred = get(server, "/api/search", q="Close K2?", jobs=RULES_JOB)["hits"]
+    assert {(h["kind"], h["author"]) for h in deferred} == {("deferral", "m2")}
+    refused = get(server, "/api/search", q="role card (reviewer) says tools", jobs=REAL_JOB)["hits"]
+    assert [(h["kind"], h["author"], h["role"]) for h in refused] == [("refusal", "m4", "reviewer")]

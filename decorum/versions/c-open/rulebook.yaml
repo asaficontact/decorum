@@ -1,0 +1,49 @@
+name: c-open
+description: >-
+  Comparison rulebook c-open (P1 07 E-17): base-1 as a flat team. Every post in the general thread reaches
+  everyone; anyone opens and joins threads; members claim pending tasks and change the plan themselves.
+
+limits:
+  usd_per_trial: 10
+  wall_clock_sec: 9000
+
+forum:
+  manager.edits: false        # false | true
+  workspace: shared           # shared | isolated            (kernel option)
+  team.min: 3                 # integer >= 0
+  team.max: 6                 # integer >= 0 | null
+  team.max_live: 4            # integer >= 1
+  team.spawn: on_assign       # on_assign | upfront          (kernel option)
+  plan.amend: any             # manager | propose | any
+  task.assign: self_claim     # manager | self_claim
+  task.start: any             # any | deps_done
+  task.close: self            # self | evidence | manager
+  task.files: none            # none | owned
+  thread.create: open         # manager | request | open
+  thread.read: all            # all | participants
+  thread.post: all            # all | participants
+  member.idle: quiet          # quiet | tell_manager
+  member.idle_turns: 3        # integer >= 1                 (kernel option)
+  request.timeout_sec: 600    # integer >= 30                (kernel option)
+  trial.end: manager          # manager | all_tasks_closed
+  role.tools: enforce         # enforce | ignore
+
+thread_types:
+  general:
+    description: Whole-team channel for questions, notices and requests. Opened at the start; everyone is in it.
+    auto_open: true
+    auto_join: true
+    thread.join: open         # assigned | request | open
+    thread.notify: all        # all | mentions | digest
+    thread.tools: inherit     # inherit | no_edit
+    thread.max_members: null  # integer >= 1 | null
+  work:
+    description: Discussion of one or more tasks between their owners and the manager.
+    auto_open: false
+    auto_join: false
+    thread.join: open
+    thread.notify: all
+    thread.tools: inherit
+    thread.max_members: null
+
+norms: ""

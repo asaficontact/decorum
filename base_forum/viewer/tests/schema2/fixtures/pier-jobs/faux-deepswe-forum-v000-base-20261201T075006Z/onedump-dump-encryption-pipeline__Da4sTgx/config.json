@@ -1,0 +1,61 @@
+{
+    "task": {
+        "path": "/redacted/decorum/base_forum/.deep-swe/tasks/onedump-dump-encryption-pipeline",
+        "git_url": null,
+        "git_commit_id": null,
+        "name": null,
+        "ref": null,
+        "overwrite": false,
+        "download_dir": null,
+        "source": "tasks"
+    },
+    "trial_name": "onedump-dump-encryption-pipeline__Da4sTgx",
+    "trials_dir": "/redacted/decorum-phase1-jobs/faux-deepswe-forum-v000-base-20261201T075006Z",
+    "timeout_multiplier": 1.0,
+    "agent_timeout_multiplier": null,
+    "verifier_timeout_multiplier": null,
+    "agent_setup_timeout_multiplier": null,
+    "environment_build_timeout_multiplier": null,
+    "agent": {
+        "name": null,
+        "import_path": "decorum_pier:DecorumForum",
+        "model_name": "moonshotai/kimi-k3",
+        "override_timeout_sec": null,
+        "override_setup_timeout_sec": null,
+        "max_timeout_sec": null,
+        "kwargs": {
+            "version": "v000-base",
+            "authority_thinking": "max",
+            "commit": true,
+            "wall_clock_sec": 10680,
+            "worker_model": "moonshotai/kimi-k2.7-code",
+            "worker_thinking": "high",
+            "faux": "smoke"
+        },
+        "env": {}
+    },
+    "environment": {
+        "type": "docker",
+        "import_path": null,
+        "force_build": false,
+        "delete": true,
+        "cpu_enforcement_policy": "auto",
+        "memory_enforcement_policy": "auto",
+        "override_cpus": 4,
+        "override_memory_mb": 8192,
+        "override_storage_mb": null,
+        "override_gpus": null,
+        "suppress_override_warnings": false,
+        "mounts": null,
+        "env": {},
+        "kwargs": {}
+    },
+    "verifier": {
+        "override_timeout_sec": null,
+        "max_timeout_sec": null,
+        "env": {},
+        "disable": false
+    },
+    "artifacts": [],
+    "job_id": "f553a8f2-9ee6-474c-a19c-6fccb2b90fc2"
+}
