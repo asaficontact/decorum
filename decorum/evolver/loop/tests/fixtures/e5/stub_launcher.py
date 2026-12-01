@@ -34,7 +34,17 @@ def env_list(name: str) -> set[str]:
     return {x for x in os.environ.get(name, "").split(",") if x}
 
 
-def write_trial(job: Path, task: str, version_dir: str) -> None:
+def rule_mode_of(entries: str, version_dir: str) -> tuple[str, dict]:
+    """What the kernel records for RULE_MODE (cli.md 5.2), so the trial names the rule mode it ran under."""
+    given = entries.split()
+    keys = sorted(p.name[:-3] for p in Path(version_dir, "rules").glob("*.ts") if not p.name.endswith(".test.ts"))
+    if "all=describe_only" in given:
+        return "describe_only", {k: "describe_only" for k in keys}
+    per_rule = {e.split("=")[0]: "describe_only" for e in given if not e.startswith("all=")}
+    return ("per_rule", per_rule) if per_rule else ("enforce", {})
+
+
+def write_trial(job: Path, task: str, version_dir: str, rule_mode: str) -> None:
     source = "trial-no-summary" if task in env_list("STUB_SANDBOX") else "trial-decisions"
     trial = job / f".{task[:20]}.tmp"
     shutil.copytree(FIXTURES / source, trial)
@@ -50,6 +60,7 @@ def write_trial(job: Path, task: str, version_dir: str) -> None:
         s = json.loads(summary.read_text())
         s["version"]["sha256"] = hashes.hash_version(version_dir)
         s["kernel"]["sha256"] = hashes.hash_kernel(TREE / "decorum")
+        s["rule_mode"], s["rule_modes"] = rule_mode_of(rule_mode, version_dir)
         summary.write_text(json.dumps(s))
     trial.rename(job / f"{task[:20]}__{os.urandom(4).hex()[:7]}")
 
@@ -62,7 +73,7 @@ def main(argv: list[str]) -> int:
     if argv[:1] == ["--resume"]:
         job = Path(argv[1])
         record = json.loads((job / "config.json").read_text())
-        tasks, version_dir = record["stub_tasks"], record["stub_version"]
+        tasks, version_dir, rule_mode = record["stub_tasks"], record["stub_version"], record["stub_rule_mode"]
         done = {json.loads((p / "config.json").read_text())["task"]["path"].rsplit("/", 1)[1]
                 for p in job.iterdir() if p.is_dir() and not p.name.startswith(".") and (p / "result.json").exists()}
         for p in job.iterdir():  # a trial that was in progress is started again
@@ -71,7 +82,7 @@ def main(argv: list[str]) -> int:
         todo = [t for t in tasks if t not in done]
     else:
         job = Path(settings["JOBS_DIR"]) / settings["JOB_NAME"]
-        version_dir = settings["VERSION"]
+        version_dir, rule_mode = settings["VERSION"], settings.get("RULE_MODE", "")
         dataset = json.loads(Path(settings["DATASET"]).read_text())
         todo = settings["TASK_IDS"].split(",") if settings.get("TASK_IDS") else dataset["tasks"]
         print(f"job: {job}", flush=True)
@@ -82,7 +93,8 @@ def main(argv: list[str]) -> int:
             print(f"stub launcher: {job} exists", file=sys.stderr)
             return 2
         job.mkdir(parents=True)
-        (job / "config.json").write_text(json.dumps({"stub_tasks": todo, "stub_version": version_dir}))
+        (job / "config.json").write_text(json.dumps({"stub_tasks": todo, "stub_version": version_dir,
+                                                     "stub_rule_mode": rule_mode}))
     child = subprocess.Popen(["sleep", "300"])  # a grandchild of evaluate.sh, as Pier and Docker would be
     if os.environ.get("STUB_PIDS"):
         with open(os.environ["STUB_PIDS"], "a") as f:
@@ -91,7 +103,7 @@ def main(argv: list[str]) -> int:
         for task in todo:
             time.sleep(float(os.environ.get("STUB_DELAY", "0")))
             if task not in env_list("STUB_SKIP"):
-                write_trial(job, task, version_dir)
+                write_trial(job, task, version_dir, rule_mode)
     finally:
         child.kill()
         child.wait()

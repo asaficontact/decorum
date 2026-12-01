@@ -66,7 +66,7 @@ EFFECTS = ("allow", "refuse", "defer", "notify", "route")
 REWARD_PLACES = (("regrade/reward.json", ("reward",), "regrade"),
                  ("verifier/reward.json", ("reward",), "verifier"),
                  ("result.json", ("verifier_result", "rewards", "reward"), "pier"))
-POLL_SEC = 2.0
+POLL_SEC = 1.0
 STOP_GRACE_SEC = 10.0  # the host sends SIGKILL 30 s after SIGTERM (02 EA-16); stop the launcher well before
 SCORING_RULES = """scoring rules (contracts/cli.md 5.7, E-16):
   reward: regrade/reward.json, then verifier/reward.json, then result.json verifier_result.rewards.reward
