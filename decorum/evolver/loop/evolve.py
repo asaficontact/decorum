@@ -358,13 +358,13 @@ def _rel(ctx: Ctx, path: Path) -> str:
     return str(path.relative_to(ctx.run_dir))
 
 
-def _request(ctx: Ctx, cid: str, spec: CallSpec, max_cost: float, resume: bool = False) -> EvalRequest:
+def _request(ctx: Ctx, cid: str, spec: CallSpec, max_cost: float) -> EvalRequest:
+    """The call of `spec`, with `--resume` when its out folder already holds a `results.json` (EA-14)."""
     out = _out(ctx, cid, spec)
     return EvalRequest(version_dir=ctx.archive.version_dir(spec.owner), dataset=ctx.dataset["path"], out=out,
                        bucket=spec.bucket, candidate=cid, concurrency=spec.concurrency, max_cost_usd=max_cost,
                        version_sha256=ctx.archive.get(spec.owner)["version_sha256"], tasks=spec.tasks,
-                       abort_after_invalid=spec.abort_after_invalid,
-                       resume=resume or (out / "results.json").exists(),
+                       abort_after_invalid=spec.abort_after_invalid, resume=(out / "results.json").exists(),
                        models_baseline=tuple(ctx.state()["models_baseline"]))
 
 
@@ -1074,13 +1074,17 @@ def load_dataset(tree: Path, name: str) -> dict:
             "tasks": data["tasks"], "task_meta": data["task_meta"]}
 
 
+def _require_fakes(cfg: dict) -> None:
+    if cfg["backend"] != "fake" or cfg["proposer"]["kind"] != "fake":
+        raise Exit(ENV, "this milestone runs backend: fake with proposer.kind: fake only (evaluate.sh arrives in "
+                        "E5, the real proposer in E4)")
+
+
 def _make_context(run_dir: Path, archive: Archive) -> Ctx:
     """The run's backend, proposer and decisions. In E1 only the fakes exist (06 E1); the scenario file is named
     by `DECORUM_FAKE_SCENARIO`."""
     cfg, st = archive.config(), archive.state()
-    if cfg["backend"] != "fake" or cfg["proposer"]["kind"] != "fake":
-        raise Exit(ENV, "this milestone runs backend: fake with proposer.kind: fake only (evaluate.sh arrives in "
-                        "E5, the real proposer in E4)")
+    _require_fakes(cfg)
     from loop.fake.backend import FakeBackend
     from loop.fake.proposer import FakeProposer
     from loop.fake.scenario import Scenario
@@ -1151,8 +1155,7 @@ def cmd_init(args: argparse.Namespace) -> int:
     problems = validate_config(cfg)
     if problems:
         raise Exit(ENV, f"{config_path}: " + "; ".join(problems))
-    if cfg["backend"] != "fake" or cfg["proposer"]["kind"] != "fake":
-        raise Exit(ENV, "this milestone runs backend: fake with proposer.kind: fake only")
+    _require_fakes(cfg)
     lock_path = tree / "decorum" / "evolver" / "kernel.lock"
     if not lock_path.exists():
         raise Exit(ENV, f"{lock_path} is missing: a run needs a locked kernel (EA-39)")
@@ -1264,8 +1267,9 @@ def cmd_status(args: argparse.Namespace) -> int:
     from loop.fake.scripted import ScriptedDecisions
 
     decisions = ScriptedDecisions(Scenario(), archive)
-    current = f"{st['current']} ({archive.get(st['current'])['stage']})" if st["current"] \
-        and (archive.candidates_dir / st["current"] / "meta.json").exists() else st["current"] or "none"
+    current = st["current"] or "none"
+    if st["current"] and (archive.candidates_dir / st["current"] / "meta.json").exists():
+        current += f" ({archive.get(st['current'])['stage']})"
     hold = st["hold"]
     lines = [f"run {st['run_id']}  phase {st['phase']}  round {st['round']}  current {current}",
              "hold: none" if hold is None else f"hold: {hold['reason']} since {hold['at']}: {hold['detail']}",

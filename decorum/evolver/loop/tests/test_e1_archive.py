@@ -103,6 +103,26 @@ def test_q_e1_1_examples_of_section_5_round_trip(tmp_path):
         assert read_json(tmp_path / f"{number}.json") == example(number)
 
 
+def test_q_e1_1_add_attempts_guards_and_idempotency(tmp_path, monkeypatch):
+    """Q-E1-1, EA-14, EA-39, 02 section 12: `add_attempts` skips trials whose source key is recorded, and refuses
+    results of a dataset other than EVOLVE and unlocked results."""
+    env = ready(tmp_path, monkeypatch)
+    archive = Archive(env.run_dir)
+    results = read_json(env.run_dir / "host/c000/eval/noise-1/results.json")
+    ref = archive.evolve_ref()
+    before = archive.attempts("c000")
+    assert archive.add_attempts("c000", results, "noise", ref, out="host/c000/eval/noise-1") == []
+    assert archive.attempts("c000") == before
+    with pytest.raises(ArchiveError):
+        archive.add_attempts("c000", {**results, "dataset": "validation-20@00ab8dfeb0cf"}, "noise",
+                             "validation-20@00ab8dfeb0cf", out="host/c000/eval/noise-9")
+    with pytest.raises(ArchiveError):
+        archive.add_attempts("c000", {**results, "unlocked": True}, "noise", ref, out="host/c000/eval/noise-9")
+    with pytest.raises(ArchiveError):
+        archive.add_attempts("c000", {**results, "version_sha256": "0" * 64}, "noise", ref, out="x")
+    assert archive.attempts("c000") == before
+
+
 def test_q_e1_1_decision_is_written_once(tmp_path, monkeypatch):
     """Q-E1-1, EA-12: a second decision.json write is refused and the first is kept."""
     env = skeleton(tmp_path, monkeypatch)

@@ -34,7 +34,6 @@ import yaml
 
 from loop.archive import utc_now
 
-STATUSES = ("complete", "too_many_invalid", "max_cost", "env_error", "unlocked", "crash")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _TOP = {"schema_version", "complete", "stopped", "unlocked", "version", "version_sha256", "kernel_sha256", "dataset",
         "tasks_requested", "mode", "rule_mode", "rule_modes", "backend", "concurrency", "models", "thinking",
@@ -65,6 +64,9 @@ class EvalRequest:
     attempts: int = 1
     resume: bool = False
     models_baseline: tuple[str, ...] = ()
+
+
+Progress = Callable[[EvalRequest, dict], None]  # called with each readable results.json while a call runs
 
 
 @dataclass
@@ -283,7 +285,7 @@ class Backend:
             cmd.append("--resume")
         return cmd
 
-    def evaluate(self, req: EvalRequest, on_progress: Callable[[EvalRequest, dict], None] | None = None) -> EvalResult:
+    def evaluate(self, req: EvalRequest, on_progress: Progress | None = None) -> EvalResult:
         """One call in its own window. `on_progress(req, results)` gets each readable `results.json` while the call
         runs (EA-18)."""
         with self._window():
@@ -292,7 +294,7 @@ class Backend:
         return result
 
     def evaluate_pair(self, a: EvalRequest, b: EvalRequest,
-                      on_progress: Callable[[EvalRequest, dict], None] | None = None) -> tuple[EvalResult, EvalResult]:
+                      on_progress: Progress | None = None) -> tuple[EvalResult, EvalResult]:
         """EA-29: two calls started together under one lock window; the host waits for both, and an early stop of
         one does not stop the other. Their concurrency values may add up to at most the total cap (EA-52)."""
         if a.concurrency + b.concurrency > self.concurrency_total:
@@ -315,13 +317,13 @@ class Backend:
             return nullcontext()
         return host_lock(self.lock_path, poll_sec=self.lock_poll_sec, on_wait=self.on_wait)
 
-    def _evaluate(self, req: EvalRequest, on_progress: Callable[[EvalRequest, dict], None] | None) -> EvalResult:
+    def _evaluate(self, req: EvalRequest, on_progress: Progress | None) -> EvalResult:
         started = utc_now()
         exit_code, timed_out = self._launch(req, on_progress)
         results, problem = read_results(req.out / "results.json", req.version_sha256, self.kernel_sha256)
         return EvalResult(req, exit_code, timed_out, results, problem, started, utc_now())
 
-    def _launch(self, req: EvalRequest, on_progress: Callable[[EvalRequest, dict], None] | None) -> tuple[int | None, bool]:
+    def _launch(self, req: EvalRequest, on_progress: Progress | None) -> tuple[int | None, bool]:
         raise NotImplementedError
 
     # --------------------------------------------------------------------------------------- fingerprints
@@ -423,7 +425,7 @@ class EvaluateShBackend(Backend):
         wall = float(rulebook["limits"]["wall_clock_sec"])
         return math.ceil(trials * (1 + self.retry_infra) / req.concurrency) * (wall + self.trial_margin_sec)
 
-    def _launch(self, req: EvalRequest, on_progress: Callable[[EvalRequest, dict], None] | None) -> tuple[int | None, bool]:
+    def _launch(self, req: EvalRequest, on_progress: Progress | None) -> tuple[int | None, bool]:
         def poll() -> None:
             results, problem = read_results(req.out / "results.json", req.version_sha256, self.kernel_sha256)
             if on_progress is not None and problem is None:

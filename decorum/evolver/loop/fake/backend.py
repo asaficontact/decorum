@@ -32,12 +32,11 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable
 from pathlib import Path
 
 from loop import hashes
 from loop.archive import call_number, read_json, utc_now, write_json_atomic
-from loop.backend import Backend, CheckResult, EvalRequest, EvalResult, check_results
+from loop.backend import Backend, CheckResult, EvalRequest, EvalResult, Progress, check_results
 from loop.fake.scenario import Scenario
 
 EVOLVER = Path(__file__).resolve().parents[2]
@@ -68,7 +67,10 @@ class FakeBackend(Backend):
         self._fixture_summaries: dict[str, dict] = {}
 
     # ------------------------------------------------------------------------------------------ a call
-    def _launch(self, req: EvalRequest, on_progress: Callable[[EvalRequest, dict], None] | None) -> tuple[int | None, bool]:
+    def _launch(self, req: EvalRequest, on_progress: Progress | None) -> tuple[int | None, bool]:
+        if req.attempts != 1:
+            raise ValueError("the fake backend runs one attempt per task, as every call of the noise run and the "
+                             "rounds does (02 section 6.3)")
         knobs = self.scenario.call(req.out)
         failing = self._run_count(req.out) < knobs.get("fail_runs", 1)
         version = read_json(req.version_dir / "manifest.json")["name"]
@@ -268,7 +270,7 @@ class FakeBackend(Backend):
         return str(out)
 
     # ----------------------------------------------------------------------------- Backend overrides
-    def _evaluate(self, req: EvalRequest, on_progress: Callable[[EvalRequest, dict], None] | None) -> EvalResult:
+    def _evaluate(self, req: EvalRequest, on_progress: Progress | None) -> EvalResult:
         if not self.memory:
             return super()._evaluate(req, on_progress)
         started = utc_now()

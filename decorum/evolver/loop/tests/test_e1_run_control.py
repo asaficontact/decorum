@@ -74,6 +74,34 @@ def test_q_e1_9_paid_windows_never_overlap_and_fake_calls_take_no_lock(tmp_path,
     assert not call.is_alive() and (req.out / "results.json").exists()
 
 
+def test_q_e1_9_init_refusals_leave_nothing(tmp_path, monkeypatch):
+    """Q-E1-9, EA-9, EA-33, EA-39, EA-48, EA-52, EA-53: `init` exits 2, leaving no run folder, when kernel.lock is
+    missing, a version of the run's slug exists, the concurrency values exceed the total, the isolation level is
+    below container without the owner's acceptance, or the dry-run pre-flight fails."""
+    env = Env(tmp_path, monkeypatch)
+    lock = env.tree / "decorum" / "evolver" / "kernel.lock"
+    cases = [
+        (lambda: lock.rename(lock.with_suffix(".away")), lambda: lock.with_suffix(".away").rename(lock), None),
+        (lambda: (env.tree / "decorum/versions/v007-r1").mkdir(), lambda: (env.tree / "decorum/versions/v007-r1")
+         .rmdir(), None),
+        (None, None, config(tmp_path, eval={"concurrency_sentinel": 2})),
+        (None, None, config(tmp_path, proposer={"isolation_level": "host_user"})),
+    ]
+    for before, after, cfg in cases:
+        if before:
+            before()
+        if cfg:
+            env.config_path.write_text(json.dumps(cfg))
+        assert env.evolve("init") == evolve.ENV and not env.run_dir.exists()
+        if after:
+            after()
+        env.config_path.write_text(json.dumps(config(tmp_path)))
+    env.set_scenario(scenario(dry_run={"exit": 2}))
+    assert env.evolve("init") == evolve.ENV and not env.run_dir.exists()
+    env.set_scenario(scenario())
+    assert env.evolve("init") == 0 and env.run_dir.is_dir()
+
+
 def test_q_e1_9_stops(tmp_path, monkeypatch):
     """Q-E1-9, EA-2, EA-27: `max_full_passes`, `max_rounds` and a STOP file each write state.stop with their
     reason and leave no candidate in progress; six rejections in a row do not stop the run."""
