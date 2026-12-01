@@ -202,13 +202,14 @@ const KERNEL_OPTIONS: { readonly [key: string]: { readonly spec: ValueSpec; read
  * Tools whose documented errors must each have occurred (P1 04 sections 1.2 to 1.4). The collector sees that a tool
  * returned an error, not which one: the per-error checks are Q-M4-14's (stream C's tools tests); this asks that each
  * tool's error path ran at least once in the suite. `list_threads` and `list_tasks` take no input and document no error.
+ * Nor does `wait` (04 section 1.2): an out-of-range `timeout_sec` is clamped to 10..1800, a malformed one is refused by
+ * pi's schema check before the kernel sees the call (so there is no ToolCallRecord), and the kernel's wait never throws.
  */
 export const TOOLS_WITH_ERRORS = [
 	"post",
 	"read_thread",
 	"open_thread",
 	"join_thread",
-	"wait",
 	"submit_plan",
 	"amend_plan",
 	"assign_task",

@@ -3,13 +3,14 @@
 // kernel option was in force in some trial; every tool's error path ran; every schema 2 event kind was written; no
 // hook in contracts/hook-status.md is still "declared" only. The lists come from api.ts, hook-effects.json, the
 // v000-base rules, the kernel options, trace.schema.json and hook-status.md (test/coverage-report.ts requirements),
-// so adding a hook, value or event kind without a test fails it.
+// so adding a hook, value or event kind without a test fails it. test/coverage-trials.test.ts holds the trials that
+// cover what no other test does in a real forum trial.
 //
-// PENDING until the integrated M4 build: it needs the bus to call its observers (stream B), every hook raised
-// (streams B and C), schema 2 traces and summaries (stream D) and hook-status.md updated (W4.13 contract PR). The
-// integrator renames this file to coverage.test.ts. It runs the whole suite once more in a child with collection on
-// (test/coverage-preload.ts), which takes as long as the suite: set DECORUM_COVERAGE_DIR_DONE to a collection made by
-// `node test/coverage-report.ts --run` to reuse it instead.
+// It reads a collection of the whole suite (test/coverage-preload.ts), so it is not in the runtime glob
+// (`test/!(coverage).test.ts`): test_all.sh runs the runtime suite with collection on, then this file as the
+// `coverage` suite with DECORUM_COVERAGE_DIR_DONE set to that collection, so the suite runs once. Run alone (no
+// DECORUM_COVERAGE_DIR_DONE), it runs the suite in a child with collection on, which takes as long as the suite;
+// `node test/coverage-report.ts --run` does the same and prints the report.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";

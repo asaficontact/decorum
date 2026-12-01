@@ -182,3 +182,14 @@ Changed without a count change: `trace.test.ts` (K-7 and tool.result trials on v
 `lint.test.ts` (the base-1 rule-key detector). Adapter: the real smoke trajectory runs base-1 and reads schema 2;
 scripts and viewer: the schema 2 readers' tests follow the contract fixtures regenerated at M4, and the version and
 Prime tests no longer name `v000-base0`.
+
+## After the M4 coverage gap (branch `phase1/m4-coverage`, from `phase1/m4` `8f889f0`)
+
+`test_all.sh` has a new suite, `coverage`: Q-M4-13 (`test/coverage.test.ts`, no longer `.pending`) on the
+collection the runtime suite now makes (`--import ./test/coverage-preload.ts`; the runtime glob leaves out
+`coverage.test.ts`), so the kernel tests run once. Every other suite is unchanged.
+
+| Suite | Passed | Failed | Skipped | Change |
+|---|---|---|---|---|
+| runtime | 563 | 0 | 0 | +2: `test/coverage-trials.test.ts` (a member's claim deferred by `fx.task_assign` under `request.timeout_sec 30`; the manager's tool errors under `team.max 0` and `workspace: isolated`) |
+| coverage | 1 | 0 | 0 | new suite |

@@ -261,11 +261,15 @@ Deviations recorded at M4 (integration, 1 December 2026):
   `rulebook.name` and `rulebook.description` (the legacy view of base-1 equals base-0's otherwise).
 - Prime (deferred): `run_prime.py` and the adapter's legacy `rulebook` kwarg now use the default version
   `v000-base`; `PRIME_LEGACY_VERSION` is gone with `v000-base0`.
-- Q-M4-13: `coverage.test.ts` stays parked (`.pending`). Run once on the integrated build (no hook is declared
-  only any more), its collection lacks: the `(task.assign, defer)` pair applied; the values `request.timeout_sec
-  30` and `team.max 0` in force; tool errors of `wait`, `amend_plan`, `assign_task`, `reopen_task`, `decide` and
-  `merge_member` in a real trial (they are tested on the fake-forum harness, which the collector does not see).
-  Enabling it also runs the whole suite a second time inside `test_all.sh`.
+- Q-M4-13: `coverage.test.ts` is enabled. `coverage-trials.test.ts` adds the real trials the collection lacked
+  on the integrated build: a member's `claim_task` deferred by `fx.task_assign` (the `(task.assign, defer)` pair
+  applied; a defer on the manager's own assignment is discarded, F-17) under `request.timeout_sec 30`, and a
+  trial under `team.max 0` and `workspace: isolated` whose manager gets an error from `amend_plan`,
+  `assign_task`, `reopen_task`, `decide` and `merge_member`. `wait` is no longer in the tool-error list: it
+  documents no error (an out-of-range timeout is clamped, a malformed one is refused by pi's schema check
+  before the kernel records the call). `test_all.sh` runs the runtime suite once with collection on
+  (`coverage-preload.ts`; the runtime glob leaves out `coverage.test.ts`) and then the `coverage` suite, which
+  asserts on that collection; run alone, `coverage.test.ts` collects the suite itself.
 - Kernel fix found by the no-lost-wake successor: the manager's `wait` returns with the no-work notice when its
   last working member goes idle while it waits (before, only the wait's timeout ended it).
 
