@@ -7,7 +7,7 @@
 // forum runtime (test/bus-fixtures.ts) or read the committed file.
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -23,6 +23,7 @@ import {
 	CORPUS_FILE,
 	corpusProblems,
 	CorpusRecorder,
+	keptProblems,
 	MIN_PER_HOOK,
 	observedVersion,
 	observerRuleSource,
@@ -86,6 +87,26 @@ test("W6.2: the recorder gets one pair per raise (probes included) from the obse
 		assert.ok(!(OBSERVER_KEY in e.state.rulebook.forum), "observer value removed from the state's rulebook");
 		assert.ok(!(OBSERVER_KEY in e.state.effects));
 		assert.equal(e.event.hook, e.hook);
+	}
+});
+
+test("record --keep-valid (lock_kernel.sh): the committed corpus may be kept; a truncated, unparsable or missing file, or one with a pair from an unknown scenario, may not", () => {
+	assert.deepEqual(keptProblems(CORPUS_FILE), []);
+	const scratch = mkdtempSync(join(tmpdir(), "decorum-corpus-keep-"));
+	try {
+		const lines = readFileSync(CORPUS_FILE, "utf8").split("\n").filter((l) => l !== "");
+		const truncated = join(scratch, "truncated.jsonl");
+		writeFileSync(truncated, lines.slice(0, 100).join("\n") + "\n");
+		assert.ok(keptProblems(truncated).some((p) => /fewer than|no pair/.test(p)));
+		const unknown = join(scratch, "unknown.jsonl");
+		writeFileSync(unknown, [...lines, JSON.stringify({ ...JSON.parse(lines[0]!), scenario: "gone" })].join("\n") + "\n");
+		assert.ok(keptProblems(unknown).some((p) => p.includes("unknown scenario")));
+		const broken = join(scratch, "broken.jsonl");
+		writeFileSync(broken, "{not json\n");
+		assert.ok(keptProblems(broken).some((p) => p.includes("does not parse")));
+		assert.ok(keptProblems(join(scratch, "missing.jsonl"))[0]!.includes("does not exist"));
+	} finally {
+		rmSync(scratch, { recursive: true, force: true });
 	}
 });
 

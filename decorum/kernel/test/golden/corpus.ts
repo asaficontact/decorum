@@ -4,11 +4,16 @@
 // rule's default value, on each matching entry, and requires allow and no other effect (R-3).
 //
 //   cd decorum/kernel
-//   node test/golden/corpus.ts record [--out FILE] [--version-dir DIR]   # writes test/golden/corpus.jsonl
+//   node test/golden/corpus.ts record [--out FILE] [--version-dir DIR] [--keep-valid]   # writes test/golden/corpus.jsonl
 //   node test/golden/corpus.ts check [FILE]                              # Q-M6-3 on a corpus file; exit 1 on a problem
 //
-// lock_kernel.sh runs `record` when it regenerates the goldens (E-7). Recording needs forum v2 (M4 stream C): every
-// scenario is a scripted forum trial.
+// lock_kernel.sh runs `record --keep-valid` when it regenerates the goldens (E-7). Recording needs forum v2 (M4 stream
+// C): every scenario is a scripted forum trial. A recording is a sample taken on a real clock (times, and which raises
+// the even spacing keeps, vary from run to run), so two recordings of the same kernel are never the same bytes. With
+// `--keep-valid` the recorder still records (so a recorder broken by a kernel change is caught), but leaves the existing
+// file untouched when it still meets E-8 against the current API types (corpusProblems) and holds every gate scenario
+// with no trace of the observer rule (`keptProblems`); otherwise it writes the new recording. Without the flag every
+// lock would leave a changed corpus behind and refuse (lock_kernel.sh step 4).
 //
 // How every hook is seen: observers are told of handler calls only, so the recorder runs a copy of the version folder
 // with one extra rule, `corpus.observe`, which handles all 20 hooks with no effect. Each raise (and probe) then gives
@@ -244,6 +249,22 @@ export function corpusProblems(entries: readonly CorpusEntry[]): string[] {
 	return out;
 }
 
+/** Why an existing corpus file may not be kept by `record --keep-valid` (empty: it may). */
+export function keptProblems(file: string): string[] {
+	if (!existsSync(file)) return [`${file} does not exist`];
+	let entries: CorpusEntry[];
+	try {
+		entries = readCorpus(file);
+	} catch (e) {
+		return [`${file} does not parse: ${e instanceof Error ? e.message : String(e)}`];
+	}
+	const out = corpusProblems(entries);
+	for (const s of GATE_SCENARIOS) if (!entries.some((e) => e.scenario === s.name)) out.push(`no pair from scenario ${s.name}`);
+	for (const e of entries) if (!GATE_SCENARIOS.some((s) => s.name === e.scenario)) out.push(`pair from unknown scenario ${JSON.stringify(e.scenario)}`);
+	if (readFileSync(file, "utf8").includes(OBSERVER_KEY)) out.push(`the observer rule ${OBSERVER_KEY} left a trace`);
+	return [...new Set(out)];
+}
+
 // ---------------------------------------------------------------------------------------------------------
 // CLI
 // ---------------------------------------------------------------------------------------------------------
@@ -263,6 +284,14 @@ async function main(argv: string[]): Promise<number> {
 			process.stderr.write(`corpus: the recording does not meet E-8 / Q-M6-3; nothing written:\n${problems.slice(0, 40).map((p) => `  ${p}`).join("\n")}\n`);
 			return 1;
 		}
+		if (rest.includes("--keep-valid")) {
+			const stale = keptProblems(out);
+			if (stale.length === 0) {
+				process.stdout.write(`kept ${out}: it still meets E-8 against the current API types (the new recording, ${entries.length} pairs, is not written)\n`);
+				return 0;
+			}
+			process.stdout.write(`${out} is not kept (${stale.length} problem(s)); first: ${stale[0]}\n`);
+		}
 		writeCorpus(out, entries);
 		process.stdout.write(`wrote ${out}: ${entries.length} pairs (${Date.now() - t0} ms)\n`);
 		return 0;
@@ -278,7 +307,7 @@ async function main(argv: string[]): Promise<number> {
 		if (problems.length === 0) process.stdout.write(`${file}: ok\n`);
 		return problems.length === 0 ? 0 : 1;
 	}
-	process.stderr.write("usage: node test/golden/corpus.ts record [--out FILE] [--version-dir DIR] | check [FILE]\n");
+	process.stderr.write("usage: node test/golden/corpus.ts record [--out FILE] [--version-dir DIR] [--keep-valid] | check [FILE]\n");
 	return 2;
 }
 

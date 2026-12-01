@@ -8,12 +8,17 @@
 #      decorum/versions/v000-base exist.
 #   2. Runs the kernel tests (in decorum/kernel: `npm test`); refuses (exit 1) when they fail.
 #   3. Regenerates what the lock covers and the gate compares with: the forum goldens
-#      (`GOLDEN_RECORD=1 node test/golden/record.ts forum`; the pinned comparison-mode goldens are never re-recorded,
-#      and the script refuses if their bytes changed), the event-and-state corpus (E-8: `node test/golden/corpus.ts
-#      record` writes test/golden/corpus.jsonl), and the root's frozen copy decorum/kernel/test/golden/v000-base-frozen/
+#      (`GOLDEN_RECORD=1 node test/golden/record.ts forum --keep-equivalent`; the pinned comparison-mode goldens are
+#      never re-recorded, and the script refuses if their bytes changed), the event-and-state corpus (E-8:
+#      `node test/golden/corpus.ts record --keep-valid` writes test/golden/corpus.jsonl), and the root's frozen copy
+#      decorum/kernel/test/golden/v000-base-frozen/
 #      (manifest.json, rulebook.yaml, rules/, playbook/, team/ of decorum/versions/v000-base; gate step 3 compares the
 #      root with it, cli.md 3.1, and step 9 runs it as the root's run A, E-6a). All of them lie under decorum/kernel, a
-#      hash-locked path.
+#      hash-locked path. A forum trial interleaves its agents differently from run to run and the corpus is sampled on
+#      a real clock, so neither re-recording is ever the same bytes: the committed file is kept when it is still
+#      current (every forum golden compares equal to the fresh run; the corpus still meets E-8 against the current API
+#      types and holds every gate scenario), and only a file that is not current is rewritten (then step 4 refuses
+#      until the new file is reviewed and committed).
 #   4. Refuses (exit 1) while any hash-locked path holds an uncommitted change or a file git does not track
 #      (untracked or ignored; node_modules excepted; layouts.md 4.7): the hashes must be those of the lock commit.
 #      A regeneration that changed a file therefore stops here: review and commit the change, then run again.
@@ -100,7 +105,7 @@ pinned_digest() {
 
 regenerate_forum_goldens() {
   say "re-recording the forum goldens (test/golden/record.ts forum)"
-  (cd "$KERNEL" && GOLDEN_RECORD=1 node test/golden/record.ts forum) >&2 || refuse "re-recording the forum goldens failed"
+  (cd "$KERNEL" && GOLDEN_RECORD=1 node test/golden/record.ts forum --keep-equivalent) >&2 || refuse "re-recording the forum goldens failed"
 }
 
 # The event-and-state corpus (W6.2, E-8): test/golden/corpus.ts records it from the gate's scripted scenarios run
@@ -111,8 +116,8 @@ corpus_recorder_ready() {
   [ -f "$KERNEL/src/gate_scenarios.ts" ] || refuse "the gate's scenarios (src/gate_scenarios.ts) are missing (W6.2, E-8)"
 }
 regenerate_corpus() {
-  say "re-recording the event-and-state corpus (test/golden/corpus.ts record -> test/golden/corpus.jsonl)"
-  (cd "$KERNEL" && node "$CORPUS_RECORDER" record) >&2 || refuse "re-recording the corpus failed"
+  say "re-recording the event-and-state corpus (test/golden/corpus.ts record --keep-valid -> test/golden/corpus.jsonl)"
+  (cd "$KERNEL" && node "$CORPUS_RECORDER" record --keep-valid) >&2 || refuse "re-recording the corpus failed"
 }
 
 refresh_frozen_copy() {
