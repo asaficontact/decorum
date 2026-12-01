@@ -4,15 +4,16 @@
 // This module holds three things, kept apart so M2 can swap one of them:
 //   - the matrix: cases(), each case a stable id, the producing function's name and its exact arguments;
 //   - PRODUCERS: how each case becomes text, today by calling the real exported functions (no copy of prompt
-//     logic; the one exception is the "[rulebook] " prefix of the min-team re-prompt, which runtime.ts writes
-//     inline and does not export);
+//     logic; the one exception is the "[rulebook] " prefix of the min-team re-prompt, which the manager loop writes
+//     inline and does not export; its reason comes from the rule budget.min_workers_total.ts, through testing.ts);
 //   - the saved file corpus.json and its codec (encodeCorpus, decodeCorpus, loadCorpus).
 // See README.md in this folder.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { TrialState } from "../../src/limits.ts";
-import { checkFinishTrial } from "../../src/enforce.ts";
+import { callHandler, makeState } from "../../src/testing.ts";
+import minWorkersTotal from "../../../versions/v000-base0/rules/budget.min_workers_total.ts";
 import type { Assignment, ForumEvent, Thread } from "../../src/forum.ts";
 import { Forum } from "../../src/forum.ts";
 import { authoritySystemPrompt, digest, WORKER_NUDGE, workerFirstPrompt, workerSystemPrompt } from "../../src/prompts.ts";
@@ -135,11 +136,13 @@ export const PRODUCERS: Record<Producer, (...args: any[]) => string> = {
 	workerFirstPrompt: (a: Assignment) => workerFirstPrompt(a),
 	digest: (events: ForumEvent[], status?: string) => digest(events, status),
 	WORKER_NUDGE: () => WORKER_NUDGE,
-	// runtime.ts (Runtime.authorityLoop) sends the authority back with `[rulebook] ${d.reason}` when it ends the
-	// trial with fewer than min_workers_total workers started; d is checkFinishTrial's refusal.
+	// manager_loop.ts (authorityLoop) sends the authority back with `[rulebook] ${reason}` when it ends the trial
+	// with fewer than min_workers_total workers started; the reason is the trial.end refusal of the rule
+	// budget.min_workers_total (v000-base0), with every started worker a member of the state view.
 	minTeamReprompt: (rb: Rulebook, s: TrialState) => {
-		const d = checkFinishTrial(rb, s);
-		if (d.ok) throw new Error("minTeamReprompt case: checkFinishTrial allowed the end; the case is wrong");
+		const members = Array.from({ length: s.totalWorkers }, (_, i) => ({ name: `w${i + 1}`, state: "idle" as const }));
+		const d = callHandler(minWorkersTotal, "trial.end", {}, makeState({ members }), rb.budget.min_workers_total);
+		if (d.outcome !== "refuse") throw new Error("minTeamReprompt case: budget.min_workers_total allowed the end; the case is wrong");
 		return `[rulebook] ${d.reason}`;
 	},
 };

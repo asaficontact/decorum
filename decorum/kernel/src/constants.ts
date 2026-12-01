@@ -60,3 +60,11 @@ export const TYPE_DESCRIPTION_MAX_CHARS = 300;
 
 /** S-9, S-10a to S-10c: history lists in the state view keep at most this many entries (the latest). */
 export const STATE_HISTORY_MAX = 200;
+
+// ---- hooks and the state view (W1.3, W1.5) ----
+
+/**
+ * The thread type of every thread until M4 (the legacy rulebook has no thread types; `event.thread.type` and
+ * `state.threads[id].type`). The one place this name is spelled; the rule-test harness uses it too.
+ */
+export const LEGACY_THREAD_TYPE = "legacy";

@@ -57,7 +57,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Effect, Scope } from "./api.ts";
 import { HOOKS } from "./api.ts";
-import { HANDLER_TIMEOUT_MS, RULE_TEXT_MAX_CHARS, STATE_HISTORY_MAX } from "./constants.ts";
+import { HANDLER_TIMEOUT_MS, LEGACY_THREAD_TYPE, RULE_TEXT_MAX_CHARS, STATE_HISTORY_MAX } from "./constants.ts";
 import {
 	RuleConfigError,
 	readRulebookView,
@@ -522,8 +522,6 @@ export async function runScriptedTrial(options: ScriptedTrialOptions): Promise<S
 
 /** The harness clock: every default time (event `at`, `clock.now`, `spawned_at`, ...). */
 const HARNESS_NOW = "2026-12-02T12:00:00.000Z";
-/** The thread type of a ThreadInit when the rulebook has no thread types (the legacy format, M1 to M3). */
-const LEGACY_THREAD_TYPE = "legacy";
 
 interface Loaded {
 	readonly rule: Rule;

@@ -4,12 +4,13 @@
 
 import { join } from "node:path";
 import type { Model } from "@earendil-works/pi-ai";
+import type { JsonValue } from "./api.ts";
 import { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { AgentSession, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { AGENT_TOOLS_DEFAULT, LAST_TEXT_MAX_CHARS, MODEL_RETRIES_MAX, PI_AGENT_DIR, SESSIONS_DIR } from "./constants.ts";
 import { reclaimSteers } from "./delivery.ts";
-import { checkAuthorityTool } from "./enforce.ts";
 import type { ForumEvent } from "./forum.ts";
+import { actorOf, recordToolCall, recordToolResult, toolPaths } from "./hooks.ts";
 import { checkBudget, state, stop } from "./limits.ts";
 import { checkLayerShare, repoPathPattern } from "./modes/evomas.ts";
 import { errorText, log } from "./trace.ts";
@@ -97,13 +98,14 @@ export async function createAgent(rt: ForumRuntime, spec: {
 								return { block: true, reason };
 							}
 						}
-						// the manager rule binds the authority only, and only when there is a forum to manage
-						if (spec.role === "authority" && runtime.o.mode === "forum") {
-							const a = checkAuthorityTool(runtime.rulebook, event.toolName);
-							if (!a.ok) {
-								runtime.forum.refusal(spec.name, event.toolName, a.rule, a.reason);
-								return { block: true, reason: a.reason };
-							}
+						// forum mode: every agent's tool call is put to the rules (tool.call, H-17); the other modes raise no hooks
+						if (runtime.o.mode === "forum") {
+							const { paths, mutating } = toolPaths(event.toolName, event.input, spec.cwd);
+							const input = (event.input ?? {}) as { [key: string]: JsonValue };
+							const o = runtime.raise("tool.call", { actor: actorOf(spec.name), thread: null, task: null, tool: event.toolName, input, paths, mutating }, { agent: spec.name, tool: event.toolName });
+							if (o.effect === "refuse") return { block: true, reason: o.reason! };
+							const command = event.toolName === "bash" && typeof (input as { command?: unknown }).command === "string" ? (input.command as string).slice(0, 200) : "";
+							recordToolCall(runtime, spec.name, event.toolCallId, { seq: o.event.seq, at: o.event.at, tool: event.toolName, paths, mutating, is_error: false, exit_code: null, task: null, command });
 						}
 						return undefined;
 					});
@@ -147,6 +149,10 @@ export async function createAgent(rt: ForumRuntime, spec: {
 		steered: [],
 	};
 	session.subscribe((ev) => {
+		if (ev.type === "tool_execution_end") {
+			if (rt.o.mode === "forum") recordToolResult(rt, ev.toolCallId, ev.isError, ev.result);
+			return;
+		}
 		if (ev.type === "compaction_end") {
 			// Compaction is an LLM call too, and on a large context an expensive one.
 			const cu = ev.result?.usage;

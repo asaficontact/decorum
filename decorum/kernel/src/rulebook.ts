@@ -1,9 +1,12 @@
 // The typed rulebook. Every rule has a fixed set of values, a description an agent reads, and an
-// enforcement point in enforce.ts. Unknown keys and unknown values are refused, naming the line's key,
+// enforcement point: a rule file of the version folder (decorum/versions/v000-base0/rules, raised through hooks.ts),
+// or a kernel limit (limits.ts) or option (options.ts). Unknown keys and unknown values are refused, naming the line's key,
 // so a rulebook an optimizer writes can never silently mean something the runtime does not do.
 
 import { readFileSync } from "node:fs";
 import { parse } from "yaml";
+import type { RulebookView } from "./api.ts";
+import { rulebookViewFromData } from "./registry.ts";
 
 export type Visibility = "all" | "participants";
 export type Posting = "all" | "participants";
@@ -177,4 +180,16 @@ export function describeRules(rb: Rulebook): string {
 	];
 	if (rb.norms.trim()) lines.push(`Norms (not enforced, but expected):\n${rb.norms.trim()}`);
 	return lines.join("\n");
+}
+
+/**
+ * The legacy rulebook as the rules read it (S-10, K-12; until M4): the mapping of registry.ts
+ * `rulebookViewFromData` (top-level keys are forum keys, `budget.<key>` for the budget's other keys, no thread
+ * types). The limits are taken as the rulebook holds them (parseRulebook already checked them; a dollar cap of 0
+ * is valid here), so a runtime's effective wall clock reaches `state.limits` and `state.rulebook.limits`.
+ */
+export function legacyRulebookView(rb: Rulebook): RulebookView {
+	const { usd_per_trial, wall_clock_sec, ...budget } = rb.budget;
+	const view = rulebookViewFromData({ ...rb, name: rb.name || BASE_RULEBOOK.name, budget }, `rulebook ${JSON.stringify(rb.name)}`);
+	return { ...view, name: rb.name, limits: { usd_per_trial, wall_clock_sec } };
 }
