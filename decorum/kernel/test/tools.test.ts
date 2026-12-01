@@ -34,6 +34,7 @@ async function setup(opts: HarnessOptions = {}, policy?: FakePolicy): Promise<Ha
 	const h = await harness(opts);
 	if (policy) h.bus.policy = policy;
 	addManager(h.rt);
+	h.rt.trace.emit((await import("../src/trace.ts")).trialStartedEvent(h.rt));
 	(h.rt as unknown as { startForum(): void }).startForum();
 	return h;
 }
@@ -127,7 +128,7 @@ test("Q-M4-10 submit_plan: real plan.submit, then probes, then the real raises, 
 	assert.deepEqual(h.rt.forum.thread("T1").participants, [MANAGER, "m1", "m2", "m3"]);
 	// the assignment messages went to the members before they were spawned: held, then handed over
 	assert.deepEqual(h.deliveries.routed.filter((r) => r.msg.kind === "task_assigned").map((r) => r.to), [["m1"], ["m2"], ["m3"]]);
-	assert.equal(h.rt.members.get("m1")!.held.length, 0);
+	assert.equal(h.rt.members.get("m1")!.held?.length ?? 0, 0);
 });
 
 test("Q-M4-10 atomicity: one refused assignment creates nothing and lists the refusal (the probe is promoted to a real raise)", async () => {

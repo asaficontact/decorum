@@ -18,7 +18,6 @@
 //   a refused resume keeps the mail and is retried (as a probe) when another member becomes idle or closes a task.
 // - Deliveries to an unspawned member are held (MemberRecord.held) and handed over at spawn (invariant 9).
 
-import { createHash } from "node:crypto";
 import { relative } from "node:path";
 import type { Actor, IsoTime, MemberState, TeamEntry, ThreadRef } from "./api.ts";
 import type { AgentHandle, Usage } from "./agents.ts";
@@ -57,16 +56,17 @@ export interface MemberRecord {
 	system_prompt_sha256: string | null;
 	/** Brief 4.5: text_chars of decisions on this member's actions plus notifications to it. */
 	rule_text_chars: number;
+	// Kernel-internal lifecycle fields (optional so records built elsewhere, e.g. in tests, stay valid):
 	/** Inbox items delivered or queued before the session exists (invariant 9); handed over at spawn. */
-	held: InboxItem[];
+	held?: InboxItem[];
 	/** The pi session's handle once created. */
-	handle: AgentHandle | null;
+	handle?: AgentHandle | null;
 	/** A prompt to run at the end of the current turn (a brief for a task that started mid-turn), or null. */
-	pending_prompt: string | null;
+	pending_prompt?: string | null;
 	/** The last `member.resume` refusal reason while a resume is held, else null (retried as a probe). */
-	resume_refused: string | null;
+	resume_refused?: string | null;
 	/** The last `member.spawn` refusal reason, else null (retried as a probe). */
-	spawn_refused: string | null;
+	spawn_refused?: string | null;
 }
 
 /** A new, unspawned member for a team entry. */
@@ -160,10 +160,6 @@ export function digestOf(rt: ForumRuntime, h: AgentHandle): string {
 	return rt.ports.render.digest({ lines: items.map((i) => i.line), status: h.name === MANAGER ? memberStatusLine(rt) : null });
 }
 
-function sha256(text: string): string {
-	return createHash("sha256").update(text).digest("hex");
-}
-
 // ---------------------------------------------------------------------------------------------------------
 // Starting tasks (H-6) and spawning members (H-8)
 // ---------------------------------------------------------------------------------------------------------
@@ -246,7 +242,7 @@ function beginTask(rt: ForumRuntime, rec: MemberRecord, t: TaskRecord): void {
 	markStarted(rt, rec, t);
 	announceStart(rt, rec, t);
 	const brief = briefFor(rt, t);
-	const h = rec.handle;
+	const h = rec.handle ?? null;
 	if (h === null) {
 		// the session is still being created (upfront spawn in the action queue): it starts with the brief
 		rec.pending_prompt = brief;
@@ -288,7 +284,7 @@ export function joinThread(rt: ForumRuntime, thread: string, who: string, cause:
 export function spawnMember(rt: ForumRuntime, rec: MemberRecord, cause: "task" | "upfront", spawnedBy: string | null, task: TaskRecord | null): boolean {
 	const entry: TeamEntry = { name: rec.name, role_card: rec.role_card, persona: rec.persona };
 	const fields = { actor: KERNEL, thread: null, task: task?.id ?? null, members: [entry], count: 1, cause };
-	if (rec.spawn_refused !== null) {
+	if (rec.spawn_refused != null) {
 		const p = rt.probe("member.spawn", fields);
 		if (p.effect === "refuse" && p.reason === rec.spawn_refused) return false;
 	}
@@ -327,7 +323,6 @@ async function createMemberSession(rt: ForumRuntime, rec: MemberRecord, task: Ta
 	const prompt = rt.ports.render.member(
 		memberPromptContext(rt.registry!, { name: rec.name, persona: rec.persona, roleCard: rec.role_card, cwd, branch, commitPolicy: rt.o.commitPolicy, referenceGuide: rt.referenceGuide() }),
 	);
-	rec.system_prompt_sha256 = sha256(prompt);
 	rec.cwd = cwd;
 	rec.branch = branch;
 	const { memberTools } = await import("./tools/member.ts");
@@ -359,22 +354,22 @@ async function createMemberSession(rt: ForumRuntime, rec: MemberRecord, task: Ta
 		return;
 	}
 	// upfront spawn (or the task was taken away meanwhile): a brief that arrived meanwhile, or held mail, wakes it
-	if (rec.pending_prompt !== null) {
+	if (rec.pending_prompt != null) {
 		const p = rec.pending_prompt;
 		rec.pending_prompt = null;
 		startLoop(rt, rec, h, withHeld(rt, rec, p));
 		return;
 	}
-	if (rec.held.length) {
-		inboxOf(h).push(...rec.held.splice(0));
+	if ((rec.held?.length ?? 0)) {
+		inboxOf(h).push(...(rec.held ?? []).splice(0));
 		wakeMember(rt, rec.name, "post");
 	}
 }
 
 /** A first prompt followed by the digest of mail held before the session existed (invariant 9). */
 function withHeld(rt: ForumRuntime, rec: MemberRecord, prompt: string): string {
-	const h = rec.handle;
-	const items = [...rec.held.splice(0), ...(h ? inboxOf(h).splice(0) : [])];
+	const h = rec.handle ?? null;
+	const items = [...(rec.held ?? []).splice(0), ...(h ? inboxOf(h).splice(0) : [])];
 	if (!items.length) return prompt;
 	return `${prompt}\n\n${rt.ports.render.digest({ lines: items.map((i) => i.line), status: null })}`;
 }
@@ -402,7 +397,7 @@ export async function memberLoop(rt: ForumRuntime, rec: MemberRecord, h: AgentHa
 			if (rec.state !== "working") setMemberState(rt, rec, "working");
 			await runPrompt(rt, h, prompt);
 			if (rt.stopped) break;
-			if (rec.pending_prompt !== null) {
+			if (rec.pending_prompt != null) {
 				prompt = rec.pending_prompt;
 				rec.pending_prompt = null;
 				continue;
@@ -426,7 +421,7 @@ export async function memberLoop(rt: ForumRuntime, rec: MemberRecord, h: AgentHa
 				);
 				if (rec.idle_turns >= rt.idleTurns()) {
 					stallTask(rt, rec, cur, h.lastText);
-					if (rec.pending_prompt !== null) {
+					if (rec.pending_prompt != null) {
 						prompt = rec.pending_prompt;
 						rec.pending_prompt = null;
 						continue;
@@ -466,11 +461,11 @@ export function stallTask(rt: ForumRuntime, rec: MemberRecord, t: TaskRecord, la
 export function wakeMember(rt: ForumRuntime, name: string, cause: string): boolean {
 	const rec = rt.members.get(name);
 	if (!rec || rt.stopped) return false;
-	const h = rec.handle;
+	const h = rec.handle ?? null;
 	if (h === null || h.loop || rec.state === "stopped" || rec.state === "unspawned") return false;
 	const cur = rt.plan.currentTaskOf(name);
 	const fields = { actor: KERNEL, thread: refOf(rt, cur?.thread ?? null), task: cur?.id ?? null, member: name, cause };
-	if (rec.resume_refused !== null) {
+	if (rec.resume_refused != null) {
 		const p = rt.probe("member.resume", fields);
 		if (p.effect === "refuse" && p.reason === rec.resume_refused) return false;
 	}
@@ -500,7 +495,7 @@ export function onMemberIdle(rt: ForumRuntime): void {
 	if (!rt.stopped) {
 		tryStartTasks(rt);
 		for (const rec of rt.members.values()) {
-			if (rec.resume_refused === null || rec.handle === null || rec.handle.loop) continue;
+			if (rec.resume_refused == null || rec.handle == null || rec.handle.loop) continue;
 			if (inboxOf(rec.handle).length === 0) {
 				rec.resume_refused = null;
 				continue;
@@ -521,7 +516,7 @@ const ZERO_USAGE: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, co
 export function finalizeMembers(rt: ForumRuntime): MemberEntry[] {
 	return [...rt.members.values()].map((rec) => {
 		if (rec.state === "working" || rec.state === "waiting") rec.state = "stopped";
-		const h = rec.handle;
+		const h = rec.handle ?? null;
 		const owned = rt.plan.tasksOf(rec.name).map((t) => t.id);
 		const tasks = [...new Set([...rec.tasks, ...owned])];
 		const file = h?.session.sessionFile;

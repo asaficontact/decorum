@@ -5,27 +5,22 @@
 //   waiting, `trial.end` (H-2) is evaluated; refused, the kernel first checks the wake limit
 //   (MANAGER_WAKES_MAX), then records the decision with pseudo-tool `end_turn`, counts one wake and re-prompts the
 //   manager with `manager_sent_back.md.j2`.
-// - authorityLoop: single mode only (the comparison modes are frozen, K-6): one prompt, then the trial ends.
 
 import type { AgentHandle } from "./agents.ts";
 import { runPrompt } from "./agents.ts";
 import { MANAGER } from "./constants.ts";
-import { actorFor, digestOf, inboxOf, liveMembers, memberStatusLine } from "./member_loop.ts";
+import { actorFor, digestOf, inboxOf, liveMembers } from "./member_loop.ts";
 import type { ForumRuntime } from "./trial.ts";
-
-/** Single mode's loop (frozen): the agent runs its one prompt. */
-export async function authorityLoop(rt: ForumRuntime, m: AgentHandle): Promise<string> {
-	await runPrompt(rt, m, rt.o.instruction);
-	if (rt.stopped) return rt.stopped;
-	return "authority_done";
-}
 
 /** Forum mode's manager loop. Returns the end reason: `manager_done`, `manager_wake_limit`, or the stop rule. */
 export async function managerLoop(rt: ForumRuntime, m: AgentHandle): Promise<string> {
-	let prompt = rt.o.instruction;
+	let prompt: string | null = rt.o.instruction;
 	for (;;) {
-		await runPrompt(rt, m, prompt);
-		if (rt.stopped) return rt.stopped;
+		if (prompt !== null) {
+			await runPrompt(rt, m, prompt);
+			if (rt.stopped) return rt.stopped;
+			prompt = null;
+		}
 		if (inboxOf(m).length === 0 && liveMembers(rt) === 0) {
 			// trial.end (H-2): evaluate, then the wake limit, then record.
 			const bus = rt.bus();
@@ -50,8 +45,10 @@ export async function managerLoop(rt: ForumRuntime, m: AgentHandle): Promise<str
 		}
 		if (inboxOf(m).length === 0) await untilManagerHasMail(rt);
 		if (rt.stopped) return rt.stopped;
+		// woken because no member is live any more and no mail came: its turn has ended, so trial.end decides
+		if (inboxOf(m).length === 0) continue;
 		rt.authorityWakes++;
-		prompt = inboxOf(m).length ? digestOf(rt, m) : rt.ports.render.digest({ lines: [], status: memberStatusLine(rt) });
+		prompt = digestOf(rt, m);
 	}
 }
 

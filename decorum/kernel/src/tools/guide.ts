@@ -7,7 +7,8 @@
 import type { RuleValue } from "../api.ts";
 import * as optionsModule from "../options.ts";
 import type { GuideOption, GuideSource } from "../prompts.ts";
-import { referenceGuide } from "../prompts.ts";
+import { referenceGuide, SHELL_EDIT_DETECTION_SENTENCE } from "../prompts.ts";
+import { SHELL_EDIT_DETECTION } from "../agents.ts";
 import type { ForumRuntime } from "../trial.ts";
 
 /** Kernel options (03 section 7) with a describe sentence per value; the fallback until options.ts declares them. */
@@ -35,6 +36,6 @@ export function guideOptions(): readonly GuideOption[] {
 /** The trial's reference guide, rendered. */
 export function buildReferenceGuide(rt: ForumRuntime): string {
 	const v = rt.registry!;
-	const src: GuideSource = { rulebook: v.rulebook, registry: v.registry as unknown as GuideSource["registry"], options: guideOptions(), limits: rt.rulebookView.limits };
+	const src: GuideSource = { rulebook: v.rulebook, registry: v.registry as unknown as GuideSource["registry"], options: guideOptions(), limits: rt.rulebookView.limits, limitsOfEnforcement: SHELL_EDIT_DETECTION ? [SHELL_EDIT_DETECTION_SENTENCE] : [] };
 	return referenceGuide(src);
 }

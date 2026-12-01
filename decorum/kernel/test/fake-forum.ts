@@ -99,24 +99,8 @@ export class FakeBus implements ForumBus {
 	}
 }
 
-/** stream D's TraceLog, in memory: numbers events and stamps `at`. */
-export class FakeTrace {
-	readonly events: Schema2Event[] = [];
-	private readonly listeners: Array<(ev: Schema2Event) => void> = [];
-	private readonly now: () => number;
-	constructor(now: () => number) {
-		this.now = now;
-	}
-	emit<E extends NewSchema2Event>(ev: E): Schema2Event & E {
-		const full = { ...ev, seq: this.events.length + 1, at: new Date(this.now()).toISOString() } as unknown as Schema2Event;
-		this.events.push(full);
-		for (const l of this.listeners) l(full);
-		return full as never;
-	}
-	subscribe(l: (ev: Schema2Event) => void): () => void {
-		this.listeners.push(l);
-		return () => undefined;
-	}
+/** stream D's TraceLog in memory, with lookups for assertions. */
+export class FakeTrace extends TraceLog {
 	kinds(): string[] {
 		return this.events.map((e) => e.kind);
 	}
@@ -185,7 +169,7 @@ export function fakeDelivery(log: Deliveries): Pick<ForumPorts, "routeMessage" |
 		const rec = rt.members.get(name);
 		const h = rt.agents.get(name);
 		if (!h) {
-			if (rec) rec.held.push(item); // invariant 9: held until the session exists
+			if (rec) (rec.held ??= []).push(item); // invariant 9: held until the session exists
 			return;
 		}
 		inboxOf(h).push(item);
@@ -204,13 +188,27 @@ export function fakeDelivery(log: Deliveries): Pick<ForumPorts, "routeMessage" |
 			const to = recipients(rt, msg, ev);
 			log.routed.push({ msg, to });
 			const line = lineOf(rt, msg, ev);
-			for (const r of to) deliverTo(rt, r, { seq: ev.seq, kind: ev.kind, line, event: ev });
+			for (const r of to) {
+				const item = { seq: ev.seq, kind: ev.kind, line, event: ev };
+				// F-25: a peer's post is queued for an idle member that is not mentioned
+				const rec = rt.members.get(r);
+				const idle = rec !== undefined && rec.state !== "working" && rec.state !== "waiting";
+				if (msg.kind === "post" && idle && !msg.post.mentions.includes(r) && msg.post.author !== MANAGER && msg.post.author !== rt.forum.thread(msg.thread).owner) {
+					log.delivered.push({ to: r, line, kind: `queued:${ev.kind}` });
+					const h = rt.agents.get(r);
+					if (h) inboxOf(h).push(item);
+					else (rec.held ??= []).push(item);
+				} else deliverTo(rt, r, item);
+			}
 		},
 		deliverTo,
 		queueTo: (rt, name, item) => {
 			const h = rt.agents.get(name);
 			if (h) inboxOf(h).push(item);
-			else rt.members.get(name)?.held.push(item);
+			else {
+				const rec = rt.members.get(name);
+				if (rec) (rec.held ??= []).push(item);
+			}
 		},
 		wait: (rt, agent, timeoutSec, signal) => {
 			const a = rt.agents.get(agent)!;
@@ -253,7 +251,7 @@ export function idleHandle(name: string, role: string, cwd: string): AgentHandle
 	};
 	return {
 		name, role, session: session as unknown as AgentHandle["session"], model: "fake/model", thinking: "off", cwd, running: false, waiting: null, inbox: [], finished: false, loop: null, nudges: 0,
-		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0, llmCalls: 0, compactions: 0 }, errors: [], lastText: "", answer: "", cutShort: false, steered: [],
+		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0, llmCalls: 0, compactions: 0 }, errors: [], lastText: "", answer: "", cutShort: false, steered: [], systemPromptSha256: null,
 	};
 }
 
@@ -293,7 +291,7 @@ export async function harness(opts: HarnessOptions = {}): Promise<Harness> {
 			return { ...v, rulebook: { ...v.rulebook, forum: { ...v.rulebook.forum, ...opts.forum } } };
 		},
 		makeBus: () => bus,
-		makeTrace: (r) => (trace = new FakeTrace(() => r.o.now())) as unknown as TraceLog,
+		makeTrace: (r) => (trace = new FakeTrace({ now: () => new Date(r.o.now()) })),
 		...fakeDelivery(deliveries),
 		buildSummary: (r, x) => {
 			const s = { end_reason: x.endReason, members: x.members, plan: { revision: r.plan.revision, tasks: r.plan.traceTasks() }, cost_usd: 0 };
@@ -353,7 +351,7 @@ function seenOf(ctx: Context): string {
 export async function markerRuntime(policies: Record<string, Policy>) {
 	const provider = `cfaux${++nProviders}`;
 	const rt = await ModelRuntime.create({ authPath: join(tempDir(), "auth.json"), modelsPath: join(tempDir(), "models.json") });
-	const cost = { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 0 };
+	const cost = { input: 0.001, output: 0.002, cacheRead: 0, cacheWrite: 0 };
 	const faux = fauxProvider({ provider, models: [{ id: "manager", cost }, { id: "member", cost }] });
 	rt.registerNativeProvider(faux.provider);
 	faux.setResponses(

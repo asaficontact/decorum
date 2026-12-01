@@ -9,7 +9,6 @@
 // The rest of what runtime.ts held is split by responsibility (02-architecture.md section 2): agents.ts,
 // manager_loop.ts, member_loop.ts, delivery.ts, limits.ts, trace.ts, tools/*, modes/evomas.ts.
 
-import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Model } from "@earendil-works/pi-ai";
@@ -17,12 +16,12 @@ import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { parse as parseYaml } from "yaml";
 import type { AgentHandle, Usage } from "./agents.ts";
 import { createAgent, modelId } from "./agents.ts";
+import { singleTrial } from "./modes/single.ts";
 import type { DecisionView, Effect, HookName, RoleCardTools, RuleValue, RulebookView, ToolCallRecord } from "./api.ts";
-import { API_VERSION, HOOKS } from "./api.ts";
+import { HOOKS } from "./api.ts";
 import { FORUM_LOG_FILE, MANAGER, MANAGER_WAKES_MAX, SUMMARY_FILE, TICK_SEC, VERSION, WORK_DIR_DEFAULT, WORKER_NUDGES_MAX } from "./constants.ts";
 import { deliverTo, queueTo, routeMessage, wait } from "./delivery.ts";
 import { Forum } from "./forum.ts";
-import { EMPTY_SHA256, hashKernel, hashVersion } from "./hash.ts";
 import type { LegacySummary } from "./modes/legacy_trace.ts";
 import { LegacyForum } from "./modes/legacy_trace.ts";
 import * as hooksModule from "./hooks.ts";
@@ -31,7 +30,7 @@ import { forumHookHost, HookBus, loadRules } from "./hooks.ts";
 import { startWallTimer, stop, stopAll } from "./limits.ts";
 import type { MemberRecord } from "./member_loop.ts";
 import { finalizeMembers, KERNEL } from "./member_loop.ts";
-import { authorityLoop, managerLoop } from "./manager_loop.ts";
+import { managerLoop } from "./manager_loop.ts";
 import type { AgentReport, ApplyResult, LayerSpec, Topology } from "./modes/evomas.ts";
 import { DEFAULT_AGENTS, DEFAULT_RESERVE, layeredTrial } from "./modes/evomas.ts";
 import {
@@ -51,8 +50,8 @@ import type { Scheduler, TimerHandle } from "./scheduler.ts";
 import { realScheduler } from "./scheduler.ts";
 import { buildReferenceGuide } from "./tools/guide.ts";
 import { managerTools } from "./tools/manager.ts";
-import type { EndReason2, TraceRulebook, TrialStats } from "./trace.ts";
-import { buildLegacySummary, buildSummary2, emptyStats, errorText, log, TraceLog } from "./trace.ts";
+import type { EndReason2, TrialStats } from "./trace.ts";
+import { buildLegacySummary, buildSummary2, emptyStats, errorText, forumEndReason, log, TraceLog, trialStartedEvent } from "./trace.ts";
 import { PlanStore } from "./plan.ts";
 import type { ForumVersion, RegistryEntry, RoleCard, RuleModes } from "./registry.ts";
 import { buildRegistry, ENFORCE_ALL, loadForumVersion, readRulebookView } from "./registry.ts";
@@ -373,8 +372,6 @@ export class ForumRuntime {
 	readonly ports: ForumPorts;
 	/** H-6: the last `task.start` refusal reason of each pending task (retried as a probe; resolution 1). */
 	readonly taskStartRefused = new Map<string, string>();
-	/** sha256 of the manager's rendered system prompt. */
-	managerPromptSha256: string | null = null;
 	private guide: string | null = null;
 	private tickTimer: TimerHandle | null = null;
 
@@ -452,16 +449,7 @@ export class ForumRuntime {
 				if (!baseSha) throw new Error(`${this.o.repo} has no commit to diff the coding agents' work against.`);
 				endReason = await layeredTrial(this, baseSha);
 			} else {
-				const authority = await createAgent(this, {
-					name: AUTHORITY,
-					role: "authority",
-					cwd: this.o.repo,
-					model: this.o.authorityModel,
-					thinking: this.o.authorityThinking,
-					appendPrompt: "",
-					customTools: () => [],
-				});
-				endReason = await authorityLoop(this, authority);
+				endReason = await singleTrial(this);
 			}
 		} catch (e) {
 			endReason = "error";
@@ -504,6 +492,8 @@ export class ForumRuntime {
 
 	private async runForum(): Promise<{ cost_usd?: number; [k: string]: unknown }> {
 		const startedIso = new Date(this.startedAtMs).toISOString();
+		// TR-1: trial_started is the first event; stream D's schema 2 paths (limits.ts, agents.ts) switch on it
+		this.trace.emit(trialStartedEvent(this));
 		prepareGit(this.o.repo);
 		const baseSha = headSha(this.o.repo);
 		startWallTimer(this);
@@ -516,7 +506,6 @@ export class ForumRuntime {
 			const prompt = this.ports.render.manager(
 				managerPromptContext(v, { repo: this.o.repo, memberModel: modelId(this.o.workerModel), commitPolicy: this.o.commitPolicy, referenceGuide: this.referenceGuide() }),
 			);
-			this.managerPromptSha256 = createHash("sha256").update(prompt).digest("hex");
 			const manager = await this.ports.createAgent(this, {
 				name: MANAGER,
 				role: "manager",
@@ -551,22 +540,6 @@ export class ForumRuntime {
 	/** Setup (TR-1, kernel option auto_open, H-1, H-20): trial_started, auto-opened threads, trial.start, the clock. */
 	private startForum(): void {
 		const v = this.registry!;
-		const sha = (f: () => string) => {
-			try {
-				return f();
-			} catch {
-				return EMPTY_SHA256;
-			}
-		};
-		const rb: TraceRulebook = { name: v.rulebook.name, limits: this.rulebookView.limits, forum: v.rulebook.forum, thread_types: v.rulebook.thread_types, norms: v.rulebook.norms };
-		this.trace.emit({
-			kind: "trial_started",
-			schema: 2,
-			mode: "forum",
-			version: { name: versionName(v.dir), sha256: sha(() => hashVersion(v.dir)) },
-			kernel: { version: VERSION, sha256: sha(() => hashKernel()), api_version: API_VERSION },
-			rulebook: rb,
-		});
 		// auto_open (03 section 7): one thread per such type, owned by the manager, titled by the type name; no thread.create (resolution 9)
 		for (const [type, t] of Object.entries(v.rulebook.thread_types)) {
 			if (t.auto_open !== true) continue;
@@ -646,33 +619,6 @@ export class ForumRuntime {
 	/** Stop the trial (limits.ts). */
 	stop(rule: string, reason: string, agent = "runtime", tool = "*"): void {
 		stop(this, rule, reason, agent, tool);
-	}
-}
-
-/** The version's name: its folder name (manifest `name` equals it, V-2). */
-function versionName(dir: string): string {
-	return dir.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) ?? dir;
-}
-
-/** summary.json `end_reason` in forum mode (TR-5): the stop rules of limits.ts mapped to `limits.*`. */
-export function forumEndReason(reason: string): EndReason2 {
-	switch (reason) {
-		case "manager_done":
-		case "authority_done":
-			return "manager_done";
-		case "manager_wake_limit":
-		case "authority_wake_limit":
-			return "manager_wake_limit";
-		case "budget.usd_per_trial":
-		case "limits.usd_per_trial":
-			return "limits.usd_per_trial";
-		case "budget.wall_clock_sec":
-		case "limits.wall_clock_sec":
-			return "limits.wall_clock_sec";
-		case "signal":
-			return "signal";
-		default:
-			return "error";
 	}
 }
 

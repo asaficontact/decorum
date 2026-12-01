@@ -16,12 +16,12 @@ const Strs = (description: string) => Type.Array(Type.String(), { description })
 const TaskSchema = Type.Object({
 	title: Str("Short title"),
 	goal: Str("What the task achieves and what done means"),
-	instructions: Str("The brief: requirements, what is known, files, how to verify, what to report"),
+	instructions: Type.Optional(Str("The brief: requirements, what is known, files, how to verify, what to report")),
 	owner: Type.Optional(Str("The member who owns it (a team name)")),
-	collaborators: Strs("Members joined to its thread"),
-	depends_on: Strs("Task ids (K1, K2, ... in list order) that must close first"),
-	files: Strs("Repository-relative globs the task changes"),
-	labels: Strs("Free tags rules may read"),
+	collaborators: Type.Optional(Strs("Members joined to its thread")),
+	depends_on: Type.Optional(Strs("Task ids (K1, K2, ... in list order) that must close first")),
+	files: Type.Optional(Strs("Repository-relative globs the task changes")),
+	labels: Type.Optional(Strs("Free tags rules may read")),
 });
 
 const TeamSchema = Type.Object({
@@ -42,7 +42,7 @@ export function managerToolSpecs(rt: ForumRuntime, agent: string): ForumToolSpec
 			parameters: Type.Object({
 				tasks: Type.Array(TaskSchema),
 				team: Type.Array(TeamSchema),
-				threads: Type.Optional(Type.Array(Type.Object({ type: Str("Thread type"), title: Str("Title"), goal: Str("Goal"), tasks: Strs("Task ids") }))),
+				threads: Type.Optional(Type.Array(Type.Object({ type: Str("Thread type"), title: Str("Title"), goal: Str("Goal"), tasks: Type.Optional(Strs("Task ids")) }))),
 			}),
 			run: (p, id) => submitPlan(rt, agent, p, id),
 		},
