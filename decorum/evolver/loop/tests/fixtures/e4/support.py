@@ -158,7 +158,7 @@ def config(*, timeout_sec: int = 2700, repair_timeout_sec: int = 900, isolation_
                      "prices": prices if prices is not None else {}, "fallback_cost_usd": 10.0,
                      "isolation_level": isolation_level, "isolation_accepted": isolation_accepted,
                      "container_image": "decorum-proposer:test", "api_host": "api.anthropic.com"},
-        "limits": {"rule_files": 2, "rulebook_keys": 3, "changed_lines": 150},
+        "limits": {"rule_files": 3, "rulebook_keys": 5, "changed_lines": 400},
         "workspace": {"root": str(root) if root else "~/decorum-evolver-work", "keep": False},
         "stage0": {"gate_timeout_sec": 1800},
     }

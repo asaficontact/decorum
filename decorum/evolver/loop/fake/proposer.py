@@ -10,8 +10,8 @@ tasks and the first one's repository.
 Knobs (scenario `proposer.knobs`): `no_change`, `oversize` and `leak` select the patches `null`, `oversize` and
 `leaking`; `bad_plan`, `missing_heading`, `touch_outside`, `modify_evidence`, `fail_then_repair` (EP-36: `broken`,
 `oversize` or `leaking` first, `good` on the repair turn), `timeout`, `no_cost_field` and `launch_failure`; for the
-stage 0 rows of 07 section 6.1, `forbidden_file` (a `notes.md` in the child), `many_keys` (three more forum keys
-set) and `long_rule` (151 comment lines added to the rule file). Two more keys of `proposer`: `extra_line`, a line
+stage 0 rows of 07 section 6.1, `forbidden_file` (a `notes.md` in the child), `many_keys` (five more forum keys
+set) and `long_rule` (401 comment lines added to the rule file). Two more keys of `proposer`: `extra_line`, a line
 appended to `rules/task.verify.ts` (placeholders filled), and `check_plan`, an object written as the plan.
 
 It acts on the real exported workspace that `workspace.create` built (EA-47), as a session would: the child folder
@@ -162,11 +162,11 @@ def _stage0_knobs(child: Path, out: Path, knobs: set, spec: dict, context: dict)
         write_text_atomic(child / "notes.md", "a file the child may not hold (G0.4)\n")
     if "many_keys" in knobs:
         text = (child / "rulebook.yaml").read_text(encoding="utf-8")
-        for key in ("task.scope", "task.reopen", "task.extra"):
+        for key in ("task.scope", "task.reopen", "task.handoff", "task.extra", "task.more"):
             text = _set_forum_key(text, key, "on")
         write_text_atomic(child / "rulebook.yaml", text)
     if "long_rule" in knobs and rule.is_file():
-        write_text_atomic(rule, rule.read_text(encoding="utf-8") + "".join(f"// line {i}\n" for i in range(151)))
+        write_text_atomic(rule, rule.read_text(encoding="utf-8") + "".join(f"// line {i}\n" for i in range(401)))
     if spec.get("extra_line") and rule.is_file():
         write_text_atomic(rule, rule.read_text(encoding="utf-8") + _fill(spec["extra_line"], context) + "\n")
     if spec.get("check_plan") is not None:

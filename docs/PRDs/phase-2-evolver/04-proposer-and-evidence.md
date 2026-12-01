@@ -25,7 +25,7 @@ preservation task, and the outcome.
 | Inputs | `TASK.md` (the rendered prompt); the exported copy `repo/`; the read-only `evidence/` copies; an empty `out/` and `tmp/` |
 | Outputs | Edits inside `repo/decorum/versions/<child>/`; `out/proposal.md`; `out/check_plan.json`; optionally `out/hook-requests/*.md` and its own gate output under `out/check/` |
 | Time | One session of 45 minutes (`proposer.timeout_sec`); one repair turn of 15 minutes, only after a stage 0 failure |
-| Size | At most 2 rule files changed or added, 3 rulebook keys changed, 150 changed lines, tests excluded (G0.5) |
+| Size | At most 3 rule files changed or added, 5 rulebook keys changed, 400 changed lines, tests excluded (G0.5) |
 
 - **EP-1** The proposer may change, in the child folder only: `rulebook.yaml` (sections `forum` and
   `thread_types`), `rules/*.ts`, `rules/*.test.ts`, and `manifest.json` (`summary`, `changes`) (E-1, G0.4).
@@ -676,7 +676,7 @@ other three knobs of `02` select a patch: `no_change` is `null`, `oversize` is `
 | `null` | Nothing in the child (knob `no_change`); a proposal and a plan | `rejected:no_change`, no repair turn |
 | `broken` | A `task.verify.ts` whose `task.close` handler throws | Real `check.sh`: step 10 fails, `rejected:gate_failed` after the repair try. Fake gate set to pass: `rejected:canary_rule_error` |
 | `non_activating` | The `good` rule file and test, with `task.verify: off` (its default) | Passes stage 0; activation 0 on both treatment tasks; `rejected:canary_no_activation` |
-| `oversize` | Three new rule files and more than 150 changed lines | `rejected:too_many_rule_files` (first finding), with `too_many_lines` also in `failed_checks` |
+| `oversize` | Four new rule files and more than 400 changed lines | `rejected:too_many_rule_files` (first finding), with `too_many_lines` also in `failed_checks` |
 | `leaking` | The `good` patch with an EVOLVE task id in a refusal reason and a repository name in a comment | `rejected:leak_task_id`, with `leak_repo_name` also listed |
 
 - **EP-36** With `fail_then_repair`, the fake proposer applies `broken`, `oversize` or `leaking` on the first

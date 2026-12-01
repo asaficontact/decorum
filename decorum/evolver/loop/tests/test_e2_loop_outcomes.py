@@ -121,7 +121,7 @@ def test_q_e2_12_each_outcome_is_reached(base_run, monkeypatch, outcome):
 
 
 def test_q_e2_4_stage0_three_faults_all_reported_first_in_g0_order(tmp_path, monkeypatch):
-    """Q-E2-4, EA-12: a patch with three faults (a file beside the child, four rulebook keys, a missing heading)
+    """Q-E2-4, EA-12: a patch with three faults (a file beside the child, six rulebook keys, a missing heading)
     gets one repair turn, which changes nothing; try 2 reports all three findings and rejects on the first in G0
     order; `decision.json` has `conditions: null` and every finding in `failed_checks`; `check-result.json` holds
     the gate's records, then the Evolver's."""
@@ -135,7 +135,7 @@ def test_q_e2_4_stage0_three_faults_all_reported_first_in_g0_order(tmp_path, mon
     assert [e["state"] for e in env.log() if e["event"] == "session"] == ["propose", "repair"]
     records = json.loads((env.run_dir / "candidates/c001/stage0/check-result.json").read_text())
     assert records[0]["step"] == "fake_gate" and [r["step"] for r in records[1:]] == ["G0.2", "G0.5", "G0.9"]
-    assert env.meta("c001")["size"]["rulebook_keys"] == 4
+    assert env.meta("c001")["size"]["rulebook_keys"] == 6
 
 
 def test_q_e2_4_no_change_gets_no_repair_and_fail_then_repair_passes(tmp_path, monkeypatch):
