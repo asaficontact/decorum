@@ -119,6 +119,7 @@ SESSION_LIMITS = ("--pids-limit", "512", "--memory", "4g", "--memory-swap", "4g"
 CONTAINER_DIR = LOOP / "container"
 PROBE_OTHER_HOSTS = ("1.1.1.1", "example.com")  # must be unreachable from the session's network (EA-32 c)
 KILL_GRACE_SEC = 10
+MAX_LINE_BYTES = 1_000_000  # the cost guard meters lines up to this length
 POLL_SEC = 0.5  # the supervisor's step: descendants noted, log size checked
 WATCH_SEC = 10  # the workspace watchdog's step
 MAX_LOG_BYTES = 50_000_000  # the session log; past it the session is stopped and the round voids
@@ -439,6 +440,8 @@ class _Outcome:
     timed_out: bool = False
     exit_code: int | None = None
     void: str | None = None  # why the session voids the round although it ran (closest code: proposer_failed)
+    cost_capped: bool = False  # the live cost guard ended it (recorded as timed_out: the closest outcome)
+    live: _Seen | None = None  # what the guard read from the output as it streamed, beyond the log's size cap too
 
 
 def _session(ws: Workspace, cfg: dict, launch: Launch, prompt: str, session_id: str | None, *, resume: bool,
@@ -458,7 +461,8 @@ def _session(ws: Workspace, cfg: dict, launch: Launch, prompt: str, session_id: 
     with open(launch.log, "wb") as out, _private_dir() as private:
         try:
             if launch.level == "host_user":
-                outcome = _supervise(inner, env, ws.path, out, timeout, ws, kill=None, host_user=True)
+                outcome = _supervise(inner, env, ws.path, out, timeout, ws, kill=None, host_user=True,
+                                     meter=_Meter(cfg), cap=budget)
             else:
                 env_file = private / "session.env"
                 fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -468,6 +472,7 @@ def _session(ws: Workspace, cfg: dict, launch: Launch, prompt: str, session_id: 
                     argv = container_command(cfg, ws, inner, env_file=env_file, node_modules=launch.node_modules,
                                              network=network, egress_ip=ip)
                     outcome = _supervise(argv, _docker_env(), None, out, timeout, ws, host_user=False,
+                                         meter=_Meter(cfg), cap=budget,
                                          kill=lambda: docker(["kill", container_name(ws)], 30))
         except EgressError as e:
             out.write(f"egress allow-list could not be built: {e}\n".encode())
@@ -475,10 +480,15 @@ def _session(ws: Workspace, cfg: dict, launch: Launch, prompt: str, session_id: 
             if launch.level != "host_user" and not cleanup(ws, docker) and outcome.launched:
                 outcome.void = (f"the session's container {container_name(ws)} could not be shown to be gone; "
                                 "remove it by hand")
+        if outcome.cost_capped:
+            out.write(f"\nthe session reached its cost cap of {budget:.2f} USD; ended as at a timeout\n".encode())
         if outcome.void:
             out.write(f"\nthe round is void: {outcome.void}\n".encode())
     ended = datetime.now(timezone.utc)
     seen = _log_costs(launch.log, cfg)
+    if outcome.live is not None:  # the charge is never less than what the guard read live
+        seen.cli, seen.tokens = max(seen.cli, outcome.live.cli), max(seen.tokens, outcome.live.tokens)
+        seen.unknown_model = seen.unknown_model or outcome.live.unknown_model
     launch_failed = not outcome.launched or (not outcome.timed_out and not seen.events)
     finished = (outcome.launched and outcome.exit_code == 0 and not outcome.timed_out and not outcome.void
                 and seen.last_line_is_result)
@@ -493,8 +503,10 @@ def _session(ws: Workspace, cfg: dict, launch: Launch, prompt: str, session_id: 
 
 
 def _supervise(argv: list[str], env: dict, cwd: Path | None, out, timeout: float, ws: Workspace, *,
-               kill: Callable[[], object] | None, host_user: bool) -> _Outcome:
-    """Start `argv` in its own process group, its output pumped into the log by the host up to `MAX_LOG_BYTES`.
+               kill: Callable[[], object] | None, host_user: bool, meter: _Meter, cap: float) -> _Outcome:
+    """Start `argv` in its own process group, its output pumped into the log by the host up to `MAX_LOG_BYTES` and
+    read as it streams by `meter`: the live cost guard. When the running charge reaches `cap` the session is ended
+    exactly as at a timeout (Codex has no spending cap of its own; for Claude Code it backs `--max-budget-usd`).
     Every `POLL_SEC` the host notes the session's descendants (`host_user`: by parent pid, start time and uid, from
     launch on), and every `WATCH_SEC` it checks the space used under the writable folders. A timeout, an oversized
     log or an oversized workspace stops it.
@@ -512,9 +524,10 @@ def _supervise(argv: list[str], env: dict, cwd: Path | None, out, timeout: float
         out.write(f"launch failed: {e}\n".encode())
         return outcome
     outcome.launched = True
-    overflow = threading.Event()
-    pump = threading.Thread(target=_pump, args=(proc.stdout, out, overflow), daemon=True)
+    overflow, over_cap = threading.Event(), threading.Event()
+    pump = threading.Thread(target=_pump, args=(proc.stdout, out, overflow, meter, cap, over_cap), daemon=True)
     pump.start()
+    outcome.live = meter.seen
     started = time.time()
     tracked: dict[int, tuple[int, str]] = {}
     deadline, next_watch = time.monotonic() + timeout, 0.0
@@ -527,6 +540,9 @@ def _supervise(argv: list[str], env: dict, cwd: Path | None, out, timeout: float
                 break
             if host_user:
                 _track(tracked, proc.pid)
+            if over_cap.is_set():  # recorded as a timeout: stage 0 runs on what is on disk (02 EA-32 g)
+                outcome.timed_out = outcome.cost_capped = True
+                break
             if overflow.is_set():
                 outcome.void = f"the session log passed {MAX_LOG_BYTES} bytes"
                 break
@@ -581,9 +597,11 @@ def _exited(pid: int) -> int | None:
     return info.si_status if info.si_code == os.CLD_EXITED else -info.si_status
 
 
-def _pump(src, out, overflow: threading.Event) -> None:
-    """Copy the session's output into the log, at most `MAX_LOG_BYTES`; the rest is read and dropped."""
-    written = 0
+def _pump(src, out, overflow: threading.Event, meter: _Meter, cap: float, over_cap: threading.Event) -> None:
+    """Copy the session's output into the log, at most `MAX_LOG_BYTES` (the rest is read and dropped), and feed every
+    complete line to `meter`; `over_cap` is set once the running charge reaches `cap`. A line longer than
+    `MAX_LINE_BYTES` is not metered (no event of the CLI is that long)."""
+    written, pending = 0, b""
     while chunk := os.read(src.fileno(), 1 << 16):
         if written < MAX_LOG_BYTES:
             out.write(chunk[:MAX_LOG_BYTES - written])
@@ -591,6 +609,13 @@ def _pump(src, out, overflow: threading.Event) -> None:
         written += len(chunk)
         if written > MAX_LOG_BYTES:
             overflow.set()
+        *lines, pending = (pending + chunk).split(b"\n")
+        for line in lines:
+            meter.feed(line)
+        if len(pending) > MAX_LINE_BYTES:
+            pending = b""
+        if meter.cost >= cap:
+            over_cap.set()
 
 
 def _over_space(ws: Workspace) -> str | None:
@@ -786,56 +811,77 @@ def _charge(seen: _Seen, cfg: dict, log_path: Path, *, finished: bool, launch_fa
 
 
 def _log_costs(log_path: Path, cfg: dict) -> _Seen:
-    prices = {m: p for m, p in (cfg["proposer"].get("prices") or {}).items() if isinstance(p, dict)}
-    highest = {k: max((_number(p.get(k)) for p in prices.values()), default=0.0)
-               for k in ("input", "output", "cache_read", "cache_write")}
-    ceiling = COST_CEILING_FACTOR * float(cfg["proposer"]["fallback_cost_usd"])
-    cli = cli_profile(cfg)
-    if cli.binary == "codex":
-        return _codex_costs(log_path, cfg["proposer"]["model"], prices, highest, ceiling)
-    seen = _Seen()
-    by_message: dict[str, float] = {}
-    for line_is_result, e in _lines(log_path, cli.final_event):
-        seen.last_line_is_result = line_is_result
+    meter = _Meter(cfg)
+    try:
+        f = open(log_path, "rb")
+    except FileNotFoundError:
+        return meter.seen
+    with f:
+        for line in f:
+            meter.feed(line)
+    return meter.seen
+
+
+class _Meter:
+    """The charge signals of one session, line by line: the same reading for the finished log (`_log_costs`) and,
+    live, for the output the host pumps while the session runs (the cost guard). Claude Code: the largest
+    `total_cost_usd` of any `result`, and each assistant message id at its largest priced usage. Codex: no cost
+    field; `thread.started` names the session and each `turn.completed` adds its usage, priced with the configured
+    model's prices (the events do not name the model). A model missing from the table is priced at the table's
+    highest prices (and the fallback is then a floor). Forged lines can only add."""
+
+    def __init__(self, cfg: dict):
+        self.prices = {m: p for m, p in (cfg["proposer"].get("prices") or {}).items() if isinstance(p, dict)}
+        self.highest = {k: max((_number(p.get(k)) for p in self.prices.values()), default=0.0)
+                        for k in ("input", "output", "cache_read", "cache_write")}
+        self.ceiling = COST_CEILING_FACTOR * float(cfg["proposer"]["fallback_cost_usd"])
+        self.cli = cli_profile(cfg)
+        self.model = cfg["proposer"].get("model")
+        self.seen = _Seen()
+        self._by_message: dict[str, float] = {}
+        self._turns = 0.0
+
+    @property
+    def cost(self) -> float:
+        return max(self.seen.cli, self.seen.tokens)
+
+    def feed(self, line: bytes) -> None:
+        if not line.strip():
+            return
+        e = _parse_line(line)
+        is_final = e is not None and e.get("type") == self.cli.final_event
+        self.seen.last_line_is_result = is_final
         if e is None:
-            continue
-        seen.events += 1
+            return
+        self.seen.events += 1
+        if self.cli.binary == "codex":
+            self._codex(e, is_final)
+        else:
+            self._claude(e)
+
+    def _price(self, model: object) -> Mapping:
+        known = isinstance(model, str) and model in self.prices
+        self.seen.unknown_model = self.seen.unknown_model or not known
+        return self.prices[model] if known else self.highest
+
+    def _claude(self, e: dict) -> None:
         if e.get("type") == "result":
-            seen.cli = max(seen.cli, _capped(_number(e.get("total_cost_usd")), ceiling, seen))
+            self.seen.cli = max(self.seen.cli, _capped(_number(e.get("total_cost_usd")), self.ceiling, self.seen))
         msg = e.get("message") if e.get("type") == "assistant" else None
         if isinstance(msg, dict) and isinstance(msg.get("usage"), dict):
-            model = msg.get("model")
-            known = isinstance(model, str) and model in prices
-            seen.unknown_model = seen.unknown_model or not known
-            price = prices[model] if known else highest
-            key = msg.get("id") if isinstance(msg.get("id"), str) else f"#{seen.events}"
-            by_message[key] = max(by_message.get(key, 0.0), _capped(_usage_cost(msg["usage"], price), ceiling, seen))
-    seen.tokens = _capped(sum(by_message.values()), ceiling, seen)
-    return seen
+            price = self._price(msg.get("model"))
+            key = msg.get("id") if isinstance(msg.get("id"), str) else f"#{self.seen.events}"
+            cost = _capped(_usage_cost(msg["usage"], price), self.ceiling, self.seen)
+            self._by_message[key] = max(self._by_message.get(key, 0.0), cost)
+            self.seen.tokens = _capped(sum(self._by_message.values()), self.ceiling, self.seen)
 
-
-def _codex_costs(log_path: Path, model: str, prices: dict, highest: dict, ceiling: float) -> _Seen:
-    """Codex's stream (`codex exec --json`): `thread.started` names the session; each turn ends with
-    `turn.completed` and its `usage`; there is no cost field. Every turn is priced with the configured model's
-    prices (the events do not name the model), at the table's highest prices when the model is missing (and the
-    fallback is then a floor). Turns are summed: a line a session forges can only add to the charge."""
-    seen = _Seen()
-    known = model in prices
-    price = prices[model] if known else highest
-    turns = 0.0
-    for line_is_result, e in _lines(log_path, "turn.completed"):
-        seen.last_line_is_result = line_is_result
-        if e is None:
-            continue
-        seen.events += 1
-        if e.get("type") == "thread.started" and not seen.session_id and isinstance(e.get("thread_id"), str) \
+    def _codex(self, e: dict, is_final: bool) -> None:
+        if e.get("type") == "thread.started" and not self.seen.session_id and isinstance(e.get("thread_id"), str) \
                 and SESSION_ID.fullmatch(e["thread_id"]):
-            seen.session_id = e["thread_id"]
-        if line_is_result and isinstance(e.get("usage"), dict):
-            seen.unknown_model = seen.unknown_model or not known
-            turns += _capped(_codex_usage_cost(e["usage"], price), ceiling, seen)
-    seen.tokens = _capped(turns, ceiling, seen)
-    return seen
+            self.seen.session_id = e["thread_id"]
+        if is_final and isinstance(e.get("usage"), dict):
+            self._turns += _capped(_codex_usage_cost(e["usage"], self._price(self.model)), self.ceiling, self.seen)
+            self.seen.tokens = _capped(self._turns, self.ceiling, self.seen)
 
 
 def _codex_usage_cost(usage: dict, price: Mapping) -> float:
@@ -878,28 +924,25 @@ def _capped(x: float, ceiling: float, seen: _Seen) -> float:
     return x
 
 
-def _lines(log_path: Path, final_event: str = "result") -> Iterator[tuple[bool, dict | None]]:
-    """For each non-empty line of a stream log: (is the CLI's final event, the event or None when not one)."""
+def _parse_line(line: bytes) -> dict | None:
+    """One stream line as an event (a JSON object with a `type`), or None (stderr, a line cut by a kill)."""
+    try:
+        e = json.loads(line)
+    except (ValueError, RecursionError):
+        return None
+    return e if isinstance(e, dict) and "type" in e else None
+
+
+def read_events(log_path: Path) -> Iterator[dict]:
+    """The events of a stream log, read line by line."""
     try:
         f = open(log_path, "rb")
     except FileNotFoundError:
         return
     with f:
         for line in f:
-            if not line.strip():
-                continue
-            try:
-                e = json.loads(line)
-            except (ValueError, RecursionError):
-                e = None
-            e = e if isinstance(e, dict) and "type" in e else None
-            yield (e is not None and e.get("type") == final_event), e
-
-
-def read_events(log_path: Path) -> Iterator[dict]:
-    """The JSON objects with a `type` in a stream log, read line by line; other lines (stderr, a line cut by a
-    kill) are skipped."""
-    return (e for _, e in _lines(log_path) if e is not None)
+            if (e := _parse_line(line)) is not None:
+                yield e
 
 
 def _positive(x: object) -> bool:

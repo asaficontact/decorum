@@ -233,3 +233,39 @@ def test_codex_forged_turns_can_only_add(tmp_path):
     usd, source = proposer.parse_cost(log, codex_config(), finished=True)
     assert source == "tokens" and usd == pytest.approx((600_000 * 4 + 400_000 * 0.2 + 50_000 * 15) / 1e6)
     assert proposer._log_costs(log, codex_config()).session_id == "019b0000-0000-7000-8000-000000000001"
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The live cost guard (Codex has no spending cap; for Claude Code it backs --max-budget-usd)
+
+
+@pytest.mark.parametrize("cli", ["codex", "claude"])
+def test_the_live_cost_guard_ends_a_session_at_its_cap(ws, tmp_path, monkeypatch, cli):
+    use_cli(monkeypatch, "spender")
+    if cli == "codex":
+        monkeypatch.setenv("OPENAI_API_KEY", KEY)
+        cfg = codex_config(timeout_sec=60)
+    else:
+        monkeypatch.setenv("DECORUM_PROPOSER_API_KEY", KEY)
+        cfg = support.config(timeout_sec=60, prices={"claude-test-1": {"input": 3.0, "output": 15.0,
+                                                                        "cache_read": 0.3, "cache_write": 3.75}})
+    signalled, groups = [], []
+    real_killpg = proposer.os.killpg
+    monkeypatch.setattr(proposer.os, "kill", lambda pid, sig: signalled.append(pid))  # nothing found by search
+    monkeypatch.setattr(proposer.os, "killpg", lambda pgid, sig: (groups.append(pgid), real_killpg(pgid, sig)))
+    result = proposer.run(ws, cfg, launch(tmp_path))  # cap: proposer.fallback_cost_usd, $10
+    turns = int((ws.out / "turns.txt").read_text())
+    assert result.timed_out and result.exit_code is None and not result.launch_failed
+    assert result.duration_sec < 15 and turns < 20  # ended promptly, at the fourth $3 message or soon after
+    assert result.cost_usd >= 12.0 and result.cost_source == "tokens"  # never less than the usage that crossed it
+    assert "reached its cost cap of 10.00 USD" in result.log.read_text()
+    assert signalled == [] and len(groups) == 1  # only the group the host launched
+
+
+def test_the_cost_guard_cap_is_the_callers_when_given(ws, tmp_path, monkeypatch):
+    use_cli(monkeypatch, "spender")
+    monkeypatch.setenv("OPENAI_API_KEY", KEY)
+    result = proposer.run(ws, codex_config(timeout_sec=60), launch(tmp_path), max_budget_usd=5.0)
+    assert result.timed_out and "cost cap of 5.00 USD" in result.log.read_text()
+    assert int((ws.out / "turns.txt").read_text()) < 10
+    assert result.cost_usd >= 10.0  # an unfinished session: at least the fallback, and never less than the $6 read

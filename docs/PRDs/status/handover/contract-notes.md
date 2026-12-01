@@ -42,7 +42,11 @@ are never refused.
 - With Claude Code every session is started with the CLI's `--max-budget-usd` at `proposer.fallback_cost_usd`.
   The Codex CLI (`proposer.cli: codex`, owner decision O-6) has no spending cap: its stream reports token usage per
   turn (`turn.completed`) and no cost, so the charge is the tokens priced at `gpt-6.2-sol`'s long-context rates (an
-  upper bound) with the same floors; the time limit bounds a session, and the per-run key below is the only hard cap.
+  upper bound) with the same floors. The host's live cost guard reads the stream as it arrives (every
+  `turn.completed`; for Claude Code every assistant usage and `result`) and ends the session at its cap
+  (`proposer.fallback_cost_usd`, the reserve of EA-22; a paid test's `--max-cost-usd`) exactly as at a timeout:
+  recorded `timed_out`, charged at least what it read. The overshoot is at most the turn that crossed the cap; the
+  per-run key below stays the only hard cap.
 - A session whose CLI never reached its first event records no spend entry, unless its log holds a cost, which is
   then charged; `result-N.json` then has `cost_usd` and `cost_source` null.
 - Owner action recommended before any paid round (required in effect with Codex, which has no cap of its own): give
