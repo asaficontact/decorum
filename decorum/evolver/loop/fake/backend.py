@@ -45,6 +45,7 @@ MODELS = {"manager": "moonshotai/kimi-k3", "member": "moonshotai/kimi-k2.7-code"
 THINKING = {"manager": "max", "member": "high"}
 DURATION_SEC = 570.0
 KERNEL_ENV = "DECORUM_FAKE_KERNEL_SHA256"
+FINISHED = "fake-trial.json"  # in a trial folder: its results.json entry, written last
 
 
 class FakeBackend(Backend):
@@ -90,6 +91,7 @@ class FakeBackend(Backend):
             results["attempts"].append({"attempt": 1, "job": job, "started_at": utc_now(), "complete": False,
                                         "trials": []})
         entry = results["attempts"][0]
+        self._collect_finished(req.out, entry)
         tasks = list(req.tasks) if req.tasks is not None else _dataset_tasks(req.dataset)
         missing = [t for t in tasks if t not in {trial["task"] for trial in entry["trials"]}]
         self._store(req.out, results)
@@ -106,9 +108,10 @@ class FakeBackend(Backend):
                 break
             trial, summary = self._trial(req, knobs, self.scenario.task(vknobs, task), version, version_sha, task,
                                          job)
+            self._write_trial(req.out, job, trial, summary)
+            self.fault_point(f"trial-written:{self._relative(req.out)}:{len(entry['trials']) + 1}")
             entry["trials"].append(trial)
             _summarise(results)
-            self._write_trial(req.out, job, trial, summary)
             self._store(req.out, results)
             if on_progress is not None:
                 on_progress(req, copy.deepcopy(results))
@@ -161,8 +164,8 @@ class FakeBackend(Backend):
         summary["version"].update(name=version, sha256=version_sha)
         summary["kernel"]["sha256"] = self.kernel_sha256
         summary["cost_usd"] = cost
-        if task_knobs.get("activation"):
-            _activate(summary, task_knobs["activation"])
+        for activation in _activations(task_knobs.get("activation"), call, task, n):
+            _activate(summary, activation)
         return trial, summary
 
     # ------------------------------------------------------------------------------- files or memory
@@ -213,13 +216,31 @@ class FakeBackend(Backend):
         suffix = hashlib.sha256(f"{out}|{job}|{task}".encode()).hexdigest()[:7]
         return str(out / "jobs" / job / f"{task[:32]}__{suffix}" / "agent" / "decorum")
 
+    def _collect_finished(self, out: Path, entry: dict) -> None:
+        """`cli.md` 5.4: a resume first takes every trial that finished in an earlier job but is not yet in
+        `results.json` (a kill between a trial's end and the rewrite), so no finished trial runs again."""
+        if self.memory:
+            return
+        for partial in (out / "jobs").glob("*/.*.tmp"):  # a trial folder cut short by the kill
+            shutil.rmtree(partial)
+        known = {trial["task"] for trial in entry["trials"]}
+        for record in sorted((out / "jobs").glob(f"*/*/{FINISHED}")):
+            trial = read_json(record)
+            if trial["task"] not in known:
+                entry["trials"].append(trial)
+                known.add(trial["task"])
+
     def _write_trial(self, out: Path, job: str, trial: dict, summary: dict | None) -> None:
-        """A trial folder laid out as `contracts/layouts.md` section 8, patched as `cli.md` section 6.1 says."""
+        """A trial folder laid out as `contracts/layouts.md` section 8, patched as `cli.md` section 6.1 says,
+        built under a hidden name and renamed into place whole, with the trial's results entry beside it
+        (`FINISHED`, a backend-specific file, layouts.md 8.3) for a later resume to find."""
         if self.memory:
             if summary is not None:
                 self._summaries.setdefault(out, {})[(1, trial["task"])] = summary
             return
-        folder = Path(trial["trial_dir"]).parents[1]
+        final = Path(trial["trial_dir"]).parents[1]
+        folder = final.with_name(f".{final.name}.tmp")
+        shutil.rmtree(folder, ignore_errors=True)
         source = FIXTURES / ("trial-rule-error" if trial["validity"] == "rule_invalid" else "trial-decisions")
         shutil.copytree(source, folder)
         decorum = folder / "agent" / "decorum"
@@ -239,6 +260,8 @@ class FakeBackend(Backend):
             reward = read_json(folder / "verifier" / "reward.json")
             reward["reward"] = trial["reward"]
             write_json_atomic(folder / "verifier" / "reward.json", reward)
+        write_json_atomic(folder / FINISHED, trial)
+        os.replace(folder, final)
 
     def _spoil(self, out: Path, how: str) -> None:
         """The `bad_results` knob (EA-17): a results.json that is missing, breaks the schema or names another
@@ -349,6 +372,16 @@ def _dataset_tasks(dataset: Path) -> list[str]:
     return json.loads(dataset.read_text(encoding="utf-8"))["tasks"]
 
 
+def _activations(task_knob: dict | list | None, call: dict, task: str, n: int) -> list[dict]:
+    """The activation overrides of one trial (02 section 6.5: per version, task and attempt). A version or task
+    `activation` is one override for every trial, or a list with one entry (or null) per call `<stage>-<n>`; a
+    call's `activation_on: [[task, attempt index, {rule, hook, effect, count}]]` is applied after it."""
+    if isinstance(task_knob, list):
+        task_knob = task_knob[n - 1] if n <= len(task_knob) else None
+    found = [task_knob] if task_knob else []
+    return found + [a for t, i, a in call.get("activation_on") or [] if (t, i) == (task, 1)]
+
+
 def _activate(summary: dict, activation: dict) -> None:
     """Set `rules.<rule>.by_hook.<hook>.<effect>` to `count`, as the faux activation override does (cli.md 6.2)."""
     rule = summary["rules"].setdefault(activation["rule"], {"enforcement": "prevented", "chars": 0,
@@ -414,13 +447,19 @@ def main(argv: list[str] | None = None) -> int:
         child = "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(3600)"
         subprocess.Popen([sys.executable, "-c", child, str(out / "hang-child.pid")])  # a child in our group
         time.sleep(float(knobs["hang_sec"]))
-    req = EvalRequest(version_dir=Path(args.version).resolve(), dataset=Path(args.dataset).resolve(), out=out,
-                      bucket="", candidate="", concurrency=args.concurrency, max_cost_usd=args.max_cost_usd,
-                      version_sha256="", tasks=tasks, abort_after_invalid=args.abort_after_invalid,
-                      attempts=args.attempts, resume=args.resume)
     out.mkdir(parents=True, exist_ok=True)
-    exit_code, _ = backend._launch(req, None)
+    exit_code, _ = backend._launch(cli_request(args, out, tasks), None)
     return exit_code
+
+
+def cli_request(args: argparse.Namespace, out: Path, tasks: tuple[str, ...] | None) -> EvalRequest:
+    """The call a command line stands for. The out folder `host/<candidate>/eval/<bucket>-<n>` (02 section 2.2)
+    names its bucket and candidate."""
+    return EvalRequest(version_dir=Path(args.version).resolve(), dataset=Path(args.dataset).resolve(), out=out,
+                       bucket=out.name.rsplit("-", 1)[0], candidate=out.parent.parent.name,
+                       concurrency=args.concurrency, max_cost_usd=args.max_cost_usd,
+                       version_sha256=hashes.hash_version(Path(args.version)), tasks=tasks,
+                       abort_after_invalid=args.abort_after_invalid, attempts=args.attempts, resume=args.resume)
 
 
 if __name__ == "__main__":

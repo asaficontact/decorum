@@ -9,6 +9,7 @@ versions:                      # by version name or hash; "*" for every other ve
   "*": {p_pass: 0.9}
   v000-base:
     tasks: {<task id>: {rewards: [1, 1, 0, 1, 1], activation: {rule, hook, effect, count}, cost_usd: 1.4}}
+                               # activation: one override, or a list with one entry (or null) per call n
 calls:                         # by out folder relative to the run folder (matched as a suffix)
   host/c000/eval/noise-2:
     crash_after_trials: 3      # stop after n trials with `exit_code` (default 1), complete: false; with exit
@@ -22,6 +23,7 @@ calls:                         # by out folder relative to the run folder (match
     rule_error_on: [[<task>, 1]]           # [task, attempt index]
     infra_error_on: [[<task>, 1, 2]]       # [task, attempt index, times]
     zero_cost_on: [[<task>, 1]]            # the trial reports a null cost
+    activation_on: [[<task>, 1, {rule, hook, effect, count}]]   # an override for that trial of this call
 models_returned: [[4, [m-b]]]  # [call index, ids]: model ids of the fingerprint line of that call
 check: {exit: 0, findings: []} # the fake gate; findings: [{step, message, file, line, key}]
 new_version: {exit: 0}

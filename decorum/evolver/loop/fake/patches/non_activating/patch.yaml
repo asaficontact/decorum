@@ -1,3 +1,12 @@
 # The good rule file and test with task.verify left at its default, off (04 section 13).
 base: good
 rulebook: {task.verify: "off"}
+changes:
+  - component: rule
+    key: task.verify
+    what: "Added rule file task.verify.ts with its test: a task closes only after its owner ran a test command that succeeded while working on it."
+    why: "Members closed tasks without running the tests that cover them."
+  - component: rulebook
+    key: task.verify
+    what: "Added forum.task.verify: off, the rule's default."
+    why: "The rule is added but left off."

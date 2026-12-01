@@ -435,4 +435,8 @@ class EvaluateShBackend(Backend):
                                  poll_sec=self.poll_sec, on_poll=poll, term_grace_sec=self.term_grace_sec)
 
     def dry_run(self, req: EvalRequest) -> int:
-        return subprocess.run(self.command(req) + ["--dry-run"], stdin=subprocess.DEVNULL).returncode
+        """EA-53: in its own process group with a timeout; its output goes to `host/dry-run.log`."""
+        exit_code, _ = run_process_group(self.command(req) + ["--dry-run"],
+                                         log_path=self.run_dir / "host" / "dry-run.log", timeout_sec=600,
+                                         term_grace_sec=self.term_grace_sec)
+        return 2 if exit_code is None else exit_code
