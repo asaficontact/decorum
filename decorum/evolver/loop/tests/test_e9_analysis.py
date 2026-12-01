@@ -189,7 +189,7 @@ def _run_to_test(tmp_path, monkeypatch, test_outcomes: dict, cost_usd: float = 1
     assert finalists.cmd_finalists(Args(env.run_dir), backend=backend_for(
         env, outcomes={"c001": {"*": "11"}, "c000": {"*": "10"}}, cost_usd=cost_usd)) == 0
     tb = backend_for(env, outcomes=test_outcomes, cost_usd=cost_usd,
-                     activation_on={"winner": {"rule": "task.verify", "hook": "task.close", "effect": "refuse",
+                     activation_on={"winner": {"rule": "e9.probe", "hook": "task.close", "effect": "refuse",
                                                "count": 1}})
     assert finalists.cmd_test(Args(env.run_dir), backend=tb) == 0
     return env
@@ -243,7 +243,7 @@ def test_report_data_bundle_q_e9_5(tmp_path, monkeypatch):
     assert paired["C2"]["dropped_for"] == "c-hand: 1" and paired["C1"]["shown"] == "shown"
     activity = _csv_rows(out / "rule_activity.csv")
     refusals = {(r["arm"], r["hook"]): int(r["count"]) for r in activity
-                if r["rule"] == "task.verify" and r["effect"] == "refuse"}
+                if r["rule"] == "e9.probe" and r["effect"] == "refuse"}
     assert refusals == {("winner", "task.close"): 60}  # the activation of every winner trial, and no other arm
     assert {r["arm"] for r in activity} == {"winner", "base", "winner-describe", "c-hand"}  # fixture rules too
     per_task = _csv_rows(out / "per_task.csv")
