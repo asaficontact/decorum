@@ -9,7 +9,10 @@ tasks and the first one's repository.
 
 Knobs (scenario `proposer.knobs`): `no_change`, `oversize` and `leak` select the patches `null`, `oversize` and
 `leaking`; `bad_plan`, `missing_heading`, `touch_outside`, `modify_evidence`, `fail_then_repair` (EP-36: `broken`,
-`oversize` or `leaking` first, `good` on the repair turn), `timeout`, `no_cost_field` and `launch_failure`.
+`oversize` or `leaking` first, `good` on the repair turn), `timeout`, `no_cost_field` and `launch_failure`; for the
+stage 0 rows of 07 section 6.1, `forbidden_file` (a `notes.md` in the child), `many_keys` (three more forum keys
+set) and `long_rule` (151 comment lines added to the rule file). Two more keys of `proposer`: `extra_line`, a line
+appended to `rules/task.verify.ts` (placeholders filled), and `check_plan`, an object written as the plan.
 
 A session returns the fields of `result-N.json` (02 section 5.11) except `log`; `cost_usd` is None when the log
 holds no cost, so the host charges the fallback (EA-23).
@@ -50,6 +53,7 @@ class FakeProposer:
         if "fail_then_repair" in knobs and patch not in FIRST_TURN_PATCHES:
             patch = "broken"
         apply_patch(patch, _child(ws, context), ws / "out", context)
+        _stage0_knobs(_child(ws, context), ws / "out", knobs, spec, context)
         if "bad_plan" in knobs:
             write_text_atomic(ws / "out" / "check_plan.json", "{ not json\n")
         if "missing_heading" in knobs:
@@ -102,6 +106,24 @@ class FakeProposer:
         return {"session_id": session_id, "model": spec["model"], "started_at": started, "ended_at": utc_now(),
                 "duration_sec": 0, "exit_code": exit_code, "timed_out": timed_out, "launch_failed": launch_failed,
                 "isolation_level": self.isolation_level, "cost_usd": cost, "cost_source": "cli" if cost else None}
+
+
+def _stage0_knobs(child: Path, out: Path, knobs: set, spec: dict, context: dict) -> None:
+    """The knobs that give one stage 0 finding each (07 section 6.1)."""
+    rule = child / "rules" / "task.verify.ts"
+    if "forbidden_file" in knobs:
+        write_text_atomic(child / "notes.md", "a file the child may not hold (G0.4)\n")
+    if "many_keys" in knobs:
+        text = (child / "rulebook.yaml").read_text(encoding="utf-8")
+        for key in ("task.scope", "task.reopen", "task.extra"):
+            text = _set_forum_key(text, key, "on")
+        write_text_atomic(child / "rulebook.yaml", text)
+    if "long_rule" in knobs and rule.is_file():
+        write_text_atomic(rule, rule.read_text(encoding="utf-8") + "".join(f"// line {i}\n" for i in range(151)))
+    if spec.get("extra_line") and rule.is_file():
+        write_text_atomic(rule, rule.read_text(encoding="utf-8") + _fill(spec["extra_line"], context) + "\n")
+    if spec.get("check_plan") is not None:
+        write_text_atomic(out / "check_plan.json", json.dumps(spec["check_plan"], indent=2) + "\n")
 
 
 def _child(ws: Path, context: dict) -> Path:

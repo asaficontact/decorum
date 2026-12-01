@@ -833,6 +833,19 @@ def _roles(task: str, meta: Mapping, plan: Mapping | None, decision: Mapping | N
     return ", ".join(roles)
 
 
+def _plan(cdir: Path) -> dict | None:
+    """A candidate's `check_plan.json` when it has the shape of 02 section 5.4; None when it is absent or broken
+    (stage 0 rejects such a plan, G0.1 and G0.8, and the evidence of the round must still be written)."""
+    plan = _json_or_none(cdir / "check_plan.json")
+    if not isinstance(plan, dict) or not isinstance(plan.get("treatment_tasks"), list):
+        return None
+    expected = plan.get("expected")
+    if not isinstance(expected, dict) or not {"rule", "hook", "effect"} <= set(expected) or \
+            not {"min_count", "max_count"} & set(expected):
+        return None
+    return plan
+
+
 def write_index(run_dir: Path, cid: str, classes: Mapping[str, str], score: Score | None) -> Path:
     """`candidates/<cid>/tasks/index.md` (02 section 5.9; EP-26, EP-27), rebuilt from the candidate's attempt files.
 
@@ -842,7 +855,7 @@ def write_index(run_dir: Path, cid: str, classes: Mapping[str, str], score: Scor
     """
     cdir = run_dir / "candidates" / cid
     meta = _read_json(cdir / "meta.json")
-    plan = _read_json_if(cdir / "check_plan.json")
+    plan = _plan(cdir)
     decision = _read_json_if(cdir / "decision.json")
     snapshot = {t: cls for cls in CLASSES for t in (meta.get("s_snapshot") or {}).get(cls, [])}
     attempts = read_attempts(cdir)
@@ -1076,7 +1089,7 @@ def candidates_table(run_dir: Path, parent_id: str, scores: Mapping[str, Score])
             total = _stage2_total(read_attempts(cdir))
             score = f"total {'-' if total is None else total}"
         rows.append([cid + (" <- parent" if cid == parent_id else ""), meta["version_name"], meta.get("parent") or "-",
-                     meta.get("outcome") or "-", _expected(_read_json_if(cdir / "check_plan.json")), score,
+                     meta.get("outcome") or "-", _expected(_plan(cdir)), score,
                      _names(decision.get("fixes")), _names(decision.get("lost")), _changed(cdir / "version")])
     left_out = max(len(rows) - CANDIDATES_TABLE_ROWS, 0)
     header = ["id", "version", "parent", "outcome", "expected", "score or total", "fixes", "lost", "changed"]
@@ -1090,7 +1103,7 @@ def candidates_table(run_dir: Path, parent_id: str, scores: Mapping[str, Score])
 # Layout checker (02 section 2.2; EA-4, EA-6; 07 Q-E3-1)
 
 RUN_ENTRIES = {"config.yaml", "state.json", "spend.json", "history.md", "task_classes.json", "STOP", "candidates",
-               "host", "finalists"}
+               "host", "finalists", ".lock"}  # .lock: the run lock of EA-30
 RUN_REQUIRED = ("state.json", "spend.json", "history.md")  # 07 Q-E3-1
 CANDIDATE_ENTRIES = {"version", "proposal.md", "check_plan.json", "meta.json", "decision.json", "stage0", "tasks"}
 NOT_IN_BASE = {"proposal.md", "check_plan.json", "stage0"}  # EA-4

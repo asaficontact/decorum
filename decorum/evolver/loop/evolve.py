@@ -1427,7 +1427,8 @@ def cmd_status(args: argparse.Namespace) -> int:
     flagged = []
     for cid in st["flagged"]:
         meta = archive.get(cid)
-        pending = " (fresh pass pending)" if cid in st["fresh_pending"] else ""
+        pending = " (fresh pass pending)" if cid in st["fresh_pending"] else \
+            " (fresh pass failed)" if meta["fresh"]["state"] == "failed" else ""
         flagged.append(f"{cid} {meta['version_name']} score {gate_decisions.score(cid)}{pending}")
     lines.append("flagged: " + "; ".join(flagged))
     total, cap, reserved = spend["total_usd"], st["run_cap_usd"], spend["reserved_final_usd"]
