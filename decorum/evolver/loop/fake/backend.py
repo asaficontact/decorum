@@ -392,10 +392,9 @@ class FakeBackend(Backend):
 
 
 class FakeCommands:
-    """`check.sh` and `new_version.sh` behind their frozen contracts (`cli.md` sections 2 and 3) until
-    `phase1-m6a` (06 E4, WE7.1): the scenario's `check` and `new_version` knobs. `FakeBackend` uses them, and so
-    does `EvaluateShBackend` on `evaluate.sh` (`backend: faux`) until the real scripts exist; with no scenario every
-    gate passes and every child is made."""
+    """`check.sh` and `new_version.sh` behind their frozen contracts (`cli.md` sections 2 and 3): the scenario's
+    `check` and `new_version` knobs. Only `FakeBackend` (`backend: fake`) uses them; every real backend runs phase 1's
+    scripts (`loop.backend.ScriptCommands`, 06 WE7.1). With no scenario every gate passes and every child is made."""
 
     def __init__(self, scenario: Scenario | None, kernel_sha256: str):
         self.scenario = scenario or Scenario()

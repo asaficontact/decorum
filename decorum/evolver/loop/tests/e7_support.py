@@ -5,6 +5,9 @@
 - A temporary tree (`e1_support.make_tree`) with what the gates and the setup run read: the tag `phase1-m6a`,
   `splits.lock.json`, `setup-3.json`, stand-in `check.sh` and `new_version.sh`, the dry-run task text, and
   `preregistration.md` built from `preregistration-template.md` with the signature blocks filled or left empty.
+- `real_tree(root)`: a copy of this repository at HEAD (`clone_repo`), at phase 1's locked kernel with its real
+  `check.sh`, `new_version.sh`, `kernel.lock` and tags, laid out as `e1_support.Env` expects (`<root>/tree`, the
+  fixture splits), for the tests that need the real lock (`needs_m6a`: Q-E7-1, Q-E7-5, Q-E7-7, Q-E7-8).
 """
 
 from __future__ import annotations
@@ -28,6 +31,39 @@ SETUP_YAML = yaml.safe_load((EVOLVER / "loop" / "configs" / "setup.yaml").read_t
 
 
 main = evolve.main  # the commands and the order gate are wired into evolve.py
+
+
+# ------------------------------------------------------------------------------------ the real repository
+KERNEL_NODE_MODULES = REPO_ROOT / "decorum" / "kernel" / "node_modules"
+
+
+def clone_repo(dest: Path) -> Path:
+    """A copy of this repository at HEAD: a local clone (objects hard-linked; the tags come along), checked out
+    sparsely (`decorum/` and `.gitignore`: nothing that could start a trial or a container), with the kernel's
+    installed packages linked in as `decorum/kernel/node_modules` (git-ignored, never hashed, never exported). The
+    developer's own uncommitted changes are not in it, so the gate's step 3 sees a clean checkout."""
+    env = {**os.environ, **GIT_ENV}
+    for args in (["clone", "-q", "--local", "--no-checkout", str(REPO_ROOT), str(dest)],
+                 ["-C", str(dest), "sparse-checkout", "set", "--no-cone", "/decorum/", "/.gitignore"],
+                 ["-C", str(dest), "checkout", "-q", "HEAD"]):
+        subprocess.run(["git", *args], check=True, capture_output=True, env=env)
+    packages = KERNEL_NODE_MODULES if KERNEL_NODE_MODULES.is_dir() else Path(os.environ["DECORUM_NODE_MODULES"])
+    (dest / "decorum" / "kernel" / "node_modules").symlink_to(packages)
+    return dest
+
+
+def real_tree(root: Path) -> Path:
+    """`<root>/tree`: `clone_repo` with the fixture-20 split files a run reads (git-ignored), as `e1_support.Env`
+    uses it."""
+    tree = clone_repo(root / "tree")
+    splits = tree / "decorum" / "evolver" / "splits"
+    for name in ("evolve-20", "validation-20", "test-30"):
+        shutil.copy(LOOP_FIXTURES / "datasets" / "fixture-20.json", splits / f"{name}.json")
+    return tree
+
+
+def head(tree: Path) -> str:
+    return git(tree, "rev-parse", "HEAD").stdout.strip()
 
 
 # --------------------------------------------------------------------------------------------- the tree
