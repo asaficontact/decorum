@@ -342,13 +342,27 @@ export function recordToolCall(rt: ForumRuntime, agent: string, callId: string, 
 	rt.pendingToolCalls.set(callId, record);
 }
 
+/**
+ * The exit code of a `bash` call as pi reports it (spike-rule-sandbox.md, question 3): pi gives no structured code;
+ * a non-zero exit is an error result whose text ends "Command exited with code N", and a success is exit 0. An error
+ * without that line (a timeout, an abort) has no code: null.
+ */
+export function bashExitCode(isError: boolean, result: unknown): number | null {
+	if (!isError) return 0;
+	const content = (result as { content?: unknown } | null | undefined)?.content;
+	const text = Array.isArray(content)
+		? content.map((c) => (c && typeof c === "object" && "text" in c && typeof c.text === "string" ? c.text : "")).join("\n")
+		: typeof content === "string" ? content : "";
+	const m = /Command exited with code (\d+)\s*$/.exec(text);
+	return m ? Number(m[1]) : null;
+}
+
 /** Completes a recorded tool call with its result (pi's `tool_execution_end`). */
 export function recordToolResult(rt: ForumRuntime, callId: string, isError: boolean, result: unknown): void {
 	const record = rt.pendingToolCalls.get(callId);
 	if (record === undefined) return;
 	rt.pendingToolCalls.delete(callId);
-	const exit = (result as { details?: { exitCode?: unknown } } | null | undefined)?.details?.exitCode;
-	const done: ToolCallRecord = { ...record, is_error: isError, exit_code: record.tool === "bash" && typeof exit === "number" ? exit : null };
+	const done: ToolCallRecord = { ...record, is_error: isError, exit_code: record.tool === "bash" ? bashExitCode(isError, result) : null };
 	for (const list of rt.toolCalls.values()) {
 		const i = list.lastIndexOf(record);
 		if (i >= 0) {

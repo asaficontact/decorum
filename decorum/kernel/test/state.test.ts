@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { RulebookView } from "../src/api.ts";
 import { liveWorkers } from "../src/agents.ts";
-import { forumHookHost } from "../src/hooks.ts";
+import { bashExitCode, forumHookHost } from "../src/hooks.ts";
 import { BASE_RULEBOOK, legacyRulebookView } from "../src/rulebook.ts";
 import type { StateAgent } from "../src/state.ts";
 import { buildStateData, memberState, stateViewFromData } from "../src/state.ts";
@@ -135,4 +135,13 @@ test("during a trial, live members are liveWorkers() and the members are totalWo
 	const seen = new Set(samples.flatMap((s) => s.states.split(",")));
 	for (const state of ["working", "idle"]) assert.ok(seen.has(state), `${state} was sampled: ${[...seen]}`);
 	assert.ok(samples.some((s) => s.live === 2), "both workers were live at once");
+});
+
+test("a bash call's exit code is read from pi's result text (pi reports no structured code)", () => {
+	const res = (text: string) => ({ content: [{ type: "text", text }], details: {} });
+	assert.equal(bashExitCode(false, res("ok\n")), 0);
+	assert.equal(bashExitCode(true, res("boom\n\nCommand exited with code 3")), 3);
+	assert.equal(bashExitCode(true, res("Command exited with code 127\n")), 127);
+	assert.equal(bashExitCode(true, res("Command timed out after 30 seconds")), null);
+	assert.equal(bashExitCode(true, null), null);
 });
