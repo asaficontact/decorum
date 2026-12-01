@@ -18,16 +18,17 @@ import type {
 	DecisionView,
 	EffectConstructors,
 	EffectRecord,
-	MemberState,
 	MemberView,
+	PlanView,
 	PostMeta,
+	RequestView,
 	RulebookView,
 	StateView,
 	ThreadView,
 	ToolCallRecord,
 	UsageView,
 } from "./api.ts";
-import { LEGACY_THREAD_TYPE, STATE_HISTORY_MAX } from "./constants.ts";
+import { STATE_HISTORY_MAX } from "./constants.ts";
 
 /**
  * The plain data behind a state view: the fields of StateView plus the histories its helpers read
@@ -162,56 +163,46 @@ export function stateViewFromData(data: StateData, parseTime: (iso: string) => n
 }
 
 // =========================================================================================================
-// Part 2 (W1.5): the kernel's state-view builder (trial state -> StateData). Not self-contained.
+// Part 2 (W1.5, M4 v2): the kernel's state-view builder (trial state -> StateData). Not self-contained.
 // =========================================================================================================
 //
 // `buildStateData` turns a snapshot of the trial into the plain StateData every rule receives (hooks.ts
 // serialises it once per raise, and only when an active rule handles the hook). The snapshot is structural
 // (StateSource) so this module imports no runtime module: testing.ts imports state.ts and must type-check with
-// no node_modules (no pi, no yaml). hooks.ts builds the snapshot from the ForumRuntime.
-//
-// What M1 fills (03 section 4): clock, manager, limits (the effective wall clock: the tighter of the rulebook's
-// and the benchmark's), members (one per worker assigned so far), threads with post counts, post metadata,
-// usage (trial and per agent), decisions, tool-call history, and the rulebook (the legacy rulebook as a view).
-// What has nothing behind it before M4 is present and empty: plan, requests, usage.by_task, effects; every
-// member's current_task, role_card, tasks_done, tasks_touched and files_touched.
+// no node_modules. hooks.ts `forumHookHost` builds the snapshot from the ForumRuntime: the plan (PlanStore.view),
+// the members (MemberRecord, unspawned ones included, with their role cards), the forum's threads and posts, the
+// agents' usage, the pending requests, and the bus's own histories (decisions S-9, effects S-10c, usage by task).
 
-/** A worker as the state builder needs it (the kernel's AgentHandle satisfies this). */
-export interface StateAgent {
-	readonly role: string;
-	/** Set while its loop runs (a live worker, today's `liveWorkers`). */
-	readonly loop: unknown;
-	/** Set while it is inside the `wait` tool. */
-	readonly waiting: unknown;
-	readonly nudges: number;
-	readonly usage: { readonly costUsd: number; readonly llmCalls: number };
+/** What the hook bus keeps itself and adds to every snapshot (S-9, S-10c, S-7 `by_task`). */
+export interface StateExtras {
+	/** The last non-allow decisions, oldest first. `seq` is the trace seq of the decision's event. */
+	readonly decisions: readonly DecisionView[];
+	/** Rule key to its effects, oldest first. */
+	readonly effects: ReadonlyMap<string, readonly EffectRecord[]>;
+	/** Task id to the usage accounted while it was its owner's current task (usage.update). */
+	readonly usageByTask: ReadonlyMap<string, { readonly usd: number; readonly llm_calls: number }>;
 }
 
-/** The trial as the state builder reads it. Plain data and the forum's own records (forum.ts shapes). */
-export interface StateSource {
+/** The trial as the state builder reads it. Plain data. */
+export interface StateSource extends StateExtras {
 	readonly nowMs: number;
 	readonly startedAtMs: number;
-	/** The manager's agent name (`authority` until M4). */
+	/** The manager's agent name (S-2). */
 	readonly manager: string;
-	/** The rulebook view (S-10); its limits are the effective ones. */
+	/** The resolved rulebook (S-10); its limits are the effective ones. */
 	readonly rulebook: RulebookView;
-	readonly threads: readonly {
-		readonly id: string;
-		readonly title: string;
-		readonly goal: string;
-		readonly owner: string;
-		readonly participants: readonly string[];
-		readonly status: "open" | "closed";
-		readonly openedAt: string;
-	}[];
-	/** A thread's posts, oldest first. */
-	posts(threadId: string): readonly { readonly id: string; readonly author: string; readonly text: string; readonly mentions: readonly string[]; readonly at: string }[];
-	/** Every assignment, in order (forum.assignments()). */
-	readonly assignments: readonly { readonly worker: string; readonly persona: string; readonly status: string; readonly assignedAt: string }[];
-	/** Agent name to agent, the manager included. */
-	readonly agents: ReadonlyMap<string, StateAgent>;
-	/** The last non-allow decisions, oldest first. `seq` is the trace seq of the decision's row in forum.jsonl. */
-	readonly decisions: readonly DecisionView[];
+	/** S-4. */
+	readonly plan: PlanView;
+	/** S-5, in creation order. The manager is not a member. */
+	readonly members: readonly MemberView[];
+	/** S-6 without the post counts (derived from `posts`). */
+	readonly threads: readonly Omit<ThreadView, "posts" | "posts_by" | "last_post_at">[];
+	/** A thread's post metadata, oldest first (S-10a). */
+	posts(threadId: string): readonly PostMeta[];
+	/** Agent name (manager included) to usage. */
+	readonly usage: ReadonlyMap<string, { readonly usd: number; readonly llm_calls: number }>;
+	/** S-8: pending requests. */
+	readonly requests: readonly RequestView[];
 	/**
 	 * Agent name to its tool calls, oldest first. `seq` is the seq of the call's `tool.call` hook event (the hook
 	 * bus's counter), a different space from the trace seq of `decisions`: compare seqs only within one list.
@@ -222,73 +213,40 @@ export interface StateSource {
 const lastN = <T>(list: readonly T[]): T[] => list.slice(Math.max(0, list.length - STATE_HISTORY_MAX));
 const iso = (ms: number): string => new Date(ms).toISOString();
 
-/**
- * A member's state from the runtime (03 section 4): assigned but no session yet -> `unspawned` (counts in the
- * total, not live); a running loop -> `working`, or `waiting` inside `wait` (both live); otherwise `stopped` when
- * its assignment was stopped, else `idle`. Live members are exactly today's `liveWorkers()`, and the number of
- * members is today's `totalWorkers`.
- */
-export function memberState(agent: StateAgent | undefined, assignmentStatus: string): MemberState {
-	if (agent === undefined) return "unspawned";
-	if (agent.loop) return agent.waiting ? "waiting" : "working";
-	return assignmentStatus === "stopped" ? "stopped" : "idle";
-}
-
-/** The plain StateData of the trial now (S-1 to S-10c; see the part 2 header for what M1 fills). */
+/** The plain StateData of the trial now (S-1 to S-10c). */
 export function buildStateData(src: StateSource): StateData {
 	const elapsed = Math.max(0, (src.nowMs - src.startedAtMs) / 1000);
 	let spent = 0;
-	for (const a of src.agents.values()) spent += a.usage.costUsd;
+	let calls = 0;
+	const byMember: { [name: string]: UsageView } = {};
+	for (const [name, u] of src.usage) {
+		spent += u.usd;
+		calls += u.llm_calls;
+		byMember[name] = { usd: u.usd, llm_calls: u.llm_calls, elapsed_sec: elapsed };
+	}
 	const { usd_per_trial, wall_clock_sec } = src.rulebook.limits;
 	const members: { [name: string]: MemberView } = {};
-	const lastAssignment = new Map<string, { readonly persona: string; readonly status: string; readonly assignedAt: string }>();
-	for (const a of src.assignments) lastAssignment.set(a.worker, a);
-	for (const [name, a] of lastAssignment) {
-		const agent = src.agents.get(name);
-		members[name] = {
-			name,
-			role_card: null,
-			persona: a.persona,
-			state: memberState(agent, a.status),
-			current_task: null,
-			tasks_done: [],
-			tasks_touched: [],
-			files_touched: [],
-			spawned_at: agent === undefined ? null : a.assignedAt,
-			last_active_at: null,
-			idle_turns: agent?.nudges ?? 0,
-		};
-	}
+	for (const m of src.members) members[m.name] = m;
 	const threads: { [id: string]: ThreadView } = {};
-	const posts: { [id: string]: { id: string; author: string; at: string; kind: "note"; mentions: string[]; chars: number }[] } = {};
+	const posts: { [id: string]: PostMeta[] } = {};
 	for (const t of src.threads) {
 		const all = src.posts(t.id);
 		const postsBy: { [author: string]: number } = {};
 		for (const p of all) postsBy[p.author] = (postsBy[p.author] ?? 0) + 1;
-		threads[t.id] = {
-			id: t.id,
-			type: LEGACY_THREAD_TYPE,
-			title: t.title,
-			goal: t.goal,
-			owner: t.owner,
-			participants: [...t.participants],
-			tasks: [],
-			status: t.status,
-			posts: all.length,
-			posts_by: postsBy,
-			last_post_at: all.length > 0 ? all[all.length - 1]!.at : null,
-			opened_at: t.openedAt,
-		};
-		posts[t.id] = lastN(all).map((p) => ({ id: p.id, author: p.author, at: p.at, kind: "note" as const, mentions: [...p.mentions], chars: p.text.length }));
+		threads[t.id] = { ...t, participants: [...t.participants], tasks: [...t.tasks], posts: all.length, posts_by: postsBy, last_post_at: all.length > 0 ? all[all.length - 1]!.at : null };
+		posts[t.id] = lastN(all).map((p) => ({ ...p, mentions: [...p.mentions] }));
 	}
-	const byMember: { [name: string]: UsageView } = {};
-	let calls = 0;
-	for (const [name, a] of src.agents) {
-		byMember[name] = { usd: a.usage.costUsd, llm_calls: a.usage.llmCalls, elapsed_sec: 0 };
-		calls += a.usage.llmCalls;
+	const byTask: { [task: string]: UsageView } = {};
+	for (const [id, u] of src.usageByTask) {
+		const t = src.plan.tasks[id];
+		const from = t?.started_at ? Date.parse(t.started_at) : null;
+		const to = t?.closed_at ? Date.parse(t.closed_at) : src.nowMs;
+		byTask[id] = { usd: u.usd, llm_calls: u.llm_calls, elapsed_sec: from === null ? 0 : Math.max(0, (to - from) / 1000) };
 	}
 	const toolCalls: { [name: string]: ToolCallRecord[] } = {};
 	for (const [name, list] of src.toolCalls) toolCalls[name] = lastN(list);
+	const effects: { [rule: string]: EffectRecord[] } = {};
+	for (const [rule, list] of src.effects) effects[rule] = lastN(list);
 	return {
 		clock: { now: iso(src.nowMs), started_at: iso(src.startedAtMs), elapsed_sec: elapsed },
 		manager: src.manager,
@@ -299,15 +257,15 @@ export function buildStateData(src: StateSource): StateData {
 			remaining_usd: usd_per_trial === null ? null : Math.max(0, usd_per_trial - spent),
 			remaining_sec: wall_clock_sec === null ? null : Math.max(0, wall_clock_sec - elapsed),
 		},
-		plan: { revision: 0, submitted: false, tasks: {} },
+		plan: src.plan,
 		members,
 		threads,
-		usage: { trial: { usd: spent, llm_calls: calls, elapsed_sec: elapsed }, by_member: byMember, by_task: {} },
-		requests: [],
+		usage: { trial: { usd: spent, llm_calls: calls, elapsed_sec: elapsed }, by_member: byMember, by_task: byTask },
+		requests: [...src.requests],
 		decisions: lastN(src.decisions),
 		rulebook: src.rulebook,
 		posts,
 		tool_calls: toolCalls,
-		effects: {},
+		effects,
 	};
 }

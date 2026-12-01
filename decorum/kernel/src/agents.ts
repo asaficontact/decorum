@@ -15,7 +15,7 @@ import type { HookEvents, HookName, JsonValue } from "./api.ts";
 import { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { AgentSession, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { AGENT_TOOLS_DEFAULT, LAST_TEXT_MAX_CHARS, MODEL_RETRIES_MAX, PI_AGENT_DIR, SESSIONS_DIR } from "./constants.ts";
-import { reclaimSteers } from "./delivery.ts";
+import { reclaimSteered, reclaimSteers } from "./delivery.ts";
 import type { ForumEvent } from "./forum.ts";
 import type { RecordAt } from "./hooks.ts";
 import { actorOf, recordToolCall, recordToolResult, toolPaths } from "./hooks.ts";
@@ -118,10 +118,10 @@ export async function createAgent(rt: ForumRuntime, spec: {
 							}
 							const { paths, mutating } = toolPaths(event.toolName, event.input, spec.cwd);
 							const input = (event.input ?? {}) as { [key: string]: JsonValue };
-							const o = runtime.raise("tool.call", { actor: actorOf(spec.name), thread: null, task: null, tool: event.toolName, input, paths, mutating }, { agent: spec.name, tool: event.toolName });
+							const o = runtime.raise("tool.call", { actor: actorOf(spec.name), thread: null, task: null, tool: event.toolName, input, paths, mutating }, { agent: spec.name, tool: event.toolName, toolCallId: event.toolCallId });
 							if (o.effect === "refuse") return { block: true, reason: o.reason! };
 							const command = event.toolName === "bash" && typeof (input as { command?: unknown }).command === "string" ? (input.command as string).slice(0, 200) : "";
-							recordToolCall(runtime, spec.name, event.toolCallId, { seq: o.event.seq, at: o.event.at, tool: event.toolName, paths, mutating, is_error: false, exit_code: null, task: null, command });
+							recordToolCall(runtime, spec.name, event.toolCallId, { seq: o.event.seq, at: o.event.at, tool: event.toolName, paths, mutating, is_error: false, exit_code: null, task: o.event.task, command });
 							await startToolWatch(runtime, spec.name, spec.cwd, event.toolCallId, event.toolName, input, paths);
 						}
 						return undefined;
@@ -242,6 +242,8 @@ export async function runPrompt(rt: ForumRuntime, a: AgentHandle, text: string):
 		log(rt, `${a.name}: prompt failed: ${errorText(e)}`);
 	} finally {
 		a.running = false;
+		// forum v2 keeps steered texts in its mailbox (delivery.ts); the comparison modes in the handle
+		reclaimSteered(rt, a.name);
 		reclaimSteers(rt, a);
 	}
 }

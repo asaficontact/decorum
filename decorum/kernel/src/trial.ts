@@ -9,39 +9,52 @@
 // The rest of what runtime.ts held is split by responsibility (02-architecture.md section 2): agents.ts,
 // manager_loop.ts, member_loop.ts, delivery.ts, limits.ts, trace.ts, tools/*, modes/evomas.ts.
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Model } from "@earendil-works/pi-ai";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { parse as parseYaml } from "yaml";
 import type { AgentHandle, Usage } from "./agents.ts";
 import { createAgent, modelId } from "./agents.ts";
-import { FORUM_LOG_FILE, MANAGER_WAKES_MAX, SUMMARY_FILE, VERSION, WORK_DIR_DEFAULT, WORKER_NUDGES_MAX } from "./constants.ts";
-import { route, wait } from "./delivery.ts";
+import { singleTrial } from "./modes/single.ts";
+import type { Approval, HookName, RoleCardTools, RuleValue, RulebookView, ToolCallRecord } from "./api.ts";
+import { HOOKS } from "./api.ts";
+import { FORUM_LOG_FILE, MANAGER, MANAGER_WAKES_MAX, SUMMARY_FILE, TICK_SEC, VERSION, WORK_DIR_DEFAULT, WORKER_NUDGES_MAX } from "./constants.ts";
+import { checkQuiescence, deliverTo, queueTo, routeMessage, waitFor } from "./delivery.ts";
+import { KERNEL_CONFIG } from "./options.ts";
 import { Forum } from "./forum.ts";
 import type { LegacySummary } from "./modes/legacy_trace.ts";
 import { LegacyForum } from "./modes/legacy_trace.ts";
-import type { RaisedHook, HookFields, Outcome, RecordAt } from "./hooks.ts";
+import type { HookFields, Outcome, RecordAt } from "./hooks.ts";
 import { forumHookHost, HookBus, loadRules } from "./hooks.ts";
 import { startWallTimer, stop, stopAll } from "./limits.ts";
 import type { MemberRecord } from "./member_loop.ts";
-import { authorityLoop } from "./manager_loop.ts";
+import { finalizeMembers, KERNEL } from "./member_loop.ts";
+import { managerLoop } from "./manager_loop.ts";
 import type { AgentReport, ApplyResult, LayerSpec, Topology } from "./modes/evomas.ts";
 import { DEFAULT_AGENTS, DEFAULT_RESERVE, layeredTrial } from "./modes/evomas.ts";
-import { AUTHORITY, authoritySystemPrompt } from "./prompts.ts";
-import type { RulebookView, ToolCallRecord } from "./api.ts";
+import {
+	AUTHORITY,
+	managerPromptContext,
+	renderBrief,
+	renderDigest,
+	renderManager,
+	renderManagerSentBack,
+	renderMember,
+	renderNudge,
+	renderRefusal,
+} from "./prompts.ts";
 import type { Rulebook } from "./rulebook.ts";
-import { legacyRulebookView } from "./rulebook.ts";
+import { BASE_RULEBOOK, legacyRulebookView } from "./rulebook.ts";
 import type { Scheduler, TimerHandle } from "./scheduler.ts";
 import { realScheduler } from "./scheduler.ts";
-import { assignWorkers, authorityTools, mergeWorker } from "./tools/manager.ts";
-import { finishWorker } from "./tools/member.ts";
-import type { ForumHost, WorkerSpec } from "./tools/shared.ts";
-import { overview } from "./tools/shared.ts";
-import type { TrialStats } from "./trace.ts";
-import { buildLegacySummary, buildSummary, emptyStats, errorText, log, TraceLog } from "./trace.ts";
+import { buildReferenceGuide } from "./tools/guide.ts";
+import { managerTools } from "./tools/manager.ts";
+import type { EndReason2, TrialStats } from "./trace.ts";
+import { buildLegacySummary, buildSummary2, emptyStats, errorText, forumEndReason, log, TraceLog, trialStartedEvent } from "./trace.ts";
 import { PlanStore } from "./plan.ts";
-import type { ForumVersion, RuleModes } from "./registry.ts";
-import { ENFORCE_ALL } from "./registry.ts";
+import type { ForumVersion, RoleCard, RuleModes } from "./registry.ts";
+import { buildRegistry, ENFORCE_ALL, loadForumVersion, readRulebookView } from "./registry.ts";
 import { Requests } from "./requests.ts";
 import { commitAll, headSha, prepareGit, removeStaleIndexLock, resetToBase } from "./workspace.ts";
 
@@ -57,7 +70,8 @@ export interface RuntimeOptions {
 	repo: string;
 	outDir: string;
 	mode: Mode;
-	rulebook: Rulebook;
+	/** The legacy (base-0) rulebook: the comparison modes' budget. Forum mode takes its limits from the version; optional there. */
+	rulebook?: Rulebook;
 	/**
 	 * Forum mode: the version folder whose rules/ the trial loads at start (main.ts `--version-dir`, B-1). Required in
 	 * forum mode; the other modes load no rules (K-6) and ignore it. main.ts has already checked the folder
@@ -69,6 +83,11 @@ export interface RuntimeOptions {
 	workerModel: Model<any>;
 	authorityThinking: ThinkingLevel;
 	workerThinking: ThinkingLevel;
+	/** Forum v2 names (D-5) of the four above; when given they win (faux.ts scriptedRuntimeOptions sends both). */
+	managerModel?: Model<any>;
+	memberModel?: Model<any>;
+	managerThinking?: ThinkingLevel;
+	memberThinking?: ThinkingLevel;
 	/** Where isolated worktrees and pi's private agent dir go. Default: <outDir>/../decorum-work under /tmp. */
 	workDir?: string;
 	/** How many times the authority may be woken after ending its turn. */
@@ -101,6 +120,122 @@ export interface RuntimeOptions {
 	 */
 	now?: () => number;
 	log?: (line: string) => void;
+	/** Forum mode: `--set` overrides as given (`key=value`, `thread_types.<type>.<key>=value`; R-25), parsed by registry.ts. */
+	set?: readonly string[];
+	/** Forum mode: `--rule-mode` entries as given (K-7a), parsed by registry.ts. */
+	ruleModes?: readonly string[];
+	/** Tests only: replace parts of the kernel the forum path calls (other streams' modules, the pi session factory). */
+	ports?: Partial<ForumPorts>;
+}
+
+/** The hook bus as the forum path uses it (hooks.ts HookBus; all 20 hooks raisable from M4). */
+export type ForumBus = HookBus;
+
+/**
+ * What the forum path calls in modules other streams own (M4): the version loader (A), the hook bus and delivery
+ * (B), the trace and summary (D), the templates (E), and pi session creation. The defaults are the real functions;
+ * tests inject simple fakes for the parts that are not implemented yet.
+ */
+export interface ForumPorts {
+	loadVersion(dir: string, opts: { readonly set: readonly string[]; readonly ruleModes: readonly string[] }): ForumVersion;
+	makeBus(rt: ForumRuntime): ForumBus;
+	makeTrace(rt: ForumRuntime, logPath: string | undefined): TraceLog;
+	routeMessage: typeof routeMessage;
+	deliverTo: typeof deliverTo;
+	queueTo: typeof queueTo;
+	/** The `wait` tool (delivery.ts). */
+	wait(rt: ForumRuntime, agent: string, timeoutSec: number, signal: AbortSignal | undefined): Promise<string>;
+	/** No member is live any more: return the manager's `wait` and wake its loop. */
+	wakeManager(rt: ForumRuntime): void;
+	createAgent: typeof createAgent;
+	render: {
+		manager: typeof renderManager;
+		member: typeof renderMember;
+		brief: typeof renderBrief;
+		digest: typeof renderDigest;
+		nudge: typeof renderNudge;
+		refusal: typeof renderRefusal;
+		managerSentBack: typeof renderManagerSentBack;
+	};
+	/** The trial's reference guide, rendered (tools/guide.ts over prompts.ts referenceGuide). */
+	referenceGuide(rt: ForumRuntime): string;
+	/** summary.json for forum mode (trace.ts buildSummary2, stream D); `members` is finalizeMembers' result. */
+	buildSummary(rt: ForumRuntime, x: ForumSummaryInputs): { cost_usd?: number; [k: string]: unknown };
+}
+
+export interface ForumSummaryInputs {
+	startedIso: string;
+	baseSha: string | null;
+	endReason: EndReason2;
+	autoCommitted: boolean;
+	commitsUndone: number;
+	members: ReturnType<typeof finalizeMembers>;
+}
+
+/** The real ports. */
+export const DEFAULT_PORTS: ForumPorts = {
+	loadVersion: (dir, opts) => {
+		// K-11: only hooks.ts imports sandbox.ts; it hands out the per-file rule loader (stream B/A) or, until then,
+		// the whole-folder loader, from which this builds the version with no overrides.
+		const rules = new Map(loadRules(dir).map((r) => [r.file, r]));
+		const load = (file: string) => {
+			const r = rules.get(file);
+			if (r === undefined) throw new Error(`rule file ${file} was not loaded`);
+			return r;
+		};
+		return loadForumVersion(dir, { set: opts.set, ruleModes: opts.ruleModes, load, ...KERNEL_CONFIG }) as ForumVersion;
+	},
+	makeBus: (rt) => new HookBus(rt.registry!.registry.rules as never, forumHookHost(rt)) as unknown as ForumBus,
+	makeTrace: (rt, logPath) => new TraceLog({ logPath, now: () => new Date(rt.o.now()) }),
+	routeMessage,
+	deliverTo,
+	queueTo,
+	wait: (rt, agent, t, signal) => waitFor(rt, agent, t, signal),
+	wakeManager: (rt) => rt.authorityWake?.(),
+	createAgent,
+	render: {
+		manager: renderManager,
+		member: renderMember,
+		brief: renderBrief,
+		digest: renderDigest,
+		nudge: renderNudge,
+		refusal: renderRefusal,
+		managerSentBack: renderManagerSentBack,
+	},
+	referenceGuide: buildReferenceGuide,
+	buildSummary: (rt, x) => buildSummary2(rt, x) as unknown as { cost_usd?: number },
+};
+
+/**
+ * A forum version read straight from its folder (rules through hooks.ts's loader, rulebook.yaml, team/, playbook/),
+ * with no `--set` and every rule enforced. Used until registry.ts loadForumVersion (stream A) gets the per-file
+ * loader; also what tests use to load a real version.
+ */
+export function versionFromFolder(dir: string): ForumVersion {
+	const registry = buildRegistry(loadRules(dir));
+	const rulebook = readRulebookView(join(dir, "rulebook.yaml"));
+	const roleCards = new Map<string, RoleCard>();
+	let names: string[] = [];
+	try {
+		names = readdirSync(join(dir, "team")).filter((n) => n.endsWith(".md")).sort();
+	} catch {
+		names = [];
+	}
+	for (const n of names) {
+		const text = readFileSync(join(dir, "team", n), "utf8");
+		const m = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(text);
+		const front = (m ? parseYaml(m[1]!) : {}) as { name?: string; when_to_use?: string; tools?: RoleCardTools; thread_types?: string[] };
+		const name = front.name ?? n.slice(0, -3);
+		roleCards.set(name, { name, when_to_use: front.when_to_use ?? "", tools: front.tools ?? "inherit", thread_types: front.thread_types ?? [], body: (m ? m[2]! : text).trim() });
+	}
+	const read = (f: string) => {
+		try {
+			return readFileSync(join(dir, "playbook", f), "utf8");
+		} catch {
+			return "";
+		}
+	};
+	return { dir, registry, rulebook, overrides: {}, ruleModes: ENFORCE_ALL, roleCards, playbook: { manager: read("manager.md"), member: read("member.md") } };
 }
 
 export interface Summary {
@@ -164,28 +299,32 @@ export interface EvomasSummary {
 	};
 }
 
-export class ForumRuntime implements ForumHost {
+
+export class ForumRuntime {
 	// The trial's state. trial.ts owns it; the modules of the split (agents, manager_loop, member_loop, delivery, limits,
 	// trace, tools/*, modes/evomas) read and change it through the runtime they are handed.
-	/**
-	 * Forum mode's forum (writes forum.jsonl in forum mode). In the comparison modes it is an unused in-memory forum
-	 * with no log: they write their trace through `legacy` (W4.19).
-	 */
+	/** Forum mode's forum (threads, posts, participants; forum.ts). In the comparison modes an unused, empty forum. */
 	readonly forum: Forum;
 	/** Single, vote and peer review: the frozen pre-v2 trace (modes/legacy_trace.ts) they write forum.jsonl with. Null in forum mode. */
 	readonly legacy: LegacyForum | null;
 	readonly rulebook: Rulebook;
-	/** The rulebook as the rules read it (S-10): the legacy rulebook with the effective wall clock. */
+	/** The rulebook as the rules read it (S-10): forum mode's resolved rulebook; the legacy view in the other modes. */
 	readonly rulebookView: RulebookView;
-	/** Forum mode: the rules of the version folder, loaded at trial start (hooks.ts). Null in the other modes (K-6). */
-	readonly hooks: HookBus | null;
-	/** Forum mode: the version folder the rules were loaded from (logged to runtime.log at trial start). */
+	/** Forum mode: the trial's hook bus. Null in the other modes (K-6). */
+	readonly hooks: ForumBus | null;
+	/** Forum mode: the version folder the rules were loaded from. */
 	readonly versionDir: string | null;
 	/** Forum mode: each agent's tool calls the `tool.call` hook allowed, oldest first (S-10b). */
 	readonly toolCalls = new Map<string, ToolCallRecord[]>();
 	/** Tool calls recorded and still running, by pi's tool call id. */
 	readonly pendingToolCalls = new Map<string, ToolCallRecord>();
-	readonly o: Required<Omit<RuntimeOptions, "workDir" | "log" | "now" | "scheduler" | "versionDir">> & { workDir: string; now: () => number; log: (line: string) => void };
+	readonly o: Required<Omit<RuntimeOptions, "workDir" | "log" | "now" | "scheduler" | "versionDir" | "set" | "ruleModes" | "ports" | "rulebook" | "managerModel" | "memberModel" | "managerThinking" | "memberThinking">> & {
+		workDir: string;
+		now: () => number;
+		log: (line: string) => void;
+		set: readonly string[];
+		ruleModes: readonly string[];
+	};
 	/** Every timer the runtime sets goes through this. */
 	readonly scheduler: Scheduler;
 	readonly agents = new Map<string, AgentHandle>();
@@ -194,9 +333,10 @@ export class ForumRuntime implements ForumHost {
 	stopReason = "";
 	readonly abort = new AbortController();
 	authorityWake: (() => void) | null = null;
+	/** The lead agent's wakes (summary `manager_wakes` in forum mode, `authority_wakes` in the others). */
 	authorityWakes = 0;
 	totalWorkers = 0;
-	/** assign_workers calls run one at a time: pi runs a message's tool calls in parallel, and the cap and the names must not race. */
+	/** The kernel's action queue (K-10): spawns run one at a time, so caps and names never race; stopAll awaits it. */
 	assignLock: Promise<unknown> = Promise.resolve();
 	readonly errors: string[] = [];
 	wallTimer: TimerHandle | null = null;
@@ -204,23 +344,36 @@ export class ForumRuntime implements ForumHost {
 	layer: { index: number; end: number; stopped: string | null } | null = null;
 	evomas: EvomasSummary | null = null;
 
-	// ---- forum v2 (M4 S0): inert until the streams switch forum mode over; unused in the comparison modes ----
-	/** The plan: tasks, team, planned threads (plan.ts; stream C). */
+	// ---- forum v2 (M4) ----
+	/** The plan: tasks, team, planned threads (plan.ts). */
 	readonly plan = new PlanStore();
 	/** Requests opened by `defer` (requests.ts; stream B). */
 	readonly requests = new Requests();
-	/** Members by name, in creation order (member_loop.ts; stream C). The manager is not a member. */
+	/** Members by name, in creation order (member_loop.ts). The manager is not a member. */
 	readonly members = new Map<string, MemberRecord>();
-	/** The schema 2 trace (trace.ts; stream D). Inert: writes nothing until forum mode emits through it. */
-	readonly trace = new TraceLog();
-	/** The loaded forum version (registry.ts loadForumVersion; stream A), or null until loaded / outside forum mode. */
+	/** The schema 2 trace (trace.ts; forum.jsonl in forum mode). Inert in the other modes. */
+	readonly trace: TraceLog;
+	/** The loaded forum version, or null outside forum mode. */
 	registry: ForumVersion | null = null;
-	/** --rule-mode, resolved (stream A parses, stream B applies). */
+	/** --rule-mode, resolved. */
 	ruleModes: RuleModes = ENFORCE_ALL;
 	/** Counters for summary.json (trace.ts TrialStats). */
 	readonly stats: TrialStats = emptyStats();
+	/** What the forum path calls in other modules (DEFAULT_PORTS; tests replace parts). */
+	readonly ports: ForumPorts;
+	/** H-6: the last `task.start` refusal reason of each pending task (retried as a probe; resolution 1). */
+	readonly taskStartRefused = new Map<string, string>();
+	private guide: string | null = null;
+	private tickTimer: TimerHandle | null = null;
 
 	constructor(opts: RuntimeOptions) {
+		opts = {
+			...opts,
+			authorityModel: opts.managerModel ?? opts.authorityModel,
+			workerModel: opts.memberModel ?? opts.workerModel,
+			authorityThinking: opts.managerThinking ?? opts.authorityThinking ?? "off",
+			workerThinking: opts.memberThinking ?? opts.workerThinking ?? "off",
+		};
 		const scheduler = opts.scheduler ?? realScheduler;
 		const now = opts.now ?? (() => scheduler.now());
 		this.o = {
@@ -235,35 +388,51 @@ export class ForumRuntime implements ForumHost {
 			workDir: opts.workDir ?? WORK_DIR_DEFAULT,
 			now,
 			log: opts.log ?? ((line) => process.stdout.write(line + "\n")),
+			set: opts.set ?? [],
+			ruleModes: opts.ruleModes ?? [],
 		};
-		// The tighter of the rulebook's clock and the benchmark's is the one enforced, and the one agents are told.
-		const ruleWall = opts.rulebook.budget.wall_clock_sec;
-		const wall = opts.wallClockSec !== undefined ? (ruleWall === null ? opts.wallClockSec : Math.min(ruleWall, opts.wallClockSec)) : ruleWall;
-		this.rulebook = { ...opts.rulebook, budget: { ...opts.rulebook.budget, wall_clock_sec: wall } };
-		this.rulebookView = legacyRulebookView(this.rulebook);
-		// Trial start: the rules load before anything is written; a broken rule file is a configuration error (exit 2, R-16).
+		this.ports = { ...DEFAULT_PORTS, ...opts.ports, render: { ...DEFAULT_PORTS.render, ...opts.ports?.render } };
+		// Trial start: the version loads before anything is written; a broken rule file is a configuration error (exit 2, R-16).
 		if (opts.mode === "forum" && !opts.versionDir) throw new Error("ForumRuntime: forum mode needs the version folder (versionDir; main.ts --version-dir).");
 		this.versionDir = opts.mode === "forum" ? opts.versionDir! : null;
-		this.hooks = this.versionDir !== null ? new HookBus(loadRules(this.versionDir), forumHookHost(this)) : null;
+		let rulebook = opts.rulebook ?? BASE_RULEBOOK;
+		if (this.versionDir !== null) {
+			this.registry = this.ports.loadVersion(this.versionDir, { set: this.o.set, ruleModes: this.o.ruleModes });
+			this.ruleModes = this.registry.ruleModes;
+			// limits.ts reads the legacy budget: forum mode's limits are the version's (R-23)
+			const limits = this.registry.rulebook.limits;
+			rulebook = { ...rulebook, budget: { ...rulebook.budget, usd_per_trial: limits.usd_per_trial, wall_clock_sec: limits.wall_clock_sec } };
+		}
+		// The tighter of the rulebook's clock and the benchmark's is the one enforced, and the one agents are told.
+		const ruleWall = rulebook.budget.wall_clock_sec;
+		const wall = opts.wallClockSec !== undefined ? (ruleWall === null ? opts.wallClockSec : Math.min(ruleWall, opts.wallClockSec)) : ruleWall;
+		this.rulebook = { ...rulebook, budget: { ...rulebook.budget, wall_clock_sec: wall } };
+		this.rulebookView =
+			this.registry !== null ? { ...this.registry.rulebook, limits: { ...this.registry.rulebook.limits, wall_clock_sec: wall } } : legacyRulebookView(this.rulebook);
 		this.scheduler = scheduler;
 		this.startedAtMs = now();
 		mkdirSync(opts.outDir, { recursive: true });
 		const logPath = join(opts.outDir, FORUM_LOG_FILE);
 		const clock = () => new Date(now());
+		this.forum = new Forum({ now: clock });
 		if (opts.mode === "forum") {
-			this.forum = new Forum({ logPath, now: clock });
-			this.forum.subscribe((ev) => route(this, ev));
+			this.trace = this.ports.makeTrace(this, logPath);
 			this.legacy = null;
+			this.hooks = this.ports.makeBus(this);
 		} else {
-			// The comparison modes deliver nothing between agents (route() was a no-op for them): no subscription.
-			this.forum = new Forum({ now: clock });
+			// The comparison modes deliver nothing between agents and raise no hooks; they write the frozen legacy trace.
+			this.trace = new TraceLog();
 			this.legacy = new LegacyForum({ logPath, now: clock });
+			this.hooks = null;
 		}
 	}
 
 	// ---------- the trial ----------
 
 	async run(): Promise<Summary | LegacySummary> {
+		// forum mode returns the schema 2 summary (trace.ts Summary2); typed as the legacy union until the
+		// integrator retires the schema 1 forum tests that read it
+		if (this.o.mode === "forum") return (await this.runForum()) as unknown as Summary;
 		const startedIso = new Date(this.startedAtMs).toISOString();
 		prepareGit(this.o.repo);
 		const baseSha = headSha(this.o.repo);
@@ -272,27 +441,13 @@ export class ForumRuntime implements ForumHost {
 		log(this,
 			`decorum ${VERSION}: mode=${this.o.mode} rulebook=${this.rulebook.name} ${evomas ? "aggregator" : "authority"}=${modelId(this.o.authorityModel)} worker=${this.o.mode === "single" ? "-" : modelId(this.o.workerModel)}${evomas ? ` agents_per_layer=${this.o.agentsPerLayer} reserve=${this.o.aggregatorReserve}` : ""} repo=${this.o.repo}`,
 		);
-		// runtime.log only: forum.jsonl and summary.json (which the goldens compare) do not name the folder.
-		if (this.hooks !== null) log(this, `version: ${this.versionDir} (${this.hooks.rules.length} rules: ${this.hooks.rules.map((r) => r.info.key).join(", ")})`);
 		let endReason = "authority_done";
 		try {
 			if (evomas) {
 				if (!baseSha) throw new Error(`${this.o.repo} has no commit to diff the coding agents' work against.`);
 				endReason = await layeredTrial(this, baseSha);
 			} else {
-				const authority = await createAgent(this, {
-					name: AUTHORITY,
-					role: "authority",
-					cwd: this.o.repo,
-					model: this.o.authorityModel,
-					thinking: this.o.authorityThinking,
-					appendPrompt:
-						this.o.mode === "forum"
-							? authoritySystemPrompt(this.rulebook, { repo: this.o.repo, workerModel: modelId(this.o.workerModel), commitPolicy: this.o.commitPolicy })
-							: "",
-					customTools: (h) => (this.o.mode === "forum" ? authorityTools(this, h) : []),
-				});
-				endReason = await authorityLoop(this, authority);
+				endReason = await singleTrial(this);
 			}
 		} catch (e) {
 			endReason = "error";
@@ -302,6 +457,17 @@ export class ForumRuntime implements ForumHost {
 		if (this.stopped) endReason = this.stopped;
 		await stopAll(this, this.stopped ? this.stopReason : evomas ? `The ${this.o.mode === "vote" ? "vote" : "peer review"} is over.` : "The authority ended the trial.");
 		if (this.wallTimer) this.scheduler.clearTimeout(this.wallTimer);
+		const { autoCommitted, commitsUndone } = this.finishGit(baseSha);
+		const x = { startedIso, baseSha, endReason, autoCommitted, commitsUndone };
+		const summary = buildLegacySummary(this, x);
+		writeFileSync(join(this.o.outDir, SUMMARY_FILE), JSON.stringify(summary, null, 2) + "\n");
+		for (const a of this.agents.values()) a.session.dispose();
+		log(this, `done: end_reason=${endReason} cost=$${summary.cost_usd.toFixed(4)} agents=${summary.agents.length} threads=${summary.forum.threads} posts=${summary.forum.posts}`);
+		return summary;
+	}
+
+	/** End of trial git handling (invariant 5): stale index.lock, then commit everything left or move HEAD back. */
+	private finishGit(baseSha: string | null): { autoCommitted: boolean; commitsUndone: number } {
 		let autoCommitted = false;
 		let commitsUndone = 0;
 		// An agent's git command killed by a stop can leave index.lock behind; no agent is running now.
@@ -317,43 +483,139 @@ export class ForumRuntime implements ForumHost {
 			if (!r.ok) this.errors.push(`could not move HEAD back to the base: ${r.output}`);
 			if (r.commitsUndone) log(this, `agents made ${r.commitsUndone} commit(s); HEAD moved back to the base, every change kept in the working tree`);
 		}
-		const x = { startedIso, baseSha, endReason, autoCommitted, commitsUndone };
-		const summary = this.legacy !== null ? buildLegacySummary(this, x) : buildSummary(this, x);
+		return { autoCommitted, commitsUndone };
+	}
+
+	// ---------- forum mode (Forum v2, M4) ----------
+
+	private async runForum(): Promise<{ cost_usd?: number; [k: string]: unknown }> {
+		const startedIso = new Date(this.startedAtMs).toISOString();
+		// TR-1: trial_started is the first event; stream D's schema 2 paths (limits.ts, agents.ts) switch on it
+		this.trace.emit(trialStartedEvent(this));
+		prepareGit(this.o.repo);
+		const baseSha = headSha(this.o.repo);
+		startWallTimer(this);
+		const v = this.registry!;
+		log(this, `decorum ${VERSION}: mode=forum version=${this.versionDir} rulebook=${v.rulebook.name} manager=${modelId(this.o.authorityModel)} member=${modelId(this.o.workerModel)} repo=${this.o.repo}`);
+		log(this, `version: ${this.versionDir} (${v.registry.rules.length} rules: ${v.registry.rules.map((r) => r.info.key).join(", ")})`);
+		let endReason = "manager_done";
+		try {
+			this.startForum();
+			const prompt = this.ports.render.manager(
+				managerPromptContext(v, { repo: this.o.repo, memberModel: modelId(this.o.workerModel), commitPolicy: this.o.commitPolicy, referenceGuide: this.referenceGuide() }),
+			);
+			const manager = await this.ports.createAgent(this, {
+				name: MANAGER,
+				role: "manager",
+				cwd: this.o.repo,
+				model: this.o.authorityModel,
+				thinking: this.o.authorityThinking,
+				appendPrompt: prompt,
+				customTools: (h) => managerTools(this, h),
+			});
+			endReason = await managerLoop(this, manager);
+		} catch (e) {
+			endReason = "error";
+			this.errors.push(errorText(e));
+			log(this, `error: ${errorText(e)}`);
+		}
+		if (this.stopped) endReason = this.stopped;
+		this.stopTicks();
+		await stopAll(this, this.stopped ? this.stopReason : "The manager ended the trial.");
+		if (this.wallTimer) this.scheduler.clearTimeout(this.wallTimer);
+		const { autoCommitted, commitsUndone } = this.finishGit(baseSha);
+		// F-21: every request still pending expires at trial end
+		if ([...this.requests.all.values()].some((r) => r.state === "pending")) this.requests.expire(new Date(this.o.now()).toISOString(), true);
+		const members = finalizeMembers(this);
+		const summary = this.ports.buildSummary(this, { startedIso, baseSha, endReason: forumEndReason(endReason), autoCommitted, commitsUndone, members });
 		writeFileSync(join(this.o.outDir, SUMMARY_FILE), JSON.stringify(summary, null, 2) + "\n");
 		for (const a of this.agents.values()) a.session.dispose();
-		log(this, `done: end_reason=${endReason} cost=$${summary.cost_usd.toFixed(4)} agents=${summary.agents.length} threads=${summary.forum.threads} posts=${summary.forum.posts}`);
+		const cost = [...this.agents.values()].reduce((s, a) => s + a.usage.costUsd, 0);
+		log(this, `done: end_reason=${forumEndReason(endReason)} cost=$${cost.toFixed(4)} members=${this.members.size} tasks=${this.plan.tasks.size} threads=${this.forum.threads().length}`);
 		return summary;
 	}
 
-	// ---------- ForumHost: what the tools call (tools/*, delivery.ts) ----------
-
-	assignWorkers(by: string, threadId: string, specs: WorkerSpec[]): Promise<string> {
-		return assignWorkers(this, by, threadId, specs);
+	/** Setup (TR-1, kernel option auto_open, H-1, H-20): trial_started, auto-opened threads, trial.start, the clock. */
+	private startForum(): void {
+		const v = this.registry!;
+		// auto_open (03 section 7): one thread per such type, owned by the manager, titled by the type name; no thread.create (resolution 9)
+		for (const [type, t] of Object.entries(v.rulebook.thread_types)) {
+			if (t.auto_open !== true) continue;
+			const th = this.forum.openThread(MANAGER, type, t.description, { type });
+			this.trace.emit({ kind: "thread_opened", thread: this.forum.traceThread(th), actor: KERNEL, thread_type: type });
+		}
+		this.raise("trial.start", { actor: KERNEL, thread: null, task: null }, { agent: "kernel", tool: "trial.start" });
+		this.startTicks();
 	}
 
-	wait(agent: string, timeoutSec: number, signal: AbortSignal | undefined): Promise<string> {
-		return wait(this, agent, timeoutSec, signal);
+	/** H-20: `clock.tick` every TICK_SEC of trial time on the scheduler; none after the trial stops. */
+	private startTicks(): void {
+		const tick = () => {
+			this.tickTimer = null;
+			if (this.stopped) return;
+			const elapsed = Math.round((this.o.now() - this.startedAtMs) / 1000);
+			this.raise("clock.tick", { actor: KERNEL, thread: null, task: null, elapsed_sec: elapsed }, { agent: "kernel", tool: "clock.tick" });
+			checkQuiescence(this);
+			if (!this.stopped) this.tickTimer = this.scheduler.setTimeout(tick, TICK_SEC * 1000);
+		};
+		this.tickTimer = this.scheduler.setTimeout(tick, TICK_SEC * 1000);
 	}
 
-	finishWorker(agent: string, summary: string, evidence: string | undefined): string {
-		return finishWorker(this, agent, summary, evidence);
+	private stopTicks(): void {
+		if (this.tickTimer) this.scheduler.clearTimeout(this.tickTimer);
+		this.tickTimer = null;
 	}
 
-	mergeWorker(worker: string): string {
-		return mergeWorker(this, worker);
+	/** The reference guide (rendered once per trial; K-7a: independent of the rule mode). */
+	referenceGuide(): string {
+		this.guide ??= this.ports.referenceGuide(this);
+		return this.guide;
 	}
 
-	overview(agent: string): string {
-		return overview(this, agent);
+	/** A forum-scoped value of the resolved rulebook (rules and kernel options). */
+	forumOption(key: string): RuleValue | undefined {
+		if (this.registry === null) return key === "workspace" ? this.rulebook.workspace : undefined;
+		return this.registry.rulebook.forum[key];
+	}
+
+	/** A thread type's value (kernel options auto_open, auto_join, or a thread-scoped key). */
+	threadTypeOption(type: string, key: string): RuleValue | undefined {
+		return this.registry?.rulebook.thread_types[type]?.[key];
+	}
+
+	/** The rulebook's thread type names, in rulebook order. */
+	threadTypes(): string[] {
+		return Object.keys(this.registry?.rulebook.thread_types ?? {});
+	}
+
+	/** Kernel option `member.idle_turns` (H-10; default 3). */
+	idleTurns(): number {
+		const n = this.forumOption("member.idle_turns");
+		return typeof n === "number" && n >= 1 ? n : 3;
+	}
+
+	/** The enforced wall clock in seconds (the tighter of the rulebook's and the benchmark's), or null. */
+	wallClockSec(): number | null {
+		return this.rulebook.budget.wall_clock_sec;
 	}
 
 	/** A real raise on the trial's hook bus (hooks.ts). Forum mode only: the other modes raise no hooks (K-6). */
-	raise<H extends RaisedHook>(hook: H, fields: HookFields<H>, at: RecordAt): Outcome<H> {
-		return this.bus().raise(hook, fields, at);
+	raise<H extends HookName>(hook: H, fields: HookFields<H>, at: RecordAt, opts: { readonly approved?: Approval | null } = {}): Outcome<H> {
+		return this.bus().raise(hook, fields, at, opts);
+	}
+
+	/** Adopted resolution 1/2: a probe whose answer is acted on or reported becomes a real recorded raise. */
+	promote<H extends HookName>(probe: Outcome<H>, at: RecordAt): Outcome<H> {
+		return this.bus().promote(probe, at);
+	}
+
+	/** A probe (F-13a): the rules' answer with no action taken. */
+	probe<H extends HookName>(hook: H, fields: HookFields<H>): Outcome<H> {
+		return this.bus().probe(hook, fields);
 	}
 
 	/** The trial's hook bus; throws outside forum mode, where no rule is loaded. */
-	bus(): HookBus {
+	bus(): ForumBus {
 		if (this.hooks === null) throw new Error(`no hook is raised in ${this.o.mode} mode (K-6)`);
 		return this.hooks;
 	}
@@ -363,3 +625,6 @@ export class ForumRuntime implements ForumHost {
 		stop(this, rule, reason, agent, tool);
 	}
 }
+
+/** Every hook name (re-exported for tests that check raise coverage). */
+export const ALL_HOOKS: readonly HookName[] = HOOKS;
