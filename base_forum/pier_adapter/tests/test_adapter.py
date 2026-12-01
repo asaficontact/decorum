@@ -563,8 +563,10 @@ def test_the_rulebook_kwarg_is_replaced_by_version(tmp_path):
     with pytest.raises(ValueError, match="The kwarg rulebook is replaced by version"):
         make(tmp_path, rulebook=str(other))
     legacy = tmp_path / "rulebook.yaml"
-    legacy.write_bytes((VERSIONS_DIR / "v000-base" / "rulebook.yaml").read_bytes())
+    # the Prime runner (deferred) passes base-0's rulebook with no version: that is v000-base0, which it snapshots
+    legacy.write_bytes((VERSIONS_DIR / "v000-base0" / "rulebook.yaml").read_bytes())
     forum = make(tmp_path, rulebook=str(legacy))
+    assert forum.version_name == "v000-base0"
     # the kernel still runs the uploaded version folder: the legacy kwarg changes nothing on the command line
     assert forum.rulebook_path == legacy and forum._command() == make(tmp_path)._command()
     assert make(tmp_path).rulebook_path == VERSIONS_DIR.resolve() / "v000-base" / "rulebook.yaml"

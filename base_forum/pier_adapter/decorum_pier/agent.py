@@ -67,6 +67,9 @@ RUNTIME_DIR = DECORUM_DIR / "kernel"
 VERSIONS_DIR = DECORUM_DIR / "versions"
 # The version a trial runs when the kwarg `version` is not given (cli.md 7.2): v000-base0 until M4, then v000-base.
 DEFAULT_VERSION = "v000-base"
+# The version the Prime runner still runs (its W3.4/W4.14/W4.24 parts are deferred): it passes the legacy kwarg
+# `rulebook` with base-0's bytes and snapshots this folder. Gone with v000-base0 at M4 integration.
+PRIME_LEGACY_VERSION = "v000-base0"
 # A rule key (contracts/layouts.md 2.2) and the rule-mode entries the launcher accepts (cli.md 5.2, 7.2).
 RULE_KEY_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")
 BASE_FORUM_DIR = Path(os.environ.get("DECORUM_BASE_FORUM_DIR", DECORUM_ROOT / "base_forum"))
@@ -124,7 +127,7 @@ def stage_tree(stage: Path, decorum_dir: Path = DECORUM_DIR, version_dir: Path |
     if (decorum_dir / "prompts").is_dir():
         shutil.copytree(decorum_dir / "prompts", stage / "prompts", ignore=ignore, dirs_exist_ok=True)
     if version_dir is None:
-        for candidate in (decorum_dir / "version", decorum_dir / "versions" / DEFAULT_VERSION):
+        for candidate in (decorum_dir / "version", decorum_dir / "versions" / DEFAULT_VERSION, decorum_dir / "versions" / PRIME_LEGACY_VERSION):
             if candidate.is_dir():
                 version_dir = candidate
                 break
@@ -308,6 +311,10 @@ class DecorumForum(BaseInstalledAgent):
         self.worker_model = worker_model
         # The version folder (B-2): a name under decorum/versions/ or a directory path. (Pier's own `version` kwarg,
         # the agent's version, is not used by this adapter: version() reports the kernel package's.)
+        if version in (None, "") and rulebook not in (None, ""):
+            # The Prime runner (pre-M3 layout, deferred): no version kwarg, base-0's rulebook. It snapshots
+            # PRIME_LEGACY_VERSION, so the trial is that version, whose rulebook the check below compares.
+            version = PRIME_LEGACY_VERSION
         self.version_dir = resolve_version(DEFAULT_VERSION if version in (None, "") else version)
         self.version_name = version_name(self.version_dir)
         # The version's rulebook. The kwarg `rulebook` is replaced by `version` (B-2, cli.md 7.2). Only the Prime
