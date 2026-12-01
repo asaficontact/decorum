@@ -13,7 +13,7 @@ cap, the spend with its estimated share, the isolation level, and pass or fail p
 | Q-E4-8 | at most $10 (one session) | Docker, the proposer image, `--config` (`proposer.*`), the key in `key_env` |
 | Q-E6-3 | at most $5 (one real trial) | `phase1-m4`; the trial model keys the launcher reads; Docker (`--backend local`) |
 | Q-E6-4 | at most $8 (three trials, a kill, a resume) | the same; `--dataset` an EVOLVE dataset file, 3 tasks taken |
-| Q-E6-5 | at most $4 (a cap of $1 stops the call) | the same; two tasks of `--dataset` |
+| Q-E6-5 | at most $4 (a call cap of $0.05, below one trial, stops the call) | the same; two tasks of `--dataset` |
 
 The E6 tests (07 Q-E6-3 to Q-E6-5; EA-39) call `evaluate.sh` with `--allow-unlocked` only while no
 `decorum/evolver/kernel.lock` exists (until `phase1-m6a`); once it exists every call runs locked (a note is printed),
@@ -420,7 +420,9 @@ def q_e6_5(args, report: dict) -> dict[str, bool]:
         raise SystemExit("Q-E6-5 needs --dataset; its first two tasks are run")
     tasks = json.loads(Path(args.dataset).read_text())["tasks"][:2]
     out = _out("Q-E6-5", "run") / "out"
-    cap = min(1.0, args.max_cost_usd)  # the call's own cap of $1, within the test's
+    # The call's own cap must be below the cost of one real trial (about $0.5 on the M4 kernel), so the first trial
+    # reaches it and the second is never started; a $1 cap let both run (first paid run, 2026-12-01).
+    cap = min(0.05, args.max_cost_usd)
     done = _evaluate(args, args.dataset, "--tasks", ",".join(tasks), "--attempts", "1", "--concurrency", "1",
                      "--allow-unlocked", "--max-cost-usd", f"{cap:.6f}", "--out", str(out))
     r = _results(out)
@@ -428,7 +430,9 @@ def q_e6_5(args, report: dict) -> dict[str, bool]:
     report.update(spend_usd=r.get("summary", {}).get("cost_usd") or 0.0, exit_codes=[done.returncode], out=str(out))
     started = [p for j in (out / "jobs").iterdir() for p in j.iterdir() if p.is_dir() and not p.name.startswith(".")] \
         if (out / "jobs").is_dir() else []
+    first_cost = (trials[0].get("cost_usd") or 0) if trials else 0
     return {
+        "first_trial_ran_and_passed_the_cap": first_cost > cap,  # else the stop cannot be tested (e.g. a sandbox error)
         "exit_3_max_cost": done.returncode == 3 and r.get("stopped") == "max_cost",
         "second_trial_never_launched": len(trials) == 1 and len(started) == 1,
     }
