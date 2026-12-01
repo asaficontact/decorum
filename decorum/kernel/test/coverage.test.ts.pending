@@ -1,0 +1,32 @@
+// Q-M4-13 (W4.9, with the integrator): across the suite, every (hook, effect) pair the hook table accepts was applied
+// at least once and every pair it does not accept was discarded at least once; every value of every rule and
+// kernel option was in force in some trial; every tool's error path ran; every schema 2 event kind was written; no
+// hook in contracts/hook-status.md is still "declared" only. The lists come from api.ts, hook-effects.json, the
+// v000-base rules, the kernel options, trace.schema.json and hook-status.md (test/coverage-report.ts requirements),
+// so adding a hook, value or event kind without a test fails it.
+//
+// PENDING until the integrated M4 build: it needs the bus to call its observers (stream B), every hook raised
+// (streams B and C), schema 2 traces and summaries (stream D) and hook-status.md updated (W4.13 contract PR). The
+// integrator renames this file to coverage.test.ts. It runs the whole suite once more in a child with collection on
+// (test/coverage-preload.ts), which takes as long as the suite: set DECORUM_COVERAGE_DIR_DONE to a collection made by
+// `node test/coverage-report.ts --run` to reuse it instead.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { gaps, missing, readCoverage, report, requirements, runSuiteWithCoverage } from "./coverage-report.ts";
+
+const SUITE_TIMEOUT_MS = 60 * 60 * 1000;
+
+test("Q-M4-13: the suite covers every (hook, effect) pair, rule and option value, tool error path and trace event kind", { timeout: SUITE_TIMEOUT_MS }, () => {
+	let dir = process.env.DECORUM_COVERAGE_DIR_DONE;
+	if (dir === undefined || dir === "") {
+		const run = runSuiteWithCoverage();
+		assert.equal(run.status, 0, `the suite failed under collection:\n${run.output.slice(-4000)}`);
+		dir = run.dir;
+	}
+	const coverage = readCoverage(dir);
+	const req = requirements();
+	assert.ok(coverage.trials > 0, "no forum trial was observed");
+	const m = missing(coverage, req);
+	assert.equal(gaps(m), 0, report(coverage, req));
+});
