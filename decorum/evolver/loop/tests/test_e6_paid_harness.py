@@ -24,11 +24,13 @@ def run(*args: str, opt_in: bool) -> subprocess.CompletedProcess:
 
 @pytest.mark.parametrize("test,cap", sorted(CAPS.items()))
 def test_paid_e6_tests_refuse_without_opt_in_and_above_their_cap(test, cap):
+    report = EVOLVER / "runs" / "paid-tests" / test / "report.json"
+    before = report.stat().st_mtime_ns if report.exists() else None  # a real paid run may have left one
     refused = run(test, "--max-cost-usd", str(cap), opt_in=False)
     assert refused.returncode == 2 and "DECORUM_PAID_TESTS=1" in refused.stderr
     over = run(test, "--max-cost-usd", str(cap + 0.01), opt_in=True)
     assert over.returncode == 2 and f"cap of ${cap:.2f}" in over.stderr
-    assert not (EVOLVER / "runs" / "paid-tests" / test / "report.json").exists()
+    assert (report.stat().st_mtime_ns if report.exists() else None) == before  # a refusal writes no report
 
 
 def test_paid_e6_caps_are_the_test_plan_s():
