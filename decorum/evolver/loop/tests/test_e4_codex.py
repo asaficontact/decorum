@@ -20,7 +20,8 @@ E4 = LOOP_FIXTURES / "e4"
 LOGS = E4 / "logs"
 KEY = "sk-openai-proposer-test"
 SID = "019b0000-0000-7000-8000-00000000c0de"
-PRICE = {"input": 4.0, "output": 15.0, "cache_read": 0.2, "cache_write": 5.0}
+PRICE = {"input": 4.0, "output": 15.0, "cache_read": 0.2, "cache_write": 10.0}
+ALLOWANCE = 4.0 * proposer.IN_FLIGHT_SEC / 60  # one request in flight at max_usd_per_min 4.00
 CODEX_NAMES = {"PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR", "DECORUM_NODE_MODULES", "OPENAI_API_KEY",
                "CODEX_HOME"}
 
@@ -74,6 +75,8 @@ def test_codex_first_session_command_container_level():
     overrides = [argv[i + 1] for i, a in enumerate(argv) if a == "-c"]
     assert overrides == ['approval_policy="never"', 'web_search="disabled"', "mcp_servers={}"]
     assert "--search" not in argv and "-s" not in argv  # no web search; the container is the sandbox
+    disabled = [argv[i + 1] for i, a in enumerate(argv) if a == "--disable"]
+    assert {"multi_agent", "multi_agent_v2", "hooks", "memories", "fast_mode", "ultrafast_mode"} <= set(disabled)
 
 
 def test_codex_below_container_uses_its_own_sandbox_without_network():
@@ -81,6 +84,7 @@ def test_codex_below_container_uses_its_own_sandbox_without_network():
     assert "--dangerously-bypass-approvals-and-sandbox" not in argv
     overrides = [argv[i + 1] for i, a in enumerate(argv) if a == "-c"]
     assert 'sandbox_mode="workspace-write"' in overrides and "sandbox_workspace_write.network_access=false" in overrides
+    assert "sandbox_workspace_write.exclude_slash_tmp=true" in overrides
 
 
 def test_codex_repair_resumes_the_session_by_id():
@@ -135,12 +139,26 @@ def test_a_proposer_key_equal_to_the_trial_key_is_refused(ws, tmp_path, monkeypa
         proposer.build_env(codex_config(), ws, launch(tmp_path, trial="MOONSHOT_API_KEY=sk-the-same\n"))
 
 
-def test_trials_on_openai_make_the_openai_key_a_trial_key(ws, tmp_path, monkeypatch):
+def test_a_trial_provider_the_launcher_does_not_know_is_refused(ws, tmp_path, monkeypatch):
+    """EA-32 b fails closed: an unknown provider's key cannot be named, so it cannot be kept from the proposer."""
     monkeypatch.setenv("OPENAI_API_KEY", KEY)
     monkeypatch.setenv("WORKER_MODEL", "openai/gpt-6.2-sol")
-    assert proposer.trial_key_names(os.environ) == {"MOONSHOT_API_KEY", "OPENAI_API_KEY"}
-    with pytest.raises(proposer.EnvironmentRefused, match="trial-model key variable: OPENAI_API_KEY"):
+    with pytest.raises(proposer.EnvironmentRefused, match="provider 'openai' is not one the launcher knows"):
         proposer.build_env(codex_config(), ws, launch(tmp_path))
+
+
+def test_the_trial_model_table_matches_the_launcher():
+    import re
+
+    import collect
+
+    assert proposer.TRIAL_MODEL_DEFAULTS == {k: collect.LAUNCHER_DEFAULTS[k] for k in proposer.TRIAL_MODEL_DEFAULTS}
+    script = (support.EVOLVER.parents[1] / "base_forum" / "scripts" / "run_baseline.sh").read_text()
+    for setting, default in proposer.TRIAL_MODEL_DEFAULTS.items():
+        assert f'{setting}="${{{setting}:-{default}}}"' in script
+    case = dict(re.findall(r"^\s+([a-z|-]+)\) key=([A-Z_]+) ;;", script, re.M))
+    table = {provider: key for providers, key in case.items() for provider in providers.split("|")}
+    assert table == proposer.PROVIDER_KEYS
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -269,3 +287,135 @@ def test_the_cost_guard_cap_is_the_callers_when_given(ws, tmp_path, monkeypatch)
     assert result.timed_out and "cost cap of 5.00 USD" in result.log.read_text()
     assert int((ws.out / "turns.txt").read_text()) < 10
     assert result.cost_usd >= 10.0  # an unfinished session: at least the fallback, and never less than the $6 read
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Cost of real-like Codex sessions (codex-cli 0.170: one turn.completed at the end; usage live only in rollouts)
+
+
+def real(monkeypatch, mode: str) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", KEY)
+    use_cli(monkeypatch, f"codex_real_{mode}")
+
+
+def test_a_finished_session_is_charged_its_usage(ws, tmp_path, monkeypatch):
+    real(monkeypatch, "finish")
+    result = proposer.run(ws, codex_config(), launch(tmp_path))
+    assert not result.timed_out and result.exit_code == 0 and (result.cost_usd, result.cost_source) == (6.0, "tokens")
+
+
+def test_the_guard_reads_the_rollout_live_and_stops_the_session_at_its_cap(ws, tmp_path, monkeypatch):
+    real(monkeypatch, "spender")  # never prints a turn.completed: only the rollout shows the spend
+    groups = []
+    real_killpg = proposer.os.killpg
+    monkeypatch.setattr(proposer.os, "killpg", lambda pgid, sig: (groups.append(pgid), real_killpg(pgid, sig)))
+    result = proposer.run(ws, codex_config(timeout_sec=60), launch(tmp_path))
+    assert result.timed_out and result.duration_sec < 15 and len(groups) == 1
+    assert "reached its cost cap of 10.00 USD" in result.log.read_text()
+    assert result.cost_source == "tokens" and result.cost_usd >= 12.0 + ALLOWANCE  # 4 requests and one in flight
+
+
+def test_a_failed_turn_is_charged_what_the_rollout_shows(ws, tmp_path, monkeypatch):
+    real(monkeypatch, "failed")  # turn.failed carries no usage; the rollout shows $15
+    result = proposer.run(ws, codex_config(), launch(tmp_path))
+    assert result.exit_code == 1 and result.cost_source == "tokens"
+    assert result.cost_usd == pytest.approx(15.0 + ALLOWANCE)
+
+
+def test_a_tampered_rollout_falls_back_to_the_time_bound(ws, tmp_path, monkeypatch):
+    real(monkeypatch, "tamper")  # truncates its rollout: usage no longer readable
+    cfg = codex_config(timeout_sec=60)
+    cfg["proposer"]["max_usd_per_min"] = 600.0  # $10 a second, so the bound reaches the cap at once
+    result = proposer.run(ws, cfg, launch(tmp_path))
+    assert result.timed_out and result.duration_sec < 15 and "cost cap" in result.log.read_text()
+    assert result.cost_source == "estimate" and result.cost_usd >= 10.0
+
+
+def test_stray_bytes_before_the_final_event_hide_nothing(ws, tmp_path, monkeypatch):
+    real(monkeypatch, "garbled")  # $30 on a line that starts with stray bytes
+    result = proposer.run(ws, codex_config(), launch(tmp_path))
+    assert result.cost_usd >= 30.0 and result.cost_source == "tokens"
+    assert proposer._log_costs(result.log, codex_config()).garbled
+
+
+def test_a_session_without_a_valid_thread_started_voids_the_candidate(ws, tmp_path, monkeypatch):
+    real(monkeypatch, "noid")
+    result = proposer.run(ws, codex_config(), launch(tmp_path))
+    assert result.launch_failed and result.session_id == ""  # void:proposer_failed, not exit 2 for the run
+    assert "no valid thread.started" in result.log.read_text()
+
+
+def test_the_repair_turn_gets_a_fresh_codex_home_and_is_charged_only_its_own_usage(ws, tmp_path, monkeypatch):
+    real(monkeypatch, "finish")
+    cfg = codex_config()
+    first = proposer.run(ws, cfg, launch(tmp_path, 1))
+    assert (ws.home / ".codex" / "config.toml").exists()  # the first session left configuration, hooks, memories
+    stage0 = tmp_path / "check-result.json"
+    stage0.write_text("[]\n")
+    second = proposer.repair(ws, cfg, launch(tmp_path, 2), first.session_id, stage0)
+    seen = json.loads((ws.out / "repair_home.json").read_text())
+    assert all(p.startswith("sessions") for p in seen) and any(p.endswith(".jsonl") for p in seen)
+    assert (second.cost_usd, second.cost_source) == (6.0, "tokens")  # not the first session's $6 again
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The meters on their own
+
+
+def test_scan_finds_every_event_around_stray_bytes():
+    line = b'\x1b[0mjunk{"type":"turn.completed","usage":{"output_tokens":5}} tail {"type":"x"}'
+    events, clean = proposer._scan(line)
+    assert [e["type"] for e in events] == ["turn.completed", "x"] and not clean
+    assert proposer._scan(b'{"type":"item.completed","item":{"type":"agent_message"}}')[1]
+    assert proposer._scan(b"plain stderr text") == ([], True)
+
+
+def _rollout_line(output_tokens: int) -> str:
+    return json.dumps({"type": "event_msg", "payload": {"type": "token_count", "info": {
+        "total_token_usage": {"input_tokens": 0, "output_tokens": output_tokens}}}}) + "\n"
+
+
+def test_the_rollout_reading_never_falls_and_tampering_is_seen(tmp_path):
+    folder = tmp_path / "sessions" / "2026"
+    folder.mkdir(parents=True)
+    rollout = folder / "rollout-x.jsonl"
+    rollout.write_text(_rollout_line(200_000))
+    meter = proposer._RolloutMeter(tmp_path / "sessions", PRICE, 1000.0)
+    meter.poll()
+    assert meter.reading == pytest.approx(3.0) and meter.usage_seen and not meter.tampered
+    with open(rollout, "a") as f:
+        f.write(_rollout_line(100) + '{"type":"event_msg","payload":{"type":"tok')  # a lower total; a partial line
+    meter.poll()
+    assert meter.reading == pytest.approx(3.0) and not meter.tampered  # never lower; a partial line waits
+    rollout.write_text(_rollout_line(1))  # shrinks
+    meter.poll()
+    assert meter.tampered
+
+
+@pytest.mark.parametrize("damage", ["garbled", "removed"])
+def test_a_garbled_or_removed_rollout_is_tampering(tmp_path, damage):
+    rollout = tmp_path / "sessions" / "rollout-x.jsonl"
+    rollout.parent.mkdir()
+    rollout.write_text(_rollout_line(200_000))
+    meter = proposer._RolloutMeter(tmp_path / "sessions", PRICE, 1000.0)
+    meter.poll()
+    if damage == "garbled":
+        with open(rollout, "a") as f:
+            f.write("not json at all\n")
+    else:
+        rollout.unlink()
+    meter.poll()
+    assert meter.tampered
+
+
+def test_charge_rules_for_unfinished_sessions():
+    cfg = codex_config()
+    seen = proposer._Seen(tokens=5.0)
+    assert proposer._charge(seen, cfg, Path("x"), finished=True, launch_failed=False, readable=True,
+                            minutes=30) == (5.0, "tokens")
+    assert proposer._charge(seen, cfg, Path("x"), finished=False, launch_failed=False, readable=True,
+                            minutes=30) == (10.0, "estimate")  # 5 + one request in flight < the fallback
+    assert proposer._charge(proposer._Seen(tokens=20.0), cfg, Path("x"), finished=False, launch_failed=False,
+                            readable=True, minutes=30) == (pytest.approx(20.0 + ALLOWANCE), "tokens")
+    assert proposer._charge(seen, cfg, Path("x"), finished=False, launch_failed=False, readable=False,
+                            minutes=30) == (120.0, "estimate")  # 30 minutes at 4.00 when usage cannot be read

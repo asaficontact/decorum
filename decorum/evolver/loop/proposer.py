@@ -69,6 +69,12 @@ CLIS = {"claude": CliProfile("claude", "ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR",
 # search, no MCP server, no approval prompt (`-c` overrides, the same on the first session and on the repair turn).
 CODEX_COMMON = ("--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
                 "-c", 'approval_policy="never"', "-c", 'web_search="disabled"', "-c", "mcp_servers={}")
+# Features of codex-cli 0.170.0 (`codex features list`) a proposer session never needs: sub-agents, hooks and memories
+# (state a first session could leave for the repair turn), the Fast and Ultrafast service tiers (their prices are
+# above the configured ones; the model catalog's default tier is the standard one), and the app, plugin, browser,
+# computer-use and image tools.
+CODEX_DISABLED = ("multi_agent", "multi_agent_v2", "hooks", "memories", "fast_mode", "ultrafast_mode",
+                  "image_generation", "apps", "plugins", "browser_use", "computer_use", "in_app_browser")
 SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 
 
@@ -120,6 +126,9 @@ CONTAINER_DIR = LOOP / "container"
 PROBE_OTHER_HOSTS = ("1.1.1.1", "example.com")  # must be unreachable from the session's network (EA-32 c)
 KILL_GRACE_SEC = 10
 MAX_LINE_BYTES = 1_000_000  # the cost guard meters lines up to this length
+UNREAD_GRACE_SEC = 120  # a Codex session whose rollout shows no usage after this long has unreadable usage
+IN_FLIGHT_SEC = 10  # what a request in flight at the end may add: this many seconds of `proposer.max_usd_per_min`
+EVENT_MARK = re.compile(r'\{\s*"type"\s*:')  # where an event can start inside a garbled line
 POLL_SEC = 0.5  # the supervisor's step: descendants noted, log size checked
 WATCH_SEC = 10  # the workspace watchdog's step
 MAX_LOG_BYTES = 50_000_000  # the session log; past it the session is stopped and the round voids
@@ -273,9 +282,10 @@ def _codex_command(cfg: dict, prompt: str, session_id: str | None, *, resume: bo
     (`--dangerously-bypass-approvals-and-sandbox`, which Codex names for externally sandboxed environments); below
     it, Codex's own `workspace-write` sandbox with no network. Codex has no spending cap: the timeout bounds a
     session, and a per-run key with a provider-side limit is the owner's cap (contract notes)."""
-    model = ["-m", cfg["proposer"]["model"]]
+    model = ["-m", cfg["proposer"]["model"], *(x for name in CODEX_DISABLED for x in ("--disable", name))]
     if sandbox:
-        mode = ["-c", 'sandbox_mode="workspace-write"', "-c", "sandbox_workspace_write.network_access=false"]
+        mode = ["-c", 'sandbox_mode="workspace-write"', "-c", "sandbox_workspace_write.network_access=false",
+                "-c", "sandbox_workspace_write.exclude_slash_tmp=true"]
     else:
         mode = ["--dangerously-bypass-approvals-and-sandbox"]
     if not resume:
@@ -403,6 +413,9 @@ def repair(ws: Workspace, cfg: dict, launch: Launch, session_id: str, check_resu
     if Path(launch.log).exists():
         raise SessionRefused(f"a repair turn was already started: {launch.log}")
     _write_new(ws.out, "check-result.json", Path(check_result).read_bytes())
+    cli = cli_profile(cfg)
+    if cli.binary == "codex":  # only the rollouts the resume needs reach the repair turn, nothing else written there
+        workspace.fresh_config_dir(ws, cli.config_dir, keep="sessions")
     return _session(ws, cfg, launch, REPAIR_PROMPT, session_id, resume=True,
                     timeout=float(cfg["proposer"]["repair_timeout_sec"]), docker=docker or run_docker,
                     max_budget_usd=max_budget_usd)
@@ -441,7 +454,6 @@ class _Outcome:
     exit_code: int | None = None
     void: str | None = None  # why the session voids the round although it ran (closest code: proposer_failed)
     cost_capped: bool = False  # the live cost guard ended it (recorded as timed_out: the closest outcome)
-    live: _Seen | None = None  # what the guard read from the output as it streamed, beyond the log's size cap too
 
 
 def _session(ws: Workspace, cfg: dict, launch: Launch, prompt: str, session_id: str | None, *, resume: bool,
@@ -458,11 +470,11 @@ def _session(ws: Workspace, cfg: dict, launch: Launch, prompt: str, session_id: 
     started = datetime.now(timezone.utc)
     t0 = time.monotonic()
     outcome = _Outcome()
+    guard = _Guard(cfg, ws, budget)
     with open(launch.log, "wb") as out, _private_dir() as private:
         try:
             if launch.level == "host_user":
-                outcome = _supervise(inner, env, ws.path, out, timeout, ws, kill=None, host_user=True,
-                                     meter=_Meter(cfg), cap=budget)
+                outcome = _supervise(inner, env, ws.path, out, timeout, ws, kill=None, host_user=True, guard=guard)
             else:
                 env_file = private / "session.env"
                 fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -471,8 +483,7 @@ def _session(ws: Workspace, cfg: dict, launch: Launch, prompt: str, session_id: 
                 with _session_network(cfg, ws, launch.level, docker) as (network, ip):
                     argv = container_command(cfg, ws, inner, env_file=env_file, node_modules=launch.node_modules,
                                              network=network, egress_ip=ip)
-                    outcome = _supervise(argv, _docker_env(), None, out, timeout, ws, host_user=False,
-                                         meter=_Meter(cfg), cap=budget,
+                    outcome = _supervise(argv, _docker_env(), None, out, timeout, ws, host_user=False, guard=guard,
                                          kill=lambda: docker(["kill", container_name(ws)], 30))
         except EgressError as e:
             out.write(f"egress allow-list could not be built: {e}\n".encode())
@@ -480,19 +491,26 @@ def _session(ws: Workspace, cfg: dict, launch: Launch, prompt: str, session_id: 
             if launch.level != "host_user" and not cleanup(ws, docker) and outcome.launched:
                 outcome.void = (f"the session's container {container_name(ws)} could not be shown to be gone; "
                                 "remove it by hand")
+        seen = _log_costs(launch.log, cfg)
+        if guard.codex and not resume and outcome.launched and seen.events and not seen.session_id \
+                and not outcome.void:
+            outcome.void = "the session reported no valid thread.started, so it cannot be resumed"
         if outcome.cost_capped:
             out.write(f"\nthe session reached its cost cap of {budget:.2f} USD; ended as at a timeout\n".encode())
         if outcome.void:
             out.write(f"\nthe round is void: {outcome.void}\n".encode())
     ended = datetime.now(timezone.utc)
-    seen = _log_costs(launch.log, cfg)
-    if outcome.live is not None:  # the charge is never less than what the guard read live
-        seen.cli, seen.tokens = max(seen.cli, outcome.live.cli), max(seen.tokens, outcome.live.tokens)
-        seen.unknown_model = seen.unknown_model or outcome.live.unknown_model
+    guard.poll()
     launch_failed = not outcome.launched or (not outcome.timed_out and not seen.events)
+    garbled = seen.garbled or guard.stream.seen.garbled
     finished = (outcome.launched and outcome.exit_code == 0 and not outcome.timed_out and not outcome.void
-                and seen.last_line_is_result)
-    cost = _charge(seen, cfg, launch.log, finished=finished, launch_failed=launch_failed and not outcome.void)
+                and seen.last_line_is_result and not garbled)
+    seen.cli = max(seen.cli, guard.stream.seen.cli)  # the charge is never less than what the guard read live
+    seen.tokens = max(seen.tokens, guard.stream.seen.tokens, guard.rollout.reading if guard.rollout else 0.0)
+    seen.unknown_model = seen.unknown_model or guard.stream.seen.unknown_model
+    seen.capped = seen.capped or guard.stream.seen.capped or bool(guard.rollout and guard.rollout.capped)
+    cost = _charge(seen, cfg, launch.log, finished=finished, launch_failed=launch_failed and not outcome.void,
+                   readable=guard.readable() and not garbled, minutes=guard.minutes())
     return ProposerResult(
         session_id=session_id or seen.session_id, model=cfg["proposer"]["model"], started_at=_iso(started),
         ended_at=_iso(ended),
@@ -503,13 +521,14 @@ def _session(ws: Workspace, cfg: dict, launch: Launch, prompt: str, session_id: 
 
 
 def _supervise(argv: list[str], env: dict, cwd: Path | None, out, timeout: float, ws: Workspace, *,
-               kill: Callable[[], object] | None, host_user: bool, meter: _Meter, cap: float) -> _Outcome:
+               kill: Callable[[], object] | None, host_user: bool, guard: _Guard) -> _Outcome:
     """Start `argv` in its own process group, its output pumped into the log by the host up to `MAX_LOG_BYTES` and
-    read as it streams by `meter`: the live cost guard. When the running charge reaches `cap` the session is ended
-    exactly as at a timeout (Codex has no spending cap of its own; for Claude Code it backs `--max-budget-usd`).
-    Every `POLL_SEC` the host notes the session's descendants (`host_user`: by parent pid, start time and uid, from
-    launch on), and every `WATCH_SEC` it checks the space used under the writable folders. A timeout, an oversized
-    log or an oversized workspace stops it.
+    read as it streams by `guard.stream`. Every `POLL_SEC` the live cost guard estimates the session's spend
+    (`_Guard.estimate`: the stream, Codex's rollouts, and the time bound when usage is not readable); at
+    `guard.cap` the session is ended exactly as at a timeout (Codex has no spending cap of its own; for Claude Code
+    it backs `--max-budget-usd`). Every `POLL_SEC` the host also notes the session's descendants (`host_user`: by
+    parent pid, start time and uid, from launch on), and every `WATCH_SEC` it checks the space used under the
+    writable folders. A timeout, an oversized log or an oversized workspace stops it.
 
     The host kills only what it launched (orchestrator decision): `kill` (the container by name), the process group
     of the command it started, and the descendants it noted. The group is signalled while its leader is still
@@ -524,10 +543,9 @@ def _supervise(argv: list[str], env: dict, cwd: Path | None, out, timeout: float
         out.write(f"launch failed: {e}\n".encode())
         return outcome
     outcome.launched = True
-    overflow, over_cap = threading.Event(), threading.Event()
-    pump = threading.Thread(target=_pump, args=(proc.stdout, out, overflow, meter, cap, over_cap), daemon=True)
+    overflow = threading.Event()
+    pump = threading.Thread(target=_pump, args=(proc.stdout, out, overflow, guard.stream), daemon=True)
     pump.start()
-    outcome.live = meter.seen
     started = time.time()
     tracked: dict[int, tuple[int, str]] = {}
     deadline, next_watch = time.monotonic() + timeout, 0.0
@@ -540,7 +558,7 @@ def _supervise(argv: list[str], env: dict, cwd: Path | None, out, timeout: float
                 break
             if host_user:
                 _track(tracked, proc.pid)
-            if over_cap.is_set():  # recorded as a timeout: stage 0 runs on what is on disk (02 EA-32 g)
+            if guard.estimate() >= guard.cap:  # recorded as a timeout: stage 0 runs on what is on disk (EA-32 g)
                 outcome.timed_out = outcome.cost_capped = True
                 break
             if overflow.is_set():
@@ -597,10 +615,9 @@ def _exited(pid: int) -> int | None:
     return info.si_status if info.si_code == os.CLD_EXITED else -info.si_status
 
 
-def _pump(src, out, overflow: threading.Event, meter: _Meter, cap: float, over_cap: threading.Event) -> None:
+def _pump(src, out, overflow: threading.Event, meter: _Meter) -> None:
     """Copy the session's output into the log, at most `MAX_LOG_BYTES` (the rest is read and dropped), and feed every
-    complete line to `meter`; `over_cap` is set once the running charge reaches `cap`. A line longer than
-    `MAX_LINE_BYTES` is not metered (no event of the CLI is that long)."""
+    complete line to `meter`. A line longer than `MAX_LINE_BYTES` is not metered (no event of a CLI is that long)."""
     written, pending = 0, b""
     while chunk := os.read(src.fileno(), 1 << 16):
         if written < MAX_LOG_BYTES:
@@ -614,8 +631,6 @@ def _pump(src, out, overflow: threading.Event, meter: _Meter, cap: float, over_c
             meter.feed(line)
         if len(pending) > MAX_LINE_BYTES:
             pending = b""
-        if meter.cost >= cap:
-            over_cap.set()
 
 
 def _over_space(ws: Workspace) -> str | None:
@@ -769,45 +784,61 @@ def _started_after(lstart: str, since: float) -> bool:
 
 @dataclass
 class _Seen:
-    """What a session log shows about cost, read line by line."""
+    """What a session's output shows about cost, read line by line."""
 
     events: int = 0
     cli: float = 0.0  # the largest `total_cost_usd` of any `result` event
-    tokens: float = 0.0  # every message id at its largest priced usage
+    tokens: float = 0.0  # Claude Code: every message id at its largest priced usage; Codex: the turns, summed
     capped: bool = False  # a figure was absurd and was capped at the ceiling
     session_id: str = ""  # Codex: the id of its first `thread.started` event
     unknown_model: bool = False  # a message of a model missing from the price table
-    last_line_is_result: bool = False  # the last non-empty line of the log is a `result` event
+    garbled: bool = False  # a line held an event that was not a clean line of its own (stray bytes around it)
+    last_line_is_result: bool = False  # the last non-empty line is the CLI's final event, clean
 
 
-def parse_cost(log_path: Path, cfg: dict, *, finished: bool = False,
-               launch_failed: bool = False) -> tuple[float, str] | None:
-    """(usd, source) of one session, never 0, and never lowered by what the session itself printed: the largest of
-    every `result` event's `total_cost_usd` (`cli`) and the token usage of the assistant messages (`tokens`): each
-    message id at its largest usage, priced with `proposer.prices`, a message of a model missing from the table at
-    the table's highest prices (never dropped). Every figure is read defensively (no NaN, infinity, negative or
-    unreadable number counts) and capped at `COST_CEILING_FACTOR` times the fallback, logged when capped. When the
-    session did not finish with exit 0 and its own final `result` as the last line (`finished` false: a timeout,
-    a kill, a crash, a void), or a model missing from the table appears (02 EA-23), `proposer.fallback_cost_usd`
-    is a floor (`estimate` when it is the largest). With no
-    signal at all, the fallback. For a launch failure (EA-32 h) with no cost in its log: None, and the loop writes
-    no spend entry (orchestrator decision; EA-25 forbids recording 0, not recording nothing)."""
-    return _charge(_log_costs(log_path, cfg), cfg, log_path, finished=finished, launch_failed=launch_failed)
+def parse_cost(log_path: Path, cfg: dict, *, finished: bool = False, launch_failed: bool = False,
+               readable: bool = True, minutes: float = 0.0) -> tuple[float, str] | None:
+    """(usd, source) of one session from its log, never 0, and never lowered by what the session itself printed
+    (`_charge`). The loop calls it for a session it lost (a crash): not finished, so the fallback is a floor."""
+    return _charge(_log_costs(log_path, cfg), cfg, log_path, finished=finished, launch_failed=launch_failed,
+                   readable=readable, minutes=minutes)
 
 
-def _charge(seen: _Seen, cfg: dict, log_path: Path, *, finished: bool, launch_failed: bool) -> tuple[float, str] | None:
+def _charge(seen: _Seen, cfg: dict, log_path: Path, *, finished: bool, launch_failed: bool, readable: bool,
+            minutes: float) -> tuple[float, str] | None:
+    """The charge of a session (EA-23; raise-only, orchestrator decisions of 1 December 2026):
+
+    - the reading is the largest of the CLI's cost field (`cli`) and the priced token usage (`tokens`);
+    - finished cleanly (exit 0, the CLI's final event as the last line, no garbled line), no unknown model: the
+      reading, or the fallback when there is none;
+    - not finished (timeout, kill, cost cap, crash, void) with readable usage: at least the reading plus one request
+      in flight (`IN_FLIGHT_SEC` of `proposer.max_usd_per_min`), and at least the fallback;
+    - not finished and usage not readable (a garbled line; for Codex, a rollout that is missing, tampered with or
+      silent): also at least `minutes` x `proposer.max_usd_per_min`, the time bound;
+    - a launch failure (EA-32 h): the reading, or None (no spend entry) when there is none.
+    Every figure is read defensively and capped at `COST_CEILING_FACTOR` times the fallback (logged)."""
     fallback = cfg["proposer"]["fallback_cost_usd"]
-    if not _positive(fallback):
+    if not positive(fallback):
         raise ValueError("proposer.fallback_cost_usd must be above 0 (EA-25)")
     if seen.capped:
         log.warning("proposer cost of %s held a figure over the ceiling; it was capped", log_path)
     best = max([(seen.cli, "cli"), (seen.tokens, "tokens")], key=lambda s: s[0])
     if launch_failed:
         return best if best[0] > 0 else None
-    if best[0] > 0 and ((finished and not seen.unknown_model) or best[0] >= fallback):
+    if finished and not seen.unknown_model and best[0] > 0:
         return best
-    log.warning("proposer cost of %s is the estimate %.2f USD", log_path, fallback)
-    return float(fallback), "estimate"
+    candidates = [(float(fallback), "estimate")]
+    if not finished:
+        rate = float(cfg["proposer"]["max_usd_per_min"])
+        if readable:
+            best = (best[0] + rate * IN_FLIGHT_SEC / 60, best[1]) if best[0] > 0 else best
+        else:
+            candidates.append((minutes * rate, "estimate"))
+    charge = max([best, *candidates], key=lambda s: s[0])
+    charge = (min(charge[0], COST_CEILING_FACTOR * float(fallback)), charge[1])  # the ceiling holds for the total too
+    if charge[1] == "estimate":
+        log.warning("proposer cost of %s is the estimate %.2f USD", log_path, charge[0])
+    return charge
 
 
 def _log_costs(log_path: Path, cfg: dict) -> _Seen:
@@ -823,12 +854,12 @@ def _log_costs(log_path: Path, cfg: dict) -> _Seen:
 
 
 class _Meter:
-    """The charge signals of one session, line by line: the same reading for the finished log (`_log_costs`) and,
-    live, for the output the host pumps while the session runs (the cost guard). Claude Code: the largest
-    `total_cost_usd` of any `result`, and each assistant message id at its largest priced usage. Codex: no cost
-    field; `thread.started` names the session and each `turn.completed` adds its usage, priced with the configured
-    model's prices (the events do not name the model). A model missing from the table is priced at the table's
-    highest prices (and the fallback is then a floor). Forged lines can only add."""
+    """The charge signals of a session's output, line by line: the same reading for the finished log (`_log_costs`)
+    and, live, for the output the host pumps while the session runs. Claude Code: the largest `total_cost_usd` of any
+    `result`, and each assistant message id at its largest priced usage. Codex: no cost field; `thread.started`
+    names the session and each `turn.completed` adds its usage, priced with the configured model's prices (the
+    events do not name the model). A model missing from the table is priced at the table's highest prices (and the
+    fallback is then a floor). Every event found in a line counts, even in a garbled line: forged lines only add."""
 
     def __init__(self, cfg: dict):
         self.prices = {m: p for m, p in (cfg["proposer"].get("prices") or {}).items() if isinstance(p, dict)}
@@ -845,52 +876,193 @@ class _Meter:
     def cost(self) -> float:
         return max(self.seen.cli, self.seen.tokens)
 
-    def feed(self, line: bytes) -> None:
-        if not line.strip():
-            return
-        e = _parse_line(line)
-        is_final = e is not None and e.get("type") == self.cli.final_event
-        self.seen.last_line_is_result = is_final
-        if e is None:
-            return
-        self.seen.events += 1
-        if self.cli.binary == "codex":
-            self._codex(e, is_final)
-        else:
-            self._claude(e)
-
-    def _price(self, model: object) -> Mapping:
+    def price(self, model: object) -> Mapping:
         known = isinstance(model, str) and model in self.prices
         self.seen.unknown_model = self.seen.unknown_model or not known
         return self.prices[model] if known else self.highest
+
+    def feed(self, line: bytes) -> None:
+        if not line.strip():
+            return
+        events, clean = _scan(line)
+        if not events and clean:  # plain text (stderr) that names no event: the final event is no longer last
+            self.seen.last_line_is_result = False
+            return
+        self.seen.garbled = self.seen.garbled or not clean
+        self.seen.last_line_is_result = clean and events[0].get("type") == self.cli.final_event
+        for e in events:
+            self.seen.events += 1
+            if self.cli.binary == "codex":
+                self._codex(e)
+            else:
+                self._claude(e)
 
     def _claude(self, e: dict) -> None:
         if e.get("type") == "result":
             self.seen.cli = max(self.seen.cli, _capped(_number(e.get("total_cost_usd")), self.ceiling, self.seen))
         msg = e.get("message") if e.get("type") == "assistant" else None
         if isinstance(msg, dict) and isinstance(msg.get("usage"), dict):
-            price = self._price(msg.get("model"))
+            price = self.price(msg.get("model"))
             key = msg.get("id") if isinstance(msg.get("id"), str) else f"#{self.seen.events}"
             cost = _capped(_usage_cost(msg["usage"], price), self.ceiling, self.seen)
             self._by_message[key] = max(self._by_message.get(key, 0.0), cost)
             self.seen.tokens = _capped(sum(self._by_message.values()), self.ceiling, self.seen)
 
-    def _codex(self, e: dict, is_final: bool) -> None:
+    def _codex(self, e: dict) -> None:
         if e.get("type") == "thread.started" and not self.seen.session_id and isinstance(e.get("thread_id"), str) \
                 and SESSION_ID.fullmatch(e["thread_id"]):
             self.seen.session_id = e["thread_id"]
-        if is_final and isinstance(e.get("usage"), dict):
-            self._turns += _capped(_codex_usage_cost(e["usage"], self._price(self.model)), self.ceiling, self.seen)
+        if e.get("type") == "turn.completed" and isinstance(e.get("usage"), dict):
+            self._turns += _capped(_codex_usage_cost(e["usage"], self.price(self.model)), self.ceiling, self.seen)
             self.seen.tokens = _capped(self._turns, self.ceiling, self.seen)
 
 
+class _RolloutMeter:
+    """Live usage of a Codex session from Codex's own records: the rollout files under `$CODEX_HOME/sessions/`, one
+    JSON object per line, where every request adds an `event_msg` `token_count` whose `info.total_token_usage` is
+    the thread's cumulative usage (codex-cli 0.170.0: `TokenCountEvent { info: TokenUsageInfo { total_token_usage,
+    last_token_usage, .. }, rate_limits }`; `TokenUsage { input_tokens, cached_input_tokens,
+    cache_write_input_tokens, output_tokens, reasoning_output_tokens, total_tokens, .. }`). Any `total_token_usage`
+    object found in a line counts. The session can write there, so the reading is a running maximum that never
+    falls, and a rollout that disappears, shrinks or holds a garbled complete line marks the meter `tampered`. The
+    `baseline` is what the rollouts held when the session started (a resumed session's rollout already holds the
+    first session's usage)."""
+
+    def __init__(self, folder: Path, price: Mapping, ceiling: float):
+        self.folder, self.price, self.ceiling = folder, price, ceiling
+        self.sizes: dict[str, int] = {}
+        self.tails: dict[str, bytes] = {}
+        self.best: dict[str, float] = {}
+        self.baseline = 0.0
+        self.tampered = self.usage_seen = self.capped = False
+
+    def start(self) -> None:
+        self.poll()
+        self.baseline, self.usage_seen = sum(self.best.values()), False
+
+    @property
+    def reading(self) -> float:
+        total = max(sum(self.best.values()) - self.baseline, 0.0)
+        if total > self.ceiling:
+            self.capped = True
+            return self.ceiling
+        return total
+
+    def poll(self) -> None:
+        if self.tampered:
+            return
+        if not os.path.lexists(self.folder):
+            self.tampered = bool(self.sizes)
+            return
+        found: set[str] = set()
+        try:
+            for rel, st, dirfd, name in workspace.walk(self.folder, max_entries=10_000):
+                if not (stat.S_ISREG(st.st_mode) and rel.endswith(".jsonl")):
+                    continue
+                found.add(rel)
+                old = self.sizes.get(rel, 0)
+                if st.st_size < old:
+                    self.tampered = True
+                    return
+                if st.st_size > old:
+                    self._read(rel, workspace.read_range(dirfd, name, old, st.st_size))
+                    self.sizes[rel] = st.st_size
+        except workspace.TreeError:
+            self.tampered = True
+            return
+        if set(self.sizes) - found:
+            self.tampered = True
+
+    def _read(self, rel: str, data: bytes | None) -> None:
+        if data is None:  # no longer a regular file
+            self.tampered = True
+            return
+        *lines, self.tails[rel] = (self.tails.get(rel, b"") + data).split(b"\n")
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line)
+            except (ValueError, RecursionError):
+                self.tampered = True
+                continue
+            for usage in _total_usages(record):
+                self.usage_seen = True
+                self.best[rel] = max(self.best.get(rel, 0.0), _codex_usage_cost(usage, self.price))
+
+
+def _total_usages(value: object, depth: int = 0) -> Iterator[dict]:
+    """Every `total_token_usage` object inside a rollout record."""
+    if depth > 8:
+        return
+    if isinstance(value, dict):
+        usage = value.get("total_token_usage")
+        if isinstance(usage, dict):
+            yield usage
+        for child in value.values():
+            yield from _total_usages(child, depth + 1)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _total_usages(child, depth + 1)
+
+
+class _Guard:
+    """The live cost guard of one session (orchestrator decisions of 1 December 2026). `estimate()`, called every
+    `POLL_SEC`, is the running reading (the stream; for Codex also its rollouts) and, while usage is not readable,
+    at least the time bound `minutes()` x `proposer.max_usd_per_min`, so a session is stopped at `cap` even when it
+    hides its usage. The session's charge uses the same readings (`_charge`)."""
+
+    def __init__(self, cfg: dict, ws: Workspace, cap: float):
+        self.cap, self.rate = cap, float(cfg["proposer"]["max_usd_per_min"])
+        self.stream = _Meter(cfg)
+        self.codex = cli_profile(cfg).binary == "codex"
+        self.rollout = None
+        if self.codex:
+            self.rollout = _RolloutMeter(ws.home / cli_profile(cfg).config_dir / "sessions",
+                                         self.stream.price(self.stream.model), self.stream.ceiling)
+            self.rollout.start()
+        self.t0 = time.monotonic()
+
+    def minutes(self) -> float:
+        return (time.monotonic() - self.t0) / 60
+
+    def poll(self) -> None:
+        if self.rollout is not None:
+            self.rollout.poll()
+
+    def readable(self) -> bool:
+        if self.stream.seen.garbled:
+            return False
+        if self.rollout is None:
+            return True
+        return not self.rollout.tampered and (self.rollout.usage_seen
+                                              or time.monotonic() - self.t0 < UNREAD_GRACE_SEC)
+
+    def estimate(self) -> float:
+        self.poll()
+        reading = max(self.stream.cost, self.rollout.reading if self.rollout else 0.0)
+        return reading if self.readable() else max(reading, self.minutes() * self.rate)
+
+
+def metered_usd(ws: Workspace, cfg: dict, log_path: Path) -> float:
+    """What a finished session's own records show it spent, with no floor and no bound: its log and, for Codex, its
+    rollouts. The paid test fails a charge that rests on the fallback alone."""
+    meter = _Meter(cfg)
+    seen = _log_costs(log_path, cfg)
+    reading = max(seen.cli, seen.tokens)
+    if cli_profile(cfg).binary == "codex":
+        rollout = _RolloutMeter(ws.home / cli_profile(cfg).config_dir / "sessions", meter.price(meter.model),
+                                meter.ceiling)
+        rollout.poll()
+        reading = max(reading, rollout.reading)
+    return reading
+
+
 def _codex_usage_cost(usage: dict, price: Mapping) -> float:
-    """OpenAI usage: `input_tokens` includes the cached ones; reasoning is billed as output, counted from
-    `total_tokens` when `output_tokens` leaves it out."""
+    """OpenAI usage: `input_tokens` includes the cached ones; reasoning tokens are added to the output (raise-only:
+    0.170's usage has no total that would tell whether the output already holds them)."""
     inp, cached = _number(usage.get("input_tokens")), _number(usage.get("cached_input_tokens"))
-    out, reasoning = _number(usage.get("output_tokens")), _number(usage.get("reasoning_output_tokens"))
-    if reasoning and _number(usage.get("total_tokens")) >= inp + out + reasoning:
-        out += reasoning  # reasoning reported apart from the output
+    out = _number(usage.get("output_tokens")) + _number(usage.get("reasoning_output_tokens"))
     total = (max(inp - cached, 0.0) * _number(price.get("input")) + min(cached, inp) * _number(price.get("cache_read"))
              + _number(usage.get("cache_write_input_tokens")) * _number(price.get("cache_write"))
              + out * _number(price.get("output"))) / 1e6
@@ -924,28 +1096,46 @@ def _capped(x: float, ceiling: float, seen: _Seen) -> float:
     return x
 
 
-def _parse_line(line: bytes) -> dict | None:
-    """One stream line as an event (a JSON object with a `type`), or None (stderr, a line cut by a kill)."""
+def _scan(line: bytes) -> tuple[list[dict], bool]:
+    """The events in one output line and whether the line is clean (exactly one event, or no event at all). A line
+    that is not one clean event is searched for every `{"type":` it holds, each decoded on its own (`raw_decode`), so
+    stray bytes around an event never hide it."""
+    text = line.strip().decode("utf-8", errors="replace")
+    if not text:
+        return [], True
     try:
-        e = json.loads(line)
+        e = json.loads(text)
     except (ValueError, RecursionError):
-        return None
-    return e if isinstance(e, dict) and "type" in e else None
+        e = None
+    if isinstance(e, dict) and "type" in e:
+        return [e], True
+    found, decoder, after = [], json.JSONDecoder(), 0
+    for mark in EVENT_MARK.finditer(text):
+        if mark.start() < after:
+            continue  # inside an event already decoded
+        try:
+            obj, end = decoder.raw_decode(text, mark.start())
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(obj, dict) and "type" in obj:
+            found.append(obj)
+            after = end
+    return found, not EVENT_MARK.search(text)
 
 
 def read_events(log_path: Path) -> Iterator[dict]:
-    """The events of a stream log, read line by line."""
+    """The events of a stream log, read line by line (`_scan`)."""
     try:
         f = open(log_path, "rb")
     except FileNotFoundError:
         return
     with f:
         for line in f:
-            if (e := _parse_line(line)) is not None:
-                yield e
+            yield from _scan(line)[0]
 
 
-def _positive(x: object) -> bool:
+def positive(x: object) -> bool:
+    """A finite figure above 0 (`_number`)."""
     return _number(x) > 0 and math.isfinite(_number(x))
 
 
@@ -1088,12 +1278,16 @@ PROVIDER_KEYS = {"moonshotai": "MOONSHOT_API_KEY", "moonshotai-cn": "MOONSHOT_AP
 
 
 def trial_key_names(environ: Mapping[str, str]) -> set[str]:
-    """The key variables the trials use (EA-32 b): one per trial model's provider, the launcher's table first, else
-    the provider's conventional `<PROVIDER>_API_KEY` (the name LiteLLM reads)."""
+    """The key variables the trials use (EA-32 b): one per trial model's provider, from the launcher's table. A
+    provider the table does not know is refused (fail closed), never guessed."""
     names = set()
     for setting, default in TRIAL_MODEL_DEFAULTS.items():
-        provider = (environ.get(setting) or default).split("/", 1)[0]
-        names.add(PROVIDER_KEYS.get(provider) or re.sub(r"[^A-Z0-9]", "_", provider.upper()) + "_API_KEY")
+        model = environ.get(setting) or default
+        provider = model.split("/", 1)[0]
+        if provider not in PROVIDER_KEYS:
+            raise EnvironmentRefused(f"{setting}={model}: provider {provider!r} is not one the launcher knows, so its "
+                                     "key cannot be kept from the proposer (EA-32 b)")
+        names.add(PROVIDER_KEYS[provider])
     return names
 
 

@@ -233,9 +233,9 @@ def test_q_e4_5_an_unfinished_session_is_charged_at_least_the_fallback():
 def test_q_e4_5_a_session_can_only_raise_its_cost():
     # a forged low result and a forged smaller usage for the same message id change nothing
     expected = (5_000_000 * 3 + 500_000 * 15) / 1e6
-    for finished in (True, False):
-        usd, source = cost("forged_low_cost.jsonl", finished)
-        assert source == "tokens" and usd == pytest.approx(expected)
+    for finished, in_flight in ((True, 0.0), (False, 4.0 * proposer.IN_FLIGHT_SEC / 60)):
+        usd, source = cost("forged_low_cost.jsonl", finished)  # unfinished: plus one request in flight
+        assert source == "tokens" and usd == pytest.approx(expected + in_flight)
 
 
 REAL_15 = '{"type":"assistant","message":{"id":"r1","model":"claude-test-1","usage":{"input_tokens":5000000}}}'

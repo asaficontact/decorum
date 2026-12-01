@@ -49,6 +49,8 @@ are never refused.
   per-run key below stays the only hard cap.
 - A session whose CLI never reached its first event records no spend entry, unless its log holds a cost, which is
   then charged; `result-N.json` then has `cost_usd` and `cost_source` null.
-- Owner action recommended before any paid round (required in effect with Codex, which has no cap of its own): give
-  each run its own proposer API key (an OpenAI project key) with a spending limit set at the provider, so a session
-  that hides its cost from the log cannot spend beyond it.
+- Precondition of every paid round (owner action; the runbook's first step before Q-E4-8 and the rounds): each run
+  has its own proposer API key (an OpenAI project key) with a spending limit set at the provider. It is the hard
+  backstop: the host's guard and charge rules (02 EA-23 as amended with O-6) bound what a session can spend and is
+  charged, but a session that hides its usage can only be stopped by the time bound, and a request in flight at the
+  end is billed whatever the host does.

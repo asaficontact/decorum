@@ -304,9 +304,10 @@ eval: { concurrency_full: 4, concurrency_sentinel: 1, concurrency_small: 3,   # 
 proposer: { kind: claude_code,                  # claude_code (a real CLI session) | fake
             cli: codex,                         # claude | codex: the coding-agent CLI (owner decision O-6)
             model: gpt-6.2-sol, key_env: OPENAI_API_KEY, timeout_sec: 2700, repair_timeout_sec: 900,
-            prices: { gpt-6.2-sol: { input: 4.00, output: 15.00, cache_read: 0.20, cache_write: 5.00 } },
-                                                # model id -> USD per million tokens (OpenAI's long-context rates)
-            fallback_cost_usd: 10.00,
+            prices: { gpt-6.2-sol: { input: 4.00, output: 15.00, cache_read: 0.20, cache_write: 10.00 } },
+                                                # model id -> USD per million tokens (long-context, standard tier)
+            fallback_cost_usd: 10.00,           # also each session's cost cap (the live cost guard, EA-23)
+            max_usd_per_min: 4.00,              # the time bound of a session whose usage cannot be read (EA-23)
             isolation_level: container,         # the level this run requires: container | container_open_net | host_user
             isolation_accepted: false,          # true only with the owner's written acceptance in preregistration.md
             container_image: <image>, api_host: api.openai.com }              # EA-48
@@ -338,7 +339,7 @@ stage0: { gate_timeout_sec: 1800 }
 | `datasets.*` | The three splits (`05` section 2), each a dataset file (sync row 14). `archive.add_attempts` accepts only `datasets.evolve`; results of `validation` and `test` are read and written by `finalists.py` only. The one other reader of all three is `leak.py`, which loads their task text on the host for the leak scan of G0.7 and never returns held-out text (D8) |
 | `backend` | Passed to `evaluate.sh --backend`, except `fake`, which selects `fake/backend.py`. `prime` is real: it launches through `scripts/run_prime.py` (R24) |
 | `eval.*` | Flags for `evaluate.sh` (section 6), the total concurrency cap (EA-52) and the fallback cost of a trial that reports none (EA-24). Every reserve of section 7 is a number of planned trials times `eval.fallback_trial_cost_usd` (D1) |
-| `proposer.*` | Section 9 and EA-23. `isolation_level`, `isolation_accepted`, `container_image` and `api_host` are EA-48. `cli` (added by owner decision O-6, 1 December 2026) chooses the coding-agent CLI: `claude` (Claude Code) or `codex` (the Codex CLI, `codex exec`); the run uses `codex` with `gpt-6.2-sol`. `prices` holds OpenAI's long-context rates of `gpt-6.2-sol` (input above 272K tokens; short context is $2.00, $10.00, $0.10, $2.50), an upper bound for every request |
+| `proposer.*` | Section 9 and EA-23. `isolation_level`, `isolation_accepted`, `container_image` and `api_host` are EA-48. `cli` (added by owner decision O-6, 1 December 2026) chooses the coding-agent CLI: `claude` (Claude Code) or `codex` (the Codex CLI, `codex exec`); the run uses `codex` with `gpt-6.2-sol`. `prices` holds OpenAI's long-context standard-tier rates of `gpt-6.2-sol` (input above 272K tokens; the 12-hour cache write; short context is $2.00, $10.00, $0.10, $2.50 and $5.00), an upper bound for every request; the Fast tier ($8, $30) is switched off in the CLI. `max_usd_per_min` (added with O-6) is the most a session can plausibly spend in a minute, the time bound of EA-23 |
 | `limits.*` | Size limits of G0.5 |
 | `gates.*` | Constants of `03`; changing one after `init` is refused |
 | `budget.*`, `stop.*` | Section 7. `budget.run_usd` is the hard cap at `init`; the cap in force is `state.run_cap_usd`, which only `evolve.py raise-cap` changes. There is no fixed-dollar round reserve (D1) |
@@ -984,6 +985,22 @@ the pilot 1 x 20 trials, $30, cap $39); a main test arm is 3 x 30 trials ($135, 
      missing from the table makes this step fail; it is never priced at 0.
   3. `estimate`: `proposer.fallback_cost_usd`. Used when both steps fail, including a timed-out or interrupted
      session with no usable log. Logged at level `warning`.
+
+  Amended with owner decision O-6 (1 December 2026), raise-only: the charge is the largest of every `result`'s
+  `total_cost_usd` and the priced usage (Claude Code: each message at its largest usage; Codex: its turns and, live,
+  the cumulative `token_count` records of its rollouts under `$CODEX_HOME/sessions/`, whose reading never falls); a
+  model missing from the table is priced at the table's highest prices and makes the fallback a floor. A session
+  that did not finish cleanly (a timeout, a kill, the cost cap, a crash, a void; any output line holding an event
+  that is not a clean line of its own) is charged at least the fallback and its reading plus one request in flight
+  (10 seconds of `proposer.max_usd_per_min`); when its usage cannot be read (a garbled line, or for Codex a rollout
+  that is missing, shrinks, holds a garbled line or shows no usage after 2 minutes) also at least the elapsed minutes
+  times `proposer.max_usd_per_min`. While the session runs, the host's live cost guard computes the same reading
+  every half second and ends the session at its cap (`proposer.fallback_cost_usd`; a paid test's own cap) exactly as
+  at a timeout, recorded `timed_out`. `max_usd_per_min` = 4.00 is derived from the long-context prices and a
+  plausible maximum throughput of one sequential agent (sub-agents are disabled): at most 6 requests a minute (each
+  takes 10 s or more with a long context), each with at most 100,000 uncached input tokens ($0.40), 300,000 cached
+  ($0.06) and 8,000 output and reasoning tokens ($0.12): $0.58 a request, $3.48 a minute, rounded up. The hard
+  backstop is a per-run provider key with a provider-side spend limit, a precondition of paid rounds.
 - **EA-24 Trial cost.** A trial's cost is `cost_usd` from `results.json`. If it is null or 0 on a backend other
   than `faux` and `fake`, the trial is charged `eval.fallback_trial_cost_usd` with `cost_source: estimate`, and
   the spend entry counts it in `estimated_trials`.
@@ -1119,15 +1136,21 @@ repair turn: the same container command, with --resume <uuid> and the prompt
 with proposer.cli: codex, the command after the image is (codex-cli 0.170.0):
        codex exec --json --skip-git-repo-check --ignore-user-config --ignore-rules
               -c approval_policy="never" -c web_search="disabled" -c mcp_servers={} -m <proposer.model>
+              --disable multi_agent --disable multi_agent_v2 --disable hooks --disable memories
+              --disable fast_mode --disable ultrafast_mode <and the image, app, plugin, browser tools>
               --dangerously-bypass-approvals-and-sandbox -- "<fixed sentence + TASK.md>"
-repair turn: codex exec resume <the same flags> -- <session id> "<repair prompt>"
+repair turn: codex exec resume <the same flags> -- <session id> "<repair prompt>", with a fresh $CODEX_HOME that
+             holds only a copy of the first session's sessions/ folder
 ```
 
 For Codex the container is the sandbox at level `container` (`--dangerously-bypass-approvals-and-sandbox` is Codex's
-flag for externally sandboxed environments); below it Codex's own `workspace-write` sandbox runs without network.
-Codex has no spending cap of its own: the time limit bounds a session, and a per-run key with a provider-side spend
-limit is the owner's cap. Its stream reports token usage per turn (`turn.completed`) and no cost, so its charge is
-`tokens` or `estimate` (EA-23), with the session's model priced from `proposer.prices`.
+flag for externally sandboxed environments); below it Codex's own `workspace-write` sandbox runs without network
+and without `/tmp` (`exclude_slash_tmp`).
+Codex has no spending cap of its own: the host's live cost guard (EA-23) ends a session at its cap, the time limit
+bounds it, and a per-run key with a provider-side spend limit is the owner's hard backstop. Its stream reports token
+usage once, at the end of its one turn (`turn.completed`), and no cost; the per-request usage is in its rollouts, so
+its charge is `tokens` or `estimate` (EA-23), with the session's model priced from `proposer.prices`. A Codex session
+that reports no valid `thread.started` cannot be resumed: the candidate is void (`void:proposer_failed`).
 
 Flag spellings are confirmed against the installed CLI and Docker version in E4; the behaviour below is what is
 required.

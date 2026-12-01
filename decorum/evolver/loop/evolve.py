@@ -83,7 +83,8 @@ CONFIG_KEYS = {
 MAIN_RUN_KEYS = {"datasets": ("validation", "test"), "finalists": ("top_k", "validation_passes"),
                  "test": ("attempts", "arms", "optional_arms")}
 RAISE_CAP_CEILING = 10  # EA-50: `raise-cap` refuses a cap above 10 x budget.run_usd (a raise cannot be undone)
-REAL_PROPOSER_KEYS = ("cli", "model", "key_env", "repair_timeout_sec", "prices", "container_image", "api_host")
+REAL_PROPOSER_KEYS = ("cli", "model", "key_env", "repair_timeout_sec", "prices", "max_usd_per_min", "container_image",
+                      "api_host")
 ISOLATION_LEVELS = ("container", "container_open_net", "host_user")
 RUN_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 
@@ -1494,6 +1495,8 @@ def validate_config(cfg: object) -> list[str]:
         problems += [f"missing proposer.{k}" for k in REAL_PROPOSER_KEYS if k not in cfg["proposer"]]
         if cfg["proposer"].get("cli", "claude") not in proposer_lib.CLIS:
             problems.append(f"proposer.cli must be one of {sorted(proposer_lib.CLIS)}")
+        if not proposer_lib.positive(cfg["proposer"].get("max_usd_per_min")):
+            problems.append("proposer.max_usd_per_min must be above 0 (EA-23)")
     problems += [f"missing budget.stage_caps_usd.{k}" for k in STAGE_CAPS if k not in cfg["budget"]["stage_caps_usd"]]
     if cfg["eval"]["fallback_trial_cost_usd"] <= 0 or cfg["proposer"]["fallback_cost_usd"] <= 0:
         problems.append("the fallback costs must be above 0 (EA-23, EA-24)")

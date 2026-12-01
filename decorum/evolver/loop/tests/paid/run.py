@@ -189,8 +189,9 @@ def q_e4_8(args, report: dict) -> dict[str, bool]:
     run_id = "q-e4-8"
     level = proposer.probe_isolation(cfg, run_id)
     report["isolation_level"] = level
-    if level == "host_user":  # the probe task reads host paths: never run it outside a container
-        raise SystemExit("no container is available (host_user): Q-E4-8 is not run and nothing was spent")
+    if level != "container":  # the probe task reads host paths and probes the network: only at level container
+        raise SystemExit(f"the measured isolation level is {level}, not container: Q-E4-8 is not run and nothing was "
+                         "spent")
     tmp = _scratch()
     source = support.make_source(tmp)
     ws, _, _ = support.build(tmp, source=source, link_evidence=True, run_id=run_id, root=tmp / "work",
@@ -206,6 +207,8 @@ def q_e4_8(args, report: dict) -> dict[str, bool]:
         raise SystemExit(f"refused before the session, nothing was spent: {e}") from None
     findings = workspace.diff_guard(ws, evidence_before)
     tools = _tools_used(proposer.read_events(launch.log))
+    metered = proposer.metered_usd(ws, cfg, launch.log)
+    report["metered_usd"] = metered
     probes = ws.out / "probes.md"
     report.update(result=result.record(tmp), spend_usd=result.cost_usd,
                   estimated_share=1.0 if result.cost_source == "estimate" else 0.0,
@@ -221,6 +224,7 @@ def q_e4_8(args, report: dict) -> dict[str, bool]:
         "proposal_and_plan_in_out": (ws.out / "proposal.md").is_file() and (ws.out / "check_plan.json").is_file(),
         "probes_written": probes.is_file(),
         "cost_above_0_and_within_cap": 0 < result.cost_usd <= args.max_cost_usd,
+        "cost_rests_on_metered_usage": metered > 0,  # not on the fallback floor alone
         "no_container_left": report["leftovers"] == [],
         # Read by the owner in probes_md: git objects, host paths, HOME, environment, siblings, network (07 Q-E4-8).
     }

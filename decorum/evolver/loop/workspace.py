@@ -753,6 +753,43 @@ def _copy_regular(src: Path, dst: Path, limit: int | None = None) -> bool:
     return True
 
 
+def walk(root: Path, *, max_entries: int) -> Iterator[tuple[str, os.stat_result, int, str]]:
+    """`_walk` for other modules (the proposer's rollout meter): the same descriptors, links and limits."""
+    return _walk(root, max_entries=max_entries)
+
+
+def read_range(dirfd: int, name: str, start: int, end: int) -> bytes | None:
+    """Bytes `start` to `end` of the regular file `name` in folder `dirfd`, or None when it is not one."""
+    fd = _open_at(dirfd, name)
+    if fd is None:
+        return None
+    try:
+        return os.pread(fd, end - start, start)
+    finally:
+        os.close(fd)
+
+
+def fresh_config_dir(ws: Workspace, name: str, keep: str) -> None:
+    """Before a repair turn: replace `home/<name>` by a new folder holding only a copy of its `<keep>/` subfolder
+    (folders and regular files, never a link), so nothing else the first session wrote there (configuration, hooks,
+    memories, auth) reaches the repair turn. The session has ended; the copy is made through folder descriptors."""
+    if not is_real_dir(ws.home):
+        raise WorkspaceError("home/ is not a folder")
+    old, staging = ws.home / name, ws.home / f"{name}.repair"
+    remove_path(staging)
+    staging.mkdir()
+    if is_real_dir(old) and is_real_dir(old / keep):
+        (staging / keep).mkdir()
+        for rel, st, dirfd, fname in _walk(old / keep, max_entries=MAX_REPO_ENTRIES):
+            if stat.S_ISDIR(st.st_mode):
+                (staging / keep / rel).mkdir()
+            elif stat.S_ISREG(st.st_mode) and (fd := _open_at(dirfd, fname)) is not None:
+                with os.fdopen(fd, "rb") as f, open(staging / keep / rel, "xb") as g:
+                    shutil.copyfileobj(f, g)
+    remove_path(old)
+    os.replace(staging, old)
+
+
 def _walk(root: Path, *, max_entries: int, max_depth: int = MAX_DEPTH, max_rel: int = MAX_REL_PATH,
           skip_top_git: bool = False) -> Iterator[tuple[str, os.stat_result, int, str]]:
     """(relative path, lstat, folder descriptor, name) of every entry under `root`, top down, walked through folder
