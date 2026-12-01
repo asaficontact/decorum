@@ -1802,3 +1802,31 @@ def test_a_rebuild_after_a_failed_build_uses_a_new_tag_and_the_recorded_path(tmp
     (entry,) = rp.read_json(c.image_cache).values()
     assert entry["tag"] == "v1-r1" and entry["image"] == image and entry["ready"]
     assert asyncio.run(c.image("ghcr.io/org/web:tag")) == image and images.tags == ["v1", "v1-r1"], "lookup uses the recorded path"
+
+
+def test_an_abort_never_waits_on_a_held_build_lock(tmp_path, monkeypatch):
+    """Review A: on abort, trials skip unpin (the pins expire with the process) and the pin keeper is cancelled, so a
+    build_lock held by a slow pin refresh cannot push the cleanup past the caller's SIGKILL."""
+    import signal
+    import time as clock
+    monkeypatch.setattr(rp, "ABORT_DEADLINE_SEC", 0.6)
+    client = FakePrime()
+    holder = {}
+    async def running(sandbox, bg):
+        coord = holder.get("c")
+        if coord is not None and not coord.build_lock.locked():
+            await coord.build_lock.acquire()  # as a pin refresh stuck on the cross-process file lock would
+        os.kill(os.getpid(), signal.SIGTERM)
+        await asyncio.sleep(0)
+        return BackgroundJobStatus(job_id=bg.job_id, completed=False)
+    client.get_background_job = running
+    real_init = rp.Coordinator.__init__
+    def init(self, *a, **kw):
+        real_init(self, *a, **kw)
+        holder["c"] = self
+    monkeypatch.setattr(rp.Coordinator, "__init__", init)
+    job, env = abort_job(tmp_path, monkeypatch, client)
+    began = clock.monotonic()
+    assert asyncio.run(rp.main_async(job, env, poll=0)) == rp.ABORT_EXIT
+    assert clock.monotonic() - began < 0.6 + 1.0
+    assert holder["c"].pin_keeper_task.cancelled() or holder["c"].pin_keeper_task.done()

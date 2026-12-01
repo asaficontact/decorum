@@ -1365,7 +1365,8 @@ class Coordinator:
                         result[field] = {k: timing[k] for k in ["started_at", "finished_at"]}
                 result["finished_at"] = now()
                 save(trial / "result.json", result)
-                await self.unpin([trial])  # its sandboxes are gone: the image may be evicted again
+                if not self.aborted:  # on abort the pins expire with the process; never wait on build_lock then
+                    await self.unpin([trial])  # its sandboxes are gone: the image may be evicted again
             if late is not None:
                 raise late
 
@@ -1454,7 +1455,8 @@ class Coordinator:
             save(out / "prime.json", state)
             summary["finished_at"] = now()
             save(out / "regrade.json", summary)
-            await self.unpin([out])
+            if not self.aborted:
+                await self.unpin([out])
         return summary
 
     async def regrade(self, trials):
@@ -1464,7 +1466,7 @@ class Coordinator:
         if self.aborted:
             for task in self.worker_tasks:
                 task.cancel()
-        keeper = asyncio.create_task(self.pin_keeper())
+        keeper = self.pin_keeper_task = asyncio.create_task(self.pin_keeper())
         try:
             outcomes = await asyncio.gather(*self.worker_tasks, return_exceptions=True)
         finally:
@@ -1508,6 +1510,9 @@ class Coordinator:
                 team_id=self.cfg["prime"].get("team_id"), labels=[self.job_label()], exclude_terminated=True, per_page=100))
         for task in self.worker_tasks:
             task.cancel()
+        keeper = getattr(self, "pin_keeper_task", None)
+        if keeper is not None:  # its refresh can hold build_lock for up to 30 s; the abort cleanup must not wait on it
+            keeper.cancel()
 
     def started_sandboxes(self):
         """(folder, prime.json state) of every started trial and of every regrade."""
@@ -1630,7 +1635,7 @@ class Coordinator:
                     heartbeat()
             heartbeat()
             monitor = asyncio.create_task(keep_alive())
-            keeper = asyncio.create_task(self.pin_keeper())
+            keeper = self.pin_keeper_task = asyncio.create_task(self.pin_keeper())
             code = 0
             abort_record = None
             try:
