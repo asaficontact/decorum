@@ -295,9 +295,13 @@ def repair(ws: Workspace, cfg: dict, launch: Launch, session_id: str, check_resu
     this candidate already has a repair log: there is never a third session (EP-35)."""
     if Path(launch.log).exists():
         raise SessionRefused(f"a repair turn was already started: {launch.log}")
+    if os.path.islink(ws.out) or not os.path.isdir(ws.out):
+        raise SessionRefused(f"out/ is not a folder: {ws.out}")
     target = ws.out / "check-result.json"
-    if os.path.lexists(target):  # whatever the first session left there, a link or a folder included
-        shutil.rmtree(target) if os.path.isdir(target) and not os.path.islink(target) else target.unlink()
+    if os.path.isdir(target) and not os.path.islink(target):  # whatever the first session left under that name
+        shutil.rmtree(target)
+    elif os.path.lexists(target):
+        target.unlink()
     shutil.copyfile(check_result, target)
     return _session(ws, cfg, launch, REPAIR_PROMPT, session_id, resume=True,
                     timeout=float(cfg["proposer"]["repair_timeout_sec"]), docker=docker or run_docker)
