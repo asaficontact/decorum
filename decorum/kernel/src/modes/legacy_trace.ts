@@ -2,6 +2,8 @@
 // forum-mode rewrite cannot change what single, vote and peer review write to forum.jsonl and summary.json (K-6;
 // the PINNED goldens). Only the comparison modes use it, through `rt.legacy` (trial.ts). Do not edit for forum
 // mode; forum mode's trace is forum.ts / trace.ts.
+// W4.19 part 2 (TR-7): summary.json gains `valid`, `validity` and `infra_reason` and nothing else; the golden
+// comparer lists them as additive for these modes (test/golden/compare.ts ADDITIVE_SUMMARY_FIELDS).
 //
 // Original header (forum.ts):
 // The forum: threads, posts and assignments, kept in memory and appended as one JSON event per line to
@@ -14,6 +16,8 @@ import type { Usage } from "../agents.ts";
 import { modelId } from "../agents.ts";
 import { VERSION } from "../constants.ts";
 import type { Rulebook } from "../rulebook.ts";
+import type { InfraReason } from "../trace.ts";
+import { validityOf } from "../trace.ts";
 import type { EvomasSummary, ForumRuntime, Mode, ThinkingLevel, CommitPolicy } from "../trial.ts";
 import { headSha } from "../workspace.ts";
 
@@ -248,6 +252,10 @@ export interface LegacySummaryInputs { startedIso: string; baseSha: string | nul
 export interface LegacySummary {
 	decorum_version: string;
 	mode: Mode;
+	/** TR-7 (W4.19 part 2): the three additive validity fields; never `rule_invalid` (these modes load no rule file). */
+	valid: boolean;
+	validity: "valid" | "infra_invalid";
+	infra_reason: InfraReason | null;
 	rulebook: Rulebook;
 	models: { authority: string; worker: string | null; authority_thinking: ThinkingLevel; worker_thinking: ThinkingLevel | null };
 	repo: string;
@@ -290,9 +298,13 @@ export function buildLegacySummary(rt: ForumRuntime, x: LegacySummaryInputs): Le
 	const sum = (f: (u: Usage) => number) => agents.reduce((s, a) => s + f(a.usage), 0);
 	const refusals = forum.events.flatMap((e) => (e.kind === "refusal" ? [{ agent: e.agent, tool: e.tool, rule: e.rule, reason: e.reason, at: e.at }] : []));
 	const endMs = rt.o.now();
+	const v = validityOf({ ruleErrors: 0, endReason: x.endReason, retriesExhausted: rt.stats.model_call_retries.exhausted });
 	return {
 		decorum_version: VERSION,
 		mode: rt.o.mode,
+		valid: v.valid,
+		validity: v.validity === "valid" ? "valid" : "infra_invalid",
+		infra_reason: v.infra_reason,
 		rulebook: rt.rulebook,
 		models: {
 			authority: modelId(rt.o.authorityModel),
