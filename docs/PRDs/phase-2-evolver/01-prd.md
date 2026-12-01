@@ -335,7 +335,8 @@ Planned at about $1.50 a trial. These are plans, not measurements.
 | Integration (E4, E6, E7), outside the total | At most $75 | At most $75 |
 | Minimum detectable effect on TEST at 80% power: design-review approximation (one-sided 5%, no effect heterogeneity; optimistic) | 11 points (3 passes) | 14 points (2 passes) |
 | The same: independent check with the pre-registered two-sided bootstrap | About 14 to 18 points | About 17 to 21 points |
-| The same: computed in E2 with the real analysis code (EV-66) | About 13 points | About 16 points |
+| The same: computed in E2 with the real analysis code (EV-66), sparse fixes | About 18 points | About 21 points |
+| The same, diffuse effects | About 13 points | About 16 points |
 | Arms that address the claim | Base, `describe_only`, `c-hand` | Base only (`describe_only` is added first if money remains, R11) |
 
 **Budget.** The full protocol is planned at about $1,260. The run's hard cap (`budget.run_usd`) is $1,400; the
@@ -363,7 +364,7 @@ time, not run time.
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
 | The kernel lock (M6a) arrives after the 13 December report (by the estimates of section 10 it does) | High | High | The report states the design, the design-review simulation figures (labelled not reproduced) and the fake rounds; pilot tier afterwards; resolution R6 (phase 1 reports the baseline first); open question O-E3 |
-| The test cannot detect the expected effect: about +1.6 tasks of 20 (8 points) expected (*design-review simulation*, not reproduced) against a minimum detectable effect of about 13 points, computed in E2 with the real analysis code (EV-66; about 14 to 18 points by an independent check; the design review's 11 points is an optimistic approximation) | High | High for the claim | Stated before the run (`05` §19): the experiment can support "beat the base and one hand-written rulebook by a large margin" or "not detected"; intervals are always reported |
+| The test cannot detect the expected effect: about +1.6 tasks of 20 (8 points) expected (*design-review simulation*, not reproduced) against a minimum detectable effect of about 18 points with sparse fixes and about 13 with diffuse effects, computed in E2 with the real analysis code (EV-66; about 14 to 18 points by an independent check; the design review's 11 points is an optimistic approximation) | High | High for the claim | Stated before the run (`05` §19): the experiment can support "beat the base and one hand-written rulebook by a large margin" or "not detected"; intervals are always reported |
 | No candidate is flagged in 6 rounds | Medium | Medium | A valid result: the base is final and the report says so (`05` §8) |
 | A false accept is flagged (*design-review simulation*, not reproduced: about 11% per no-effect candidate; E2 measures it for three scenarios) | Medium | Medium | The fresh pass alone sets the score; VALIDATION picks the winner; the base can win, and then no evolved version goes to TEST; above 15% in any E2 scenario the owner decides before E8 |
 | The gain comes from rule text in prompts, not enforcement | High | High for the claim | The `describe_only` arm, applied to the evolved delta only; its limits are stated in `05` §13 |
