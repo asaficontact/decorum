@@ -16,7 +16,7 @@
 //   A turn ending with mail in the inbox gets a digest, not an idle count (resolution 4).
 // - An idle member (no task in progress) is woken by a delivery subject to `member.resume` (wakeMember);
 //   a refused resume keeps the mail and is retried (as a probe) when another member becomes idle or closes a task.
-// - Deliveries to an unspawned member are held (MemberRecord.held) and handed over at spawn (invariant 9).
+// - Deliveries to an unspawned member are held in its mailbox (delivery.ts) and handed over at spawn (invariant 9).
 
 import { relative } from "node:path";
 import type { Actor, IsoTime, MemberState, TeamEntry, ThreadRef } from "./api.ts";
@@ -24,8 +24,10 @@ import type { AgentHandle, Usage } from "./agents.ts";
 import { runPrompt } from "./agents.ts";
 import { MANAGER, WORKTREES_DIR } from "./constants.ts";
 import type { InboxItem } from "./delivery.ts";
+import { inboxOf, setWaker, takeInbox } from "./delivery.ts";
 import { memberPromptContext } from "./prompts.ts";
 import type { TaskRecord } from "./plan.ts";
+import type { RecordAt } from "./hooks.ts";
 import type { MemberEntry } from "./trace.ts";
 import { errorText, log } from "./trace.ts";
 import type { ForumRuntime } from "./trial.ts";
@@ -149,14 +151,14 @@ export function memberStatusLine(rt: ForumRuntime): string {
 	return `Members: ${[...rt.members.values()].map((m) => `${m.name} ${m.state}${m.current_task ? ` (${m.current_task})` : ""}`).join(", ")}.`;
 }
 
-/** The manager's inbox items need not be InboxItem-typed in agents.ts; this is the v2 view of an inbox. */
-export function inboxOf(h: AgentHandle): InboxItem[] {
-	return h.inbox as unknown as InboxItem[];
+/** How many items wait in an agent's v2 inbox (delivery.ts mailbox). */
+export function mailCount(rt: ForumRuntime, name: string): number {
+	return inboxOf(rt, name).length;
 }
 
 /** Drains an agent's inbox into one digest prompt (digest.md.j2). The manager's carries the member status line. */
 export function digestOf(rt: ForumRuntime, h: AgentHandle): string {
-	const items = inboxOf(h).splice(0);
+	const items = takeInbox(rt, h.name);
 	return rt.ports.render.digest({ lines: items.map((i) => i.line), status: h.name === MANAGER ? memberStatusLine(rt) : null });
 }
 
@@ -210,11 +212,14 @@ export function startTask(rt: ForumRuntime, t: TaskRecord): boolean {
 	if (!rec || rec.state === "stopped") return false;
 	const fields = { actor: KERNEL, thread: refOf(rt, t.thread), task: t.id, member: owner, open_dependencies: rt.plan.openDependencies(t.id) };
 	const last = rt.taskStartRefused.get(t.id);
+	const where = { agent: "kernel", tool: "task.start" };
+	let o;
 	if (last !== undefined) {
+		// resolution 1: a retry is a probe; on allow or a new reason it becomes a real raise
 		const p = rt.probe("task.start", fields);
 		if (p.effect === "refuse" && p.reason === last) return false;
-	}
-	const o = rt.raise("task.start", fields, { agent: "kernel", tool: "task.start" });
+		o = rt.promote(p, where);
+	} else o = rt.raise("task.start", fields, where);
 	if (o.effect === "refuse") {
 		rt.taskStartRefused.set(t.id, o.reason ?? "");
 		return false;
@@ -266,9 +271,9 @@ function announceStart(rt: ForumRuntime, rec: MemberRecord, t: TaskRecord): void
  * Raises `thread.join` and, when allowed, adds the participant and logs `thread_joined`. Returns the outcome's
  * effect (`allow` when the agent already is a participant).
  */
-export function joinThread(rt: ForumRuntime, thread: string, who: string, cause: "self" | "assignment" | "auto" | "post", actor: Actor, at?: { readonly agent: string; readonly tool: string }): { effect: "allow" | "refuse" | "defer"; reason: string | null; outcome: ReturnType<ForumRuntime["raise"]> | null } {
+export function joinThread(rt: ForumRuntime, thread: string, who: string, cause: "self" | "assignment" | "auto" | "post", actor: Actor, at?: RecordAt): { effect: "allow" | "refuse" | "defer"; reason: string | null; outcome: ReturnType<ForumRuntime["raise"]> | null } {
 	if (rt.forum.isParticipant(thread, who)) return { effect: "allow", reason: null, outcome: null };
-	const o = rt.raise("thread.join", { actor, thread: rt.forum.ref(thread), task: null, member: who, cause }, at ?? { agent: actor.name, tool: `thread.join` });
+	const o = rt.raise("thread.join", { actor, thread: rt.forum.ref(thread), task: null, member: who, cause }, at ?? { agent: actor.name, tool: "thread.join" });
 	if (o.effect === "allow") {
 		rt.forum.addParticipant(thread, who);
 		rt.trace.emit({ kind: "thread_joined", thread, member: who, cause, actor, thread_type: rt.forum.thread(thread).type });
@@ -284,11 +289,13 @@ export function joinThread(rt: ForumRuntime, thread: string, who: string, cause:
 export function spawnMember(rt: ForumRuntime, rec: MemberRecord, cause: "task" | "upfront", spawnedBy: string | null, task: TaskRecord | null): boolean {
 	const entry: TeamEntry = { name: rec.name, role_card: rec.role_card, persona: rec.persona };
 	const fields = { actor: KERNEL, thread: null, task: task?.id ?? null, members: [entry], count: 1, cause };
+	const where = { agent: "kernel", tool: "member.spawn" };
+	let o;
 	if (rec.spawn_refused != null) {
 		const p = rt.probe("member.spawn", fields);
 		if (p.effect === "refuse" && p.reason === rec.spawn_refused) return false;
-	}
-	const o = rt.raise("member.spawn", fields, { agent: "kernel", tool: "member.spawn" });
+		o = rt.promote(p, where);
+	} else o = rt.raise("member.spawn", fields, where);
 	if (o.effect === "refuse") {
 		rec.spawn_refused = o.reason ?? "";
 		return false;
@@ -337,6 +344,10 @@ async function createMemberSession(rt: ForumRuntime, rec: MemberRecord, task: Ta
 		customTools: (name) => memberTools(rt, name),
 	});
 	rec.handle = h;
+	// a delivery to this member while it is neither in `wait` nor mid-turn resumes it (member.resume, H-9)
+	setWaker(rt, rec.name, (cause) => {
+		wakeMember(rt, rec.name, cause);
+	});
 	rt.trace.emit({ kind: "member_spawned", member: rec.name, role_card: rec.role_card, cwd, branch, spawned_by: rec.spawned_by, actor: KERNEL, task: task?.id ?? null });
 	log(rt, `spawned ${rec.name}${branch ? ` (worktree ${cwd}, branch ${branch})` : ""}`);
 	// auto_join: every open thread of a type with auto_join (H-12 cause auto)
@@ -360,16 +371,13 @@ async function createMemberSession(rt: ForumRuntime, rec: MemberRecord, task: Ta
 		startLoop(rt, rec, h, withHeld(rt, rec, p));
 		return;
 	}
-	if ((rec.held?.length ?? 0)) {
-		inboxOf(h).push(...(rec.held ?? []).splice(0));
-		wakeMember(rt, rec.name, "post");
-	}
+	if (mailCount(rt, rec.name)) wakeMember(rt, rec.name, "post");
 }
 
 /** A first prompt followed by the digest of mail held before the session existed (invariant 9). */
 function withHeld(rt: ForumRuntime, rec: MemberRecord, prompt: string): string {
 	const h = rec.handle ?? null;
-	const items = [...(rec.held ?? []).splice(0), ...(h ? inboxOf(h).splice(0) : [])];
+	const items = takeInbox(rt, rec.name);
 	if (!items.length) return prompt;
 	return `${prompt}\n\n${rt.ports.render.digest({ lines: items.map((i) => i.line), status: null })}`;
 }
@@ -402,7 +410,7 @@ export async function memberLoop(rt: ForumRuntime, rec: MemberRecord, h: AgentHa
 				rec.pending_prompt = null;
 				continue;
 			}
-			if (inboxOf(h).length) {
+			if (mailCount(rt, rec.name)) {
 				prompt = digestOf(rt, h);
 				continue;
 			}
@@ -465,11 +473,13 @@ export function wakeMember(rt: ForumRuntime, name: string, cause: string): boole
 	if (h === null || h.loop || rec.state === "stopped" || rec.state === "unspawned") return false;
 	const cur = rt.plan.currentTaskOf(name);
 	const fields = { actor: KERNEL, thread: refOf(rt, cur?.thread ?? null), task: cur?.id ?? null, member: name, cause };
+	const where = { agent: "kernel", tool: "member.resume" };
+	let o;
 	if (rec.resume_refused != null) {
 		const p = rt.probe("member.resume", fields);
 		if (p.effect === "refuse" && p.reason === rec.resume_refused) return false;
-	}
-	const o = rt.raise("member.resume", fields, { agent: "kernel", tool: "member.resume" });
+		o = rt.promote(p, where);
+	} else o = rt.raise("member.resume", fields, where);
 	if (o.effect === "refuse") {
 		rec.resume_refused = o.reason ?? "";
 		return false;
@@ -496,7 +506,7 @@ export function onMemberIdle(rt: ForumRuntime): void {
 		tryStartTasks(rt);
 		for (const rec of rt.members.values()) {
 			if (rec.resume_refused == null || rec.handle == null || rec.handle.loop) continue;
-			if (inboxOf(rec.handle).length === 0) {
+			if (mailCount(rt, rec.name) === 0) {
 				rec.resume_refused = null;
 				continue;
 			}

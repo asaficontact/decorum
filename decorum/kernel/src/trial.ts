@@ -17,14 +17,14 @@ import { parse as parseYaml } from "yaml";
 import type { AgentHandle, Usage } from "./agents.ts";
 import { createAgent, modelId } from "./agents.ts";
 import { singleTrial } from "./modes/single.ts";
-import type { DecisionView, Effect, HookName, RoleCardTools, RuleValue, RulebookView, ToolCallRecord } from "./api.ts";
+import type { Approval, HookName, RoleCardTools, RuleValue, RulebookView, ToolCallRecord } from "./api.ts";
 import { HOOKS } from "./api.ts";
 import { FORUM_LOG_FILE, MANAGER, MANAGER_WAKES_MAX, SUMMARY_FILE, TICK_SEC, VERSION, WORK_DIR_DEFAULT, WORKER_NUDGES_MAX } from "./constants.ts";
-import { deliverTo, queueTo, routeMessage, wait } from "./delivery.ts";
+import { checkQuiescence, deliverTo, queueTo, routeMessage, waitFor } from "./delivery.ts";
+import { KERNEL_CONFIG } from "./options.ts";
 import { Forum } from "./forum.ts";
 import type { LegacySummary } from "./modes/legacy_trace.ts";
 import { LegacyForum } from "./modes/legacy_trace.ts";
-import * as hooksModule from "./hooks.ts";
 import type { HookFields, Outcome, RecordAt } from "./hooks.ts";
 import { forumHookHost, HookBus, loadRules } from "./hooks.ts";
 import { startWallTimer, stop, stopAll } from "./limits.ts";
@@ -53,7 +53,7 @@ import { managerTools } from "./tools/manager.ts";
 import type { EndReason2, TrialStats } from "./trace.ts";
 import { buildLegacySummary, buildSummary2, emptyStats, errorText, forumEndReason, log, TraceLog, trialStartedEvent } from "./trace.ts";
 import { PlanStore } from "./plan.ts";
-import type { ForumVersion, RegistryEntry, RoleCard, RuleModes } from "./registry.ts";
+import type { ForumVersion, RoleCard, RuleModes } from "./registry.ts";
 import { buildRegistry, ENFORCE_ALL, loadForumVersion, readRulebookView } from "./registry.ts";
 import { Requests } from "./requests.ts";
 import { commitAll, headSha, prepareGit, removeStaleIndexLock, resetToBase } from "./workspace.ts";
@@ -128,19 +128,8 @@ export interface RuntimeOptions {
 	ports?: Partial<ForumPorts>;
 }
 
-/** The hook bus as the forum path uses it (hooks.ts HookBus; all 20 hooks raisable from M4, stream B). */
-export interface ForumBus {
-	/** The rules, in rule-key order (F-6). */
-	readonly rules: readonly (RegistryEntry & { call(hook: HookName, eventJson: string, stateJson: string, valueJson: string): { readonly effects: readonly Effect[]; readonly errors: readonly { readonly code: "threw" | "timeout"; readonly message: string }[]; readonly ms: number }; describe(value: RuleValue): string })[];
-	/** The hooks raised so far, probes included. */
-	readonly raised: Set<HookName>;
-	/** The last non-allow decisions (S-9). */
-	readonly decisions: DecisionView[];
-	raise<H extends HookName>(hook: H, fields: HookFields<H>, at: RecordAt): Outcome<H>;
-	probe<H extends HookName>(hook: H, fields: HookFields<H>): Outcome<H>;
-	evaluate<H extends HookName>(hook: H, fields: HookFields<H>): Outcome<H>;
-	record(outcome: Outcome, at: RecordAt, opts?: { readonly decision?: boolean }): void;
-}
+/** The hook bus as the forum path uses it (hooks.ts HookBus; all 20 hooks raisable from M4). */
+export type ForumBus = HookBus;
 
 /**
  * What the forum path calls in modules other streams own (M4): the version loader (A), the hook bus and delivery
@@ -188,25 +177,21 @@ export const DEFAULT_PORTS: ForumPorts = {
 	loadVersion: (dir, opts) => {
 		// K-11: only hooks.ts imports sandbox.ts; it hands out the per-file rule loader (stream B/A) or, until then,
 		// the whole-folder loader, from which this builds the version with no overrides.
-		const load = (hooksModule as unknown as { loadRuleFile?: (file: string) => never }).loadRuleFile;
-		if (load) return loadForumVersion(dir, { set: opts.set, ruleModes: opts.ruleModes, load });
-		return versionFromFolder(dir);
+		const rules = new Map(loadRules(dir).map((r) => [r.file, r]));
+		const load = (file: string) => {
+			const r = rules.get(file);
+			if (r === undefined) throw new Error(`rule file ${file} was not loaded`);
+			return r;
+		};
+		return loadForumVersion(dir, { set: opts.set, ruleModes: opts.ruleModes, load, ...KERNEL_CONFIG }) as ForumVersion;
 	},
 	makeBus: (rt) => new HookBus(rt.registry!.registry.rules as never, forumHookHost(rt)) as unknown as ForumBus,
 	makeTrace: (rt, logPath) => new TraceLog({ logPath, now: () => new Date(rt.o.now()) }),
 	routeMessage,
 	deliverTo,
 	queueTo,
-	wait: (rt, agent, t, signal) => wait(rt, agent, t, signal),
-	wakeManager: (rt) => {
-		const m = rt.agents.get(MANAGER);
-		if (m?.waiting) {
-			const resolve = m.waiting;
-			m.waiting = null;
-			resolve([]);
-		}
-		rt.authorityWake?.();
-	},
+	wait: (rt, agent, t, signal) => waitFor(rt, agent, t, signal),
+	wakeManager: (rt) => rt.authorityWake?.(),
 	createAgent,
 	render: {
 		manager: renderManager,
@@ -570,6 +555,7 @@ export class ForumRuntime {
 			if (this.stopped) return;
 			const elapsed = Math.round((this.o.now() - this.startedAtMs) / 1000);
 			this.raise("clock.tick", { actor: KERNEL, thread: null, task: null, elapsed_sec: elapsed }, { agent: "kernel", tool: "clock.tick" });
+			checkQuiescence(this);
 			if (!this.stopped) this.tickTimer = this.scheduler.setTimeout(tick, TICK_SEC * 1000);
 		};
 		this.tickTimer = this.scheduler.setTimeout(tick, TICK_SEC * 1000);
@@ -614,8 +600,13 @@ export class ForumRuntime {
 	}
 
 	/** A real raise on the trial's hook bus (hooks.ts). Forum mode only: the other modes raise no hooks (K-6). */
-	raise<H extends HookName>(hook: H, fields: HookFields<H>, at: RecordAt): Outcome<H> {
-		return this.bus().raise(hook, fields, at);
+	raise<H extends HookName>(hook: H, fields: HookFields<H>, at: RecordAt, opts: { readonly approved?: Approval | null } = {}): Outcome<H> {
+		return this.bus().raise(hook, fields, at, opts);
+	}
+
+	/** Adopted resolution 1/2: a probe whose answer is acted on or reported becomes a real recorded raise. */
+	promote<H extends HookName>(probe: Outcome<H>, at: RecordAt): Outcome<H> {
+		return this.bus().promote(probe, at);
 	}
 
 	/** A probe (F-13a): the rules' answer with no action taken. */

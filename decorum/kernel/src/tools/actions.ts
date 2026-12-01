@@ -14,6 +14,8 @@ import { MANAGER } from "../constants.ts";
 import type { InboxItem } from "../delivery.ts";
 import { ForumError, POST_KINDS, mentionsIn } from "../forum.ts";
 import type { Outcome, RecordAt } from "../hooks.ts";
+import type { RequestHandlers } from "../requests.ts";
+import { requestSentText } from "../requests.ts";
 import {
 	actorFor,
 	ensureMember,
@@ -39,11 +41,33 @@ import { commitAll, mergeBranch } from "../workspace.ts";
 /** A rule refusal returned as the tool's error (T-2). Not logged as a note: the bus logged the decision. */
 export class RefusalError extends Error {}
 
-/** Where a tool's raises are recorded: the acting agent, the tool, and pi's tool call id. */
-export type ToolAt = RecordAt & { readonly tool_call_id?: string | null };
+/** Where a tool's raises are recorded: the acting agent, the tool, pi's tool call id, and (deferrable hooks) what a decision does. */
+export type ToolAt = RecordAt;
 
-function at(agent: string, tool: string, callId: string | null): ToolAt {
-	return { agent, tool, tool_call_id: callId };
+function at(agent: string, tool: string, callId: string | null, request?: RequestHandlers): ToolAt {
+	return request ? { agent, tool, toolCallId: callId, request } : { agent, tool, toolCallId: callId };
+}
+
+/**
+ * F-19..F-22: what the request machinery does with a deferred action once the manager decides. `perform` runs the
+ * action as the requester on the approved re-raise; `settled` handles every other close (only `task.close` has state
+ * to restore: close_pending back to in_progress, owner woken with the reason).
+ */
+export function deferHandlers(rt: ForumRuntime): RequestHandlers {
+	return {
+		perform: (o) => {
+			applyApproved(rt, { hook: o.event.hook, requester: o.event.actor.name, fields: o.event });
+		},
+		settled: (_state, line) => {
+			// the request's event is not passed here; every close_pending task whose request is no longer pending returns
+			for (const t of rt.plan.tasks.values()) if (t.state === "close_pending" && !pendingCloseRequest(rt, t.id)) abandonDeferred(rt, t.id, line);
+		},
+	};
+}
+
+function pendingCloseRequest(rt: ForumRuntime, task: string): boolean {
+	for (const r of rt.requests.all.values()) if (r.hook === "task.close" && r.task === task && r.state === "pending") return true;
+	return false;
 }
 
 function refuse(rt: ForumRuntime, o: Outcome): never {
@@ -61,8 +85,7 @@ export function requestOf(rt: ForumRuntime, o: Outcome): string | null {
 
 /** F-15: what the requester's call returns at once. */
 export function deferredText(rt: ForumRuntime, o: Outcome): string {
-	const id = requestOf(rt, o) ?? "R?";
-	return `Request ${id} sent to ${MANAGER} for approval; you will be told the answer.`;
+	return requestSentText(requestOf(rt, o) ?? "R?", MANAGER);
 }
 
 function emit<E extends Parameters<ForumRuntime["trace"]["emit"]>[0]>(rt: ForumRuntime, ev: E): Schema2Event {
@@ -168,7 +191,7 @@ export function openThread(rt: ForumRuntime, agent: string, p: { type: string; t
 		if (th !== null) throw new ForumError(`Task ${k} already has thread ${th}; a task has at most one thread.`);
 	}
 	const fields = { actor: actorFor(agent), thread: null, task: null, type, title: p.title.trim(), goal: String(p.goal ?? "").trim(), tasks };
-	const o = rt.raise("thread.create", fields, at(agent, "open_thread", callId));
+	const o = rt.raise("thread.create", fields, at(agent, "open_thread", callId, deferHandlers(rt)));
 	if (o.effect === "refuse") refuse(rt, o);
 	if (o.effect === "defer") return deferredText(rt, o);
 	const t = doOpenThread(rt, agent, fields);
@@ -189,7 +212,7 @@ export function joinThreadTool(rt: ForumRuntime, agent: string, p: { thread: str
 	const t = rt.forum.thread(p.thread);
 	if (t.participants.includes(agent)) return `You are already a participant of ${t.id}.`;
 	if (t.status === "closed") throw new ForumError(`Thread ${t.id} is closed.`);
-	const j = joinThread(rt, t.id, agent, "self", actorFor(agent), at(agent, "join_thread", callId));
+	const j = joinThread(rt, t.id, agent, "self", actorFor(agent), at(agent, "join_thread", callId, deferHandlers(rt)));
 	if (j.effect === "refuse") refuse(rt, j.outcome!);
 	if (j.effect === "defer") return deferredText(rt, j.outcome!);
 	return `Joined ${t.id}.`;
@@ -226,14 +249,14 @@ export function submitPlan(rt: ForumRuntime, agent: string, raw: RawPlan, callId
 		const p = rt.probe("thread.create", f);
 		if (p.effect === "refuse") {
 			// adopted resolution 2: a probe refusal reported to the agent is promoted to a real, recorded raise
-			const r = rt.raise("thread.create", f, where);
+			const r = rt.promote(p, where);
 			refusals.push(`thread "${f.title}" (${f.type}) refused by ${r.rule ?? p.rule}: ${r.reason ?? p.reason}`);
 		}
 	}
 	for (const f of assignFields) {
 		const p = rt.probe("task.assign", f);
 		if (p.effect === "refuse") {
-			const r = rt.raise("task.assign", f, where);
+			const r = rt.promote(p, where);
 			refusals.push(`${f.task} to ${f.assignee} refused by ${r.rule ?? p.rule}: ${r.reason ?? p.reason}`);
 		}
 	}
@@ -328,7 +351,7 @@ function amendOne(rt: ForumRuntime, agent: string, change: PlanChange, callId: s
 	const problem = rt.plan.checkChange(change);
 	if (problem) throw new PlanError(problem);
 	if (owner !== null && !rt.plan.team.some((m) => m.name === owner)) throw new PlanError(`The owner "${owner}" is not in the team; add it with add_members first.`);
-	const o = rt.raise("plan.amend", { actor: actorFor(agent), thread: null, task: changeTask(change), change }, at(agent, tool, callId));
+	const o = rt.raise("plan.amend", { actor: actorFor(agent), thread: null, task: changeTask(change), change }, at(agent, tool, callId, deferHandlers(rt)));
 	if (o.effect === "refuse") {
 		if (throwOnRefuse) refuse(rt, o);
 		return rt.ports.render.refusal({ rule: o.rule ?? "", reason: o.reason ?? "" });
@@ -412,7 +435,7 @@ export function assignTask(rt: ForumRuntime, agent: string, p: { task: string; o
 /** `task.assign` then the assignment (P-6 rows for pending, stalled and in-progress tasks). */
 function assignTo(rt: ForumRuntime, agent: string, t: TaskRecord, owner: string, callId: string | null, tool: string): string {
 	const fields = { actor: actorFor(agent), thread: refOf(rt, t.thread), task: t.id, assignee: owner, previous_owner: t.owner, claim: false };
-	const o = rt.raise("task.assign", fields, at(agent, tool, callId));
+	const o = rt.raise("task.assign", fields, at(agent, tool, callId, deferHandlers(rt)));
 	if (o.effect === "refuse") refuse(rt, o);
 	if (o.effect === "defer") return deferredText(rt, o);
 	doAssign(rt, agent, t, owner, false, callId);
@@ -486,7 +509,7 @@ export function closeTask(rt: ForumRuntime, agent: string, p: { task: string; su
 	if (!ok) throw new PlanError(`Task ${t.id} is ${t.state}; ${manager ? "only an in-progress or stalled task" : "only a task in progress"} can be closed.`);
 	const evidence = p.evidence === undefined || p.evidence === null || String(p.evidence).trim() === "" ? null : String(p.evidence);
 	const fields = { actor: actorFor(agent), thread: refOf(rt, t.thread), task: t.id, summary: String(p.summary ?? ""), evidence, owner: t.owner };
-	const o = rt.raise("task.close", fields, at(agent, "close_task", callId));
+	const o = rt.raise("task.close", fields, at(agent, "close_task", callId, deferHandlers(rt)));
 	if (o.effect === "refuse") refuse(rt, o);
 	if (o.effect === "defer") {
 		// F-22: close_pending, its owner waiting for the decision
@@ -527,7 +550,7 @@ export function doCloseTask(rt: ForumRuntime, by: string, t: TaskRecord, summary
 export function claimTask(rt: ForumRuntime, agent: string, p: { task: string }, callId: string | null = null): string {
 	const t = rt.plan.task(p.task);
 	if (t.state !== "pending" || t.owner !== null) throw new PlanError(`Task ${t.id} is ${t.state}${t.owner ? `, owned by ${t.owner}` : ""}; only a pending task with no owner can be claimed.`);
-	const o = rt.raise("task.assign", { actor: actorFor(agent), thread: refOf(rt, t.thread), task: t.id, assignee: agent, previous_owner: null, claim: true }, at(agent, "claim_task", callId));
+	const o = rt.raise("task.assign", { actor: actorFor(agent), thread: refOf(rt, t.thread), task: t.id, assignee: agent, previous_owner: null, claim: true }, at(agent, "claim_task", callId, deferHandlers(rt)));
 	if (o.effect === "refuse") refuse(rt, o);
 	if (o.effect === "defer") return deferredText(rt, o);
 	doAssign(rt, agent, t, agent, true, callId);
@@ -590,18 +613,17 @@ export function applyApproved(rt: ForumRuntime, req: Pick<RequestRecord, "hook" 
 }
 
 /**
- * A deferred action that will not happen (rejected, expired, approved then refused). For `task.close` the task
- * returns from `close_pending` to `in_progress` and its owner is woken with the reason (F-22).
+ * A deferred close that will not happen (rejected, expired, approved then refused; F-22): the task returns from
+ * `close_pending` to `in_progress` and its owner is woken with the line it is told.
  */
-export function abandonDeferred(rt: ForumRuntime, req: Pick<RequestRecord, "hook" | "requester" | "fields" | "id">, why: string): void {
-	if (req.hook !== "task.close") return;
-	const t = rt.plan.tasks.get(String((req.fields as Record<string, unknown>).task));
+export function abandonDeferred(rt: ForumRuntime, task: string, line: string): void {
+	const t = rt.plan.tasks.get(task);
 	if (!t || t.state !== "close_pending") return;
 	rt.plan.setState(t.id, "in_progress", nowIso(rt));
 	const rec = t.owner ? rt.members.get(t.owner) : undefined;
 	if (!rec) return;
 	rec.idle_turns = 0;
-	const prompt = `[${req.id}] Your close of ${t.id} did not go through: ${why}. ${t.id} is in progress again.`;
+	const prompt = `${line}\nYour close of ${t.id} did not go through; ${t.id} is in progress again.`;
 	// the owner is live already (its task is in progress again): wake it directly with the reason
 	if (rec.handle && !rec.handle.loop) startLoop(rt, rec, rec.handle, prompt);
 	else rec.pending_prompt = prompt;
