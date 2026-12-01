@@ -9,6 +9,7 @@ Task classes (CLS-*) and scores (SC-*) are computed by `select.py`; the function
 
 from __future__ import annotations
 
+import difflib
 import json
 import logging
 import math
@@ -19,7 +20,7 @@ import statistics
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from fractions import Fraction
 from pathlib import Path
 from typing import NamedTuple
@@ -380,7 +381,8 @@ def write_attempt(trial: Mapping, dest: Path, stage: str, n: int, *, call: Call,
 
     `dest` is the candidate folder `candidates/<cNNN>` (for a sentinel or drift re-run attempt: the parent's).
     `trial["trial_dir"]` must be absolute. Copies only `summary.json`, `forum.jsonl` and each agent's one session
-    file (as `sessions/<agent>.jsonl`), scrubbed (EP-43); writes `attempt.json` and `trial.md`. The folder is built
+    file (as `sessions/<agent>.jsonl`), scrubbed (EP-43); writes `attempt.json`, `trial.md` and, when there are
+    sessions or the adapter's `final.diff` (`FINAL_DIFF`), `changes.md` (04 section 6.5). The folder is built
     as `attempt-<n>.tmp/`, every file and the folder flushed to disk, and renamed when complete (EA-10); a
     finished folder is never rewritten (EP-16). Idempotency on `attempt.json` `source` is the caller's
     (`archive.add_attempts`, EA-14). Returns the attempt folder and the warnings, which are also logged.
@@ -397,8 +399,12 @@ def write_attempt(trial: Mapping, dest: Path, stage: str, n: int, *, call: Call,
         raise FileExistsError(f"{final} is finished and is never rewritten (EP-16)")
     record = attempt_record(trial, dest.name, stage, n, call, sentinel_kind)
     warnings: list[str] = []
-    trace = _read_trace(trial_dir, _scrub_prefixes(trial_dir, call.host_paths), warnings)
-    trial_md = _trial_md(record, trace, trial_dir, warnings)  # a schema 1 trace raises here: nothing is written
+    prefixes = _scrub_prefixes(trial_dir, call.host_paths)
+    trace = _read_trace(trial_dir, prefixes, warnings)
+    final_diff = _final_diff(trial_dir, prefixes, warnings)
+    changes = (reconstruct_changes(trace.sessions, _trial_start(trace.forum), final_diff)
+               if trace.sessions or final_diff else None)
+    trial_md = _trial_md(record, trace, trial_dir, warnings, changes)  # a schema 1 trace raises here: no folder
     write_task_md(task, task_dir, call.dataset)
     tmp = task_dir / f"attempt-{n}.tmp"
     if tmp.exists():
@@ -412,6 +418,8 @@ def write_attempt(trial: Mapping, dest: Path, stage: str, n: int, *, call: Call,
             _write_bytes(tmp / "sessions" / f"{agent}.jsonl", text)
         _write_bytes(tmp / "attempt.json", _json_text(record))
         _write_bytes(tmp / "trial.md", trial_md)
+        if changes is not None:
+            _write_bytes(tmp / "changes.md", render_changes(record, changes))
         if trace.sessions:
             fsync_dir(tmp / "sessions")
         fsync_dir(tmp)
@@ -423,7 +431,8 @@ def write_attempt(trial: Mapping, dest: Path, stage: str, n: int, *, call: Call,
     return Written(final, warnings)
 
 
-def _trial_md(record: Mapping, trace: _Trace, trial_dir: Path, warnings: list[str]) -> str:
+def _trial_md(record: Mapping, trace: _Trace, trial_dir: Path, warnings: list[str],
+              changes: Changes | None = None) -> str:
     """`trial.md` of a new attempt. A trace that is missing, unreadable or does not render gets the short form, so
     one bad trace never blocks collection (EA-19); a trace that names another schema is an error (EP-17)."""
     absent = [n for n, t in (("summary.json", trace.summary_text), ("forum.jsonl", trace.forum))
@@ -433,13 +442,538 @@ def _trial_md(record: Mapping, trace: _Trace, trial_dir: Path, warnings: list[st
         why += [f"{' and '.join(trace.unreadable)} not readable"] if trace.unreadable else []
         return render_untraced(record, f"No usable kernel output: {'; '.join(why)}")
     try:
-        return render_trial(record, trace.forum, trace.summary, trace.sessions)
+        return render_trial(record, trace.forum, trace.summary, trace.sessions, changes)
     except TraceSchemaError:
         raise
     except (ValueError, KeyError, TypeError, IndexError, AttributeError) as e:
         _warn(warnings, f"the trace does not render ({type(e).__name__}: {e}); trial.md has the short form: "
                         f"{trial_dir}")
         return render_untraced(record, "The trace does not render (see summary.json and forum.jsonl)")
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# The team's final change: changes.md (04 section 6.5)
+#
+# Phase 1 records no diff at trial end (its commit policy is `leave`), so the change is rebuilt from the copied session
+# files only: the agents' `edit` and `write` calls and the `git diff` outputs they printed. Nothing else of the trial
+# folder is read (04 section 10): no `verifier/`, no grading file. The diff phase 1's adapter writes at kernel end,
+# before the verifier (`<trial>/agent/final.diff`, `git diff --binary <base_sha>` of the repository, untracked files
+# included, with `final_diff.json` beside it), is used instead when present. It is optional and best effort (trials
+# before it have none): its absence is normal.
+
+FINAL_DIFF = "../final.diff"  # the hook, relative to trial_dir (`<trial>/agent/decorum/`): preferred when present
+FINAL_DIFF_META = "../final_diff.json"  # written last; truncated, gitlinks and kernel (ok/failed/cancelled) are caveats
+CHANGES_BUDGET = 40_000  # bytes of changes.md
+CHANGES_FILE_CLIP = 12_000  # bytes of one file's diff before the budget squeezes it further
+CHANGES_MIN_CLIP = 1_500
+CHANGES_STEPS = 16  # edit steps listed per file (first 4 and last 12 when there are more)
+CHANGES_SHELL = 15  # shell commands listed that may have changed files
+CHANGES_TRIAL_ROWS = 30  # files listed in trial.md's Final change section
+_GIT_DIFF = re.compile(r"\bgit\b(?:\s+(?:-[cC]\s+\S+|--no-pager|--[\w-]+(?:=\S+)?))*\s+diff\b")
+_CLIPPING_PIPE = re.compile(r"\|\s*(?:head|tail|sed|cut|less|more|awk|grep)\b")
+_SHELL_EDIT = re.compile(
+    r"\bsed\s+(?:-[a-zA-Z]*\s+)*-i|\bperl\s+-[a-z]*i|\bgit\s+(?:checkout|restore|apply|reset|mv|rm|am)\b"
+    r"|\bgit\s+stash(?!\s+(?:list|show))\b|\bpatch\s+-|--write\b|--fix\b|--updateSnapshot\b"
+    r"|\b(?:jest|vitest)\b.*\s-u\b|\bcat\s*>|\btee\s|\bmv\s|\brm\s+-|\bcp\s"
+    r"|(?<![0-9>&])>\s*(?!/dev/|&|/tmp/)[\w.][\w./-]*")
+_DIFF_HEADERS = ("index ", "new file mode", "deleted file mode", "old mode", "new mode", "similarity index",
+                 "dissimilarity index", "rename from", "rename to", "copy from", "copy to", "--- ", "+++ ",
+                 "Binary files", "GIT binary patch")  # a binary patch's data lines end the section: not shown
+_HUNK_HEAD = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+_NO_TIME = datetime.min
+
+
+@dataclass
+class _Step:
+    """One change seen in a session: an `edit` or `write` call with its result, or one file of a `git diff` output."""
+
+    at: datetime | None
+    agent: str
+    line: int  # 1-based line of sessions/<agent>.jsonl: the call (edit, write) or the output (git diff)
+    kind: str  # "edit" | "write" | "git diff"
+    path: str
+    ok: bool = True
+    edits: list[tuple[str, str]] | None = None
+    content: str | None = None
+    diff: list[str] | None = None  # the file's section of a git diff output
+    complete: bool = True  # a git diff section whose hunks are all whole and not cut by a pipe
+    command: str = ""
+
+
+@dataclass
+class FileChange:
+    """The best estimate of one file's final change; `approx` when the counts are not those of a real diff."""
+
+    path: str
+    source: str
+    body: list[str]
+    added: int
+    removed: int
+    approx: bool
+    steps: list[str]
+
+
+@dataclass
+class Changes:
+    """What `changes.md` and trial.md's Final change section show."""
+
+    files: list[FileChange]
+    outside: list[str]  # paths written outside the repository (scratch files)
+    shell: list[str]  # shell commands that may have changed files, not reflected in the file diffs
+    from_final_diff: str | None  # "final.diff" (with a note when the adapter truncated it) when it was used
+
+
+def _parse_time(text: object) -> datetime | None:
+    if not isinstance(text, str):
+        return None
+    try:
+        at = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return at.replace(tzinfo=None) - (at.utcoffset() or datetime.min.replace(tzinfo=None) - datetime.min) \
+        if at.tzinfo else at
+
+
+def _sort_time(step: _Step) -> tuple:
+    return (step.at or _NO_TIME, step.agent, step.line)
+
+
+def diff_sections(text: str, clipped_tail: bool = False) -> list[tuple[str, list[str], bool]]:
+    """The file sections of the unified diffs (`diff --git ...`) found in a text: `(path, lines, complete)`. A section
+    is complete when every hunk has all the lines its header counts; with `clipped_tail` (the output went through
+    `head`, `tail` and the like), the last section is not trusted. Text before, between or after diffs is skipped."""
+    lines = re.split(r"\r?\n", text)
+    found: list[tuple[str, list[str], bool]] = []
+    i = 0
+    while i < len(lines):
+        m = re.match(r"diff --git a/(.+?) b/(.+)$", lines[i])
+        if not m:
+            i += 1
+            continue
+        start, path, complete = i, m.group(2), True
+        i += 1
+        while i < len(lines) and lines[i].startswith(_DIFF_HEADERS):
+            if lines[i].startswith("+++ b/"):
+                path = lines[i][6:]
+            elif lines[i].startswith("--- a/") and path == m.group(2) and m.group(1) != m.group(2):
+                path = m.group(2)
+            i += 1
+        while i < len(lines) and lines[i].startswith("@@"):
+            h = _HUNK_HEAD.match(lines[i])
+            if not h:
+                complete = False
+                break
+            old = int(h.group(2)) if h.group(2) is not None else 1
+            new = int(h.group(4)) if h.group(4) is not None else 1
+            i += 1
+            while (old > 0 or new > 0) and i < len(lines):
+                line = lines[i]
+                if line.startswith("\\"):
+                    pass
+                elif line.startswith(" ") or line == "":
+                    old, new = old - 1, new - 1
+                elif line.startswith("-"):
+                    old -= 1
+                elif line.startswith("+"):
+                    new -= 1
+                else:
+                    break
+                i += 1
+            while i < len(lines) and lines[i].startswith("\\"):
+                i += 1
+            if old != 0 or new != 0:
+                complete = False
+                break
+        found.append((path, lines[start:i], complete))
+    if clipped_tail and found:
+        path, body, _ = found[-1]
+        found[-1] = (path, body, False)
+    return found
+
+
+def _repo_path(path: object, cwd: str) -> str | None:
+    """A tool call's path relative to the agent's working folder (the repository); None for a path outside it."""
+    if not isinstance(path, str) or not path:
+        return None
+    if path.startswith("/"):
+        root = cwd.rstrip("/") + "/"
+        if not cwd or not path.startswith(root):
+            return None
+        path = path[len(root):]
+    path = os.path.normpath(path)
+    return None if path.startswith("..") else path
+
+
+def _result_text(message: Mapping) -> str:
+    content = message.get("content")
+    if isinstance(content, str):
+        return content
+    return "".join(c["text"] for c in content or [] if isinstance(c, dict) and isinstance(c.get("text"), str))
+
+
+def _session_steps(agent: str, text: str) -> tuple[list[_Step], dict[str, tuple], list[str], list[tuple]]:
+    """The steps of one session file, its full reads by repository path (`(time, line, text)`), the scratch paths
+    written outside the repository, and the shell commands that may have edited files (`(time, line, command)`)."""
+    steps: list[_Step] = []
+    reads: dict[str, list[tuple]] = defaultdict(list)
+    outside: list[str] = []
+    shell: list[tuple] = []
+    calls: dict[str, tuple[int, Mapping, datetime | None]] = {}
+    cwd = ""
+    for n, raw in enumerate(split_lines(text), 1):
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        if obj.get("type") == "session" and isinstance(obj.get("cwd"), str):
+            cwd = obj["cwd"]
+        msg = obj.get("message") if isinstance(obj.get("message"), dict) else None
+        if msg is None:
+            continue
+        at = _parse_time(obj.get("timestamp"))
+        content = msg.get("content")
+        if msg.get("role") == "assistant" and isinstance(content, list):
+            for item in content:
+                if isinstance(item, dict) and item.get("type") == "toolCall" and isinstance(item.get("id"), str):
+                    calls[item["id"]] = (n, item, at)
+            continue
+        if msg.get("role") != "toolResult" or msg.get("toolCallId") not in calls:
+            continue
+        call_line, call, call_at = calls[msg["toolCallId"]]
+        name, args = call.get("name"), call.get("arguments") if isinstance(call.get("arguments"), dict) else {}
+        when, ok = at or call_at, not msg.get("isError")
+        if name in ("edit", "write"):
+            path = _repo_path(args.get("path"), cwd)
+            if path is None:
+                if isinstance(args.get("path"), str):
+                    outside.append(args["path"])
+                continue
+            if name == "write":
+                content_text = args.get("content") if isinstance(args.get("content"), str) else None
+                steps.append(_Step(when, agent, call_line, "write", path, ok and content_text is not None,
+                                   content=content_text))
+            else:
+                edits = args.get("edits")
+                if not isinstance(edits, list):  # a single-edit form: oldText and newText at the top level
+                    edits = [args]
+                pairs = [(e.get("oldText"), e.get("newText")) for e in edits if isinstance(e, dict)]
+                good = [(o, w) for o, w in pairs if isinstance(o, str) and isinstance(w, str)]
+                steps.append(_Step(when, agent, call_line, "edit", path, ok and bool(good) and len(good) == len(pairs),
+                                   edits=good))
+        elif name == "read" and ok and set(args) == {"path"}:
+            path = _repo_path(args.get("path"), cwd)
+            body = _result_text(msg)
+            if path and not re.search(r"\n\[(?:\d+ more lines in file|Showing lines )[^\]\n]*\]\s*$", body):
+                reads[path].append((when, call_line, body))
+        elif name == "bash" and isinstance(args.get("command"), str):
+            command = args["command"]
+            if _GIT_DIFF.search(command):
+                for path, body, complete in diff_sections(_result_text(msg), bool(_CLIPPING_PIPE.search(command))):
+                    steps.append(_Step(when, agent, n, "git diff", path, diff=body, complete=complete,
+                                       command=command))
+            elif _SHELL_EDIT.search(command):
+                shell.append((when, call_line, command))
+    return steps, reads, outside, shell
+
+
+def _count(body: Iterable[str]) -> tuple[int, int]:
+    added = removed = 0
+    for line in body:
+        if line.startswith("+") and not line.startswith("+++ "):
+            added += 1
+        elif line.startswith("-") and not line.startswith("--- "):
+            removed += 1
+    return added, removed
+
+
+def _unified(path: str, before: str, after: str, new_file: bool) -> list[str]:
+    head = [f"diff --git a/{path} b/{path}" + (" (whole file written; shown as new)" if new_file else "")]
+    lines = list(difflib.unified_diff(before.splitlines(), after.splitlines(), "/dev/null" if new_file else f"a/{path}",
+                                      f"b/{path}", n=3, lineterm=""))
+    return head + lines
+
+
+def _replay(base: str | None, ops: list[_Step]) -> str | None:
+    """The file text after applying the calls in order to `base` (None: unknown); None when an edit's old text is not
+    found exactly once (the agent's tool matched it some other way, or a shell command changed the file between)."""
+    text = base
+    for op in ops:
+        if op.kind == "write":
+            text = op.content
+            continue
+        if text is None:
+            return None
+        for old, new in op.edits or []:
+            if not old or text.count(old) != 1:
+                return None
+            text = text.replace(old, new, 1)
+    return text
+
+
+def _composed(ops: list[_Step]) -> list[list[str]]:
+    """Without the base text: each edit region as `[old, new]`, a later edit inside an earlier region's new text
+    folded into it, so a region shows the net change of the edits that touched it."""
+    regions: list[list[str]] = []
+    for op in ops:
+        if op.kind == "write":
+            regions = [["", op.content or ""]]
+            continue
+        for old, new in op.edits or []:
+            for region in reversed(regions):
+                if old and region[1].count(old) == 1:
+                    region[1] = region[1].replace(old, new, 1)
+                    break
+            else:
+                regions.append([old, new])
+    return [r for r in regions if r[0] != r[1]]
+
+
+def _region_body(path: str, regions: list[list[str]], whole: bool) -> list[str]:
+    body = [f"diff --git a/{path} b/{path} (edit regions; no line numbers: the original text is not in the logs)"]
+    for k, (old, new) in enumerate(regions, 1):
+        hunk = list(difflib.unified_diff(old.splitlines(), new.splitlines(), n=2, lineterm=""))[2:]
+        label = "whole file as written" if whole and k == 1 else f"region {k}"
+        for line in hunk:
+            body.append(f"@@ {label} @@" if line.startswith("@@") else line)
+    return body
+
+
+def _step_line(step: _Step, start: datetime | None) -> str:
+    offset = _mmss(max((step.at - start).total_seconds(), 0)) if step.at and start else "--:--"
+    if step.kind == "git diff":
+        what = f"git diff output{'' if step.complete else ' (incomplete)'}"
+    elif step.kind == "edit":
+        what = f"edit ({len(step.edits or [])} replacement{'s' if len(step.edits or []) != 1 else ''})"
+    else:
+        what = f"write ({len((step.content or '').splitlines())} lines)"
+    failed = "" if step.ok else " · FAILED (tool error; not applied)"
+    return f"`{offset}` {step.agent} {what} · sessions/{step.agent}.jsonl:L{step.line}{failed}"
+
+
+def _listed(items: list[str], first: int, last: int) -> list[str]:
+    if len(items) <= first + last:
+        return items
+    return [*items[:first], f"... {len(items) - first - last} more ...", *items[-last:]]
+
+
+def _file_change(path: str, steps: list[_Step], reads: list[tuple], start: datetime | None) -> FileChange:
+    ops = [s for s in steps if s.kind != "git diff" and s.ok]
+    snaps = [s for s in steps if s.kind == "git diff"]
+    whole = [s for s in snaps if s.complete]
+    listed = _listed([_step_line(s, start) for s in steps], CHANGES_STEPS // 4, CHANGES_STEPS - CHANGES_STEPS // 4)
+    last_op = max((_sort_time(s) for s in ops), default=None)
+    snap = (whole or snaps)[-1] if snaps else None
+    if snap is not None and (last_op is None or _sort_time(snap) >= last_op):
+        cut = "" if snap.complete else "; the output is cut or clipped in the log, so hunks may be missing"
+        source = (f"the last `git diff` output covering the file (sessions/{snap.agent}.jsonl:L{snap.line}, "
+                  f"`{clip(snap.command, 120)}`), newer than its last edit call{cut}")
+        return FileChange(path, source, snap.diff or [], *_count(snap.diff or []), not snap.complete, listed)
+    first_op = min(_sort_time(s) for s in ops) if ops else None
+    base = next((text for at, line, text in reversed(reads)
+                 if first_op is None or ((at or _NO_TIME), "", line) < first_op), None) if reads else None
+    final = _replay(base, ops)
+    stale = (f"; an older `git diff` (sessions/{snap.agent}.jsonl:L{snap.line}) predates the last edit"
+             if snap is not None else "")
+    if final is not None:
+        new_file = base is None
+        body = _unified(path, base or "", final, new_file)
+        how = ("the edit calls applied in order to the full text an agent read before the first edit"
+               if not new_file else "the write and edit calls applied in order, from an empty file (the logs do not "
+                                    "show whether the file existed before)")
+        return FileChange(path, how + stale, body, *_count(body), new_file, listed)
+    regions = _composed(ops)
+    body = _region_body(path, regions, any(s.kind == "write" for s in ops))
+    return FileChange(path, "the edit calls composed without the original text (the hunks show only the edited "
+                            "text; counts are of the edited regions)" + stale, body, *_count(body), True, listed)
+
+
+def reconstruct_changes(sessions: Mapping[str, str], start: datetime | None = None,
+                        final_diff: tuple[str, str] | None = None) -> Changes:
+    """The team's final change from the copied (already scrubbed) session files, by agent name; `final_diff` is
+    `(label, text)` of the adapter's `final.diff` (see `_final_diff`), used instead when given. `start` is the
+    trial's start (forum `trial_started`), for the `mm:ss` offsets; without it, the earliest time in the sessions."""
+    if final_diff is not None:
+        name, text = final_diff
+        files = [FileChange(path, f"`{name}`, written at kernel end", body, *_count(body), not complete, [])
+                 for path, body, complete in diff_sections(text)]
+        if not files and text.strip():
+            body = split_lines(text)
+            files = [FileChange("(unparsed)", f"`{name}`, not a git diff; shown raw", body, *_count(body), True, [])]
+        return Changes(sorted(files, key=lambda f: f.path), [], [], name)
+    steps: list[_Step] = []
+    reads: dict[str, list[tuple]] = defaultdict(list)
+    outside: set[str] = set()
+    shell: list[tuple] = []
+    for agent in _session_order(sessions):
+        s, r, o, sh = _session_steps(agent, sessions[agent])
+        steps += s
+        outside.update(o)
+        shell += [(at, agent, line, command) for at, line, command in sh]
+        for path, found in r.items():
+            reads[path] += found
+    if start is None:
+        start = min((s.at for s in steps if s.at), default=None)
+    by_file: dict[str, list[_Step]] = defaultdict(list)
+    for step in sorted(steps, key=_sort_time):
+        by_file[step.path].append(step)
+    for path in reads:
+        reads[path].sort(key=lambda r: (r[0] or _NO_TIME, r[1]))
+    files = [_file_change(p, by_file[p], reads.get(p, []), start) for p in sorted(by_file)]
+    shell_lines = []
+    for at, agent, line, command in sorted(shell, key=lambda x: (x[0] or _NO_TIME, x[1], x[2])):
+        offset = _mmss(max((at - start).total_seconds(), 0)) if at and start else "--:--"
+        shell_lines.append(f"`{offset}` {agent} sessions/{agent}.jsonl:L{line} · {_quote(command, 200)}")
+    return Changes(files, sorted(outside), _listed(shell_lines, 3, CHANGES_SHELL - 3), None)
+
+
+def _fence(body: list[str]) -> str:
+    longest = max((len(m) for line in body for m in re.findall(r"`+", line)), default=0)
+    return "`" * max(3, longest + 1)
+
+
+def _clip_body(body: list[str], limit: int) -> list[str]:
+    """A file's diff kept under about cputime         unlimited
+filesize        unlimited
+datasize        unlimited
+stacksize       7MB
+coredumpsize    0kB
+addressspace    unlimited
+memorylocked    unlimited
+maxproc         10666
+descriptors     1048576 bytes: its first and last lines around one marker line."""
+    sizes = [len(line.encode("utf-8", errors="surrogateescape")) + 1 for line in body]
+    if sum(sizes) <= limit:
+        return body
+    i = used = 0
+    while i < len(body) and used + sizes[i] <= limit * 2 // 3:
+        used += sizes[i]
+        i += 1
+    j = len(body)
+    while j > i and used + sizes[j - 1] <= limit:
+        j -= 1
+        used += sizes[j]
+    return [*body[:i], f"[... {j - i} lines cut (size cap) ...]", *body[j:]]
+
+
+def _changes_summary(changes: Changes) -> str:
+    added = sum(f.added for f in changes.files)
+    removed = sum(f.removed for f in changes.files)
+    approx = "~" if any(f.approx for f in changes.files) else ""
+    n = len(changes.files)
+    return f"{n} file{'s' if n != 1 else ''} · {approx}+{added} {approx}-{removed}"
+
+
+def _counts_text(f: FileChange) -> str:
+    approx = "~" if f.approx else ""
+    return f"{approx}+{f.added} {approx}-{f.removed}"
+
+
+def _short_source(f: FileChange) -> str:
+    if f.source.startswith("the last `git diff`"):
+        return "git diff" + ("" if not f.approx else ", clipped")
+    if f.source.startswith("`"):
+        return f.source.split(",")[0].strip("`")
+    if f.source.startswith("the edit calls applied in order to the full"):
+        return "edit calls replayed on the read text"
+    if f.source.startswith("the write and edit calls"):
+        return "write/edit calls, as a new file"
+    return "edit calls, composed (approximate)"
+
+
+def render_changes(attempt: Mapping, changes: Changes, budget: int = CHANGES_BUDGET) -> str:
+    """`changes.md` of an attempt: one table row per file, then each file's steps and diff, under `budget` bytes."""
+    if changes.from_final_diff:
+        intro = (f"Source: {changes.from_final_diff}, the diff of the repository against the task's base commit, "
+                 "written by the adapter when the kernel ended (before grading); untracked files included.")
+    else:
+        intro = ("Source: reconstructed from sessions (the trial recorded no final.diff): the agents' `edit` and "
+                 "`write` calls and the `git diff` outputs they printed. Each file names its source. Edits made "
+                 "through shell commands (sed, scripts, formatters, snapshot updates) are not seen unless a later "
+                 "`git diff` output shows them; `~` marks counts that are not those of a real diff.")
+    head = [f"# Final change · {attempt['task']} · {attempt['candidate']} · attempt {attempt['attempt']}",
+            _changes_summary(changes), "", intro, ""]
+    if changes.files:
+        head += [*_table(["file", "+/-", "source"], [[f.path, _counts_text(f), _short_source(f)]
+                                                      for f in changes.files]), ""]
+    elif changes.from_final_diff:
+        head += ["final.diff is empty: the repository was unchanged at kernel end.", ""]
+    else:
+        head += ["No file change was found: no successful `edit` or `write` call inside the repository and no "
+                 "`git diff` output with a change.", ""]
+    if changes.outside:
+        head += [f"Written outside the repository (scratch, not part of the change): "
+                 f"{', '.join(changes.outside)}", ""]
+    if changes.shell:
+        head += ["## Shell commands that may have changed files", *(f"- {s}" for s in changes.shell), ""]
+
+    def assemble(limit: int) -> str:
+        parts = list(head)
+        for f in changes.files:
+            body = _clip_body(f.body, limit)
+            fence = _fence(body)
+            parts += [f"## {f.path}", f"{_counts_text(f)} · source: {f.source}"]
+            if f.steps:
+                parts += ["steps:", *(f"- {s}" for s in f.steps)]
+            parts += [f"{fence}diff", *body, fence, ""]
+        return "\n".join(parts)
+
+    limit = CHANGES_FILE_CLIP
+    text = assemble(limit)
+    while len(text.encode("utf-8", errors="surrogateescape")) > budget and limit > CHANGES_MIN_CLIP:
+        limit = max(CHANGES_MIN_CLIP, limit * 2 // 3)
+        text = assemble(limit)
+    data = text.encode("utf-8", errors="surrogateescape")
+    if len(data) > budget:
+        marker = "\n[... changes.md cut at its size cap ...]\n"
+        text = data[:budget - len(marker)].decode("utf-8", errors="ignore") + marker
+    return text
+
+
+def _final_diff(trial_dir: Path, prefixes: Mapping[str, str], warnings: list[str]) -> tuple[str, str] | None:
+    """`(label, text)` of the adapter's `final.diff` (`FINAL_DIFF`), scrubbed; None when absent (normal). The label
+    says when `final_diff.json` marks it truncated."""
+    text = _read_trace_file(trial_dir / FINAL_DIFF, prefixes, warnings)
+    if text is None:
+        return None
+    try:
+        meta = _read_json_if(trial_dir / FINAL_DIFF_META) if not (trial_dir / FINAL_DIFF_META).is_symlink() else None
+    except ValueError:
+        meta = None
+    caveats = []
+    if not isinstance(meta, dict):
+        caveats.append("final_diff.json missing, so the diff may be incomplete")
+    else:
+        if meta.get("truncated") is True:
+            caveats.append(f"truncated by the adapter at {meta.get('max_bytes', 'its')} bytes")
+        if isinstance(meta.get("gitlinks"), list) and meta["gitlinks"]:
+            names = ", ".join(str(g) for g in meta["gitlinks"][:10])
+            caveats.append(f"nested repositories or submodules not in the diff: {clip(names, CLIP_SHORT)}")
+        if meta.get("kernel") in ("cancelled", "failed"):
+            timed_out = ": the agent timed out, the tree may be mid-edit" if meta["kernel"] == "cancelled" else ""
+            caveats.append(f"kernel {meta['kernel']}{timed_out}")
+    return "final.diff" + (f" ({'; '.join(caveats)})" if caveats else ""), text
+
+
+def _trial_start(forum: str | None) -> datetime | None:
+    if not forum:
+        return None
+    try:
+        first = json.loads(split_lines(forum)[0])
+    except (ValueError, IndexError):
+        return None
+    return _parse_time(first.get("at")) if isinstance(first, dict) else None
+
+
+def trial_changes_section(changes: Changes) -> list[str]:
+    """trial.md's short `## Final change` section: the files with their counts and a pointer to changes.md."""
+    rows = [f"- {f.path} {_counts_text(f)} ({_short_source(f)})" for f in changes.files]
+    if len(rows) > CHANGES_TRIAL_ROWS:
+        rows = [*rows[:CHANGES_TRIAL_ROWS], f"- ... {len(rows) - CHANGES_TRIAL_ROWS} more files"]
+    how = (f"source: {changes.from_final_diff}" if changes.from_final_diff
+           else "source: reconstructed from sessions; shell edits may be missing")
+    return ["## Final change", f"{_changes_summary(changes)} ({how}) · full diff: changes.md", *rows]
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -691,9 +1225,11 @@ def _session_order(agents: Iterable[str]) -> list[str]:
     return sorted(agents, key=lambda a: (a != "manager", a))
 
 
-def render_trial(attempt: Mapping, forum_jsonl: str, summary: Mapping, sessions: Mapping[str, str]) -> str:
+def render_trial(attempt: Mapping, forum_jsonl: str, summary: Mapping, sessions: Mapping[str, str],
+                 changes: Changes | None = None) -> str:
     """`trial.md` (04 section 6) from the content of `attempt.json`, the copied `forum.jsonl` and `summary.json`, and
-    the copied session files by agent name. Trace schema 2 only (EP-17). Same inputs, same bytes (EP-18)."""
+    the copied session files by agent name; with `changes` (written to changes.md beside it), a short `## Final
+    change` section before `## Files`. Trace schema 2 only (EP-17). Same inputs, same bytes (EP-18)."""
     raw_lines = split_lines(forum_jsonl)
     first = json.loads(raw_lines[0]) if raw_lines else None
     if not isinstance(first, dict) or first.get("kind") != "trial_started":
@@ -708,7 +1244,8 @@ def render_trial(attempt: Mapping, forum_jsonl: str, summary: Mapping, sessions:
     status = (f"{_status_line(attempt)} · rules {summary['rule_mode']} · {summary['version']['name']}")
     files = " · ".join([f"forum.jsonl ({len(raw_lines)} lines)", "summary.json",
                         *(f"sessions/{a}.jsonl ({len(split_lines(sessions[a]))} lines)"
-                          for a in _session_order(sessions))])
+                          for a in _session_order(sessions)),
+                        *(["changes.md"] if changes is not None else [])])
     folder = f"evidence/candidates/{attempt['candidate']}/tasks/{attempt['task']}/attempt-{attempt['attempt']}"
     open_tasks = ", ".join(f"{t['id']} ({t['state']})" for t in _unclosed(summary)) or "none"
     end_json = json.dumps({k: attempt[k] for k in ("end_reason", "validity", "rule_errors", "cost_usd",
@@ -725,6 +1262,7 @@ def render_trial(attempt: Mapping, forum_jsonl: str, summary: Mapping, sessions:
             f"end reason {end_label(attempt)} · open tasks: {open_tasks}"
             f" · pending requests: {', '.join(_pending_requests(plain)) or 'none'}",
             f"**END** {end_json}", "",
+            *([*trial_changes_section(changes), ""] if changes is not None else []),
             "## Files", files,
             f"Full session: python3 render_session.py {folder}/sessions/<agent>.jsonl", ""])
 
@@ -1139,7 +1677,7 @@ RUN_REQUIRED = ("state.json", "spend.json", "history.md")  # 07 Q-E3-1
 CANDIDATE_ENTRIES = {"version", "proposal.md", "check_plan.json", "meta.json", "decision.json", "stage0", "tasks"}
 NOT_IN_BASE = {"proposal.md", "check_plan.json", "stage0"}  # EA-4
 VERSION_ENTRIES = {"rulebook.yaml", "rules", "playbook", "team", "manifest.json"}  # V-1
-ATTEMPT_FILES = {"attempt.json", "trial.md", "summary.json", "forum.jsonl"}
+ATTEMPT_FILES = {"attempt.json", "trial.md", "summary.json", "forum.jsonl", "changes.md"}
 
 
 def check_layout(run_dir: Path) -> list[str]:
