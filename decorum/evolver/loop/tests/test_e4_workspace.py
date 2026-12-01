@@ -633,18 +633,24 @@ def test_q_e4_3_removal_never_chmods_through_a_link_swapped_in(tmp_path, monkeyp
 
 
 
-def test_q_e4_3_the_kernel_package_mount_point_is_empty_and_no_candidate_may_touch_it(built):
-    """The container mounts the kernel's packages read-only at repo/decorum/kernel/node_modules; on the host the
-    mount point is an empty folder in both the workspace and the baseline, so it is no change, and anything written
-    under it is a change outside the child."""
+def test_q_e4_3_the_kernel_package_mount_point_exists_only_during_a_session_and_no_candidate_may_touch_it(built):
+    """The container mounts the kernel's packages read-only at repo/decorum/kernel/node_modules. check.sh runs the
+    tree's main.ts whenever that path is a folder, so the workspace and the baseline have none at rest; the mount
+    point exists only inside `proposer.kernel_mount_point` and is removed afterwards while empty (no change for the
+    guard). Anything a session writes under it is kept and reported as a change outside the child."""
+    from loop import proposer
     ws, _ = built
     mount = ws.repo / "decorum" / "kernel" / "node_modules"
-    assert mount.is_dir() and not any(mount.iterdir())
-    assert (ws.baseline_dir / "decorum" / "kernel" / "node_modules").is_dir()
+    assert not mount.exists() and not (ws.baseline_dir / "decorum" / "kernel" / "node_modules").exists()
     before = workspace.evidence_digest(ws)
+    with proposer.kernel_mount_point(ws):
+        assert mount.is_dir() and not any(mount.iterdir())
+    assert not mount.exists()
     assert workspace.diff_guard(ws, before) == []
-    os.chmod(mount, 0o755)
-    (mount / "yaml").mkdir()
-    (mount / "yaml" / "index.js").write_text("module.exports = 'planted';\n")
+    with proposer.kernel_mount_point(ws):
+        os.chmod(mount, 0o755)
+        (mount / "yaml").mkdir()
+        (mount / "yaml" / "index.js").write_text("module.exports = 'planted';\n")
+    assert mount.is_dir()  # not empty: kept for the guard
     files = {f["file"] for f in workspace.diff_guard(ws, before) if f["code"] == "outside_child"}
-    assert "repo/decorum/kernel/node_modules/yaml" in files
+    assert any(f.startswith("repo/decorum/kernel/node_modules") for f in files)

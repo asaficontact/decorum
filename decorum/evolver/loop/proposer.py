@@ -492,7 +492,7 @@ def _session(ws: Workspace, cfg: dict, launch: Launch, prompt: str, session_id: 
                 fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 with os.fdopen(fd, "w") as f:
                     f.writelines(f"{k}={v}\n" for k, v in env.items())
-                with _session_network(cfg, ws, launch.level, docker) as (network, ip):
+                with _session_network(cfg, ws, launch.level, docker) as (network, ip), kernel_mount_point(ws):
                     argv = container_command(cfg, ws, inner, env_file=env_file, node_modules=launch.node_modules,
                                              network=network, egress_ip=ip)
                     outcome = _supervise(argv, _docker_env(), None, out, timeout, ws, host_user=False, guard=guard,
@@ -1273,6 +1273,38 @@ def _session_network(cfg: dict, ws: Workspace, level: str, docker: Docker) -> It
             yield network, ip
     else:
         yield "bridge", None
+
+
+@contextmanager
+def kernel_mount_point(ws: Workspace) -> Iterator[None]:
+    """The empty `repo/decorum/kernel/node_modules` the container mounts the kernel's packages on (EA-48), for the
+    length of one container session only. check.sh runs the tree's main.ts whenever that path is a folder, so an empty
+    one left behind would break every check run outside the container. Removed afterwards only while still empty: on
+    the host the mount leaves nothing in it, so anything there was written by the session and stays for the diff
+    guard to report (`outside_child`)."""
+    target = ws.repo / workspace.KERNEL_PACKAGES
+    parent = target.parent
+    mode = parent.stat().st_mode
+    made = False
+    try:
+        if not mode & stat.S_IWUSR:
+            os.chmod(parent, mode | stat.S_IWUSR)
+        if not target.exists():
+            target.mkdir()
+            made = True
+    finally:
+        os.chmod(parent, stat.S_IMODE(mode))
+    try:
+        yield
+    finally:
+        if made:
+            try:
+                os.chmod(parent, mode | stat.S_IWUSR)
+                target.rmdir()  # OSError when not empty: kept for the guard
+            except OSError:
+                pass
+            finally:
+                os.chmod(parent, stat.S_IMODE(mode))
 
 
 @contextmanager

@@ -266,10 +266,10 @@ def create(src: Sources, cid: str, *, parent_name: str, parent_dir: Path, base_d
         new_version(parent_name, child_name, versions, repo)
         if not (versions / child_name / "manifest.json").is_file():
             raise WorkspaceError(f"new_version.sh did not create {VERSIONS}/{child_name}")
-        # 5. Its own repository with exactly one commit of everything in it, and the host's copy of that tree. The
-        #    empty kernel package folder is where the container mounts the kernel's packages read-only (EA-48), so
-        #    `node` finds them from repo/ as in a checkout; empty in both trees, it is no change for the guard.
-        (repo / KERNEL_PACKAGES).mkdir()
+        # 5. Its own repository with exactly one commit of everything in it, and the host's copy of that tree. No
+        #    kernel package folder here: check.sh runs the tree's main.ts whenever `decorum/kernel/node_modules` is a
+        #    folder, so an empty one breaks every check run outside the container. `proposer.kernel_mount_point`
+        #    makes it only for the length of a container session, where the packages are mounted on it (EA-48).
         _copy_tree(repo, baseline_dir)
         baseline = _commit_everything(repo)
         ws = Workspace(path=path, run_id=src.run_id, cid=cid, child=child_name, parent=parent_name,
