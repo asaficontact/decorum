@@ -5,6 +5,7 @@
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { WAIT_DEFAULT_SEC, WAIT_MAX_SEC, WAIT_MIN_SEC } from "../constants.ts";
 import type { Decision } from "../enforce.ts";
 import { checkPost, checkRead } from "../enforce.ts";
 import type { Forum } from "../forum.ts";
@@ -79,7 +80,7 @@ export function threadTools(host: ForumHost, agent: string): ToolDefinition[] {
 			timeout_sec: Type.Optional(Type.Number({ description: "Seconds to wait, 10 to 1800 (default 600)" })),
 		}),
 		execute: async (_id, p, signal) => {
-			const t = Math.min(1800, Math.max(10, p.timeout_sec ?? 600));
+			const t = Math.min(WAIT_MAX_SEC, Math.max(WAIT_MIN_SEC, p.timeout_sec ?? WAIT_DEFAULT_SEC));
 			return text(await host.wait(agent, t, signal));
 		},
 	});

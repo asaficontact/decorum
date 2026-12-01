@@ -10,8 +10,11 @@ import { join, relative } from "node:path";
 import type { Model } from "@earendil-works/pi-ai";
 import { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { AgentSession, ModelRuntime, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import type { Decision, TrialState } from "./enforce.ts";
-import { checkAuthorityTool, checkBudget, checkFinishTrial, checkResume, checkSpawn } from "./enforce.ts";
+import { AGENT_TOOLS_DEFAULT, EVOMAS_DIR, FORUM_LOG_FILE, LAST_TEXT_MAX_CHARS, MANAGER_WAKES_MAX, MODEL_RETRIES_MAX, PI_AGENT_DIR, SESSIONS_DIR, SUMMARY_FILE, VERSION, WORK_DIR_DEFAULT, WORKER_NAME_RE, WORKER_NUDGES_MAX, WORKTREES_DIR } from "./constants.ts";
+import { checkAuthorityTool, checkFinishTrial, checkResume, checkSpawn } from "./enforce.ts";
+import type { Decision, TrialState } from "./limits.ts";
+import { checkBudget } from "./limits.ts";
+import { maxLiveWorkers, workspaceOption } from "./options.ts";
 import type { ForumEvent } from "./forum.ts";
 import { Forum, ForumError } from "./forum.ts";
 import { AUTHORITY, authoritySystemPrompt, digest, WORKER_NUDGE, workerFirstPrompt, workerSystemPrompt } from "./prompts.ts";
@@ -42,8 +45,6 @@ import {
 import { commitAll, createIsolatedWorkspace, headSha, mergeBranch, prepareGit, removeStaleIndexLock, resetToBase } from "./workspace.ts";
 import type { Scheduler, TimerHandle } from "./scheduler.ts";
 import { realScheduler } from "./scheduler.ts";
-
-export const VERSION = "0.1.0";
 
 export type Mode = "forum" | "single" | Topology;
 
@@ -196,8 +197,6 @@ export interface EvomasSummary {
 	};
 }
 
-const NAME_RE = /^[a-z][a-z0-9-]{0,23}$/;
-
 export class ForumRuntime implements ForumHost {
 	readonly forum: Forum;
 	readonly rulebook: Rulebook;
@@ -224,15 +223,15 @@ export class ForumRuntime implements ForumHost {
 		const scheduler = opts.scheduler ?? realScheduler;
 		const now = opts.now ?? (() => scheduler.now());
 		this.o = {
-			maxAuthorityWakes: 60,
-			maxWorkerNudges: 2,
+			maxAuthorityWakes: MANAGER_WAKES_MAX,
+			maxWorkerNudges: WORKER_NUDGES_MAX,
 			commitPolicy: "commit",
 			wallClockSec: undefined as unknown as number,
 			instanceId: "",
 			...opts,
 			agentsPerLayer: opts.agentsPerLayer ?? (isEvomas(opts.mode) ? DEFAULT_AGENTS[opts.mode] : 0),
 			aggregatorReserve: opts.aggregatorReserve ?? (isEvomas(opts.mode) ? DEFAULT_RESERVE[opts.mode] : 0),
-			workDir: opts.workDir ?? join("/tmp", "decorum-work"),
+			workDir: opts.workDir ?? WORK_DIR_DEFAULT,
 			now,
 			log: opts.log ?? ((line) => process.stdout.write(line + "\n")),
 		};
@@ -243,7 +242,7 @@ export class ForumRuntime implements ForumHost {
 		this.scheduler = scheduler;
 		this.startedAtMs = now();
 		mkdirSync(opts.outDir, { recursive: true });
-		this.forum = new Forum({ logPath: join(opts.outDir, "forum.jsonl"), now: () => new Date(now()) });
+		this.forum = new Forum({ logPath: join(opts.outDir, FORUM_LOG_FILE), now: () => new Date(now()) });
 		this.forum.subscribe((ev) => this.route(ev));
 	}
 
@@ -308,7 +307,7 @@ export class ForumRuntime implements ForumHost {
 			if (r.commitsUndone) this.log(`agents made ${r.commitsUndone} commit(s); HEAD moved back to the base, every change kept in the working tree`);
 		}
 		const summary = this.summary({ startedIso, baseSha, endReason, autoCommitted, commitsUndone });
-		writeFileSync(join(this.o.outDir, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
+		writeFileSync(join(this.o.outDir, SUMMARY_FILE), JSON.stringify(summary, null, 2) + "\n");
 		for (const a of this.agents.values()) a.session.dispose();
 		this.log(`done: end_reason=${endReason} cost=$${summary.cost_usd.toFixed(4)} agents=${summary.agents.length} threads=${summary.forum.threads} posts=${summary.forum.posts}`);
 		return summary;
@@ -356,7 +355,7 @@ export class ForumRuntime implements ForumHost {
 		const topology = this.o.mode as Topology;
 		const n = this.o.agentsPerLayer;
 		const layers = topologyLayers(topology, n);
-		const dir = join(this.o.outDir, "evomas");
+		const dir = join(this.o.outDir, EVOMAS_DIR);
 		mkdirSync(dir, { recursive: true });
 		const e: EvomasSummary = {
 			topology,
@@ -378,7 +377,7 @@ export class ForumRuntime implements ForumHost {
 				const out = new Map<string, AgentReport>();
 				const queue = [...names];
 				// coding agents at most max_live_workers at once; readers all at once, as EvoMAS runs a layer
-				const lanes = layer.kind === "coder" ? Math.max(1, Math.min(layer.count, this.rulebook.budget.max_live_workers)) : layer.count;
+				const lanes = layer.kind === "coder" ? Math.max(1, Math.min(layer.count, maxLiveWorkers(this.rulebook))) : layer.count;
 				await Promise.all(
 					Array.from({ length: lanes }, async () => {
 						for (let name = queue.shift(); name; name = queue.shift()) {
@@ -504,7 +503,7 @@ export class ForumRuntime implements ForumHost {
 	private async coderAgent(name: string, role: string, threadId: string, baseSha: string, dir: string): Promise<AgentReport> {
 		const before = this.stopped ? this.stopReason : this.layer?.stopped;
 		if (before) return this.notStarted(name, before);
-		const ws = createIsolatedWorkspace(this.o.repo, join(this.o.workDir, "worktrees"), name);
+		const ws = createIsolatedWorkspace(this.o.repo, join(this.o.workDir, WORKTREES_DIR), name);
 		const instruction = workerInstruction(this.o.instruction, this.o.repo, ws.dir);
 		this.forum.assign(threadId, name, "", instruction);
 		this.totalWorkers++;
@@ -781,7 +780,7 @@ export class ForumRuntime implements ForumHost {
 				while (this.agents.has(`w${i}`) || names.includes(`w${i}`)) i++;
 				name = `w${i}`;
 			}
-			if (!NAME_RE.test(name) || name === AUTHORITY) throw new ForumError(`"${name}" is not a valid worker name: lowercase letters, digits and -, starting with a letter.`);
+			if (!WORKER_NAME_RE.test(name) || name === AUTHORITY) throw new ForumError(`"${name}" is not a valid worker name: lowercase letters, digits and -, starting with a letter.`);
 			if (this.agents.has(name) || names.includes(name)) throw new ForumError(`A worker named "${name}" already exists; post in its thread to give it more work, or pick another name.`);
 			names.push(name);
 		}
@@ -791,8 +790,8 @@ export class ForumRuntime implements ForumHost {
 			const spec = specs[i]!;
 			let cwd = this.o.repo;
 			let branch: string | undefined;
-			if (this.rulebook.workspace === "isolated") {
-				const ws = createIsolatedWorkspace(this.o.repo, join(this.o.workDir, "worktrees"), name);
+			if (workspaceOption(this.rulebook) === "isolated") {
+				const ws = createIsolatedWorkspace(this.o.repo, join(this.o.workDir, WORKTREES_DIR), name);
 				cwd = ws.dir;
 				branch = ws.branch;
 			}
@@ -842,7 +841,7 @@ export class ForumRuntime implements ForumHost {
 		const w = this.agents.get(agent)!;
 		if (w.finished) return "You have already finished; the authority has your report. End your turn now.";
 		let note = "";
-		if (this.rulebook.workspace === "isolated") {
+		if (workspaceOption(this.rulebook) === "isolated") {
 			const c = commitAll(w.cwd, `${agent}: ${summary.split("\n")[0]!.slice(0, 72)}`);
 			note = c.committed ? ` Your uncommitted changes were committed on ${w.branch}.` : "";
 		}
@@ -885,11 +884,11 @@ export class ForumRuntime implements ForumHost {
 		appendPrompt: string;
 		customTools: (name: string) => ToolDefinition[];
 		/** pi's built-in tools for this agent; default all of read, bash, edit, write, grep, find, ls. */
-		tools?: string[];
+		tools?: readonly string[];
 		/** A worktree's entries linked from the checkout (node_modules, .venv): paths into them are not the shared checkout. */
 		linked?: string[];
 	}): Promise<AgentHandle> {
-		const agentDir = join(this.o.workDir, "pi-agent");
+		const agentDir = join(this.o.workDir, PI_AGENT_DIR);
 		const runtime = this;
 		const loader = new DefaultResourceLoader({
 			cwd: spec.cwd,
@@ -941,10 +940,10 @@ export class ForumRuntime implements ForumHost {
 			thinkingLevel: spec.thinking,
 			modelRuntime: this.o.modelRuntime,
 			resourceLoader: loader,
-			tools: [...(spec.tools ?? ["read", "bash", "edit", "write", "grep", "find", "ls"]), ...customTools.map((t) => t.name)],
+			tools: [...(spec.tools ?? AGENT_TOOLS_DEFAULT), ...customTools.map((t) => t.name)],
 			customTools,
-			sessionManager: SessionManager.create(spec.cwd, join(this.o.outDir, "sessions", spec.name)),
-			settingsManager: SettingsManager.inMemory({ compaction: { enabled: true }, retry: { enabled: true, maxRetries: 4 } }),
+			sessionManager: SessionManager.create(spec.cwd, join(this.o.outDir, SESSIONS_DIR, spec.name)),
+			settingsManager: SettingsManager.inMemory({ compaction: { enabled: true }, retry: { enabled: true, maxRetries: MODEL_RETRIES_MAX } }),
 		});
 		const handle: AgentHandle = {
 			name: spec.name,
@@ -997,7 +996,7 @@ export class ForumRuntime implements ForumHost {
 			handle.usage.llmCalls++;
 			const textOut = m.content.filter((c) => c.type === "text").map((c) => (c as { text: string }).text).join("\n").trim();
 			if (textOut) {
-				handle.lastText = textOut.slice(0, 2000);
+				handle.lastText = textOut.slice(0, LAST_TEXT_MAX_CHARS);
 				handle.answer = textOut;
 			}
 			if (m.stopReason === "error" && m.errorMessage) handle.errors.push(m.errorMessage);

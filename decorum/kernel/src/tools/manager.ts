@@ -3,6 +3,7 @@
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { workspaceOption } from "../options.ts";
 import type { ForumHost } from "./shared.ts";
 import { text, threadTools } from "./shared.ts";
 
@@ -52,7 +53,7 @@ export function authorityTools(host: ForumHost, agent: string): ToolDefinition[]
 		},
 	});
 	const tools: ToolDefinition[] = [openThread, assignWorkers, closeThread, ...threadTools(host, agent)] as unknown as ToolDefinition[];
-	if (host.rulebook.workspace === "isolated") {
+	if (workspaceOption(host.rulebook) === "isolated") {
 		const merge = defineTool({
 			name: "merge_worker",
 			label: "Merge worker",
