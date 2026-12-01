@@ -289,7 +289,7 @@ docker run --rm -v <repo>/base_forum/runtime/node_modules:/opt/decorum/deps/node
 <details><summary>Dockerfile.task, Dockerfile.alpine</summary>
 
 ```dockerfile
-// ===== Dockerfile.task =====
+# ===== Dockerfile.task =====
 # Emulates the Decorum Pier adapter's build-time install (base_forum/pier_adapter/decorum_pier/agent.py):
 # Node 24.21.0 official linux tarball into /opt/decorum/node on a Debian task image.
 FROM debian:bookworm-slim
@@ -297,7 +297,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apt-get -o Acquire::Retries=3 update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates curl xz-utils git >/dev/null
 RUN arch=$(uname -m); case $arch in x86_64) a=x64;; aarch64|arm64) a=arm64;; esac; \
     mkdir -p /opt/decorum/node && curl -fsSL https://nodejs.org/dist/v24.21.0/node-v24.21.0-linux-$a.tar.xz | tar -xJ -C /opt/decorum/node --strip-components=1 && /opt/decorum/node/bin/node --version
-// ===== Dockerfile.alpine =====
+# ===== Dockerfile.alpine =====
 FROM alpine:3.20
 RUN apk add --no-cache curl xz libstdc++ ca-certificates >/dev/null
 RUN arch=$(uname -m); case $arch in x86_64) a=x64;; aarch64|arm64) a=arm64;; esac; \
