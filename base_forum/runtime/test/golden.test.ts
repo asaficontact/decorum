@@ -14,7 +14,7 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -24,7 +24,8 @@ import { gitRepo } from "./helpers.ts";
 import { compare, happensBefore } from "./golden/compare.ts";
 import type { Capture } from "./golden/harness.ts";
 import type { Job } from "./golden/runner.ts";
-import { disposeCapture, isolateGitConfig, readEvents, rootsOf, treeOf } from "./golden/harness.ts";
+import { disposeCapture, readEvents, rootsOf, treeOf } from "./golden/harness.ts";
+import "./isolate-git.ts";
 import type { Golden } from "./golden/normalise.ts";
 import { canonicalIds, normalise, reasonNumbers, textNormaliser } from "./golden/normalise.ts";
 import { GROUPS, SCENARIOS } from "./golden/scenarios.ts";
@@ -58,7 +59,12 @@ async function runJobs(jobs: Job[]): Promise<Golden[]> {
 					p.stderr.on("data", (d) => (err += d));
 					p.on("close", (code) => {
 						for (const line of buf.split("\n").filter(Boolean)) {
-							const r = JSON.parse(line) as { i: number; golden?: Golden; error?: string };
+							let r: { i: number; golden?: Golden; error?: string };
+							try {
+								r = JSON.parse(line);
+							} catch {
+								return reject(new Error(`runner wrote a line that is not JSON: ${line.slice(0, 200)}\n${err}`));
+							}
 							if (r.error) return reject(new Error(`job ${r.i}: ${r.error}`));
 							out[r.i] = r.golden!;
 						}
@@ -96,7 +102,6 @@ test("(a) each recorded scenario, re-run, normalises equal to its golden", async
 
 /** `decorum-forum run --faux smoke` as a separate process, as the Pier adapter runs it. */
 function cliSmoke(mode: Mode, flags: string[]): Promise<Capture> {
-	isolateGitConfig();
 	const repo = gitRepo();
 	const out = mkdtempSync(join(tmpdir(), "decorum-out-"));
 	const work = mkdtempSync(join(tmpdir(), "decorum-work-"));
@@ -106,7 +111,10 @@ function cliSmoke(mode: Mode, flags: string[]): Promise<Capture> {
 		let err = "";
 		p.stderr.on("data", (d) => (err += d));
 		p.on("close", (code) => {
-			if (code !== 0) return reject(new Error(`exit ${code}: ${err}`));
+			if (code !== 0) {
+				for (const d of [repo, out, work]) rmSync(d, { recursive: true, force: true });
+				return reject(new Error(`exit ${code}: ${err}`));
+			}
 			const summary = JSON.parse(readFileSync(join(out, "summary.json"), "utf8"));
 			resolve({ mode, events: readEvents(out), summary, calls: [], tree: treeOf(repo), roots: rootsOf({ repo, out, work }) });
 		});

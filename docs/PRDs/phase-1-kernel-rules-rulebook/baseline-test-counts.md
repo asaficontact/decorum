@@ -21,12 +21,15 @@ lacking `base_forum/.env`.
 
 ## After M0 (tag `phase1-m0`)
 
-M0 adds tests only (plus the scheduler of W0.3, which no existing test needed edited for):
+M0 adds tests only, plus the scheduler of W0.3. No existing test body was edited; `test/helpers.ts` gained one
+optional, additive `onRuntime` hook on `runTrial` (used by the invariant tests).
 
 | Suite | Passed | Added by |
 |---|---|---|
-| runtime | 118 | +4 invariants (W0.4), +42 golden tests and subtests (W0.5, W0.6), +3 prompt corpus (W0.7) |
+| runtime | 125 | +4 invariants (W0.4), +7 scheduler tests (W0.3: the manual scheduler, and the runtime's `wait` timeout and wall clock on it), +42 golden tests and subtests (W0.5, W0.6), +3 prompt corpus (W0.7) |
 | scripts | 100 | +24 legacy script snapshots (W0.8) |
 | viewer-py | 105 | +33 legacy viewer snapshots (W0.8) |
 
-The other suites are unchanged.
+The other suites are unchanged. From M0 the runtime suite runs with a private global git config (`test_all.sh`
+sets `GIT_CONFIG_GLOBAL`; the new test files import `test/isolate-git.ts`), because the runtime adds
+`safe.directory` to the global config on every trial.

@@ -88,7 +88,10 @@ export interface RuntimeOptions {
 	aggregatorReserve?: number;
 	/** The clock and the timers (the wall clock, `wait` timeouts, the aggregator's warning, layer ends). Default: the real ones. */
 	scheduler?: Scheduler;
-	/** The clock alone, kept from before the scheduler; it overrides the scheduler's now(). */
+	/**
+	 * The clock alone, kept from before the scheduler; it overrides the scheduler's now(). Do not combine it with
+	 * `scheduler`: timer delays would be computed on this clock and run on the scheduler's.
+	 */
 	now?: () => number;
 	log?: (line: string) => void;
 }

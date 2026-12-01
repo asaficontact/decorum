@@ -19,8 +19,10 @@ export const realScheduler: Scheduler = {
 };
 
 /**
- * A clock that moves only when told to. Timers fire during advance(), in order of their due time (ties in the order
- * they were set), each with now() at its due time.
+ * A clock that moves only when told to, for tests. Timers fire during advance(), in order of their due time (ties in
+ * the order they were set), each with now() at its due time. Between two firings advance() yields one macrotask, so
+ * promise chains a timer starts settle before the next timer fires, as with Node's timers (a timer cleared by the
+ * continuation of an earlier one does not fire).
  */
 export class ManualScheduler implements Scheduler {
 	private t: number;
@@ -50,8 +52,12 @@ export class ManualScheduler implements Scheduler {
 		return this.timers.size;
 	}
 
-	/** Move the clock forward by `ms`, firing every timer that falls due on the way (including ones those set). */
-	advance(ms: number): void {
+	/**
+	 * Move the clock forward by `ms`, firing every timer that falls due on the way (including ones those set). If a
+	 * timer throws, the error propagates and the clock stays at that timer's due time; the timers after it have not
+	 * fired, and a further advance() fires them.
+	 */
+	async advance(ms: number): Promise<void> {
 		const end = this.t + Math.max(0, ms);
 		for (;;) {
 			let due: [number, { at: number; fn: () => void }] | undefined;
@@ -60,6 +66,7 @@ export class ManualScheduler implements Scheduler {
 			this.timers.delete(due[0]);
 			this.t = due[1].at;
 			due[1].fn();
+			await new Promise<void>((resolve) => setImmediate(resolve));
 		}
 		this.t = end;
 	}

@@ -6,8 +6,7 @@
 // scripted scenarios (one policy per agent name, as test/helpers.ts's runTrial runs them).
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createAssistantMessageEventStream, fauxProvider } from "@earendil-works/pi-ai";
 import type { AssistantMessageEventStream, Context, Provider } from "@earendil-works/pi-ai";
@@ -20,7 +19,9 @@ import { BASE_RULEBOOK, withBudget } from "../../src/rulebook.ts";
 import type { CommitPolicy, Mode, RuntimeOptions, Summary } from "../../src/runtime.ts";
 import { ForumRuntime } from "../../src/runtime.ts";
 import type { Policy } from "../helpers.ts";
-import { say } from "../helpers.ts";
+import { gitRepo, say, tempDir } from "../helpers.ts";
+import "../isolate-git.ts";
+import { ManualScheduler } from "../../src/scheduler.ts";
 
 /** One message as the model received it: a user message, or the result of one of the agent's tool calls. */
 export interface Delivered {
@@ -63,31 +64,6 @@ export function seededJitter(seed: number, maxMs = 20): Jitter {
 		const r = ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 		return Math.floor(r * (maxMs + 1));
 	};
-}
-
-// Every trial gets a private global git config: the runtime's prepareGit adds safe.directory to the global config on
-// each run, and hundreds of golden runs must not grow the developer's ~/.gitconfig.
-let gitConfigSet = false;
-export function isolateGitConfig(): void {
-	if (gitConfigSet) return;
-	gitConfigSet = true;
-	const f = join(mkdtempSync(join(tmpdir(), "decorum-golden-git-")), "gitconfig");
-	writeFileSync(f, "");
-	process.env.GIT_CONFIG_GLOBAL = f;
-}
-
-function tempDir(prefix: string): string {
-	return mkdtempSync(join(tmpdir(), prefix));
-}
-
-export function gitRepo(files: Record<string, string> = { "README.md": "base\n" }): string {
-	const dir = tempDir("decorum-repo-");
-	const g = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
-	g("init", "-q", "-b", "main");
-	for (const [name, content] of Object.entries(files)) writeFileSync(join(dir, name), content);
-	g("add", "-A");
-	g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base");
-	return dir;
 }
 
 function textOf(content: unknown): string {
@@ -191,7 +167,6 @@ export interface SmokeOptions {
 }
 
 export async function runSmoke(o: SmokeOptions): Promise<Capture> {
-	isolateGitConfig();
 	const repo = gitRepo();
 	const out = tempDir("decorum-out-");
 	const work = tempDir("decorum-work-");
@@ -256,7 +231,6 @@ export interface ScriptedOptions {
 }
 
 export async function runScripted(policies: Record<string, Policy>, o: ScriptedOptions = {}): Promise<Capture> {
-	isolateGitConfig();
 	const cost = { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 0 };
 	const work = tempDir("decorum-work-");
 	const rt = await ModelRuntime.create({ authPath: join(work, "auth.json"), modelsPath: join(work, "models.json") });
@@ -289,6 +263,9 @@ export async function runScripted(policies: Record<string, Policy>, o: ScriptedO
 		workerThinking: "off",
 		workDir: work,
 		log: () => undefined,
+		// Scripted scenarios decide from forum state, never from timing: no timer (wait timeout, wall clock) may fire,
+		// however slow a loaded machine is. `--faux smoke` keeps the real timers, to match the CLI.
+		scheduler: new ManualScheduler(),
 		...extra,
 	});
 	return capture(mode, runtime, { repo, out, work }, calls);

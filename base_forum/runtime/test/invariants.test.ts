@@ -11,6 +11,7 @@ import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { ForumRuntime } from "../src/runtime.ts";
 import { ManualScheduler } from "../src/scheduler.ts";
 import { call, runTrial, say } from "./helpers.ts";
+import "./isolate-git.ts";
 
 /** An agent's pi session, from the runtime's private table: the only way to act in the gaps between pi's events. */
 const sessionOf = (runtime: ForumRuntime, name: string): AgentSession =>

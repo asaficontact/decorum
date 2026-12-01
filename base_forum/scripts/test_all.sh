@@ -103,7 +103,9 @@ evolver_markers() {
 for suite in "${SUITES[@]}"; do
   case "$suite" in
     runtime)
-      node_suite runtime "$KERNEL_PKG" test/*.test.ts ;;
+      # The runtime's prepareGit adds safe.directory to the global git config on every trial: give the suite its own.
+      : >"$TMP/gitconfig"
+      GIT_CONFIG_GLOBAL="$TMP/gitconfig" node_suite runtime "$KERNEL_PKG" test/*.test.ts ;;
     typecheck)
       echo "== typecheck"
       if [ -x "$NODE_MODULES/.bin/tsc" ]; then
