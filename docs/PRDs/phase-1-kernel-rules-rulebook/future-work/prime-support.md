@@ -11,6 +11,8 @@ works properly end to end locally. So the Prime work is deferred, not dropped.
 | W3.7 | `run_prime.py --resume` refusing pre-phase-1 jobs (B-7); `retry_failed.py`'s part is built |
 | W4.24 | Rule-mode pass-through in the Prime runner |
 | W7.2 | The Prime half of the real smoke |
+| Evolver request R-E-2 | `run_prime.py` honours the launcher stop file (stop starting new trials), as `run_baseline.sh` does |
+| Evolver request R-E-3 | `run_prime.py` cancels the cloud sandboxes it started on SIGTERM, so an abort leaves no paid trial running |
 
 ## Kept working
 `run_prime.py` keeps its current behaviour and tests: M1 updates its path constants when the kernel moves

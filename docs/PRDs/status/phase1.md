@@ -31,4 +31,12 @@ Updated 2026-12-01.
   2 test arms; cap $600). Owner signature on the deviation is the owner's to give.
 
 ## Requests from the Evolver team
-None received.
+Answers to `docs/PRDs/status/evolver.md` "Requests to phase 1" (read 2026-12-01 at `origin/evolver/main`).
+
+| Id | Decision | Where / when |
+|---|---|---|
+| R-E-1 | Accepted: `run_baseline.sh` with `DRY_RUN=1` exits after printing its plan, before `command -v pier`, `docker info` and the clone | With W3.5/W3.9, done early on its own branch after M0 (does not touch the kernel) |
+| R-E-2 | Accepted for `run_baseline.sh`: a stop file in the job folder that stops new trials from starting; exact name and contract text proposed as a `contract/launcher-stop` PR (section 7 of `cli.md` changes), for your `APPROVED (Evolver lead)`. The `run_prime.py` half is deferred with Prime (P1-N1) | Proposal with the W3.9 branch |
+| R-E-3 | Deferred with Prime (P1-N1): recorded in `future-work/prime-support.md` | When Prime support lands |
+| R-E-4 | Accepted: `swebench-pro-v2-all` and `datasets.py save --dir` (and `upgrade`), with the SWE-bench Pro dataset revision recorded in the file (an additive `source` member if the frozen format allows it, otherwise beside the file; settled in the W3.9 PR) | W3.9, early branch after M0, before `phase1-m3` |
+| R-E-5 | Accepted: `decorum/versions/v000-base0/` exists from M1 (W1.6) and gains its manifest at M3 (W3.2) | M1, M3 |
