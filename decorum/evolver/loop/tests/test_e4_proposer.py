@@ -172,10 +172,10 @@ def test_q_e4_4_a_cli_that_exits_before_its_first_event_twice_stops_the_run(ws, 
     use_cli(monkeypatch, "no_event")
     first = proposer.run(ws, support.config(), launch(tmp_path, 1))
     assert first.launch_failed and not first.timed_out and first.exit_code == 1
-    assert not proposer.proposer_unavailable(None, first)  # void:proposer_failed, the run goes on
+    assert not proposer.proposer_unavailable(["flagged", proposer.PROPOSER_FAILED])  # one: the run goes on
     second = proposer.run(ws, support.config(), launch(tmp_path / "next", 1))
     assert second.launch_failed
-    assert proposer.proposer_unavailable(proposer.PROPOSER_FAILED, second)  # two in a row: proposer_unavailable
+    assert proposer.proposer_unavailable([proposer.PROPOSER_FAILED] * 2)  # two in a row: proposer_unavailable
     # no cost in the log: no spend entry at all (orchestrator decision), never the $10 fallback and never 0
     assert (first.cost_usd, first.cost_source) == (None, None)
     record = first.record(tmp_path / "run")

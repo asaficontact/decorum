@@ -85,7 +85,6 @@ MAIN_RUN_KEYS = {"datasets": ("validation", "test"), "finalists": ("top_k", "val
 RAISE_CAP_CEILING = 10  # EA-50: `raise-cap` refuses a cap above 10 x budget.run_usd (a raise cannot be undone)
 REAL_PROPOSER_KEYS = ("model", "key_env", "repair_timeout_sec", "prices", "container_image", "api_host")
 ISOLATION_LEVELS = ("container", "container_open_net", "host_user")
-PREREGISTRATION = Path("docs") / "PRDs" / "phase-2-evolver" / "preregistration.md"  # 05 section 18, in the tree
 RUN_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 
 
@@ -380,7 +379,7 @@ def should_stop(ctx: Ctx) -> str | None:
         return "max_rounds"
     if (ctx.run_dir / "STOP").exists():
         return "stop_file"
-    if outcomes[-2:] == ["void:proposer_failed"] * 2:
+    if proposer_lib.proposer_unavailable(outcomes):
         return "proposer_unavailable"
     return None
 
@@ -414,20 +413,20 @@ def _check_paid(ctx: Ctx, cid: str) -> str:
     hold = ctx.state()["hold"]
     if hold is not None and hold["reason"] == "model_changed":
         raise Exit(HOLD, f"paused by the hold model_changed ({hold['detail']}); clear it with release-hold")
-    return _isolation(ctx, cid)
+    return isolation(ctx, cid)
 
 
 def _preregistration(tree: Path) -> str:
-    path = tree / PREREGISTRATION
+    path = tree / order_gate.PREREGISTRATION
     return path.read_text(encoding="utf-8") if path.is_file() else ""
 
 
-def _isolation(ctx: Ctx, cid: str | None) -> str:
+def isolation(ctx: Ctx, cid: str | None) -> str:
     """EA-48, 06 WE4.7, 07 Q-E4-9: measure the level (`probe_isolation`; with a fake proposer the configured
     level, 02 section 6.5) and refuse it (exit 2, before anything is spent) unless it is `container` or the owner's
     written acceptance covers it (`proposer.isolation_accepted` and the line `isolation_level_accepted: <level>` in
     `preregistration.md`). Rounds on `fake` and `faux` labels are never refused."""
-    level = ctx.proposer.measure_isolation(ctx.run_dir.name)
+    level = ctx.proposer.measure_isolation(f"{ctx.run_dir.name}-{workspace.owner_key(ctx.run_dir)}")
     reason = proposer_lib.isolation_refusal(level, ctx.config, ctx.backend.label, _preregistration(ctx.tree))
     if reason:
         ctx.log.event("isolation_refused", level="error", candidate=cid, isolation_level=level, reason=reason)
@@ -752,22 +751,32 @@ def _void_budget(ctx: Ctx, cid: str, stage: str) -> str:
 
 
 # -------------------------------------------------------------------------------------------- workspace
-def _sources(ctx: Ctx) -> workspace.Sources:
+def sources(ctx: Ctx) -> workspace.Sources:
     """What every workspace of the run is assembled from (EA-43, EA-47): the main checkout (the run's tree) and the
     commits `init` recorded. The run id is the run folder's name (EA-7)."""
     st = ctx.state()
     return workspace.Sources(main_checkout=ctx.tree, lock_commit=st["lock_commit"], guides_commit=st["guides_commit"],
-                             root=Path(ctx.config["workspace"]["root"]).expanduser(), run_id=ctx.run_dir.name)
+                             root=Path(ctx.config["workspace"]["root"]).expanduser(), run_id=ctx.run_dir.name,
+                             owner=workspace.owner_key(ctx.run_dir))
+
+
+def _claim_workspaces(ctx: Ctx) -> None:
+    """02 section 9.2: `<workspace.root>/<run-id>/` belongs to this run folder (its owner marker, written at
+    `init`); another checkout's run of the same name is refused, exit 2, before anything of its is touched."""
+    try:
+        workspace.claim_root(Path(ctx.config["workspace"]["root"]).expanduser(), ctx.run_dir.name, ctx.run_dir)
+    except workspace.WorkspaceError as e:
+        raise Exit(ENV, f"{e} (02 section 9.2)") from e
 
 
 def _workspace(ctx: Ctx, cid: str) -> workspace.Workspace:
     """The handle of a candidate's workspace `<workspace.root>/<run-id>/<cNNN>/` (EA-7), rebuilt from `meta.json`
     (`version_name`, `parent_version_name`, `parent_sha256`, `proposer.baseline_commit`)."""
     meta = ctx.archive.get(cid)
-    return workspace.Workspace(path=workspace.workspace_path(_sources(ctx), cid), run_id=ctx.run_dir.name, cid=cid,
+    return workspace.Workspace(path=workspace.workspace_path(sources(ctx), cid), run_id=ctx.run_dir.name, cid=cid,
                                child=meta["version_name"], parent=meta["parent_version_name"],
                                baseline_commit=(meta["proposer"] or {}).get("baseline_commit") or "",
-                               parent_sha256=meta["parent_sha256"])
+                               parent_sha256=meta["parent_sha256"], owner=workspace.owner_key(ctx.run_dir))
 
 
 def _build_workspace(ctx: Ctx, cid: str, task_text: str, *, link_evidence: bool) -> workspace.Workspace:
@@ -776,6 +785,7 @@ def _build_workspace(ctx: Ctx, cid: str, task_text: str, *, link_evidence: bool)
     repository, the evidence of every finished candidate, `TASK.md`. Then `evidence-digest.json` (02 section 5.12).
     Raises `workspace.WorkspaceError` (the caller records `void:workspace_failed`)."""
     meta = ctx.archive.get(cid)
+    _claim_workspaces(ctx)
 
     def new_version(parent: str, name: str, dest: Path, cwd: Path) -> None:
         if ctx.backend.new_version(parent, name, dest, cwd) != 0:
@@ -783,7 +793,7 @@ def _build_workspace(ctx: Ctx, cid: str, task_text: str, *, link_evidence: bool)
 
     finished = [ctx.archive.candidates_dir / m["id"] for m in ctx.archive.all()
                 if m["status"] != "in_progress" and m["id"] != cid]
-    ws = workspace.create(_sources(ctx), cid, parent_name=meta["parent_version_name"],
+    ws = workspace.create(sources(ctx), cid, parent_name=meta["parent_version_name"],
                           parent_dir=ctx.archive.version_dir(meta["parent"]), base_dir=ctx.archive.version_dir("c000"),
                           child_name=meta["version_name"], history=ctx.run_dir / "history.md", finished=finished,
                           task_text=task_text, link_evidence=link_evidence, new_version=new_version)
@@ -794,7 +804,8 @@ def _build_workspace(ctx: Ctx, cid: str, task_text: str, *, link_evidence: bool)
 def _ensure_workspace(ctx: Ctx, cid: str) -> workspace.Workspace:
     """The workspace of a candidate that is past `propose` (for its repair turn); rebuilt after a crash took it
     (crash table: build it again, EA-47, and copy `version/` back into the child). The rebuilt workspace has its
-    own baseline commit, recorded in `meta.proposer`; its evidence is copied, never linked."""
+    own baseline commit, recorded in `meta.proposer`; its evidence is copied, never linked. Its `home/` is empty:
+    the session the CLI stored there is gone with the old workspace, so a repair turn cannot resume it (warned)."""
     ws = _workspace(ctx, cid)
     if ws.path.is_dir() and ws.baseline_commit:
         return ws
@@ -813,7 +824,11 @@ def _ensure_workspace(ctx: Ctx, cid: str) -> workspace.Workspace:
             shutil.copyfile(item, ws.child_dir / item.name)
     write_json_atomic(_proposer_dir(ctx, cid) / "evidence-digest.json", workspace.evidence_digest(ws))
     ctx.archive.update(cid, proposer={**(ctx.archive.get(cid)["proposer"] or {}), "baseline_commit": ws.baseline_commit})
-    ctx.log.event("workspace_rebuilt", level="warning", candidate=cid, state=ctx.archive.get(cid)["stage"])
+    ctx.log.event("workspace_rebuilt", level="warning", candidate=cid, state=ctx.archive.get(cid)["stage"],
+                  reason="the workspace was gone; its home/ (the CLI's session store) is new and empty, so a repair "
+                         "turn's --resume cannot find the session: the turn runs without its history, or fails to "
+                         "launch (void:proposer_failed)")
+    ctx.log.say(f"{cid}: the workspace was rebuilt; its home/ is empty, so the repair turn cannot resume the session")
     return ws
 
 
@@ -880,6 +895,7 @@ def _after_session(ctx: Ctx, cid: str, turn: int, ws: workspace.Workspace, resul
     guard = _guard(ctx, cid, ws)
     if any(f["code"] == "evidence_modified" for f in guard):
         _charge_session(ctx, cid, turn, _session_cost(result))
+        ctx.backend.fault_point(f"{'propose' if turn == 1 else 'repair'}:evidence_modified")
         ctx.log.event("evidence_modified", level="error", candidate=cid, state="propose" if turn == 1 else "repair",
                       files=[f["file"] for f in guard if f["code"] == "evidence_modified"][:20])
         return _end(ctx, cid, ("evidence_modified", "propose" if turn == 1 else "repair"))
@@ -891,8 +907,16 @@ def _session_cost(result: dict) -> tuple[float, str] | None:
     return (result["cost_usd"], result["cost_source"]) if (result["cost_usd"] or 0) > 0 else None
 
 
-# G0.2 records the gate derives itself from `changed_paths` (stage 0 gets both): not repeated from the guard.
-_GUARD_FROM_CHANGED_PATHS = ("changed outside the child folder", "the baseline commit ")
+def _said_by_changed_paths(finding: dict, changed: list[str] | None, child: str) -> bool:
+    """A guard record that G0.2 derives itself from `changed_paths` (stage 0 gets both), told by its code and
+    file, not its text: an `outside_child` record without a file when the baseline is gone (`changed` None), or one
+    whose path (under `repo/`) is a changed path outside the child folder."""
+    if finding["code"] != "outside_child":
+        return False
+    if finding.get("file") is None:
+        return changed is None
+    rel = str(finding["file"]).removeprefix("repo/")
+    return changed is not None and rel in set(changed) and not rel.startswith(f"{workspace.VERSIONS}/{child}/")
 
 
 def _finish_session(ctx: Ctx, cid: str, turn: int, ws: workspace.Workspace, result: dict,
@@ -928,12 +952,12 @@ def _finish_session(ctx: Ctx, cid: str, turn: int, ws: workspace.Workspace, resu
             write_text_atomic(ctx.archive.candidates_dir / cid / name, data.decode("utf-8", errors="replace"))
     write_text_atomic(pdir / "workspace.diff", workspace.workspace_diff(ws))  # 4
     try:
-        changed = workspace.changed_paths(ws) if workspace._commit_exists(ws) else None
+        changed = workspace.changed_paths(ws) if workspace.commit_exists(ws) else None
     except workspace.TreeError:
         changed = []  # the guard reported it
     write_json_atomic(pdir / f"diff-guard-{turn}.json", {
         "changed_paths": changed,
-        "findings": [f for f in guard if not str(f["message"]).startswith(_GUARD_FROM_CHANGED_PATHS)]})
+        "findings": [f for f in guard if not _said_by_changed_paths(f, changed, ws.child)]})
     shutil.rmtree(pdir / "hook-requests", ignore_errors=True)
     workspace.collect_hook_requests(ws, pdir / "hook-requests")
     previous = meta["proposer"] or {}
@@ -976,7 +1000,15 @@ def _st_propose(ctx: Ctx, cid: str) -> str:
         return "stage0"
     if log.exists():
         _cleanup(ctx, cid)
-        _charge_session(ctx, cid, 1, ctx.proposer.parse_cost(log))
+        cost = ctx.proposer.parse_cost(log)
+        ws = _workspace(ctx, cid)
+        if ws.baseline_commit and ws.path.is_dir() and (_proposer_dir(ctx, cid) / "evidence-digest.json").is_file() \
+                and any(f["code"] == "evidence_modified" for f in _guard(ctx, cid, ws)):
+            # the session changed the evidence and the host died before deciding: the same outcome as uninterrupted
+            _charge_session(ctx, cid, 1, cost)
+            ctx.log.event("evidence_modified", level="error", candidate=cid, state="propose", resumed=True)
+            return _end(ctx, cid, ("evidence_modified", "propose"))
+        _charge_session(ctx, cid, 1, cost)
         return _end(ctx, cid, ("interrupted", "propose"))
     level = _check_paid(ctx, cid)
     if admit(ctx, "proposer", 0) is None:
@@ -1090,6 +1122,7 @@ def _run_turn(ctx: Ctx, cid: str, turn: int, level: str, launch_fn) -> dict:
     except (proposer_lib.EnvironmentRefused, proposer_lib.SessionRefused) as e:
         raise Exit(ENV, f"{cid}: the proposer session was refused before it started: {e}") from e
     state = "propose" if turn == 1 else "repair"
+    ctx.archive.update(cid, isolation_level=result["isolation_level"])  # EA-48: whatever the session's outcome
     ctx.log.event("session", candidate=cid, state=state, log=_rel(ctx, log), exit_code=result["exit_code"],
                   timed_out=result["timed_out"], launch_failed=result["launch_failed"],
                   isolation_level=result["isolation_level"])
@@ -1290,8 +1323,11 @@ def _st_record(ctx: Ctx, cid: str) -> str:
     if collected.is_dir():
         filed = workspace.file_hook_requests(collected, ctx.tree, decision["decided_at"][:10])
         if filed:
-            ctx.log.event("hook_requests_filed", candidate=cid, state="record",
-                          files=[str(p.relative_to(ctx.tree)) for p in filed])
+            files = [str(p.relative_to(ctx.tree)) for p in filed]
+            record = _proposer_dir(ctx, cid) / promote.FILED  # what `promote` commits (EA-44), nothing else
+            earlier = read_json(record) if record.is_file() else []
+            write_json_atomic(record, sorted(set(earlier) | set(files)))
+            ctx.log.event("hook_requests_filed", candidate=cid, state="record", files=files)
     if not ctx.config["workspace"]["keep"]:
         workspace.remove(_workspace(ctx, cid))
     if outcome == "void:budget" and not ctx.state()["stop"]:  # EA-22, EA-27: the stop of a void:budget round
@@ -1628,7 +1664,8 @@ def cmd_init(args: argparse.Namespace) -> int:
         _create_run(run_dir, raw, cfg, lock, dataset, commit, base, reserved_final_usd(cfg, *sizes))
         archive = Archive(run_dir)
         ctx = _make_context(run_dir, archive)
-        archive.update_state(isolation_level=_isolation(ctx, None))  # EA-48: the level measured at init
+        _claim_workspaces(ctx)  # 02 section 9.2: the run's workspace folder is its own
+        archive.update_state(isolation_level=isolation(ctx, None))  # EA-48: the level measured at init
         spec = CallSpec("noise", 1, "c000", None, ev["concurrency_full"], ev["abort_after_invalid"])
         if ctx.backend.dry_run(_request(ctx, "c000", spec, cfg["budget"]["stage_caps_usd"]["full"])) != 0:
             raise Exit(ENV, "the evaluate.sh --dry-run pre-flight failed (EA-53)")

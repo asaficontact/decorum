@@ -261,7 +261,7 @@ Rules:
 | `noise` (all passes complete, no `task_classes.json`) | Write it and run the health checks |
 | `select` before `meta.json` | The folder exists with no meta: write `meta.json` with `void:interrupted`; start a new round |
 | `propose` (no `result-1.json`) | The session cannot be trusted or resumed: `void:interrupted`. Charge the cost found in `session-1.jsonl`, else the fallback (EA-23). The container, if still alive, is killed by name |
-| `stage0` | Free and deterministic: run the try again. If the workspace is gone, build it again (EA-47) and copy `version/` back |
+| `stage0` | Free and deterministic: run the try again (it needs no workspace: the diff guard's record is `diff-guard-N.json`). If the repair turn finds the workspace gone, it is built again (EA-47) and `version/` copied back; its `home/` is new, so the CLI's `--resume` cannot find the session: the turn runs without its history or fails to launch (`void:proposer_failed`), and the host warns |
 | `repair` (no `result-2.json`) | The repair turn counts as used. Charge as above; snapshot what is on disk; run stage 0 try 2 |
 | `full` before the calls | `state.full_start` decides: absent or for another candidate, pick and write it; present, reuse it |
 | `canary`, `full`, `parent_rerun`, `confirm`, `fresh` | Call `evaluate.sh` again with the same arguments plus `--resume`; in `full`, each of the two calls separately; in `confirm`, the task list is read from `meta.confirm`, never recomputed. Then collect |

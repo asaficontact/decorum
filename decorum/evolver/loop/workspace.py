@@ -119,6 +119,7 @@ class Sources:
     root: Path  # workspace.root, expanded
     run_id: str
     render_session: Path = LOOP / "render_session.py"
+    owner: str = ""  # `owner_key` of the run folder: tells apart runs of one name in two checkouts (02 section 9.2)
 
     @classmethod
     def from_run(cls, cfg: dict, state: dict, main_checkout: Path) -> "Sources":
@@ -139,6 +140,7 @@ class Workspace:
     parent: str
     baseline_commit: str
     parent_sha256: str
+    owner: str = ""  # `Sources.owner`: in the session's container, forwarder and network names
 
     @property
     def repo(self) -> Path:
@@ -182,6 +184,33 @@ class Workspace:
     def writable(self) -> tuple[Path, Path, Path, Path]:
         """The only folders a session may write (EA-32 d; EP-7)."""
         return (self.child_dir, self.out, self.tmp, self.home)
+
+
+OWNER_FILE = ".owner"  # in <workspace.root>/<run-id>/: the absolute path of the run folder that owns it
+
+
+def owner_key(run_dir: Path) -> str:
+    """A short hash of the absolute run folder: two runs of one name in two checkouts get different names."""
+    return hashlib.sha256(str(Path(run_dir).resolve()).encode()).hexdigest()[:8]
+
+
+def claim_root(root: Path, run_id: str, run_dir: Path) -> None:
+    """`<root>/<run-id>/` belongs to one run folder (02 section 9.2: sessions of two runs never share a workspace).
+    Write the owner marker when there is none; raise WorkspaceError when another run folder owns it (a second
+    checkout running a run of the same name with the same `workspace.root`)."""
+    _check_name(RUN_ID, run_id, "run id")
+    folder = Path(root).expanduser().resolve() / run_id
+    marker = folder / OWNER_FILE
+    owner = str(Path(run_dir).resolve())
+    if os.path.lexists(marker):
+        found = read_regular(marker, 4096)
+        if found is None or found.decode("utf-8", errors="replace").strip() != owner:
+            raise WorkspaceError(f"{folder} belongs to another run folder "
+                                 f"({(found or b'?').decode('utf-8', errors='replace').strip()}); give this run "
+                                 "another id or another workspace.root")
+        return
+    folder.mkdir(parents=True, exist_ok=True)
+    marker.write_text(owner + "\n", encoding="utf-8")
 
 
 def workspace_path(src: Sources, cid: str) -> Path:
@@ -240,7 +269,7 @@ def create(src: Sources, cid: str, *, parent_name: str, parent_dir: Path, base_d
         _copy_tree(repo, baseline_dir)
         baseline = _commit_everything(repo)
         ws = Workspace(path=path, run_id=src.run_id, cid=cid, child=child_name, parent=parent_name,
-                       baseline_commit=baseline, parent_sha256=parent_sha256)
+                       baseline_commit=baseline, parent_sha256=parent_sha256, owner=src.owner)
         # 6. The evidence, then a check that no copied file names a host path (EP-43, EA-32 j).
         copy_evidence(ws, history, finished, link=link_evidence)
         _refuse_host_paths(ws.evidence, (main, src.root.resolve(), Path.home().resolve()))
@@ -288,7 +317,7 @@ def remove_path(path: Path) -> None:
     path = Path(path)
     if not os.path.lexists(path):
         return
-    if not _is_real_dir(path):
+    if not is_real_dir(path):
         path.unlink()
         return
     cur = _open_dir(path, None)
@@ -411,7 +440,7 @@ def diff_guard(ws: Workspace, evidence_before: dict) -> list[dict]:
 
     No message names a host path (EA-32 j): the repair turn shows these records to the session."""
     findings: list[dict] = []
-    if not _commit_exists(ws):
+    if not commit_exists(ws):
         findings.append(_finding("outside_child", f"the baseline commit {ws.baseline_commit} no longer exists"))
     for folder in (ws.child_dir, ws.out):
         where = os.path.relpath(folder, ws.path)
@@ -474,7 +503,7 @@ def snapshot(ws: Workspace, dest: Path) -> str | None:
     version) when the child exceeds `MAX_CHILD_ENTRIES` (folders count) or `MAX_CHILD_BYTES`, cannot be walked, or
     cannot be hashed (a name that is not UTF-8, two names equal after NFC normalisation). What is left behind is
     reported by `diff_guard`."""
-    if not _is_real_dir(ws.child_dir):
+    if not is_real_dir(ws.child_dir):
         raise WorkspaceError(f"the child folder is not a folder: {ws.child_dir}")
     dest = Path(dest)
     partial = dest.with_name(dest.name + ".partial")
@@ -507,7 +536,7 @@ def read_output(ws: Workspace, name: str) -> bytes | None:
     regular file, or larger than `MAX_OUTPUT_BYTES`. Never follows a link and never blocks on a pipe."""
     if name not in OUTPUTS:
         raise ValueError(f"not a proposer output: {name}")
-    return _read_regular(ws.out / name, MAX_OUTPUT_BYTES) if _is_real_dir(ws.out) else None
+    return read_regular(ws.out / name, MAX_OUTPUT_BYTES) if is_real_dir(ws.out) else None
 
 
 def workspace_diff(ws: Workspace) -> str:
@@ -537,12 +566,12 @@ def collect_hook_requests(ws: Workspace, dest: Path) -> list[Path]:
     ignored. A hook request is never a finding."""
     src = ws.out / "hook-requests"
     copied: list[Path] = []
-    if not (_is_real_dir(ws.out) and _is_real_dir(src)):
+    if not (is_real_dir(ws.out) and is_real_dir(src)):
         return copied
     for entry in sorted(os.scandir(src), key=lambda e: e.name):
         if len(copied) == MAX_HOOK_REQUESTS:
             break
-        body = _read_regular(Path(entry.path), MAX_HOOK_REQUEST_BYTES) if HOOK_REQUEST.fullmatch(entry.name) else None
+        body = read_regular(Path(entry.path), MAX_HOOK_REQUEST_BYTES) if HOOK_REQUEST.fullmatch(entry.name) else None
         if body is not None:
             Path(dest).mkdir(parents=True, exist_ok=True)
             target = Path(dest) / entry.name
@@ -624,7 +653,7 @@ def _commit_everything(repo: Path) -> str:
     return commit
 
 
-def _commit_exists(ws: Workspace) -> bool:
+def commit_exists(ws: Workspace) -> bool:
     """The baseline commit is still a loose object of `repo/.git` (a new repository's one commit is not packed).
     Checked by its file, so no git runs on a repository the session could have changed."""
     obj = ws.repo / ".git" / "objects" / ws.baseline_commit[:2] / ws.baseline_commit[2:]
@@ -660,7 +689,7 @@ def _copy_kernel_lock(main: Path, lock_commit: str, repo: Path) -> None:
 def _copy_tree(src: Path, dst: Path, *, link: bool = False) -> None:
     """Copy folders and regular files; refuse a link or special file anywhere in `src`."""
     src = Path(src)
-    if not _is_real_dir(src):
+    if not is_real_dir(src):
         raise WorkspaceError(f"not a folder: {src}")
     dst.mkdir()
     for dirpath, dirnames, filenames in os.walk(src):
@@ -703,7 +732,7 @@ def _open_regular(src: Path) -> int | None:
     return fd
 
 
-def _read_regular(src: Path, limit: int | None = None) -> bytes | None:
+def read_regular(src: Path, limit: int | None = None) -> bytes | None:
     """The bytes of a regular file, or None (not regular, or more than `limit` bytes)."""
     fd = _open_regular(src)
     if fd is None:
@@ -716,7 +745,7 @@ def _read_regular(src: Path, limit: int | None = None) -> bytes | None:
 def _copy_regular(src: Path, dst: Path, limit: int | None = None) -> bool:
     """Copy one regular file of at most `limit` bytes to a new file with default modes. False, and nothing copied,
     for anything else."""
-    data = _read_regular(src, limit)
+    data = read_regular(src, limit)
     if data is None:
         return False
     with open(dst, "xb") as g:
@@ -732,7 +761,7 @@ def _walk(root: Path, *, max_entries: int, max_depth: int = MAX_DEPTH, max_rel: 
     def unreadable(e: OSError) -> None:
         raise TreeError(f"a folder cannot be read ({e.strerror})")
 
-    if not _is_real_dir(root):
+    if not is_real_dir(root):
         raise TreeError("not a folder")
     top, count = str(root), 0
     for dirpath, dirnames, filenames, dirfd in os.fwalk(top, onerror=unreadable):
@@ -834,7 +863,7 @@ def _diff_text(p: Path) -> str | None:
     """'' for a missing path, the text of a small UTF-8 regular file, else None."""
     if not os.path.lexists(p):
         return ""
-    data = _read_regular(p, MAX_DIFF_FILE_BYTES)
+    data = read_regular(p, MAX_DIFF_FILE_BYTES)
     if data is None or b"\0" in data:
         return None
     try:
@@ -890,7 +919,7 @@ def _clear_write(p: str) -> None:
     os.chmod(p, stat.S_IMODE(mode) & ~0o222)
 
 
-def _is_real_dir(p: Path) -> bool:
+def is_real_dir(p: Path) -> bool:
     return os.path.lexists(p) and stat.S_ISDIR(os.lstat(p).st_mode)
 
 
@@ -899,7 +928,7 @@ def _non_regular(folder: Path) -> list[str]:
     folder. Raises TreeError past the limits."""
     if not os.path.lexists(folder):
         return []
-    if not _is_real_dir(folder):
+    if not is_real_dir(folder):
         return ["."]
     return [rel for rel, st, _, _ in _walk(folder, max_entries=MAX_REPO_ENTRIES)
             if not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode))]

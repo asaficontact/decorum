@@ -485,8 +485,15 @@ def _gate(ctx, folder: Path, version: Path, name: str, parent: Path | None):
 
 
 def _charge_session(ctx, bucket: str, log: Path, result: dict) -> float:
-    cost = (result["cost_usd"], result.get("cost_source") or "cli") if (result.get("cost_usd") or 0) > 0 else \
-        ctx.proposer.parse_cost(log)
+    """EA-23 as in the loop (`evolve._run_turn`): a launch failure (EA-32 h) is charged only the cost its log
+    holds, and records nothing without one; any other session falls back to `proposer.fallback_cost_usd`."""
+    if result.get("launch_failed"):
+        if result.get("cost_usd") is None:
+            return 0.0
+        cost = (result["cost_usd"], result.get("cost_source") or "cli")
+    else:
+        cost = (result["cost_usd"], result.get("cost_source") or "cli") if (result.get("cost_usd") or 0) > 0 else \
+            ctx.proposer.parse_cost(log)
     if cost is None:
         cost = (ctx.config["proposer"]["fallback_cost_usd"], "estimate")
     ctx.archive.charge({"id": f"{DRY_RUN_ID}:{bucket}:1", "bucket": bucket, "candidate": DRY_RUN_ID,
@@ -545,7 +552,7 @@ def part_b1(ctx, ceiling: float | None) -> list[dict]:
                                    "(b1) again (a paid session is never repeated by itself)")
     left = money(ctx.state()["run_cap_usd"] - ctx.archive.spent())
     limit = _admit("b1", reserve(cfg, "b1", 1), left, ceiling)
-    level = evolve._isolation(ctx, DRY_RUN_ID)
+    level = evolve.isolation(ctx, DRY_RUN_ID)
     task = render_dry_run_task(tree, cfg)
     write_text_atomic(dry / "TASK.md", task)
     checks = []
@@ -555,7 +562,7 @@ def part_b1(ctx, ceiling: float | None) -> list[dict]:
             raise workspace.WorkspaceError(f"new_version.sh {parent} {name} failed")
 
     try:  # no evidence: the dry run precedes the noise run
-        ws = workspace.create(evolve._sources(ctx), DRY_RUN_ID, parent_name=DRY_RUN_PARENT,
+        ws = workspace.create(evolve.sources(ctx), DRY_RUN_ID, parent_name=DRY_RUN_PARENT,
                               parent_dir=ctx.archive.version_dir("c000"), base_dir=ctx.archive.version_dir("c000"),
                               child_name=DRY_RUN_CHILD, history=dry / "no-history.md", finished=[], task_text=task,
                               link_evidence=ctx.proposer.link_evidence(level), new_version=new_version)
@@ -587,13 +594,18 @@ def part_b1(ctx, ceiling: float | None) -> list[dict]:
                   isolation_level=result["isolation_level"])
     checks.append(_check("the session ran inside its timeout", not result["launch_failed"] and not result["timed_out"],
                          f"exit {result['exit_code']}"))
-    report = workspace._read_regular(ws.out / "dry-run-report.md", workspace.MAX_OUTPUT_BYTES) \
-        if workspace._is_real_dir(ws.out) else None
+    report = workspace.read_regular(ws.out / "dry-run-report.md", workspace.MAX_OUTPUT_BYTES) \
+        if workspace.is_real_dir(ws.out) else None
     if report is not None:
         (dry / "dry-run-report.md").write_bytes(report)
     checks.append(_check("out/dry-run-report.md written (filed with phase 1, WE7.5)", report is not None))
     child = dry / DRY_RUN_CHILD
-    workspace.snapshot(ws, child)
+    try:
+        workspace.snapshot(ws, child)
+    except workspace.WorkspaceError as e:  # the session replaced the child folder: nothing to gate or try
+        workspace.remove(ws)
+        checks.append(_check("the child folder can be archived", False, str(e)))
+        return checks
     gate = _gate(ctx, dry / "check-1", child, DRY_RUN_CHILD, parent)
     turns = 1
     check_result = dry / "check-1" / "check-result.json"
@@ -602,7 +614,12 @@ def part_b1(ctx, ceiling: float | None) -> list[dict]:
                                        check_result)
         spent += _charge_session(ctx, "repair", dry / "session-2.jsonl", repaired)
         turns = 2
-        workspace.snapshot(ws, child)
+        try:
+            workspace.snapshot(ws, child)
+        except workspace.WorkspaceError as e:
+            workspace.remove(ws)
+            checks.append(_check("the child folder can be archived", False, str(e)))
+            return checks
         gate = _gate(ctx, dry / "check-2", child, DRY_RUN_CHILD, parent)
     checks.append(_check("the host's full check.sh exits 0 after at most one repair turn", gate.exit_code == 0,
                          f"exit {gate.exit_code} after {turns} turn(s)"))

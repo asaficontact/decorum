@@ -199,7 +199,8 @@ def test_q_e4_9_container_open_net_refusal_says_why():
 @pytest.mark.parametrize("stderr, gone", [("Error: No such container: decorum-proposer-t1-c002", True),
                                           ("Error response from daemon: No such object: x", True),
                                           ("Cannot connect to the Docker daemon at unix:///var/run/docker.sock", False),
-                                          ("no answer in 30 s", False), ("", False)])
+                                          ("no answer in 30 s", False), ("", False),
+                                          ("[Errno 2] No such file or directory: 'docker'", False)])  # no docker
 def test_q_e4_9_cleanup_counts_only_no_such_container_as_gone(ws, stderr, gone):
     def docker(args, timeout):
         rc = 1 if args[0] == "inspect" else 0

@@ -137,3 +137,106 @@ def test_d6_raise_cap_ceiling_frozen_config_and_phase_messages(tmp_path, monkeyp
     Archive(env.run_dir).update_state(phase="finalists")
     capsys.readouterr()
     assert env.evolve("run") == evolve.ENV and "the rounds are over" in capsys.readouterr().err
+
+
+# ------------------------------------------------------------------------------------- E4 final review (M, L)
+def test_m1_two_checkouts_with_a_run_of_one_name_never_share_a_workspace(tmp_path, monkeypatch, capsys):
+    """02 section 9.2: `init` claims `<workspace.root>/<run-id>/` with an owner marker; a run of the same name in
+    another checkout with the same root exits 2 and leaves no run; container names carry the run folder's key."""
+    from e1_support import Env
+    from loop import proposer, workspace
+    shared = tmp_path / "shared-work"
+    first = Env(tmp_path / "a", monkeypatch, config(tmp_path / "a", workspace={"root": str(shared), "keep": False}))
+    assert first.evolve("init") == evolve.OK
+    assert (shared / "r1" / workspace.OWNER_FILE).read_text().strip() == str(first.run_dir.resolve())
+    second = Env(tmp_path / "b", monkeypatch, config(tmp_path / "b", workspace={"root": str(shared), "keep": False}))
+    capsys.readouterr()
+    assert second.evolve("init") == evolve.ENV
+    assert "belongs to another run folder" in capsys.readouterr().err and not second.run_dir.exists()
+    names = {proposer.container_name(workspace.Workspace(path=shared / "r1" / "c001", run_id="r1", cid="c001",
+                                                         child="v001-r1", parent="v000-base", baseline_commit="",
+                                                         parent_sha256="", owner=workspace.owner_key(env.run_dir)))
+             for env in (first, second)}
+    assert len(names) == 2
+
+
+def test_m2_evidence_modified_is_durable_across_a_kill(tmp_path, monkeypatch):
+    """A host killed between the charge and `decision.json` of `void:evidence_modified` resumes to the same outcome
+    and exit 2 (the guard runs again on the lost turn), not `void:interrupted`."""
+    data = scenario(proposer={"knobs": ["modify_evidence"]})
+    env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 2}), data)
+    killed = env.evolve_proc("run", scen={**data, "kill_host_at": "propose:evidence_modified"})
+    assert killed.returncode == -9, killed.stderr
+    assert env.evolve("run") == evolve.ENV
+    assert env.decision("c001")["outcome"] == "void:evidence_modified"
+    assert [e["id"] for e in env.spend()["entries"] if e["candidate"] == "c001"] == ["c001:proposer:1"]
+
+
+def test_l5_isolation_level_recorded_for_a_launch_failure_with_a_cost(tmp_path, monkeypatch):
+    from loop.fake import proposer as fake_proposer
+    monkeypatch.setattr(fake_proposer.FakeProposer, "parse_cost", lambda self, log: (0.25, "cli"))
+    env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 1}),
+                scenario(proposer={"knobs": ["launch_failure"]}))
+    assert env.evolve("run") == evolve.OK
+    assert env.decision("c001")["outcome"] == "void:proposer_failed"
+    assert env.meta("c001")["isolation_level"] == "container"
+
+
+def test_l7_promote_commits_only_the_hook_requests_record_filed(tmp_path, monkeypatch):
+    """EA-34, EA-44: the promote commit holds the version and the requests RECORD filed, never an operator's
+    draft under `hook-requests/`."""
+    import subprocess
+
+    from e1_support import GIT_ENV
+    env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 1}),
+                scenario(proposer={"hook_requests": {"merge-hook.md": "# a request\n"}}))
+    assert env.evolve("run") == evolve.OK and env.decision("c001")["outcome"] == "flagged"
+    requests = env.tree / "decorum/evolver/hook-requests"
+    (requests / "operator-draft.md").write_text("not for a commit\n")
+    git = {**os.environ, **GIT_ENV, "GIT_AUTHOR_NAME": "op", "GIT_COMMITTER_NAME": "op",
+           "GIT_AUTHOR_EMAIL": "op@example.invalid", "GIT_COMMITTER_EMAIL": "op@example.invalid"}
+    subprocess.run(["git", "-C", str(env.tree), "checkout", "-q", "-b", "evolver/main"], check=True, env=git)
+    for key, value in git.items():
+        monkeypatch.setenv(key, value)
+    assert env.evolve("promote", "c001") == evolve.OK
+    shown = subprocess.run(["git", "-C", str(env.tree), "show", "--name-only", "--format=", "HEAD"],
+                           capture_output=True, text=True, check=True, env=git).stdout.split()
+    assert any(p.endswith("-merge-hook.md") for p in shown) and "operator-draft.md" not in " ".join(shown)
+    assert (requests / "operator-draft.md").is_file()
+
+
+def test_l2_a_dry_run_launch_failure_without_a_cost_records_no_spend(tmp_path, monkeypatch):
+    """EA-32 h as in the loop: setup-check (b1) whose session never started records no `dry-run:proposer` entry."""
+    from e7_support import cli, dry_run_text, gate_scripts, record, setup_env, tag
+    env = setup_env(tmp_path, monkeypatch)
+    env.set_scenario(scenario(proposer={"knobs": ["launch_failure"]}))
+    tag(env.tree)
+    gate_scripts(env.tree)
+    dry_run_text(env.tree)
+    record(env.tree, "a")
+    cli(env, "setup-check", "--part", "b1")
+    assert [e for e in env.spend()["entries"] if e["bucket"] == "proposer"] == []
+
+
+def test_l6_a_rebuilt_workspace_warns_that_the_session_cannot_resume(tmp_path, monkeypatch):
+    """Crash table: the repair turn finds its workspace gone; it is rebuilt (EA-47) with an empty `home/`, and the
+    host warns that the CLI's `--resume` cannot find the session."""
+    from loop import workspace
+    from loop.fake import proposer as fake_proposer
+    env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 1}),
+                scenario(proposer={"patch": "oversize", "knobs": ["fail_then_repair"]}))
+    run = fake_proposer.FakeProposer.run
+
+    def stop_after_session(self, ws, context, launch):
+        result = run(self, ws, context, launch)
+        (env.run_dir / "STOP").touch()
+        return result
+
+    monkeypatch.setattr(fake_proposer.FakeProposer, "run", stop_after_session)
+    assert env.evolve("run") == evolve.OK and env.meta("c001")["stage"] == "repair"
+    monkeypatch.setattr(fake_proposer.FakeProposer, "run", run)
+    (env.run_dir / "STOP").unlink()
+    workspace.remove_path(tmp_path / "workspaces" / "r1" / "c001")
+    assert env.evolve("run") == evolve.OK
+    rebuilt = [e for e in env.log() if e["event"] == "workspace_rebuilt"]
+    assert rebuilt and "--resume cannot find the session" in rebuilt[0]["reason"]
