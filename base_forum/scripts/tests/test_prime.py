@@ -600,13 +600,14 @@ def fake_decorum(root):
 
 
 def test_prime_snapshot_and_upload_cover_the_tree_the_pier_adapter_stages(tmp_path, monkeypatch):
-    # B-4 / Q-M1-9: the snapshot mirrors decorum/ as decorum_pier.agent.stage_tree stages it, and the coordinator uploads it.
+    # B-4 / Q-M1-9: the snapshot mirrors decorum/ as decorum_pier.agent.stage_tree stages it (from M3 the B-2 layout:
+    # kernel/, prompts/, version/), and the coordinator uploads it.
     from decorum_pier import agent
     decorum = fake_decorum(tmp_path / "decorum")
     monkeypatch.setattr(agent, "RUNTIME_DIR", decorum / "kernel")
     staged = agent.stage_tree(tmp_path / "pier-stage", decorum)
     assert {"kernel/src/tools/shared.ts", "kernel/src/modes/evomas.ts", "kernel/src/templates/manager.njk",
-            "versions/v000-base0/rules/posting.ts"} <= set(staged)
+            "version/rules/posting.ts"} <= set(staged)
     job, env = plan(tmp_path)
     snapshot = sorted(p.relative_to(job / ".runtime").as_posix() for p in (job / ".runtime").rglob("*") if p.is_file())
     assert snapshot == sorted(staged + ["kernel/package-lock.json", "rulebook.yaml"])
@@ -628,4 +629,4 @@ def test_prime_snapshot_of_the_repository_holds_every_kernel_source_file(tmp_pat
     assert sorted(p.relative_to(job / ".runtime/kernel/src").as_posix() for p in (job / ".runtime/kernel/src").rglob("*") if p.is_file()) == expected
     for name in ("package.json", "package-lock.json"):
         assert (job / ".runtime/kernel" / name).read_bytes() == (RUNTIME_DIR / name).read_bytes()
-    assert (job / ".runtime/versions/v000-base0").is_dir() == (RUNTIME_DIR.parent / "versions/v000-base0").is_dir()
+    assert (job / ".runtime/version").is_dir() == (RUNTIME_DIR.parent / "versions/v000-base0").is_dir()
