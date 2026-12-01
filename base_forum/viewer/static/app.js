@@ -33,16 +33,18 @@ const S = {
   sig: "",
   expanded: new Set(), // seqs of posts the reader opened
   firstPaint: true,
+  d2: null, // a schema 2 trial's detail (plan, threads, decisions, requests, rule errors, validity); null for schema 1
 };
 
 // ---------- formatting ----------
 
 // the agent that leads a trial: the forum's authority, or a majority vote's aggregator
-const isLead = (name) => name === "authority" || name === "aggregator";
+const isLead = (name) => name === "authority" || name === "aggregator" || name === "manager"; // manager: schema 2
 const MODE_WORD = { single: "single agent", vote: "majority vote", "peer-review": "peer review", forum: "forum" };
 const EVOMAS_MODES = ["vote", "peer-review"];
 const LEAD_ABOUT = {
   authority: ["Authority", "Manages the team: plans, assigns workers, verifies", "Manages the team: writes the plan, assigns and briefs workers, follows and verifies their work, and commits."],
+  manager: window.Trace2 ? window.Trace2.ABOUT : ["Manager", "", ""], // schema 2 (trace2.js)
   aggregator: ["Aggregator", "Reads every earlier report, answers with the final patch", "Reads the task and every report before it, a coding agent's patch or a reader's answer (it may read the code, not change it), and answers with the final patch, which is applied to the checkout."],
 };
 
@@ -188,7 +190,7 @@ function renderRail() {
     card.append(head);
     const meta = el("div", "run-meta");
     const st = el("span", `st ${r.status === "running" ? "running" : r.status === "stopped" ? "stopped" : "finished"}`, r.status === "running" ? "running" : r.status === "stopped" ? "stopped" : "finished");
-    meta.append(st, el("span", "", [r.name ? defaultLabel(r) : r.job, r.cost_usd ? money(r.cost_usd) : ""].filter(Boolean).join(" · ")));
+    meta.append(st, el("span", "", [r.name ? defaultLabel(r) : r.job, r.version || "", r.cost_usd ? money(r.cost_usd) : ""].filter(Boolean).join(" · ")));
     card.append(meta, runBar(r, false), el("div", "run-counts", runCounts(r)));
     if (open) {
       const list = el("div", "run-trials");
@@ -210,7 +212,9 @@ function trialItem(t) {
   const o = outcome(t);
   const word = o ? o.word : t.status === "running" && t.started_at ? `running · ${clock((Date.now() - ts(t.started_at)) / 1000)}` : STATUS_WORD[t.status] || t.status;
   line.append(el("span", `st ${o ? o.cls : t.status}`, word));
-  if (t.workers) line.append(el("span", "", `${t.workers} worker${t.workers > 1 ? "s" : ""}`));
+  const member = t.schema === 2 ? "member" : "worker";
+  if (t.workers) line.append(el("span", "", `${t.workers} ${member}${t.workers > 1 ? "s" : ""}`));
+  if (t.valid === false) line.append(el("span", "invalid-mark", "invalid"));
   if (t.cost_usd) line.append(el("span", "", money(t.cost_usd)));
   b.append(line);
   b.addEventListener("click", () => select(t));
@@ -312,7 +316,8 @@ function renderRunOverview() {
     fact(EVOMAS_MODES.includes(r.mode) ? "Aggregator" : "Authority", r.authority_model);
     fact(r.mode === "peer-review" ? "Per stage" : "Workers", r.mode === "single" ? null : `${EVOMAS_MODES.includes(r.mode) && r.workers ? `${r.workers} × ` : ""}${r.worker_model || ""}` || null);
   }
-  if (!EVOMAS_MODES.includes(r.mode)) fact("Rulebook", r.rulebook); // a vote or a peer review has no rulebook
+  if (r.version) fact("Version", r.version); // from M3; a run from before it shows its rulebook
+  else if (!EVOMAS_MODES.includes(r.mode)) fact("Rulebook", r.rulebook); // a vote or a peer review has no rulebook
   if (r.dataset) fact("Dataset", `${r.dataset.name}${r.dataset.changed ? " (since changed)" : ""}`);
   // the run's tasks as a named dataset: compare the runs on it, or save them as one
   const BENCH_KEY = { "SWE-bench Pro": "swebenchpro", DeepSWE: "deepswe" };
@@ -394,7 +399,9 @@ function select(t) {
   S.sel = { job: t.job, trial: t.trial };
   S.runSel = t.job;
   $("run").hidden = true;
-  S.events = []; S.next = 0; S.epoch = null; S.agents = []; S.seenSeq = 0; S.colors = new Map(); S.sig = ""; S.expanded = new Set(); S.firstPaint = true;
+  S.events = []; S.next = 0; S.epoch = null; S.agents = []; S.seenSeq = 0; S.colors = new Map(); S.sig = ""; S.expanded = new Set(); S.firstPaint = true; S.d2 = null;
+  $("plan").hidden = true;
+  $("t-invalid").hidden = true;
   history.replaceState(null, "", `#run=${encodeURIComponent(t.job)}&trial=${encodeURIComponent(t.trial)}`);
   $("empty").hidden = true;
   $("trial").hidden = false;
@@ -596,12 +603,20 @@ function renderHead() {
   fact(running ? "Running for" : "Took", clock(t.duration_sec ?? (Date.now() - ts(t.started_at)) / 1000));
   fact(running ? "Spent so far" : "Cost", money(t.cost_usd));
   const auth = S.agents.find((a) => isLead(a.role));
-  const worker = S.agents.find((a) => a.role === "worker");
-  fact(EVOMAS_MODES.includes(t.mode) ? "Aggregator" : "Authority", t.models?.authority || auth?.model);
-  fact("Workers", t.models?.worker || worker?.model);
-  if (!EVOMAS_MODES.includes(t.mode)) fact("Rulebook", t.rulebook);
+  const worker = S.agents.find((a) => a.role === "worker" || a.role === "member");
+  if (t.schema === 2) {
+    fact("Manager", t.models?.manager || auth?.model);
+    fact("Members", t.models?.member || worker?.model);
+    if (t.rule_mode && t.rule_mode !== "enforce") fact("Rule mode", `${t.rule_mode.replace("_", " ")}${Object.keys(t.rule_modes || {}).length ? ` (${Object.keys(t.rule_modes).join(", ")})` : ""}`);
+    if (t.plan_tasks) fact("Tasks closed", `${t.tasks_closed} of ${t.plan_tasks}`);
+  } else {
+    fact(EVOMAS_MODES.includes(t.mode) ? "Aggregator" : "Authority", t.models?.authority || auth?.model);
+    fact("Workers", t.models?.worker || worker?.model);
+  }
+  if (t.version) fact("Version", t.version);
+  else if (!EVOMAS_MODES.includes(t.mode)) fact("Rulebook", t.rulebook);
   if (t.evomas) fact("Final patch", t.evomas.recovered ? `the aggregator's, recovered after the run (${t.evomas.recovered}) and regraded` : t.evomas.applied ? (t.evomas.same_as ? `${t.evomas.same_as}'s, applied` : "the aggregator's own, applied") : "none applied");
-  if (t.end_reason && !["authority_done", "vote_done", "peer_review_done"].includes(t.end_reason)) fact("Ended by", t.end_reason.replace("budget.", "budget: ").replaceAll("_", " "));
+  if (t.end_reason && !["authority_done", "vote_done", "peer_review_done", "manager_done"].includes(t.end_reason)) fact("Ended by", t.end_reason.replace("budget.", "budget: ").replaceAll("_", " "));
   const note = $("t-note");
   note.hidden = !t.replay;
   note.textContent = "A replay: a recorded real trial played back at its original pace, so the page has something live to show.";
@@ -609,6 +624,10 @@ function renderHead() {
   const prob = $("t-problem");
   prob.hidden = !t.problem;
   prob.textContent = t.problem || "";
+  const bad = $("t-invalid");
+  const banner = t.schema === 2 && window.Trace2 ? window.Trace2.banner(t, S.d2) : null;
+  bad.hidden = !banner;
+  bad.replaceChildren(...(banner ? banner.childNodes : []));
   const task = $("t-task");
   task.hidden = !S.instruction;
   if (S.instruction && $("t-task-text").textContent !== S.instruction) $("t-task-text").textContent = S.instruction;
@@ -624,10 +643,12 @@ function renderTeam() {
     top.append(who(a.name));
     top.append(el("span", `st ${a.state} agent-st`, AGENT_WORD[a.state] || a.state));
     c.append(top);
-    c.append(el("div", "persona", LEAD_ABOUT[a.role] ? LEAD_ABOUT[a.role][1] : `${a.persona || (a.thread ? "Solves the task on its own" : "")}${a.thread ? ` · in ${a.thread}` : ""}`));
+    if (S.d2) c.append(el("div", "persona", window.Trace2.memberLine(a))); // schema 2: the role card, state and tasks
+    else c.append(el("div", "persona", LEAD_ABOUT[a.role] ? LEAD_ABOUT[a.role][1] : `${a.persona || (a.thread ? "Solves the task on its own" : "")}${a.thread ? ` · in ${a.thread}` : ""}`));
     const last = [...a.actions].reverse().find((x) => !x.forum) || a.actions.at(-1);
     const doing = el("div", "doing");
-    const refused = S.events.filter((e) => e.kind === "refusal" && e.agent === a.name).length;
+    const refused = S.d2 ? S.d2.decisions.filter((d) => d.effect === "refuse" && d.member === a.name).length
+      : S.events.filter((e) => e.kind === "refusal" && e.agent === a.name).length;
     if (last && (a.state === "working" || a.state === "waiting")) {
       doing.append(`${last.tool} `);
       doing.append(el("code", "", last.detail || ""));
@@ -642,6 +663,7 @@ function renderTeam() {
 
 // Build each thread's items: forum events, plus each member's tool calls grouped before its next post.
 function threadsModel() {
+  if (S.d2) return threadsModel2();
   const threads = new Map();
   for (const e of S.events) if (e.kind === "thread_opened") threads.set(e.thread.id, { thread: e.thread, items: [], members: new Set([e.thread.owner]), closed: false });
   for (const e of S.events) {
@@ -655,6 +677,29 @@ function threadsModel() {
   // workers' own tool calls belong to their thread
   for (const a of S.agents) {
     if (a.role !== "worker" || !a.thread || !threads.has(a.thread)) continue;
+    threads.get(a.thread).items.push(...toolGroups(a, threads.get(a.thread).items));
+  }
+  for (const th of threads.values()) th.items.sort((x, y) => ts(x.at) - ts(y.at) || (x.kind === "tools" ? -1 : 1));
+  return [...threads.values()];
+}
+
+// Schema 2: every event with a thread goes to that thread's column, and one without (the plan, requests, a deferral of
+// a plan change) to the general thread; members join by thread_joined; each member's tool calls go to the thread of
+// its first task.
+function threadsModel2() {
+  const threads = new Map();
+  for (const e of S.events) if (e.kind === "thread_opened") threads.set(e.thread.id, { thread: e.thread, items: [], members: new Set([e.thread.owner]), closed: false });
+  const general = [...threads.values()].find((th) => th.thread.type === "general")?.thread.id;
+  for (const e of S.events) {
+    const tid = window.Trace2.threadOf(e) || general;
+    if (!tid || !threads.has(tid) || e.kind === "thread_opened") continue;
+    const th = threads.get(tid);
+    if (e.kind === "thread_joined" && e.member) th.members.add(e.member);
+    if (e.kind === "thread_closed") { th.closed = true; th.thread = e.thread; }
+    th.items.push({ kind: "event", e, at: e.at, author: window.Trace2.authorOf(e) });
+  }
+  for (const a of S.agents) {
+    if (a.role !== "member" || !a.thread || !threads.has(a.thread)) continue;
     threads.get(a.thread).items.push(...toolGroups(a, threads.get(a.thread).items));
   }
   for (const th of threads.values()) th.items.sort((x, y) => ts(x.at) - ts(y.at) || (x.kind === "tools" ? -1 : 1));
@@ -691,7 +736,9 @@ function renderItem(it) {
   const e = it.e;
   const fresh = e.seq > S.seenSeq;
   let n;
-  if (e.kind === "post") {
+  if (S.d2) {
+    n = window.Trace2.renderEvent(e);
+  } else if (e.kind === "post") {
     n = el("article", "post");
     const meta = el("div", "meta");
     meta.append(who(e.post.author), el("span", "when", into(e.at)));
@@ -748,6 +795,12 @@ function clampText(text, key) {
 
 function renderRefusals() {
   const box = $("refusals");
+  if (S.d2) { // schema 2: decisions by rule, requests and rule errors
+    const panel = window.Trace2.decisionsPanel(S.d2);
+    box.hidden = !panel;
+    box.replaceChildren(...(panel ? [panel] : []));
+    return;
+  }
   const rs = S.events.filter((e) => e.kind === "refusal");
   box.hidden = !rs.length;
   if (!rs.length) return;
@@ -761,6 +814,13 @@ function renderRefusals() {
   box.append(ul);
 }
 
+function renderPlan() {
+  const box = $("plan");
+  box.hidden = !S.d2;
+  if (S.d2) box.replaceChildren(window.Trace2.planPanel(S.d2));
+  else box.replaceChildren();
+}
+
 function renderBoard() {
   const board = $("threads");
   const model = threadsModel();
@@ -772,12 +832,13 @@ function renderBoard() {
   }
   board.replaceChildren();
   if (!model.length) {
-    const auth = S.agents.find((a) => a.role === "authority");
+    const auth = S.agents.find((a) => a.role === "authority" || a.role === "manager");
+    const lead = auth?.role === "manager" ? "manager" : "authority";
     const n = auth ? auth.actions.filter((x) => !x.forum).length : 0;
     const p = el("div", "board-empty");
     p.append(el("p", "", S.trial.status === "running"
-      ? `No threads yet. The authority is reading the task and the code${n ? ` (${n} tool calls so far)` : ""}; threads appear here as it opens them. Click the authority above to follow what it is doing.`
-      : `No threads were opened: the authority worked on its own${n ? ` (${n} tool calls)` : ""}.`));
+      ? `No threads yet. The ${lead} is reading the task and the code${n ? ` (${n} tool calls so far)` : ""}; threads appear here as it opens them. Click the ${lead} above to follow what it is doing.`
+      : `No threads were opened: the ${lead} worked on its own${n ? ` (${n} tool calls)` : ""}.`));
     board.append(p);
     return;
   }
@@ -786,7 +847,9 @@ function renderBoard() {
     col.dataset.id = th.thread.id;
     col.dataset.count = String(th.items.length);
     const head = el("header", "thread-head");
-    head.append(el("div", "tid", th.thread.id), el("h4", "", th.thread.title), el("p", "goal", th.thread.goal));
+    const tid = el("div", "tid", th.thread.id);
+    if (S.d2) tid.append(" ", window.Trace2.typeBadge(th.thread.type)); // schema 2: the thread's type
+    head.append(tid, el("h4", "", th.thread.title), el("p", "goal", th.thread.goal));
     const people = el("div", "people");
     for (const m of th.members) people.append(who(m));
     head.append(people);
@@ -816,11 +879,11 @@ function renderTimeline() {
   const log = $("timeline-log");
   const atBottom = window.innerHeight + window.scrollY >= document.body.scrollHeight - 40;
   log.replaceChildren();
-  const items = S.events.filter((e) => e.kind !== "thread_opened" || true).map((e) => ({ kind: "event", e, at: e.at, author: e.kind === "post" ? e.post.author : e.kind === "finished" ? e.assignment.worker : null }));
+  const items = S.events.filter((e) => e.kind !== "thread_opened" || true).map((e) => ({ kind: "event", e, at: e.at, author: S.d2 ? window.Trace2.authorOf(e) : e.kind === "post" ? e.post.author : e.kind === "finished" ? e.assignment.worker : null }));
   for (const a of S.agents) items.push(...toolGroups(a, items));
   items.sort((x, y) => ts(x.at) - ts(y.at) || (x.kind === "tools" ? -1 : 1));
   for (const it of items) {
-    if (it.kind === "event" && it.e.kind === "thread_opened") {
+    if (it.kind === "event" && it.e.kind === "thread_opened" && !S.d2) {
       const r = el("div", "row");
       const body = el("span", "body");
       body.append(who(it.e.thread.owner), ` opened ${it.e.thread.id}, “${it.e.thread.title}”: ${it.e.thread.goal}`);
@@ -829,7 +892,7 @@ function renderTimeline() {
       continue;
     }
     const n = renderItem(it);
-    const tid = it.kind === "event" ? (it.e.post?.thread || it.e.assignment?.thread || it.e.thread?.id) : null;
+    const tid = it.kind !== "event" ? null : S.d2 ? window.Trace2.threadOf(it.e) : (it.e.post?.thread || it.e.assignment?.thread || it.e.thread?.id);
     if (tid && n.firstChild) n.prepend(el("span", "tl-thread", tid));
     log.append(n);
   }
@@ -846,7 +909,7 @@ function renderDrawer() {
   const a = S.agents.find((x) => x.name === S.drawer);
   if (!a) return;
   $("d-name").replaceChildren(who(a.name));
-  $("d-meta").textContent = `${LEAD_ABOUT[a.role] ? LEAD_ABOUT[a.role][0] : `Worker in ${a.thread}`} · ${a.model || ""} · ${AGENT_WORD[a.state] || a.state} · ${a.calls} model calls · ${money(a.cost_usd)}`;
+  $("d-meta").textContent = `${LEAD_ABOUT[a.role] ? LEAD_ABOUT[a.role][0] : a.role === "member" ? `Member, ${a.role_card || "no role card"}${a.tasks?.length ? `, ${a.tasks.join(", ")}` : ""}` : `Worker in ${a.thread}`} · ${a.model || ""} · ${AGENT_WORD[a.state] || a.state} · ${a.calls} model calls · ${money(a.cost_usd)}`;
   $("d-persona").textContent = LEAD_ABOUT[a.role] ? LEAD_ABOUT[a.role][2] : a.persona || "";
   const ol = $("d-actions");
   ol.replaceChildren();
@@ -952,12 +1015,14 @@ async function pollTrial(force) {
     S.agents = d.agents;
     S.trial = d.trial;
     S.instruction = d.instruction;
+    S.d2 = d.schema === 2 && window.Trace2 ? d : null;
     for (const a of S.agents) colorOf(a.name);
     const sig = JSON.stringify([S.next, S.trial.status, S.trial.cost_usd, S.agents.map((a) => [a.state, a.calls, a.actions.length])]);
     renderHead();
     if (sig !== S.sig) {
       S.sig = sig;
       renderTeam();
+      renderPlan();
       renderRefusals();
       if (S.view === "threads") renderBoard(); else renderTimeline();
       renderDrawer();

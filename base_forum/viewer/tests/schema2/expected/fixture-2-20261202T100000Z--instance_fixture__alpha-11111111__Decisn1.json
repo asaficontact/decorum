@@ -1,0 +1,300 @@
+{
+  "about": "contracts/fixtures/trial-decisions: a complete valid trial, reward 1; one action refused by two rules, one deferral that opened request R1 (approved), a notification, a routing, a task proposed then cancelled.",
+  "job": "fixture-2-20261202T100000Z",
+  "trial": "instance_fixture__alpha-11111111__Decisn1",
+  "overview": {
+    "status": "finished",
+    "reward": 1.0,
+    "graded_by": "prime",
+    "schema": 2,
+    "valid": true,
+    "validity": "valid",
+    "infra_reason": null,
+    "rule_mode": "enforce",
+    "rule_modes": {},
+    "version": "v900-fixture",
+    "rulebook": "base-1",
+    "mode": "forum",
+    "end_reason": "manager_done",
+    "workers": 2,
+    "threads": 2,
+    "posts": 3,
+    "refusals": 1,
+    "deferrals": 1,
+    "requests": 1,
+    "rule_errors": 0,
+    "plan_tasks": 3,
+    "tasks_closed": 2,
+    "cost_usd": 0.053,
+    "duration_sec": 570.0,
+    "problem": null,
+    "task": "instance_fixture__alpha-1111111111111111111111111111111111111111-v0000000000000000000000000000000000000000",
+    "tests": {
+      "f2p_passed": 3,
+      "f2p_total": 3,
+      "p2p_passed": 12,
+      "p2p_total": 12
+    }
+  },
+  "detail": {
+    "agents": [
+      {
+        "name": "manager",
+        "role": "manager",
+        "role_card": null,
+        "state": "finished",
+        "tasks": [],
+        "model": "moonshotai/kimi-k3",
+        "calls": 9
+      },
+      {
+        "name": "m1",
+        "role": "member",
+        "role_card": "implementer",
+        "state": "stopped",
+        "tasks": [
+          "K1"
+        ],
+        "thread": "T2",
+        "model": "moonshotai/kimi-k2.7-code",
+        "calls": 6
+      },
+      {
+        "name": "m2",
+        "role": "member",
+        "role_card": "tester",
+        "state": "stopped",
+        "tasks": [
+          "K2"
+        ],
+        "thread": "T2",
+        "model": "moonshotai/kimi-k2.7-code"
+      }
+    ],
+    "plan": {
+      "revision": 3,
+      "team": [
+        {
+          "name": "m1",
+          "role_card": "implementer"
+        },
+        {
+          "name": "m2",
+          "role_card": "tester"
+        }
+      ],
+      "tasks": [
+        {
+          "id": "K1",
+          "title": "Implement the change in alpha",
+          "state": "closed",
+          "owner": "m1",
+          "collaborators": [],
+          "depends_on": [],
+          "thread": "T2",
+          "closed_by": "m1"
+        },
+        {
+          "id": "K2",
+          "title": "Add tests for the change",
+          "state": "closed",
+          "owner": "m2",
+          "collaborators": [],
+          "depends_on": [],
+          "thread": "T2",
+          "closed_by": "m2"
+        },
+        {
+          "id": "K3",
+          "title": "Cover the empty-input case",
+          "state": "cancelled",
+          "owner": null,
+          "thread": null,
+          "created_by": "m2",
+          "closed_by": "manager"
+        }
+      ]
+    },
+    "threads": [
+      {
+        "id": "T1",
+        "type": "general",
+        "title": "general",
+        "status": "open",
+        "participants": [
+          "manager",
+          "m1",
+          "m2"
+        ],
+        "posts": 1
+      },
+      {
+        "id": "T2",
+        "type": "work",
+        "title": "alpha change",
+        "status": "closed",
+        "participants": [
+          "manager",
+          "m1",
+          "m2"
+        ],
+        "tasks": [
+          "K1",
+          "K2"
+        ],
+        "posts": 2
+      }
+    ],
+    "decisions": [
+      {
+        "seq": 18,
+        "rule": "task.close",
+        "value": "self",
+        "hook": "task.close",
+        "effect": "refuse",
+        "member": "m2",
+        "actor": "m2",
+        "tool": "close_task",
+        "task": "K1",
+        "thread": "T2",
+        "reason": "Only the task's owner or the manager can close it.",
+        "request": null,
+        "also_refused": [
+          "task.verify"
+        ],
+        "also_deferred": []
+      },
+      {
+        "seq": 21,
+        "rule": "plan.amend",
+        "value": "propose",
+        "hook": "plan.amend",
+        "effect": "defer",
+        "member": "m2",
+        "tool": "propose_task",
+        "request": "R1",
+        "also_refused": []
+      }
+    ],
+    "decisions_by_rule": {
+      "task.close": {
+        "value": "self",
+        "refuse": 1,
+        "defer": 0,
+        "seqs": [
+          18
+        ]
+      },
+      "task.verify": {
+        "value": "test_run",
+        "refuse": 1,
+        "defer": 0,
+        "seqs": [
+          18
+        ]
+      },
+      "plan.amend": {
+        "value": "propose",
+        "refuse": 0,
+        "defer": 1,
+        "seqs": [
+          21
+        ]
+      }
+    },
+    "notifications": [
+      {
+        "seq": 20,
+        "rule": "member.idle",
+        "value": "tell_manager",
+        "recipients": [
+          "manager"
+        ],
+        "dropped": false
+      }
+    ],
+    "requests": [
+      {
+        "id": "R1",
+        "hook": "plan.amend",
+        "requester": "m2",
+        "approver": "manager",
+        "rule": "plan.amend",
+        "state": "approved",
+        "closed_by": "manager",
+        "note": "[placeholder note]"
+      }
+    ],
+    "rule_errors": [],
+    "validity": {
+      "valid": true,
+      "validity": "valid",
+      "infra_reason": null,
+      "rule_mode": "enforce",
+      "rule_modes": {}
+    },
+    "rulebook": {
+      "name": "base-1"
+    },
+    "unknown_kinds": []
+  },
+  "team": {
+    "reward": 1.0,
+    "team": [
+      {
+        "worker": "m1",
+        "role": "implementer",
+        "role_card": "implementer",
+        "tasks": [
+          "K1"
+        ],
+        "thread": "T2",
+        "title": "alpha change",
+        "posts": 1,
+        "sent_back": 0,
+        "finished": true
+      },
+      {
+        "worker": "m2",
+        "role": "tester",
+        "role_card": "tester",
+        "tasks": [
+          "K2"
+        ],
+        "thread": "T2",
+        "title": "alpha change",
+        "posts": 1,
+        "sent_back": 0,
+        "finished": true
+      }
+    ],
+    "threads": 2,
+    "posts_authority": 1,
+    "posts_workers": 2,
+    "sent_back": 0,
+    "refusals": 1,
+    "deferrals": 1,
+    "requests": 1,
+    "rule_errors": 0,
+    "plan_tasks": 3,
+    "tasks_closed": 2,
+    "valid": true,
+    "validity": "valid",
+    "rule_mode": "enforce",
+    "lead": "manager",
+    "thread_list": [
+      {
+        "id": "T1",
+        "type": "general",
+        "posts": 1,
+        "closed_at": null
+      },
+      {
+        "id": "T2",
+        "type": "work",
+        "posts": 2,
+        "closed_at": "2026-12-02T10:09:00.000Z"
+      }
+    ]
+  }
+}

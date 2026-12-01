@@ -13,7 +13,7 @@ compared on **named datasets** (see [Named datasets and setups](#named-datasets-
 ```
 base_forum/
   rulebooks/base-0.yaml     the minimal rulebook (every key typed; unknown keys are refused)
-  runtime/                  the forum runtime: Node 24 + pi (TypeScript run directly, no build step)
+  (../decorum/kernel/)      the forum runtime, moved to decorum/kernel in phase 1 M1: Node 24 + pi (TypeScript run directly)
   pier_adapter/             decorum_pier: the Pier agents DecorumForum, DecorumSingle, DecorumVote, DecorumPeerReview
   scripts/run_baseline.sh   run N DeepSWE tasks with Pier + Docker
   scripts/summarize.py      one table per job, against the leaderboard's Kimi K3 reference
@@ -30,8 +30,9 @@ base_forum/
 
 ## How a trial runs
 
-Pier starts the task's sandbox (no network except the model provider's API), uploads the runtime and the rulebook,
-and runs `node runtime/src/main.ts run` with the task's instruction.
+Pier starts the task's sandbox (no network except the model provider's API), uploads the runtime (`decorum/kernel`,
+and the version folder `decorum/versions/v000-base0` once it exists) and the rulebook, and runs
+`node /installed-agent/decorum/kernel/src/main.ts run` with the task's instruction.
 
 The image installer reuses existing system tools and installs only missing prerequisites. It checks that curl,
 xz, git, ripgrep and fd run before the sandbox's network closes; existing tools are not requested for upgrade.
@@ -42,7 +43,7 @@ Inside, one Node process hosts every agent as a pi session:
 
 1. **The authority** (`-m`, e.g. Kimi K3) gets the instruction, pi's coding tools, and the forum tools:
    `open_thread`, `assign_workers`, `post`, `read_thread`, `list_threads`, `wait`, `close_thread` (and
-   `merge_worker` when the rulebook isolates workers). Its prompt (`runtime/src/prompts.ts`) makes it the manager:
+   `merge_worker` when the rulebook isolates workers). Its prompt (`decorum/kernel/src/prompts.ts`) makes it the manager:
    write a numbered requirement list in a "Plan" thread, design a team of usually 2 to 4 workers with one owner per
    requirement and per file, brief each one completely, manage through `wait` and posts, verify every requirement
    itself, then commit (or, for a benchmark that grades the working tree, leave the changes uncommitted). Under
@@ -66,7 +67,7 @@ Inside, one Node process hosts every agent as a pi session:
 `MODE=vote` (Pier agent `DecorumVote`) and `MODE=peer-review` (`DecorumPeerReview`) run two systems of EvoMAS
 (amazon-science/EvoMAS, `mas_pools/swebench/majority_vote.yaml` and `peer_review.yaml`) on this runtime, so they
 differ from the forum only in how the team is organised. EvoMAS runs every system through one DAG executor, layer by
-layer; `runtime/src/evomas.ts` follows it:
+layer; `decorum/kernel/src/modes/evomas.ts` follows it:
 
 | | layers | then |
 |---|---|---|
@@ -169,7 +170,7 @@ saves the one shown. Saving a dataset or a setup is off when starting runs is.
 | `norms` | "" | free text | prompt only |
 
 Each rule's value is shown to every agent in its system prompt (`describeRules`). A new rule is a key in
-`runtime/src/rulebook.ts`, a decision in `runtime/src/enforce.ts`, and a test.
+`decorum/kernel/src/rulebook.ts`, a decision in `decorum/kernel/src/enforce.ts`, and a test.
 
 ## What a trial leaves (`<job>/<trial>/agent/`)
 
@@ -376,12 +377,12 @@ why it failed. Start the viewer with `--no-retry` to hide the button.
 ## Developing
 
 ```bash
-cd base_forum/runtime && npm ci && npm test && npx tsc --noEmit      # 69 tests, scripted agents, no key
+cd decorum/kernel && npm ci && npm test && npx tsc --noEmit      # scripted agents, no key
 cd base_forum/pier_adapter && uv run --with pytest --with-editable . pytest -q
 cd base_forum/viewer && uv run --no-project --with pytest pytest -q
 cd base_forum && uv run --no-project --with pytest pytest -q scripts/tests
 python3 base_forum/scripts/build_catalog.py      # rebuild tasks/catalog/ from the public sources
-node base_forum/runtime/src/main.ts run --instruction "..." --repo /tmp/repo --out /tmp/out --faux smoke   # no model
+node decorum/kernel/src/main.ts run --instruction "..." --repo /tmp/repo --out /tmp/out --faux smoke   # no model
 pier run -p <task> --agent-import-path decorum_pier:DecorumForum --ak faux=smoke --env docker   # Pier + Docker, no model
 ```
 

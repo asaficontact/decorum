@@ -550,3 +550,33 @@ button.primary:disabled { opacity: .45; cursor: default; }
 .nd-form input, .nd-form textarea { width: 100%; box-sizing: border-box; font: inherit; }
 #newrun .ds-list .same-run { display: grid; grid-template-columns: 1fr; gap: 2px; text-align: left; }
 #newrun .ds-list .same-run b { white-space: normal; }
+
+/* ---- trace schema 2 (trace2.js): plan, thread types, decisions, requests, the invalid banner ---- */
+.invalid-banner { margin: 10px 0 0; font-size: 13.5px; color: var(--ink); background: var(--hl); border-left: 3px solid var(--brand); padding: 6px 12px; border-radius: 4px 8px 8px 4px; max-width: 900px; overflow-wrap: anywhere; }
+.invalid-mark { color: var(--brand); font-weight: 600; }
+.plan { margin-top: 18px; max-width: 1100px; }
+.plan-panel h3 { margin: 0 0 6px; }
+.plan-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.plan-table th { text-align: left; font-weight: 600; color: var(--faint); font-size: 12px; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.plan-table td { padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: baseline; overflow-wrap: anywhere; }
+.st.task-closed::before { background: var(--a5); }
+.st.task-in_progress::before { background: var(--running); }
+.st.task-cancelled::before, .st.task-stalled::before { background: transparent; border-top: 2px solid var(--soft); border-radius: 0; height: 0; width: 9px; }
+.ttype { display: inline-block; font: 600 11px/1.6 var(--sans); padding: 0 6px; border-radius: 6px; border: 1px solid var(--line); color: var(--soft); vertical-align: 1px; }
+.ttype-general { border-style: dashed; }
+.rule-key { font: 12.5px var(--mono, ui-monospace, monospace); color: var(--brand); }
+.decision { font-size: 13px; color: var(--soft); background: var(--hl); border-radius: 8px; padding: 6px 10px; }
+.decision.defer { background: none; border: 1px dashed var(--line); }
+.decision-head { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; }
+.decision-head .also { color: var(--faint); flex: 1; }
+.decision-body { margin-top: 2px; overflow-wrap: anywhere; }
+.request { font-size: 13px; color: var(--soft); border-left: 3px solid var(--line); padding: 4px 10px; display: flex; gap: 8px; justify-content: space-between; }
+.request.approved { border-left-color: var(--a5); }
+.request.rejected, .request.expired, .request.approved_then_refused { border-left-color: var(--a1); }
+.row.rule-error { background: var(--hl); border-radius: 8px; padding: 6px 10px; color: var(--ink); }
+.row.generic code { margin-left: 6px; overflow-wrap: anywhere; }
+.post-kind { margin-left: 6px; font-size: 11.5px; color: var(--faint); }
+.finish .evidence { margin-top: 4px; font-size: 12.5px; color: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; }
+.decisions-panel b { display: block; margin: 6px 0 2px; }
+.decisions-panel ul { margin: 0; padding-left: 18px; }
+.decisions-panel li { margin: 2px 0; color: var(--soft); }

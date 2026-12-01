@@ -20,6 +20,7 @@ async function fixture(configured = true) {
     runLabel: () => "run", shortDate: () => "today", toast: () => {},
     pollTrials: async () => {}, selectRun: () => {},
     fetch: async (url, options) => {posts.push({url, body: JSON.parse(options.body)}); return {ok: true, json: async () => ({tasks: 10, job: "cloud"})};},
+    postJSON: async (url, body) => {posts.push({url, body}); return {name: body.name};}, askName: async () => ({name: "Mine", description: ""}),
   });
   vm.runInContext(readFileSync(new URL("../static/newrun.js", import.meta.url), "utf8"), context);
   await window.NewRun.show();
@@ -108,4 +109,53 @@ test("a saved forum setup restores Prime, ten parallel tasks, and the real model
   assert.equal(body.backend,"prime");assert.equal(body.dataset,"hard-mix-20");
   assert.equal(body.authority_model,"moonshotai/kimi-k2.7-code");assert.equal(body.authority_thinking,"medium");
   assert.equal(body.mode,"forum");assert.equal(body.min_workers,4);assert.equal(body.max_workers,4);assert.equal(body.concurrency,10);
+});
+
+test("W3.6: the New-run sheet lists the versions, starts with the chosen one and shows it in the command", async () => {
+  const f=await fixture();
+  f.catalog.versions=[{name:"v000-base0",summary:"The phase 1 root.",parent:null},{name:"v001-tight",summary:"Tighter budget.",parent:"v000-base0"}];
+  f.catalog.default_version="v000-base0";
+  await f.window.NewRun.show();
+  const sel=f.document.querySelector('select[aria-label="Version"]');
+  assert.ok(sel,"a version selector");
+  assert.deepEqual([...sel.querySelectorAll("option")].map(o=>o.value),["v000-base0","v001-tight"]);
+  assert.equal(sel.value,"v000-base0");
+  assert.match(f.document.body.textContent,/The phase 1 root\./);
+  for (const o of sel.querySelectorAll("option")) o.selected=o.value==="v001-tight";
+  sel.dispatchEvent(new f.window.Event("change"));
+  assert.match(f.document.querySelector(".sh-cmd pre")?.textContent ?? "",/VERSION=v001-tight/);
+  f.document.querySelector("button.start").click();
+  await f.document.getElementById("sd-go").onclick();
+  assert.equal(f.posts.at(-1).url,"api/runs/start");
+  assert.equal(f.posts.at(-1).body.version,"v001-tight");
+});
+
+test("W3.6: a saved setup carries its version; one naming a missing version falls back to the default", async () => {
+  const f=await fixture();
+  f.catalog.versions=[{name:"v000-base0",summary:"",parent:null},{name:"v001-tight",summary:"",parent:"v000-base0"}];
+  f.catalog.default_version="v000-base0";
+  const team={mode:"forum",authority:"moonshotai/kimi-k3",worker:"moonshotai/kimi-k2.7-code",athink:"max",wthink:"high",min:3,max:6,live:4,n:5};
+  f.catalog.setups=[{slug:"tight",name:"Tight",team,run:{concurrency:2,retries:0,budget:10,version:"v001-tight"}},
+                    {slug:"gone",name:"Gone",team,run:{concurrency:2,retries:0,budget:10,version:"v009-deleted"}}];
+  await f.window.NewRun.show();
+  f.click("Tight");
+  assert.equal(f.document.querySelector('select[aria-label="Version"]').value,"v001-tight");
+  f.click("Save this team as a setup…");
+  await new Promise(r=>setTimeout(r,0));
+  const saved=f.posts.find(p=>p.url==="api/setups");
+  assert.equal(saved.body.run.version,"v001-tight");
+  f.click("Gone");
+  assert.equal(f.document.querySelector('select[aria-label="Version"]').value,"v000-base0");
+  f.document.querySelector("button.start").click();
+  await f.document.getElementById("sd-go").onclick();
+  assert.equal(f.posts.at(-1).body.version,"v000-base0");
+});
+
+test("without versions in the catalog (an older server) no version is posted", async () => {
+  const f=await fixture();
+  await f.window.NewRun.show();
+  assert.equal(f.document.querySelector('select[aria-label="Version"]'),null);
+  f.document.querySelector("button.start").click();
+  await f.document.getElementById("sd-go").onclick();
+  assert.equal("version" in f.posts[0].body,false);
 });
