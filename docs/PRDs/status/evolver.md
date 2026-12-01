@@ -10,9 +10,9 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
 | Updated | 2026-12-01 |
 | Branch base | `phase1-contracts` (`1fa23a9`) |
 | Last tag | `evolver-e5` (and `evolver-e1` to `evolver-e4`) |
-| In progress | PR `evolver/main` -> `main` for the owner's review |
+| In progress | E6 paid tests (Q-E6-3/4/5, owner-approved); resume fix for Pier-interrupted trials; Codex proposer (`gpt-6.2-sol`); E7 free integration (real check.sh); XP-3 oracle check and frozen splits |
 | Next | E6 free integration at `phase1-m4`; paid steps only on the owner's go-ahead (see below) |
-| Phase 1 tags seen | `phase1-contracts`, `phase1-m0`, `phase1-m1`, `phase1-m3` (merged into `evolver/main`) |
+| Phase 1 tags seen | up to `phase1-m6a` (kernel locked); all merged into `evolver/main` |
 
 ## Milestones
 
@@ -100,6 +100,18 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
   throwaway merge: contracts 26 and Q-E0-1/Q-E0-2 pass; Q-E6-2 (6) and Q-E6-6 (both forms) pass; the five digest tests
   that pinned W4.1-changeable fixture values are made fixture-independent by `evolver/fixture-tests` (merged).
 
+- 2026-12-01: owner decisions taken directly: O-1 exclude collaborators-10 from the splits; O-3 keep the
+  percentile bootstrap, 07 Q-E2-22 bounds the null rate at 9% two-sided / 5% above zero; O-4 pilot = 3 rounds;
+  O-6 proposer = OpenAI `gpt-6.2-sol` through the Codex CLI, key `OPENAI_API_KEY` from `base_forum/.env`;
+  splits = fresh repository-disjoint draw (not the October set as EVOLVE); paid approvals: E6 Q-E6-3/4/5
+  ($5/$8/$4), the setup check b1+b2 ($60); "use it for the testing" read as approval of Q-E4-8 ($10) with the
+  Codex proposer. O-2 and O-5 take the recommended defaults (a lasting model change means a new run; keep the
+  `c-hand` canary). `phase1-m4` and `phase1-m6a` merged; the `needs_m4` tests pass on the real kernel.
+- 2026-12-01: the first paid test (Q-E6-4) found a real defect: the real Pier writes `CancelledError` into the
+  `result.json` of trials it was running when stopped, and the collector recorded them as finished infra errors,
+  so `--resume` re-ran nothing; the harness also passed three infra trials. Spend $0 (the trials were still
+  building images). Being fixed on `evolver/resume-fix`; Q-E6-4 is re-run after.
+
 ## Decisions made where the docs are silent
 
 1. Import convention for the loop package (above). Recorded in `loop/__init__.py`.
@@ -162,7 +174,7 @@ Each: id, date, file, evidence. Found while building E5 (`evolver/e5-evaluate`, 
 
 ## Requests to the owner
 
-- **O-1** (2026-11-30, not blocking until WE5.6 runs on real data): 05 XP-3 excludes tasks seen during development.
+- **O-1** (decided 2026-12-01: exclude) (2026-11-30, not blocking until WE5.6 runs on real data): 05 XP-3 excludes tasks seen during development.
   The October hard set (`base_forum/tasks/datasets/swe-pro-hard-mix-20-14vh-4h-2m.json`) is excluded. The
   `collaborators-10` set (`base_forum/analysis/swebenchpro-10-20261028`) was also run during development on 28
   October. Exclude it too? Recommendation: yes (it is the conservative reading of XP-3; `--dev-tasks` takes it).
