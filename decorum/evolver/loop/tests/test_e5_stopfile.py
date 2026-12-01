@@ -110,12 +110,12 @@ def test_r_e_2_the_cost_cap_stops_a_local_job_by_its_stop_file_and_resume_runs_t
     assert not (out / "jobs" / "attempt-1-resume-1" / "STOP").exists()
 
 
-def old_launcher(tree: Path, tmp_path: Path, tasks: list[str], seconds: str, *extra: str):
+def old_launcher(tree: Path, tmp_path: Path, tasks: list[str], seconds: str, *extra: str, **env: str):
     """A call on a launcher before phase1-m3 (it ignores STOP and fills a free slot at once), concurrency 2."""
     return evaluate_sh(evaluate_in(tree), copy_version(tmp_path), FIXTURE_20, "--backend", "local",
                        "--allow-unlocked", "--no-manifest-write", "--out", tmp_path / "out", "--tasks", ",".join(tasks),
                        "--concurrency", "2", *extra,
-                       env=pier_env(tmp_path, STUB_TRIAL_SEC="60", STUB_TASK_SEC=seconds, STUB_IGNORE_STOP="1"))
+                       env=pier_env(tmp_path, STUB_TRIAL_SEC="60", STUB_TASK_SEC=seconds, STUB_IGNORE_STOP="1", **env))
 
 
 def test_r_e_2_an_old_launcher_never_loses_a_trial_running_at_the_cap(tree, tmp_path):
@@ -146,12 +146,15 @@ def test_r_e_2_an_old_launcher_never_loses_a_trial_running_at_the_cap(tree, tmp_
 def test_r_e_2_an_old_launcher_with_tasks_left_is_ended_once_the_trials_running_at_the_cap_finish(tree, tmp_path):
     """Concurrency 2, tasks not started: the job is ended only after T1 (running at the cap) finished, as before 7.5.
 
-    The trials the launcher started after STOP (T3, T4) are ended with it (their cost unrecorded): letting them run
-    would let the launcher start the remaining tasks too. --resume runs the tasks with no finished trial.
+    The trials the launcher started after STOP (T3, T4) are ended with it: letting them run would let the launcher
+    start the remaining tasks too. The launcher writes their result.json as Pier does on SIGTERM (CancelledError):
+    they are recorded as infra_error `signal`, never as finished, and --resume runs them again with the tasks never
+    started, their cost carried into the new run.
     """
     out = tmp_path / "out"
     tasks = list(dataset_file.load(FIXTURE_20).tasks[:6])
-    p = old_launcher(tree, tmp_path, tasks, f"{T0}:0.3,{T1}:8,{T2}:4.5", "--max-cost-usd", "0.01")
+    p = old_launcher(tree, tmp_path, tasks, f"{T0}:0.3,{T1}:8,{T2}:4.5", "--max-cost-usd", "0.01",
+                     STUB_CANCEL="1", STUB_CANCEL_COST="0.002")
     assert p.returncode == 3, p.stderr
     assert "does not honour the stop file" in p.stderr and "never start" in p.stderr
     ev = events(tmp_path)
@@ -161,8 +164,13 @@ def test_r_e_2_an_old_launcher_with_tasks_left_is_ended_once_the_trials_running_
     r = load(out / "results.json")
     validate_results(r)
     assert (r["stopped"], r["complete"]) == ("max_cost", False)
-    assert outcomes(r) == [(T0, "passed"), (T2, "passed"), (T1, "passed")]  # in the order they finished
-    assert [t["cost_usd"] for t in r["attempts"][0]["trials"]] == [TRIAL_COST] * 3
+    trials = r["attempts"][0]["trials"]
+    assert outcomes(r)[:3] == [(T0, "passed"), (T2, "passed"), (T1, "passed")]  # in the order they finished
+    assert [t["cost_usd"] for t in trials[:3]] == [TRIAL_COST] * 3
+    cut = {t["task"]: t for t in trials[3:]}  # T3, and T4 when it had started before the job was ended
+    assert f"cancelled {T3}" in ev and T3 in cut and set(cut) <= {T3, tasks[4]}
+    assert all((t["outcome"], t["infra_reason"]) == ("infra_error", "signal") for t in cut.values())
+    assert cut[T3]["cost_usd"] == 0.002
     p = evaluate_sh(evaluate_in(tree), copy_version(tmp_path / "again"), FIXTURE_20, "--backend", "local",
                     "--allow-unlocked", "--no-manifest-write", "--out", out, "--tasks", ",".join(tasks),
                     "--concurrency", "2", "--resume", env=pier_env(tmp_path, STUB_TRIAL_SEC="0.2"))
@@ -170,7 +178,10 @@ def test_r_e_2_an_old_launcher_with_tasks_left_is_ended_once_the_trials_running_
     last = stub_calls(tmp_path)[-1]["settings"]
     assert (last["JOB_NAME"], last["TASK_IDS"]) == ("attempt-1-resume-1", ",".join(tasks[3:]))
     r = load(out / "results.json")
-    assert r["complete"] is True and sorted(t for t, _ in outcomes(r)) == sorted(tasks)
+    validate_results(r)
+    assert r["complete"] is True and sorted(outcomes(r)) == sorted((t, "passed") for t in tasks)
+    t3 = next(t for t in r["attempts"][0]["trials"] if t["task"] == T3)
+    assert (t3["cost_usd"], t3["infra_retries"]) == (round(TRIAL_COST + 0.002, 10), 0)  # the cut-short run's cost kept
 
 
 def test_r_e_2_a_launcher_that_does_not_end_after_the_stop_is_ended_after_the_grace_period(tmp_path, monkeypatch):

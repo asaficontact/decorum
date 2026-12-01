@@ -15,6 +15,7 @@ Standard library only; the content hashes come from `loop.hashes`.
 
 from __future__ import annotations
 
+import dataclasses
 import fcntl
 import json
 import math
@@ -67,6 +68,7 @@ EFFECTS = ("allow", "refuse", "defer", "notify", "route")
 REWARD_PLACES = (("regrade/reward.json", ("reward",), "regrade"),
                  ("verifier/reward.json", ("reward",), "verifier"),
                  ("result.json", ("verifier_result", "rewards", "reward"), "pier"))
+CUT_SHORT_EXCEPTIONS = ("CancelledError", "KeyboardInterrupt")  # Pier's result.json of a trial a signal ended
 POLL_SEC = 1.0  # a running job's folder is polled this often: at least every 5 s, as the stop file needs (cli.md 5.4)
 # The stop file (cli.md 7.5). On a local job the cost cap creates <job>/STOP instead of ending the job. A trial folder
 # that appears within STOP_ADOPT_SEC of the file was started before the launcher saw it and is waited for; one that
@@ -99,6 +101,8 @@ SCORING_RULES = """scoring rules (contracts/cli.md 5.7, E-16):
     -> no_summary; summary validity infra_invalid -> its infra_reason; no reward -> no_grade; otherwise valid
   outcome: passed or failed (valid), invalid (rule_invalid: a fail, never retried), infra_error (not in the pass
     rate; re-run under --retry-infra, only the last run scored, cost summed over every run)
+  cut short: a trial whose result.json says a stop signal ended it (CancelledError) did not finish; when this
+    call ended its job it is recorded as infra_error (signal), and a --resume runs it again (cost carried)
   pass rate per attempt: passed / (passed + failed + invalid); mean over the attempts with a rate"""
 
 
@@ -649,9 +653,26 @@ def trial_folders(job_dir: Path) -> list[tuple[str, Path]]:
     return found
 
 
+def cut_short(trial: Path) -> bool:
+    """A trial a stop signal interrupted: Pier, ended by SIGTERM or SIGINT, writes the result.json of every trial
+    still running with `exception_info.exception_type` CancelledError (its traceback ends in KeyboardInterrupt).
+    Such a trial did not finish: it is never scored as a finished trial, and a --resume runs it again (cli.md 5.4).
+    """
+    info = (read_dict(trial / "result.json") or {}).get("exception_info")
+    return isinstance(info, dict) and (info.get("exception_type") in CUT_SHORT_EXCEPTIONS
+                                       or "KeyboardInterrupt" in str(info.get("exception_traceback") or ""))
+
+
+def unfinished(trial: Path) -> bool:
+    """No parseable result.json, or one written for a trial a stop signal interrupted."""
+    return read_dict(trial / "result.json") is None or cut_short(trial)
+
+
 def finished_trials(job_dir: Path, job_ended: bool) -> list[tuple[str, Path]]:
-    """Trial folders that hold a parseable result.json, and after a job's normal end every trial folder."""
-    return [(task, p) for task, p in trial_folders(job_dir) if job_ended or read_dict(p / "result.json") is not None]
+    """Trial folders that hold a parseable result.json, and after a job's normal end every trial folder; never a
+    trial a stop signal interrupted (`cut_short`)."""
+    return [(task, p) for task, p in trial_folders(job_dir)
+            if not cut_short(p) and (job_ended or read_dict(p / "result.json") is not None)]
 
 
 # ---------------------------------------------------------------------------------------------------- faux backend
@@ -1146,6 +1167,8 @@ class Evaluation:
         self.jobs_dir = call.out / "jobs"
         self.stopped: str | None = None
         self.accounted: set[Path] = set()  # trial folders whose run is in results.json (or was replaced there)
+        # (attempt, task) -> (cost, infra_retries) of runs a stop signal cut short, added to the task's next run
+        self.carried: dict[tuple[int, str], tuple[float | None, int]] = {}
         self.checked_configs: set[Path] = set()
         self.limits: object = None
         self.models_known = False
@@ -1188,9 +1211,58 @@ class Evaluation:
             trials.remove(old)
             trial["infra_retries"] = old["infra_retries"] + 1
             trial["cost_usd"] = add_costs(old["cost_usd"], trial["cost_usd"])
+        self.add_carried(attempt, trial, fresh=old is None)
         trials.append(trial)
         self.log(f"attempt {attempt} {run.task}: {trial['outcome']}"
                  + (f" ({run.infra_reason})" if run.infra_reason else "") + f", run {trial['infra_retries'] + 1}")
+
+    def add_carried(self, attempt: int, trial: dict, fresh: bool) -> None:
+        """Add what the task's runs cut short by a stop signal cost (and, for a new entry, their retries)."""
+        carried = self.carried.pop((attempt, trial["task"]), None)
+        if carried is not None:
+            trial["cost_usd"] = add_costs(trial["cost_usd"], carried[0])
+            if fresh:
+                trial["infra_retries"] = carried[1]
+
+    def carry(self, attempt: int, task: str, cost: float | None, retries: int = 0) -> None:
+        old_cost, old_retries = self.carried.get((attempt, task), (None, 0))
+        self.carried[(attempt, task)] = (add_costs(old_cost, cost), max(old_retries, retries))
+
+    def record_cut_short(self, attempt: int, job_dir: Path) -> None:
+        """After this call ended a job (a cap, a stop signal): collect what finished, then record each trial that
+        did not finish as an infra_error with infra_reason `signal`. Such a record is never final: a --resume runs
+        the trial again (`reconcile`). A task that already has an entry keeps it (a cut-short retry run is not
+        recorded; its cost is carried by the --resume)."""
+        entry = self.entry(attempt)
+        if entry is None:
+            return
+        try:
+            self.sweep(attempt, job_dir, job_ended=False)
+            have = {t["task"] for t in entry["trials"]}
+            for task, p in trial_folders(job_dir):
+                if p in self.accounted or task in have or task not in self.call.tasks or not unfinished(p):
+                    continue
+                self.accounted.add(p)
+                run = score_run(p, task, self.call.mode, self.log)
+                trial = dataclasses.replace(run, validity="infra_invalid", infra_reason="signal", reward=None,
+                                            grade_source=None).as_trial()
+                self.add_carried(attempt, trial, fresh=True)
+                entry["trials"].append(trial)
+                have.add(task)
+                self.log(f"attempt {attempt} {task}: infra_error (signal): {p.name} was cut short when the job was "
+                         "ended; a --resume runs it again")
+            self.write()
+        except Exception as e:  # noqa: BLE001 - never mask why the job was ended (a signal, a cap)
+            self.log(f"could not record the trials cut short in {job_dir}: {e!r}")
+
+    @staticmethod
+    def cut_short_entry(t: dict) -> bool:
+        """A recorded trial that did not finish: Pier's cut-short result.json, or none and recorded by
+        `record_cut_short` (infra_reason `signal` without a result.json)."""
+        folder = Path(t["trial_dir"]).parents[1]
+        if not folder.is_dir():
+            return False
+        return cut_short(folder) or (not (folder / "result.json").exists() and t.get("infra_reason") == "signal")
 
     # ------------------------------------------------------------------------------------------ combining
 
@@ -1286,11 +1358,30 @@ class Evaluation:
             for job in self.jobs_of(a["attempt"]):
                 for task, p in trial_folders(job):
                     runs.setdefault(task, []).append(p)
-            for t in a["trials"]:
-                self.check_summary(read_dict(Path(t["trial_dir"]) / "summary.json"), t["trial_dir"])
+            for t in list(a["trials"]):
                 paths, recorded = runs.get(t["task"], []), Path(t["trial_dir"]).parents[1]
+                dropped = self.cut_short_entry(t)
                 if recorded in paths:
-                    self.accounted.update(paths[:paths.index(recorded) + 1])
+                    self.accounted.update(paths[:paths.index(recorded)])
+                    # a dropped run without result.json stays unaccounted: a Prime resume may finish it in place
+                    if not dropped or cut_short(recorded):
+                        self.accounted.add(recorded)
+                if dropped:  # did not finish: runs again, its cost and retries carried
+                    a["trials"].remove(t)
+                    a["complete"] = False
+                    self.carry(a["attempt"], t["task"], t["cost_usd"], t["infra_retries"])
+                    self.log(f"attempt {a['attempt']} {t['task']}: {recorded.name} was cut short by a stop signal; "
+                             "it runs again")
+                    continue
+                self.check_summary(read_dict(Path(t["trial_dir"]) / "summary.json"), t["trial_dir"])
+            # runs a stop signal cut short that results.json does not hold: their cost is carried (a run without
+            # result.json is left alone: it is no finished run, and a Prime resume may still finish it in place)
+            for task, ps in runs.items():
+                for p in ps:
+                    if p not in self.accounted and cut_short(p):
+                        self.accounted.add(p)
+                        if task in self.call.tasks:
+                            self.carry(a["attempt"], task, score_run(p, task, self.call.mode, self.log).cost_usd)
             for job in self.jobs_of(a["attempt"]):
                 self.sweep(a["attempt"], job, job_ended=False)
 
@@ -1395,6 +1486,8 @@ class Evaluation:
         finally:
             if job is not None:
                 job.stop()
+                if job.killed:
+                    self.record_cut_short(attempt, job.dir)
             signal.pthread_sigmask(signal.SIG_SETMASK, held)
 
     def run_attempt(self, attempt: int) -> None:
@@ -1463,7 +1556,8 @@ class Evaluation:
                                  f"{self.results[key]!r}")
         if len(recorded.get("attempts", [])) > c.attempts:
             raise UsageError(f"--resume: {c.results_path} has more attempts than --attempts {c.attempts}")
-        if recorded.get("complete"):
+        if recorded.get("complete") and not any(self.cut_short_entry(t) for a in recorded.get("attempts", [])
+                                                for t in a.get("trials", [])):
             return True
         self.results.update(attempts=recorded["attempts"], models=recorded["models"], thinking=recorded["thinking"],
                             unlocked=recorded["unlocked"] or c.unlocked)
