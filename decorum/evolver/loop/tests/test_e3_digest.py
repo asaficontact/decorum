@@ -153,7 +153,7 @@ def test_q_e3_2_attempt_writing_copies_the_fixed_list_and_is_idempotent(tmp_path
         files = {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
         decorum = FIXTURES / source / "agent" / "decorum"
         if decorum.is_dir():
-            assert files == {"attempt.json", "trial.md", "summary.json", "forum.jsonl",
+            assert files == {"attempt.json", "trial.md", "summary.json", "forum.jsonl", "changes.md",
                              "sessions/manager.jsonl", "sessions/m1.jsonl", "sessions/m2.jsonl"}
             for agent in ("manager", "m1", "m2"):
                 (original,) = (decorum / "sessions" / agent).glob("*.jsonl")

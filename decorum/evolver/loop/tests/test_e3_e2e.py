@@ -124,7 +124,7 @@ def test_q_e3_1_layout_is_exact(run):
     for folder in folders:
         names = {p.name for p in folder.iterdir()}
         assert {"attempt.json", "trial.md"} <= names <= {"attempt.json", "trial.md", "summary.json", "forum.jsonl",
-                                                          "sessions"}
+                                                          "sessions", "changes.md"}
         if "summary.json" in names:
             sessions = {p.name for p in (folder / "sessions").iterdir()}
             assert "manager.jsonl" in sessions and all(n.endswith(".jsonl") for n in sessions)
@@ -227,7 +227,7 @@ def test_q_e3_2_attempts_through_add_attempts(tmp_path, monkeypatch):
     assert len(written) == 4
     for folder in written:
         assert {p.name for p in folder.iterdir()} <= {"attempt.json", "trial.md", "summary.json", "forum.jsonl",
-                                                      "sessions"}
+                                                      "sessions", "changes.md"}
         for path in folder.rglob("*"):
             if path.is_file():
                 text = path.read_text(errors="replace")

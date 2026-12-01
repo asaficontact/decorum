@@ -104,6 +104,7 @@ evidence/candidates/<cNNN>/
   tasks/<task-name>/attempt-N/
     attempt.json               stage, pass, valid, cost, duration (02 section 5.6)
     trial.md                   rendered trial (section 6)
+    changes.md                 the team's final code change (section 6.5)
     summary.json  forum.jsonl  copied unchanged from the trial folder
     sessions/manager.jsonl  sessions/<member>.jsonl               one file per agent
 evidence/history.md            one line per attempt
@@ -140,6 +141,7 @@ Input: one trial entry of `results.json` (E-15). Its `trial_dir` is the absolute
 | `<trial_dir>/sessions/<agent>/<one>.jsonl` | `sessions/<agent>.jsonl` | The same, for each agent folder. `<agent>` is the member name |
 | `attempt.json`, `forum.jsonl`, `summary.json` and the copied session files | `trial.md` | `render_trial(attempt, forum_jsonl, summary, sessions)` (section 6) |
 | Dataset file, once per task, through `contracts/layouts.md` | `../task.md` | `write_task_md` (EP-13) |
+| `<trial_dir>/../final.diff` (+ `final_diff.json`) when present, else the copied session files | `changes.md` | `reconstruct_changes` + `render_changes` (section 6.5) |
 | Everything else under the trial or job folder (`verifier/`, `regrade/`, Pier's result, `config.json`, logs) | not copied | Fixed allow-list of the five sources above |
 
 - **EP-14** `write_attempt` copies from a fixed list of names. It never walks the trial folder and never follows
@@ -220,6 +222,7 @@ One file per attempt. It is what the proposer reads first; raw files are for fol
 | 4 | `## Plan` | Table of tasks: id, title, owner, depends on, thread, final state, reopened. Then one line for the team (member, role card) | first `plan_submitted`; `summary.json` `plan`, `members` |
 | 5 | `## Timeline` | One entry per event, in `seq` order (6.2) | `forum.jsonl` |
 | 6 | `## End` | End reason, tasks left open, pending requests; then one line `**END** { ... }` with `end_reason`, `validity`, `rule_errors`, `cost_usd`, `duration_sec`, `pass` | `summary.json`, `attempt.json` |
+| 6b | `## Final change` | Files changed with `+`/`-` counts and source; pointer to `changes.md` (6.5) | `changes.md` |
 | 7 | `## Files` | Relative paths of the raw files with their line counts, and the render command of section 8 | attempt folder |
 
 ### 6.2 Timeline entries
@@ -311,6 +314,28 @@ Full session: python3 render_session.py evidence/candidates/c000/tasks/flipt-a1/
 
 Task ids, names and figures above are placeholders. Ids inside a trial follow phase 1: `K<n>` for tasks and
 `T<n>` for threads (sync row 18).
+
+---
+
+### 6.5 `changes.md` and the `Final change` section
+
+The code the team changed, so the proposer can compare it with `task.md`. Phase 1's base-1 trials record no diff
+(commit policy `leave`; `summary.json` base_sha equals final_sha), so:
+
+- **EP-44** Source, per attempt: the adapter's `<trial>/agent/final.diff` (`git diff --binary <base_sha>` at kernel
+  end, before the verifier; optional, best effort; `final_diff.json` `truncated` is noted) when present: "source:
+  final.diff". Otherwise "source: reconstructed from sessions", from the copied session files only: per file, the
+  last `git diff` output an agent printed that covers it, if newer than the file's last `edit`/`write` call (hunk
+  line counts checked; a section cut by `| head` or the like is flagged); else the calls replayed on a full `read`
+  of the file made before the first edit; else the edit regions composed without the original text (counts marked
+  `~`). Each file lists its steps (agent, `mm:ss`, `sessions/<agent>.jsonl:L<n>`), failed calls marked. Shell
+  commands that may have edited files are listed: their edits are seen only through a later `git diff`. Paths
+  outside the repository (scratch files) are named, not shown.
+- **EP-45** Nothing else is read: never `verifier/`, grading or regrade files (section 10). The text is scrubbed
+  like the rest (EP-43). `changes.md` stays under 40 KB (each file's diff clipped head and tail with a marker,
+  then a hard cap). It is written when the attempt has sessions or a `final.diff`; the EP-12 short form gets none.
+- **EP-46** `trial.md` gets `## Final change` between `## End` and `## Files`: files, `+`/`-` counts, source, and a
+  pointer to `changes.md` (30 rows at most).
 
 ---
 
