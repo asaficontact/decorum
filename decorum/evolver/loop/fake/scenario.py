@@ -24,6 +24,10 @@ calls:                         # by out folder relative to the run folder (match
     infra_error_on: [[<task>, 1, 2]]       # [task, attempt index, times]
     zero_cost_on: [[<task>, 1]]            # the trial reports a null cost
     activation_on: [[<task>, 1, {rule, hook, effect, count}]]   # an override for that trial of this call
+    outcomes: {<task> or "*": "110"}       # per attempt of a call with --attempts N (VALIDATION, TEST): 1 pass,
+                                           #   0 fail, E rule error, I infra error, - no trial; last char repeats
+    models: {manager: <id>, member: <id>}  # the `models` written to this call's results.json
+    bad_results: unlocked                  # also: results.json with `unlocked: true` (EA-39)
 models_returned: [[4, [m-b]]]  # [call index, ids]: model ids of the fingerprint line of that call
 check: {exit: 0, findings: []} # the fake gate; findings: [{step, message, file, line, key}]; timed_out: true
 new_version: {exit: 0}

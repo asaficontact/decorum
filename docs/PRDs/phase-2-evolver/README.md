@@ -117,7 +117,7 @@ check-plan rule CP-7 with its detail code `expected_vs_parent`.
 | Primary analysis | The claim is "supported" only if C1, C2 and C3 all have 95% intervals that exclude zero. Otherwise each is reported as shown or not shown. |
 | Comparison rulebooks | `c-hand` (and `c-star`, `c-open`): frozen before round 1, one 3-task canary each (`setup-check --part c`, about $5 each), never in a workspace. |
 | Best-of-N bound | The base's oracle pass@N curve: an upper bound on what N attempts with a perfect selector could reach. N* is the smallest N at which it reaches the winner's pass@1. |
-| MDE | Minimum detectable effect of the test at 80% power. Quoted with its label: the design-review approximation (optimistic), the independent check, or the figure E2 computes ("<MDE from E2>" until then). |
+| MDE | Minimum detectable effect of the test at 80% power. Quoted with its label: the design-review approximation (optimistic), the independent check, or the figures E2 computed with the real analysis code (about 18 points at 3 passes and 21 in the pilot with sparse fixes; about 13 and 16 with diffuse effects). |
 | Promotion | Manual, after the rounds: `evolve.py promote <cNNN>` commits a flagged version on branch `evolver/main`; it reaches `main` by pull request. |
 | Evolved delta | The rules of the winner that were added or changed relative to the base. The describe arm of the test puts only these in `describe_only` mode. |
 | Setup check | A separate run, hard cap $60, that proves the pipeline: fake rounds (part a, before the noise run), the agent's dry run (b1) and one real round on 3 tasks (b2), both before round 1. It cannot flag anything in the real run. Its part (c) is the canaries of the comparison rulebooks, about $15 beside the cap. |
@@ -136,8 +136,9 @@ three independent reviews of 30 November 2026 are applied in all nine files (las
 rulebook by a large margin", or it can report "not detected". It cannot support a general claim about all
 fixed topologies. The minimum detectable effect is quoted with its label: 11 points at 3 passes and 14 in the
 pilot by the design-review approximation (one-sided 5%, no effect heterogeneity; optimistic); about 14 to 18
-and about 17 to 21 by an independent check with the pre-registered two-sided bootstrap; and "<MDE from E2>",
-the figure step E2 computes with the real analysis code, which replaces the others. The acceptance figures of
+and about 17 to 21 by an independent check with the pre-registered two-sided bootstrap; and the figures step E2
+computed with the real analysis code, which are the ones used, with the two earlier sets still quoted beside
+them: about 18 and 21 points with sparse fixes, about 13 and 16 with diffuse effects. The acceptance figures of
 the design review (11% false accept, 58% and 73% power, 2% for a harmful change) are a design-review
 simulation, not reproduced; E2's figures replace them. The pilot is a deviation from the agreed protocol that
 the owner must sign, and it has a substantial chance of flagging nothing.
