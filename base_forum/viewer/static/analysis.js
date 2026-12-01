@@ -80,6 +80,7 @@ function renderTeams(d) {
   row("Benchmark", `${BENCH_WORD[r.benchmark] || r.benchmark || "unknown"}, ${plural(r.planned, "task")}`);
   row("Authority", r.faux ? "scripted" : `${m.authority || r.authority_model}${m.authority_thinking ? `, thinking ${m.authority_thinking}` : ""}`);
   row("Workers", r.faux ? "scripted" : `${m.worker || r.worker_model}${m.worker_thinking ? `, thinking ${m.worker_thinking}` : ""}`);
+  row("Version", r.version);
   row("Rulebook", rb.name || r.rulebook);
   if (bud.min_workers_total != null || bud.max_workers_total != null) row("Team size", `${bud.min_workers_total || 0} to ${bud.max_workers_total ?? "any"} workers, at most ${bud.max_live_workers ?? "any"} at once`);
   row("Authority's role", rb.authority === "manager" ? "manages only; workers change the code" : rb.authority === "player" ? "manages and may code" : null);
@@ -382,7 +383,7 @@ function renderInsights() {
     b.type = "button";
     b.addEventListener("click", () => { setPage("runs"); selectRun(d.run.job); });
     const rbName = (d.run.rulebook || "").split("/").pop().replace(/\.ya?ml$/, "");
-    c1.append(b, el("div", "row-sub", [BENCH_WORD[d.run.benchmark] || d.run.benchmark, rbName && `rulebook ${rbName}`, d.run.faux ? "scripted" : d.run.authority_model].filter(Boolean).join(", ")));
+    c1.append(b, el("div", "row-sub", [BENCH_WORD[d.run.benchmark] || d.run.benchmark, d.run.version || (rbName && `rulebook ${rbName}`), d.run.faux ? "scripted" : d.run.authority_model].filter(Boolean).join(", ")));
     const costs = ts.map((t) => t.cost_usd).filter((x) => x), times = ts.map((t) => t.duration_sec).filter((x) => x);
     tr.append(c1, el("td", "num", g.length ? `${g.filter((t) => t.reward >= 1).length} of ${g.length}` : "–"),
       el("td", "num", st.length ? fmt1(mean(st.map((t) => t.team.length))) : "–"), el("td", "num", st.length ? fmt1(mean(st.map((t) => t.threads))) : "–"),
