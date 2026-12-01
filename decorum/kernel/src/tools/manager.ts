@@ -1,11 +1,23 @@
 // The authority's forum tools (tools/shared.ts has the thread tools every agent gets).
 
+import { join } from "node:path";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { createAgent } from "../agents.ts";
+import { WORKER_NAME_RE, WORKTREES_DIR } from "../constants.ts";
+import { checkSpawn } from "../enforce.ts";
+import { ForumError } from "../forum.ts";
+import { state } from "../limits.ts";
+import { workerLoop } from "../member_loop.ts";
 import { workspaceOption } from "../options.ts";
-import type { ForumHost } from "./shared.ts";
-import { text, threadTools } from "./shared.ts";
+import { AUTHORITY, workerFirstPrompt, workerSystemPrompt } from "../prompts.ts";
+import { log } from "../trace.ts";
+import type { ForumRuntime } from "../trial.ts";
+import { commitAll, createIsolatedWorkspace, mergeBranch } from "../workspace.ts";
+import { workerTools } from "./member.ts";
+import type { ForumHost, WorkerSpec } from "./shared.ts";
+import { refuse, text, threadTools } from "./shared.ts";
 
 export function authorityTools(host: ForumHost, agent: string): ToolDefinition[] {
 	const openThread = defineTool({
@@ -64,4 +76,69 @@ export function authorityTools(host: ForumHost, agent: string): ToolDefinition[]
 		tools.push(merge as unknown as ToolDefinition);
 	}
 	return tools;
+}
+
+// ---------- what the runtime does for these tools (ForumHost; moved from runtime.ts unchanged) ----------
+
+export function assignWorkers(rt: ForumRuntime, by: string, threadId: string, specs: WorkerSpec[]): Promise<string> {
+	const run = rt.assignLock.then(() => assignWorkersNow(rt, by, threadId, specs));
+	rt.assignLock = run.catch(() => undefined);
+	return run;
+}
+
+export async function assignWorkersNow(rt: ForumRuntime, by: string, threadId: string, specs: WorkerSpec[]): Promise<string> {
+	if (rt.stopped) throw new ForumError(`The trial is stopping: ${rt.stopReason}`);
+	const thread = rt.forum.thread(threadId);
+	if (thread.status === "closed") throw new ForumError(`Thread ${threadId} is closed.`);
+	if (!specs.length) throw new ForumError("Give at least one worker.");
+	const d = checkSpawn(rt.rulebook, state(rt), specs.length);
+	if (!d.ok) refuse(rt, by, "assign_workers", d);
+	const names: string[] = [];
+	for (const spec of specs) {
+		let name = spec.name?.trim().toLowerCase();
+		if (!name) {
+			let i = rt.totalWorkers + names.length + 1;
+			while (rt.agents.has(`w${i}`) || names.includes(`w${i}`)) i++;
+			name = `w${i}`;
+		}
+		if (!WORKER_NAME_RE.test(name) || name === AUTHORITY) throw new ForumError(`"${name}" is not a valid worker name: lowercase letters, digits and -, starting with a letter.`);
+		if (rt.agents.has(name) || names.includes(name)) throw new ForumError(`A worker named "${name}" already exists; post in its thread to give it more work, or pick another name.`);
+		names.push(name);
+	}
+	const started: string[] = [];
+	for (let i = 0; i < specs.length; i++) {
+		const name = names[i]!;
+		const spec = specs[i]!;
+		let cwd = rt.o.repo;
+		let branch: string | undefined;
+		if (workspaceOption(rt.rulebook) === "isolated") {
+			const ws = createIsolatedWorkspace(rt.o.repo, join(rt.o.workDir, WORKTREES_DIR), name);
+			cwd = ws.dir;
+			branch = ws.branch;
+		}
+		const assignment = rt.forum.assign(threadId, name, spec.persona, spec.instructions);
+		rt.totalWorkers++;
+		const w = await createAgent(rt, {
+			name,
+			role: "worker",
+			cwd,
+			branch,
+			model: rt.o.workerModel,
+			thinking: rt.o.workerThinking,
+			appendPrompt: workerSystemPrompt(rt.rulebook, { name, cwd, branch, thread: rt.forum.thread(threadId), assignment, commitPolicy: rt.o.commitPolicy }),
+			customTools: (h) => workerTools(rt, h),
+		});
+		w.loop = workerLoop(rt, w, workerFirstPrompt(assignment));
+		started.push(`${name}${branch ? ` (worktree ${cwd}, branch ${branch})` : ""}`);
+		log(rt, `${by} assigned ${name} to ${threadId}`);
+	}
+	return `Started ${started.join(", ")} on ${threadId}. Their messages will reach you as they post or finish.`;
+}
+
+export function mergeWorker(rt: ForumRuntime, worker: string): string {
+	const w = rt.agents.get(worker);
+	if (!w || w.role !== "worker" || !w.branch) throw new ForumError(`No worker "${worker}" with a branch.`);
+	if (!w.finished) commitAll(w.cwd, `${worker}: work in progress, committed for a merge`);
+	const r = mergeBranch(rt.o.repo, w.branch);
+	return r.ok ? `Merged ${w.branch}.\n${r.output}` : `The merge of ${w.branch} stopped:\n${r.output}\nResolve it with git in ${rt.o.repo}, or run git merge --abort.`;
 }

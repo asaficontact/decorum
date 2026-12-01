@@ -5,11 +5,15 @@
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { workerStatusLine } from "../agents.ts";
 import { WAIT_DEFAULT_SEC, WAIT_MAX_SEC, WAIT_MIN_SEC } from "../constants.ts";
 import type { Decision } from "../enforce.ts";
 import { checkPost, checkRead } from "../enforce.ts";
 import type { Forum } from "../forum.ts";
+import { ForumError } from "../forum.ts";
+import { stop } from "../limits.ts";
 import type { Rulebook } from "../rulebook.ts";
+import type { ForumRuntime } from "../trial.ts";
 
 export interface WorkerSpec {
 	name?: string;
@@ -85,4 +89,20 @@ export function threadTools(host: ForumHost, agent: string): ToolDefinition[] {
 		},
 	});
 	return [post, readThread, listThreads, wait] as unknown as ToolDefinition[];
+}
+
+// ---------- what the runtime does for these tools (ForumHost; moved from runtime.ts unchanged) ----------
+
+export function overview(rt: ForumRuntime, _agent: string): string {
+	const threads = rt.forum.threads();
+	const lines = threads.length
+		? threads.map((t) => `${t.id} "${t.title}" (${t.status}) owner ${t.owner}; participants ${t.participants.join(", ")}; ${rt.forum.posts(t.id).length} posts`)
+		: ["(no threads)"];
+	return `${lines.join("\n")}\n\n${workerStatusLine(rt)}`;
+}
+
+export function refuse(rt: ForumRuntime, agent: string, tool: string, d: Exclude<Decision, { ok: true }>): never {
+	if (d.terminate) stop(rt, d.rule, d.reason, agent, tool);
+	else rt.forum.refusal(agent, tool, d.rule, d.reason);
+	throw new ForumError(`Refused by the rulebook (${d.rule}): ${d.reason}`);
 }

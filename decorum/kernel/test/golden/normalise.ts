@@ -14,7 +14,7 @@ import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import type { ForumEvent } from "../../src/forum.ts";
-import type { Mode } from "../../src/runtime.ts";
+import type { Mode } from "../../src/trial.ts";
 import type { Capture, Delivered, RawCall } from "./harness.ts";
 
 export const GOLDEN_FORMAT = "decorum-golden/1";

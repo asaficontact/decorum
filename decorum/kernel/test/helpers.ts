@@ -9,8 +9,8 @@ import type { AssistantMessage, Context } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { Rulebook } from "../src/rulebook.ts";
 import { BASE_RULEBOOK } from "../src/rulebook.ts";
-import type { Mode, RuntimeOptions } from "../src/runtime.ts";
-import { ForumRuntime } from "../src/runtime.ts";
+import type { Mode, RuntimeOptions } from "../src/trial.ts";
+import { ForumRuntime } from "../src/trial.ts";
 
 export function tempDir(prefix = "decorum-test-"): string {
 	return mkdtempSync(join(tmpdir(), prefix));
