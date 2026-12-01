@@ -67,7 +67,16 @@ EFFECTS = ("allow", "refuse", "defer", "notify", "route")
 REWARD_PLACES = (("regrade/reward.json", ("reward",), "regrade"),
                  ("verifier/reward.json", ("reward",), "verifier"),
                  ("result.json", ("verifier_result", "rewards", "reward"), "pier"))
-POLL_SEC = 1.0
+POLL_SEC = 1.0  # a running job's folder is polled this often: at least every 5 s, as the stop file needs (cli.md 5.4)
+# The stop file (cli.md 7.5). On a local job the cost cap creates <job>/STOP instead of ending the job. A trial folder
+# that appears within STOP_ADOPT_SEC of the file was started before the launcher saw it and is waited for; one that
+# appears later means the launcher does not honour the file (a launcher before phase1-m3), and the job is ended at
+# once, as before 7.5. Once every trial being waited for has finished, the launcher (which waits 10 s after the
+# last trial end before it checks the file, then exits 3) has STOP_EXIT_GRACE_SEC to end by itself; past that the
+# job is ended as before, so the cap holds whatever the launcher does.
+STOP_FILE = "STOP"
+STOP_ADOPT_SEC = 2 * POLL_SEC
+STOP_EXIT_GRACE_SEC = 60.0
 OUT_LOCK = ".evaluate.lock"  # held by the call running on an out folder; removed when it ends
 SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)  # end the call: stop the launcher job, then exit 1
 STOP_GRACE_SEC = 10.0  # the host sends SIGKILL 30 s after SIGTERM (02 EA-16); stop the launcher well before
@@ -901,6 +910,68 @@ def end_orphan_launcher(out: Path, log: Log, dry_run: bool) -> None:
         (out / "launcher.json").unlink(missing_ok=True)
 
 
+class CostStop:
+    """The stop file of a local job whose cost cap was reached (cli.md 5.4, 7.5): what to wait for, when to end it.
+
+    `create` makes `<job>/STOP` (a regular empty file, only in the job folder the launcher made; a caller never makes
+    the folder) and notes the trial folders present then; the unfinished ones are `waiting`. `must_end` is polled
+    while the launcher runs: True when the launcher started a trial after it could have seen the file, or when it
+    has not ended STOP_EXIT_GRACE_SEC after the last trial waited for finished (see STOP_FILE). Without a stop file
+    (the folder is gone, or the file cannot be made) `create` returns None and the job is ended as before.
+    """
+
+    def __init__(self, job_dir: Path, log: Log, seen: set[Path], accounted: set[Path]) -> None:
+        self.dir, self.log = job_dir, log
+        self.created = time.monotonic()
+        self.seen = seen  # every trial folder known to have started before the launcher could see the file
+        self.waiting = {p for p in seen if p not in accounted}
+        self.drained: float | None = None  # when every trial waited for had finished
+
+    @classmethod
+    def create(cls, job_dir: Path, log: Log, accounted: set[Path]) -> CostStop | None:
+        path = job_dir / STOP_FILE
+        try:
+            if not job_dir.is_dir():
+                raise FileNotFoundError(f"no job folder {job_dir}")
+            path.touch()
+            if not path.is_file():
+                raise OSError(f"{path} is not a regular file")
+        except OSError as e:
+            log(f"cannot create the stop file {path} ({e}); the job is ended once its running trials finish")
+            return None
+        seen = {p for _, p in trial_folders(job_dir)}
+        log(f"created {path}: the launcher starts no further trial; waiting for {len(seen - accounted)} "
+            "running trial(s) and for the launcher to end")
+        return cls(job_dir, log, seen, accounted)
+
+    def must_end(self, accounted: set[Path]) -> bool:
+        clock = time.monotonic()
+        later = {p for _, p in trial_folders(self.dir)} - self.seen
+        if later and clock - self.created <= STOP_ADOPT_SEC:
+            self.seen |= later  # started before the launcher could see the file: it runs to its end
+            self.waiting |= later
+            self.drained = None
+        elif later:
+            self.log(f"the launcher started {', '.join(sorted(p.name for p in later))} after {self.dir / STOP_FILE} "
+                     "was created: it does not honour the stop file (cli.md 7.5; a launcher before phase1-m3?); "
+                     "ending the job")
+            return True
+        if not self.waiting <= accounted:
+            return False
+        if self.drained is None:
+            self.drained = clock
+        if clock - self.drained > STOP_EXIT_GRACE_SEC:
+            self.log(f"the launcher still runs {STOP_EXIT_GRACE_SEC:.0f} s after its last trial finished, although "
+                     f"{self.dir / STOP_FILE} exists; ending the job")
+            return True
+        return False
+
+    def ended(self, returncode: int | None) -> None:
+        expected = " (expected after the stop file)" if returncode == 3 else ""
+        self.log(f"the launcher of job {self.dir.name} ended by itself after the stop file: "
+                 f"exit {returncode}{expected}")
+
+
 # ---------------------------------------------------------------------------------------------------- one call
 
 
@@ -1118,17 +1189,33 @@ class Evaluation:
         return LauncherJob(launcher_argv(self.call), launcher_env(settings, dry_run=False), job_dir, record, self.log)
 
     def watch(self, attempt: int, job: FauxJob | LauncherJob) -> list[str]:
-        """Collect a job's trials as they finish; end the job on a cap (cli.md 5.4). Returns the tasks collected."""
+        """Collect a job's trials as they finish; stop or end the job on a cap (cli.md 5.4). Returns those tasks.
+
+        On the cost cap a local job gets the stop file (`CostStop`) and ends by itself; a Prime or faux job is ended
+        once the trials running at the cap have finished; on too many invalid trials every job is ended at once.
+        """
         collected: list[str] = []
         draining: set[Path] | None = None  # the trials that were running when the cost cap was reached
+        stop: CostStop | None = None
         while True:
             running = job.running()
             collected += self.sweep(attempt, job.dir, job_ended=not running and not job.killed)
             if not running:
+                if stop is not None and not job.killed:
+                    stop.ended(job.proc.returncode)
                 return collected
             if self.stopped == "max_cost" and draining is None:
-                draining = {p for _, p in trial_folders(job.dir) if p not in self.accounted}
-            if self.stopped == "too_many_invalid" or (draining is not None and draining <= self.accounted):
+                if self.call.backend == "local" and isinstance(job, LauncherJob):
+                    stop = CostStop.create(job.dir, self.log, self.accounted)
+                draining = stop.waiting if stop else {p for _, p in trial_folders(job.dir) if p not in self.accounted}
+            if self.stopped == "too_many_invalid":
+                job.stop()
+            elif stop is not None:
+                if stop.must_end(self.accounted):
+                    job.stop()
+                else:
+                    job.advance()
+            elif draining is not None and draining <= self.accounted:
                 job.stop()
             else:
                 job.advance()

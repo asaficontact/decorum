@@ -12,11 +12,27 @@ fixture trial whose summary names the tree's hashes, as a real trial would). Tes
     STUB_PIDS    a file: the pid of every process this launcher starts (itself and one sleeping child)
     STUB_SKIP    comma-separated task ids for which no trial folder is written (a launcher that loses trials)
     STUB_SANDBOX comma-separated task ids written as `trial-no-summary/` (a failure outside the kernel)
+
+By default the trials run one after another and each trial folder appears whole when its trial ends. With
+STUB_TRIAL_SEC the stub runs trials as Pier does under phase 1's launcher (cli.md 7.4, 7.5): CONCURRENCY at once,
+each trial folder made at the trial's start (its config.json) and finished at its end (result.json written last),
+and it honours the stop file `<job>/STOP` of cli.md 7.5:
+
+    STUB_TRIAL_SEC   seconds a trial runs (this mode's switch)
+    STUB_TASK_SEC    per-task seconds overriding it, `<task id>:<seconds>,...`
+    STUB_STOP_WAIT   seconds a start after the first CONCURRENCY ones waits after the last trial end before it checks
+                     the stop file (cli.md 7.5: 10; default 10)
+    STUB_IGNORE_STOP any value: never look at the stop file and start a trial as soon as a slot is free (a launcher
+                     before phase1-m3)
+    STUB_HANG        any value: after the last trial do not exit (a launcher that never ends by itself)
+    STUB_EVENTS      a file: one line per event, `start <task>`, `end <task>`, `stopped <ids>`, `exit <code>`,
+                     `signal <name>` (a signal the stub received: it then exits as before)
 """
 
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -45,9 +61,10 @@ def rule_mode_of(entries: str, version_dir: str) -> tuple[str, dict]:
     return ("per_rule", per_rule) if per_rule else ("enforce", {})
 
 
-def write_trial(job: Path, task: str, version_dir: str, rule_mode: str) -> None:
+def build_trial(job: Path, task: str, version_dir: str, rule_mode: str) -> Path:
+    """A whole trial folder for `task` in a hidden temporary folder of the job."""
     source = "trial-no-summary" if task in env_list("STUB_SANDBOX") else "trial-decisions"
-    trial = job / f".{task[:20]}.tmp"
+    trial = job / f".{task[:20]}.{os.urandom(4).hex()}.tmp"
     shutil.copytree(FIXTURES / source, trial)
     for name in ("config.json", "result.json"):
         data = json.loads((trial / name).read_text())
@@ -63,7 +80,77 @@ def write_trial(job: Path, task: str, version_dir: str, rule_mode: str) -> None:
         s["kernel"]["sha256"] = hashes.hash_kernel(TREE / "decorum")
         s["rule_mode"], s["rule_modes"] = rule_mode_of(rule_mode, version_dir)
         summary.write_text(json.dumps(s))
-    trial.rename(job / f"{task[:20]}__{os.urandom(4).hex()[:7]}")
+    return trial
+
+
+def trial_name(task: str) -> str:
+    return f"{task[:20]}__{os.urandom(4).hex()[:7]}"
+
+
+def write_trial(job: Path, task: str, version_dir: str, rule_mode: str) -> None:
+    build_trial(job, task, version_dir, rule_mode).rename(job / trial_name(task))
+
+
+def event(line: str) -> None:
+    if os.environ.get("STUB_EVENTS"):
+        with open(os.environ["STUB_EVENTS"], "a") as f:
+            f.write(line + "\n")
+
+
+def start_trial(job: Path, task: str) -> Path:
+    """The trial folder as Pier makes it at the trial's start: config.json only."""
+    trial = job / trial_name(task)
+    trial.mkdir()
+    config = json.loads((FIXTURES / "trial-decisions" / "config.json").read_text())
+    config["task"]["path"] = f"/stub/tasks/{task}"
+    (trial / "config.json").write_text(json.dumps(config))
+    event(f"start {task}")
+    return trial
+
+
+def end_trial(job: Path, trial: Path, task: str, version_dir: str, rule_mode: str) -> None:
+    """The rest of the trial, result.json last (atomically), as at a trial's end."""
+    whole = build_trial(job, task, version_dir, rule_mode)
+    for p in whole.iterdir():
+        if p.name not in ("config.json", "result.json"):
+            p.rename(trial / p.name)
+    (whole / "result.json").rename(trial / ".result.json.tmp")
+    shutil.rmtree(whole)
+    (trial / ".result.json.tmp").rename(trial / "result.json")
+    event(f"end {task}")
+
+
+def run_like_pier(job: Path, todo: list[str], version_dir: str, rule_mode: str, concurrency: int) -> int:
+    """CONCURRENCY trials at once; the stop file of cli.md 7.5 checked before each start after the first ones."""
+    default = float(os.environ["STUB_TRIAL_SEC"])
+    seconds = {k: float(v) for k, v in (x.rsplit(":", 1) for x in env_list("STUB_TASK_SEC"))}
+    wait = float(os.environ.get("STUB_STOP_WAIT", "10"))
+    honour = not os.environ.get("STUB_IGNORE_STOP")
+    queue, running, started = list(todo), {}, 0
+    last_end, stopped = time.monotonic(), False
+    while running or (queue and not stopped):
+        for task, (end, trial) in list(running.items()):
+            if time.monotonic() >= end:
+                end_trial(job, trial, task, version_dir, rule_mode)
+                del running[task]
+                last_end = time.monotonic()
+        while queue and not stopped and len(running) < concurrency:
+            if started >= concurrency and honour:
+                if time.monotonic() - last_end < wait:
+                    break
+                if (job / "STOP").exists():
+                    stopped = True
+                    break
+            task = queue.pop(0)
+            running[task] = (time.monotonic() + seconds.get(task, default), start_trial(job, task))
+            started += 1
+        time.sleep(0.05)
+    if stopped:
+        print(f"stopped: {len(queue)} task(s) not started: {','.join(queue)}", flush=True)
+        event(f"stopped {','.join(queue)}")
+    while os.environ.get("STUB_HANG"):
+        time.sleep(1)
+    return 3 if stopped else 0
 
 
 def main(argv: list[str]) -> int:
@@ -107,6 +194,8 @@ def main(argv: list[str]) -> int:
         with open(os.environ["STUB_PIDS"], "a") as f:
             f.write(f"{os.getpid()}\n{child.pid}\n")
     try:
+        if os.environ.get("STUB_TRIAL_SEC"):
+            return run_like_pier(job, todo, version_dir, rule_mode, int(settings.get("CONCURRENCY", "2")))
         for task in todo:
             time.sleep(float(os.environ.get("STUB_DELAY", "0")))
             if task not in env_list("STUB_SKIP"):
@@ -117,5 +206,15 @@ def main(argv: list[str]) -> int:
     return 0
 
 
+def on_signal(signum, _frame):
+    event(f"signal {signal.Signals(signum).name}")
+    sys.exit(128 + signum)
+
+
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    if os.environ.get("STUB_EVENTS"):
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(sig, on_signal)
+    code = main(sys.argv[1:])
+    event(f"exit {code}")
+    sys.exit(code)

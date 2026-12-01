@@ -152,10 +152,12 @@ def test_q_e5_5_launcher_variables_of_the_caller_never_reach_the_job(tree, tmp_p
 
 
 @pytest.mark.parametrize("cap, stopped, sandbox, first", [
-    (["--max-cost-usd", "0.01"], "max_cost", "", "passed"),  # the first trial costs 0.05296
     (["--abort-after-invalid", "0"], "too_many_invalid", TASK_A, "infra_error")])
 def test_q_e5_6_a_cap_ends_a_local_job_and_exits_3(tree, tmp_path, cap, stopped, sandbox, first):
-    """Both caps on a real backend: the launcher group is ended, results.json says why, exit 3."""
+    """--abort-after-invalid on a real backend: the launcher group is ended, results.json says why, exit 3.
+
+    The cost cap of a local job stops the launcher's starts with the stop file instead (test_e5_stopfile.py).
+    """
     out, pids = tmp_path / "out", tmp_path / "pids"
     p = evaluate_sh(evaluate_in(tree), copy_version(tmp_path), FIXTURE_2, "--backend", "local", "--allow-unlocked",
                     "--no-manifest-write", "--out", out, *cap,

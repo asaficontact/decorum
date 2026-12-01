@@ -36,8 +36,12 @@ decorum/evolver/evaluate.sh <version> <dataset file> [--attempts n] [--tasks id,
   no money, each trial a copy of a contract fixture trial, rewards from the file named by `DECORUM_FAUX_REWARDS`
   (`contracts/cli.md` section 6; example `decorum/evolver/contracts/fixtures/faux-rewards.example.json`).
 - `--rule-mode` is `all=enforce` (default), `all=describe_only`, or `<rule-key>=describe_only` (repeat it per rule).
-- Caps: `--max-cost-usd x` starts no further trial once the recorded cost reaches x (`0` launches nothing);
-  `--abort-after-invalid n` stops once more than n trials are `invalid` or `infra_error`. Both exit 3.
+- Caps: `--max-cost-usd x` starts no further trial once the recorded cost reaches x (`0` launches nothing); the
+  trials already running finish and are collected with their cost. On `local` the call does this by creating the
+  stop file `STOP` in the running job's folder (`contracts/cli.md` 7.5): `run_baseline.sh` then starts nothing
+  more, prints `stopped: <n> task(s) not started: <ids>` and ends by itself; the tasks it did not start are run
+  by a later `--resume`, in a new job. `--abort-after-invalid n` stops once more than n trials are `invalid` or
+  `infra_error` (the running job is ended at once). Both exit 3.
 - `--retry-infra n` re-runs an `infra_error` trial up to n times (only the last run is scored; its cost is the sum).
   While a call runs, an `infra_error` trial is recorded as soon as it finishes; its retry run replaces it (the
   earlier entry is removed and the new one appended, since trials are listed in the order they finished).
@@ -85,6 +89,9 @@ collector copies nothing out of a trial folder. Two more files exist only while 
 - `launcher.json`, while a `local` or `prime` job runs: it names the launcher's process group, so that a `--resume`
   after `evaluate.sh` itself was killed outright ends a launcher that outlived it before collecting (a
   `--resume --dry-run` refuses instead). It is removed when the job ends.
+
+A job folder that a cost cap stopped also holds the empty file `STOP`; it stays there (a job folder is never
+launched into again).
 
 Without `--no-manifest-write`, a complete call on a whole dataset (no `--tasks`) also appends one entry to the
 version's `manifest.json` `scores`.
@@ -164,18 +171,18 @@ once the full gate has passed on its own copy. What follows tells you what is me
 
 ---
 
-## Known limitations (filed with phase 1 as R-E-2)
+## The cost cap on `local` (R-E-2, `contracts/cli.md` 7.5)
 
-`cli.md` 5.4 says that once `--max-cost-usd` is reached no further trial starts and the running trials finish. A
-launcher job runs a whole attempt and has no way to be told "start nothing new", so on `local` and `prime`
-`evaluate.sh` notes the trials running when the cap is reached, waits until they have finished and been
-collected, then ends the job's process group (exit 3, `stopped: "max_cost"`). Two consequences:
+Before R-E-2 a launcher job had no way to be told "start nothing new", so on the cost cap `evaluate.sh` ended the
+job's process group once the trials running at the cap had finished, killing any trial the launcher had started
+since, with its cost unrecorded. From `phase1-m3` (W3.9) `run_baseline.sh` honours the stop file: on the cap
+`evaluate.sh` creates `<job>/STOP` (it polls the job folder every second), lets every running trial finish, and
+the launcher ends by itself with exit 3, which is expected. Nothing is killed and every trial that ran is in
+`results.json` with its cost.
 
-1. A trial the launcher started after that moment is killed when the group is ended; whatever it spent is not
-   recorded in `results.json` (it has no `result.json`; a `--resume` runs it again).
-2. If a launcher creates its trial folders before it starts the trials (rather than when each trial starts),
-   those folders count as "running" when the cap is reached, and the job drains past the cap until they finish.
-
-The faux backend writes one trial at a time and stops exactly. A launcher setting to stop starting trials would
-remove both limitations.
-
+A launcher that does not honour the file (one before `phase1-m3`) is still stopped: a trial folder that appears
+more than 2 seconds after `STOP` was created shows that the launcher started a trial after the cap, and the job is
+ended at once, as before; a launcher that has not ended 60 seconds after the last trial it was running finished is
+ended too. `--backend prime` keeps the old behaviour until `run_prime.py` supports the stop file (deferred), and so
+keeps its limitation: a trial started after the cap is ended with its cost unrecorded (a `--resume` runs it
+again). `--abort-after-invalid` and a stop signal end the job at once on every backend.
