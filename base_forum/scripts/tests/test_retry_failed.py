@@ -30,6 +30,8 @@ for t in list(job.iterdir()):
     if t.is_dir() and (t / "config.json").exists() and not (t / "result.json").exists():
         shutil.rmtree(t)
 cfg = json.loads((job / "config.json").read_text())
+if os.environ.get("FAKE_PIER_REWRITE"):  # as Pier does when a job starts: its own model of config.json, unknown members dropped
+    (job / "config.json").write_text(json.dumps({k: v for k, v in cfg.items() if k != "decorum"}, indent=4))
 planned = list(cfg["datasets"][0]["task_names"])
 have = [json.loads((t / "config.json").read_text())["task"]["path"].split("/")[-1]
         for t in job.iterdir() if t.is_dir() and (t / "config.json").exists()]
@@ -513,3 +515,18 @@ def test_a_phase_1_job_with_a_version_is_retried_as_before(tmp_path: Path) -> No
     r = run([str(job), "--dry-run"])
     assert r.returncode == 0, r.stderr
     assert "pier job resume" in r.stdout and "pre-phase1" not in r.stderr
+
+
+def test_a_retry_keeps_the_jobs_decorum_record(tmp_path: Path, fake_pier: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """B-6: Pier rewrites config.json when the resumed job starts and drops the launcher's `decorum` member;
+    retry_failed.py puts it back, and leaves Pier's members as Pier wrote them."""
+    job = make_job(tmp_path, faux=True)
+    _with_kwargs(job, version="v000-base0")
+    cfg = json.loads((job / "config.json").read_text())
+    record = {"schema_version": 1, "version": "v000-base0", "tasks": ["a-pass"]}
+    (job / "config.json").write_text(json.dumps({**cfg, "decorum": record}))
+    monkeypatch.setenv("FAKE_PIER_REWRITE", "1")
+    p = run([str(job), "--yes"])
+    assert p.returncode == 0, p.stdout + p.stderr
+    after = json.loads((job / "config.json").read_text())
+    assert after == {**cfg, "decorum": record}

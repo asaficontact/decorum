@@ -1,23 +1,29 @@
 """Pier agents for the Decorum base forum.
 
 ``DecorumForum`` runs one trial of the base forum inside a Pier task sandbox: the authority agent and its
-workers (pi sessions in one Node process, the kernel ``decorum/kernel``) work in the task checkout, the rulebook is
-enforced at every tool call, and the trial's trace lands in ``/logs/agent/decorum``. ``DecorumSingle`` runs
-the same runtime with one agent and no forum, the single-agent condition the forum is compared with.
-``DecorumVote`` and ``DecorumPeerReview`` run two of EvoMAS's systems on the same runtime: N coding agents solve the
-task apart, each in its own worktree; in peer review N reviewers and then N revisers read every earlier report; and an
-aggregator (the -m model) writes the final patch.
+workers (pi sessions in one Node process, the kernel ``decorum/kernel``) work in the task checkout, the version
+folder's rulebook is enforced at every tool call, and the trial's trace lands in ``/logs/agent/decorum``.
+``DecorumSingle`` runs the same runtime with one agent and no forum, the single-agent condition the forum is compared
+with. ``DecorumVote`` and ``DecorumPeerReview`` run two of EvoMAS's systems on the same runtime: N coding agents solve
+the task apart, each in its own worktree; in peer review N reviewers and then N revisers read every earlier report;
+and an aggregator (the -m model) writes the final patch.
 
     pier run -p deep-swe/tasks --agent-import-path decorum_pier:DecorumForum \\
-        -m moonshotai/kimi-k3 --ak worker_model=moonshotai/kimi-k2.7-code --ak rulebook=base-0
+        -m moonshotai/kimi-k3 --ak worker_model=moonshotai/kimi-k2.7-code --ak version=v000-base0
     pier run -p ... --agent-import-path decorum_pier:DecorumVote \\
         -m moonshotai/kimi-k2.7-code --ak worker_model=moonshotai/kimi-k2.7-code --ak workers=5
     pier run -p ... --agent-import-path decorum_pier:DecorumPeerReview \\
         -m moonshotai/kimi-k2.7-code --ak worker_model=moonshotai/kimi-k2.7-code --ak workers=6
 
+The kwarg ``version`` (phase 1 B-2; decorum/evolver/contracts/cli.md section 7.2) is a version name under
+``decorum/versions/`` or the path of a version folder; default ``v000-base0`` until M4.
+
 Build-time install (network open): Node and the runtime's npm dependencies, pinned by the kernel's
-package-lock.json. Setup (network closed): the kernel's source tree, the version folder and the rulebook are uploaded
-(``stage_tree``). Run: only the model providers' API hosts are reachable, through Pier's egress proxy.
+package-lock.json. Setup (network closed): the kernel's source tree, ``prompts/`` and the version folder are uploaded
+(``stage_tree``) to /installed-agent/decorum/{kernel,prompts,version} and the version is checked; the two content
+hashes (``hash kernel``, ``hash version``) are computed on the host with the kernel's hash.ts and recorded in the
+trial's metadata. Run: only the model providers' API hosts are reachable, through Pier's egress proxy; the kernel's
+exit code is written to agent/decorum/kernel_exit.json (contracts/layouts.md section 8.5).
 """
 
 from __future__ import annotations
@@ -29,6 +35,7 @@ import math
 import os
 import shlex
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -49,16 +56,31 @@ DECORUM_ROOT = Path(os.environ.get("DECORUM_ROOT", Path(__file__).resolve().pare
 DECORUM_DIR = DECORUM_ROOT / "decorum"
 # The kernel package (the name RUNTIME_DIR is kept from base_forum/runtime, where it lived before phase 1 M1).
 RUNTIME_DIR = DECORUM_DIR / "kernel"
+# Version folders by name (B-2): decorum/versions/<name>/.
+VERSIONS_DIR = DECORUM_DIR / "versions"
+# The version a trial runs when the kwarg `version` is not given (cli.md 7.2): v000-base0 until M4, then v000-base.
+DEFAULT_VERSION = "v000-base0"
 BASE_FORUM_DIR = Path(os.environ.get("DECORUM_BASE_FORUM_DIR", DECORUM_ROOT / "base_forum"))
+# Only for the legacy `rulebook` kwarg the Prime runner still passes (W3.4 deferred); see _resolve_rulebook.
 RULEBOOKS_DIR = BASE_FORUM_DIR / "rulebooks"
-# The version folder the kernel loads from a fixed path until M3 (decorum/versions/v000-base0); uploaded when present.
-BASE_VERSION = "v000-base0"
+
+# ---- THE FLIP (W3.1, main.ts half): set to True once the kernel's `--version-dir` and `rulebook check` are merged ----
+# False (today): the kernel runs with `--rulebook /installed-agent/decorum/version/rulebook.yaml`, and setup checks
+#   that file with the kernel's loadRulebook.
+# True (after the switch, B-1/B-2): the kernel runs with `--version-dir /installed-agent/decorum/version`, and setup
+#   checks the folder with `node kernel/src/main.ts rulebook check --version-dir /installed-agent/decorum/version`.
+# Nothing else changes: the upload, the hashes and the trial record are the same either way.
+KERNEL_HAS_VERSION_DIR = False
 
 NODE_VERSION = "24.21.0"
 OPT = "/opt/decorum"
 REMOTE = "/installed-agent/decorum"
 KERNEL = f"{REMOTE}/kernel"
+# The version folder the kernel runs (B-2): the chosen version, staged under this one name whatever it is called.
+REMOTE_VERSION = f"{REMOTE}/version"
 OUT = "/logs/agent/decorum"
+# The adapter's trial record of the kernel's exit (contracts/layouts.md 8.2, 8.5).
+KERNEL_EXIT = f"{OUT}/kernel_exit.json"
 
 # Where each provider's API lives, for the run-time network allowlist, and the key pi reads for it.
 PROVIDERS: dict[str, tuple[list[str], list[str]]] = {
@@ -79,21 +101,95 @@ THINKING = {"off", "minimal", "low", "medium", "high", "xhigh", "max"}
 _STAGE_IGNORE = ("node_modules", "__pycache__", "*.pyc", ".DS_Store")
 
 
-def stage_tree(stage: Path, decorum_dir: Path = DECORUM_DIR) -> list[str]:
-    """Copy what the sandbox runs into ``stage``, mirroring ``decorum/``; return the staged files' relative paths.
+def stage_tree(stage: Path, decorum_dir: Path = DECORUM_DIR, version_dir: Path | None = None) -> list[str]:
+    """Copy what the sandbox runs into ``stage``; return the staged files' relative paths (B-2).
 
-    Staged, recursively and including non-TypeScript files: ``kernel/src/**``, ``kernel/package.json`` and, when it
-    exists, ``versions/v000-base0/**``. Uploaded to /installed-agent/decorum, the kernel runs as
-    /installed-agent/decorum/kernel/src/main.ts and finds the version folder at kernel/../versions/v000-base0.
-    The Pier upload and the Prime snapshot both use this, so the two cannot stage different trees.
+    Staged, recursively and including non-TypeScript files: ``kernel/src/**``, ``kernel/package.json``,
+    ``prompts/**`` when ``decorum_dir/prompts`` exists, and the version folder ``version_dir`` as ``version/**``.
+    Uploaded to /installed-agent/decorum, the kernel runs as /installed-agent/decorum/kernel/src/main.ts and the
+    version as /installed-agent/decorum/version, whatever the version is called.
+
+    Without ``version_dir``: ``decorum_dir/version`` when ``decorum_dir`` is itself a staged tree (the Prime
+    snapshot, B-4, has this same layout), else ``decorum_dir/versions/<DEFAULT_VERSION>`` when it exists, else no
+    version. The Pier upload and the Prime snapshot both use this, so the two cannot stage different trees.
     """
     ignore = shutil.ignore_patterns(*_STAGE_IGNORE)
     shutil.copytree(decorum_dir / "kernel" / "src", stage / "kernel" / "src", ignore=ignore, dirs_exist_ok=True)
     shutil.copyfile(decorum_dir / "kernel" / "package.json", stage / "kernel" / "package.json")
-    version = decorum_dir / "versions" / BASE_VERSION
-    if version.is_dir():
-        shutil.copytree(version, stage / "versions" / BASE_VERSION, ignore=ignore, dirs_exist_ok=True)
+    if (decorum_dir / "prompts").is_dir():
+        shutil.copytree(decorum_dir / "prompts", stage / "prompts", ignore=ignore, dirs_exist_ok=True)
+    if version_dir is None:
+        for candidate in (decorum_dir / "version", decorum_dir / "versions" / DEFAULT_VERSION):
+            if candidate.is_dir():
+                version_dir = candidate
+                break
+    if version_dir is not None:
+        shutil.copytree(version_dir, stage / "version", ignore=ignore, dirs_exist_ok=True)
     return sorted(p.relative_to(stage).as_posix() for p in stage.rglob("*") if p.is_file())
+
+
+def resolve_version(value: str | os.PathLike[str], versions_dir: Path | None = None) -> Path:
+    """The version folder a ``version`` kwarg names (B-2): a name under decorum/versions/, else a directory path.
+
+    A name wins over a path of the same spelling. Returns the absolute folder; an unknown value is a ValueError that
+    lists the known versions.
+    """
+    versions_dir = VERSIONS_DIR if versions_dir is None else versions_dir
+    text = str(value).strip()
+    if not text:
+        raise ValueError("version must be a version name or the path of a version folder; got an empty value")
+    if "/" not in text and text not in (".", ".."):
+        named = versions_dir / text
+        if named.is_dir():
+            return named.resolve()
+    path = Path(text).expanduser()
+    if path.is_dir():
+        return path.resolve()
+    known = known_versions(versions_dir)
+    raise ValueError(
+        f"No version {text!r}: give a version name ({', '.join(known) or f'none in {versions_dir}'}) "
+        "or the path of a version folder"
+    )
+
+
+def known_versions(versions_dir: Path | None = None) -> list[str]:
+    """The version names under decorum/versions/ (folders with a manifest.json), sorted."""
+    versions_dir = VERSIONS_DIR if versions_dir is None else versions_dir
+    if not versions_dir.is_dir():
+        return []
+    return sorted(p.name for p in versions_dir.iterdir() if p.is_dir() and (p / "manifest.json").is_file())
+
+
+def version_name(version_dir: Path) -> str:
+    """The version's name: manifest.json ``name`` (layouts.md 9.3), else the folder's name."""
+    try:
+        name = json.loads((version_dir / "manifest.json").read_text()).get("name")
+    except (OSError, ValueError, AttributeError):
+        name = None
+    return name if isinstance(name, str) and name else version_dir.name
+
+
+def node_executable() -> str:
+    """The host's node, for hash.ts: DECORUM_NODE, else node on PATH."""
+    node = os.environ.get("DECORUM_NODE") or shutil.which("node")
+    if not node:
+        raise RuntimeError("node is not on PATH (or set DECORUM_NODE): the adapter hashes the kernel and the version "
+                           "with decorum/kernel/src/hash.ts on the host")
+    return node
+
+
+def host_hashes(version_dir: Path, decorum_dir: Path = DECORUM_DIR) -> dict[str, str]:
+    """``hash kernel`` and ``hash version <version_dir>`` (V-3; cli.md section 4), run on the host with hash.ts."""
+    node = node_executable()
+    hash_ts = decorum_dir / "kernel" / "src" / "hash.ts"
+    out: dict[str, str] = {}
+    for key, argv in (("kernel_sha256", ["kernel"]), ("version_sha256", ["version", str(version_dir)])):
+        p = subprocess.run([node, str(hash_ts), *argv], capture_output=True, text=True, timeout=120)
+        sha = p.stdout.strip()
+        if p.returncode != 0 or len(sha) != 64:
+            raise RuntimeError(f"hash {' '.join(argv)} failed (exit {p.returncode}): {p.stderr.strip() or p.stdout.strip()}")
+        out[key] = sha
+    return out
 
 
 def _as_bool(value: bool | str, name: str) -> bool:
@@ -118,7 +214,11 @@ def _runtime_version() -> str:
 
 
 def _resolve_rulebook(value: str) -> Path:
-    """A rulebook is a name under base_forum/rulebooks (base-0) or a path to a YAML file."""
+    """LEGACY, for scripts/run_prime.py only until W3.4 (Prime deferred): the old rulebook kwarg's resolver.
+
+    A rulebook was a name under base_forum/rulebooks (base-0) or a path to a YAML file. The adapter itself no longer
+    takes a rulebook (B-2: the kwarg ``version`` replaces it); delete this with the Prime runner's W3.4.
+    """
     named = RULEBOOKS_DIR / f"{value}.yaml"
     if named.is_file():
         return named
@@ -139,7 +239,8 @@ class DecorumForum(BaseInstalledAgent):
         self,
         *args: Any,
         worker_model: str | None = None,
-        rulebook: str = "base-0",
+        version: str | os.PathLike[str] | None = None,
+        rulebook: str | None = None,
         authority_thinking: str = "high",
         worker_thinking: str = "high",
         repo: str = "/app",
@@ -157,7 +258,26 @@ class DecorumForum(BaseInstalledAgent):
     ) -> None:
         super().__init__(*args, **kwargs)
         self.worker_model = worker_model
-        self.rulebook_path = _resolve_rulebook(rulebook)
+        # The version folder (B-2): a name under decorum/versions/ or a directory path. (Pier's own `version` kwarg,
+        # the agent's version, is not used by this adapter: version() reports the kernel package's.)
+        self.version_dir = resolve_version(DEFAULT_VERSION if version in (None, "") else version)
+        self.version_name = version_name(self.version_dir)
+        # The version's rulebook. The kwarg `rulebook` is replaced by `version` (B-2, cli.md 7.2). Only the Prime
+        # runner (scripts/run_prime.py, W3.4 deferred) still passes it, as the path of its snapshot's copy of the same
+        # rulebook: accepted when its bytes equal the version's rulebook.yaml, refused otherwise, so a different
+        # rulebook is never silently dropped.
+        self.rulebook_path = self.version_dir / "rulebook.yaml"
+        if rulebook not in (None, ""):
+            legacy = _resolve_rulebook(str(rulebook))
+            if not self.rulebook_path.is_file() or legacy.read_bytes() != self.rulebook_path.read_bytes():
+                raise ValueError(
+                    f"The kwarg rulebook is replaced by version (a version name or the path of a version folder); "
+                    f"rulebook={rulebook!r} is not the rulebook of version {self.version_name}"
+                )
+            self.rulebook_path = legacy
+        # hash kernel and hash version (V-3), computed on the host at setup and recorded in the trial's metadata.
+        self.kernel_sha256: str | None = None
+        self.version_sha256: str | None = None
         self.authority_thinking = authority_thinking
         self.worker_thinking = worker_thinking
         self.repo = repo
@@ -322,16 +442,39 @@ done
 
     async def setup(self, environment: BaseEnvironment) -> None:
         await super().setup(environment)
+        self._compute_hashes()
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp) / "decorum"
-            stage_tree(stage, DECORUM_DIR)
-            (stage / "rulebook.yaml").write_text(self.rulebook_path.read_text())
+            stage_tree(stage, DECORUM_DIR, self.version_dir)
             await environment.upload_dir(stage, REMOTE)
         await self.exec_as_root(
             environment,
             command=f"ln -sfn {OPT}/deps/node_modules {KERNEL}/node_modules && chmod -R a+rX {REMOTE} && "
-            f"{OPT}/node/bin/node -e \"import('{KERNEL}/src/rulebook.ts').then(m => m.loadRulebook('{REMOTE}/rulebook.yaml'))\"",
+            + self._check_command(),
         )
+
+    def _compute_hashes(self) -> None:
+        """hash kernel and hash version, on the host, with the kernel's hash.ts (cli.md section 4)."""
+        if self.kernel_sha256 is None or self.version_sha256 is None:
+            hashes = host_hashes(self.version_dir, DECORUM_DIR)
+            self.kernel_sha256, self.version_sha256 = hashes["kernel_sha256"], hashes["version_sha256"]
+
+    def _check_command(self) -> str:
+        """The setup check of the uploaded version (B-2). See KERNEL_HAS_VERSION_DIR."""
+        node = f"{OPT}/node/bin/node"
+        if KERNEL_HAS_VERSION_DIR:
+            return shlex.join([node, f"{KERNEL}/src/main.ts", "rulebook", "check", "--version-dir", REMOTE_VERSION])
+        # Until the switch: the kernel's rulebook loader over the version's rulebook.yaml (what --rulebook reads).
+        return f"{node} -e \"import('{KERNEL}/src/rulebook.ts').then(m => m.loadRulebook('{REMOTE_VERSION}/rulebook.yaml'))\""
+
+    def _version_metadata(self) -> dict[str, Any]:
+        """What the trial ran (B-6, recorded per trial): the version's name and folder and the two hashes."""
+        return {
+            "version": self.version_name,
+            "version_dir": str(self.version_dir),
+            "version_sha256": self.version_sha256,
+            "kernel_sha256": self.kernel_sha256,
+        }
 
     def network_allowlist(self) -> NetworkAllowlist:
         domains: set[str] = set()
@@ -350,7 +493,8 @@ done
             "--repo", self.repo,
             "--out", OUT,
             "--mode", self.MODE,
-            "--rulebook", f"{REMOTE}/rulebook.yaml",
+            # See KERNEL_HAS_VERSION_DIR: after the switch, --version-dir /installed-agent/decorum/version.
+            *(["--version-dir", REMOTE_VERSION] if KERNEL_HAS_VERSION_DIR else ["--rulebook", f"{REMOTE_VERSION}/rulebook.yaml"]),
             "--authority-thinking", self.authority_thinking,
             "--worker-thinking", self.worker_thinking,
             "--work-dir", "/tmp/decorum-work",
@@ -372,6 +516,14 @@ done
             if self.aggregator_reserve is not None:
                 args += ["--aggregator-reserve", repr(self.aggregator_reserve)]
         return " ".join(shlex.quote(a) for a in args)
+
+    def _run_command(self) -> str:
+        """The kernel command as the sandbox runs it: under pipefail, its output tee'd to agent/decorum/stdout.txt,
+        and its exit code written to agent/decorum/kernel_exit.json as soon as it exits (contracts/layouts.md 8.5)."""
+        return (
+            f"set -o pipefail; {self._command()} 2>&1 | tee {OUT}/stdout.txt; rc=$?; "
+            f"printf '{{\"exit_code\": %d}}\\n' \"$rc\" > {KERNEL_EXIT}; exit \"$rc\""
+        )
 
     def _instance_id(self) -> str:
         """The task's id, for the aggregator's prompt: the task folder's name, from the trial's config.json."""
@@ -403,7 +555,7 @@ done
         try:
             await self.exec_as_agent(
                 environment,
-                command=f"{self._command()} 2>&1 | tee {OUT}/stdout.txt",
+                command=self._run_command(),
                 env=env,
             )
         except NonZeroAgentExitCodeError as e:
@@ -412,6 +564,9 @@ done
     # ---------- after the run ----------
 
     def populate_context_post_run(self, context: AgentContext) -> None:
+        # The version and the hashes are recorded whether or not the kernel finished.
+        meta = {**self._version_metadata(), "dataset": self.dataset}
+        context.metadata = {**(context.metadata or {}), "decorum": meta}
         out = self.logs_dir / "decorum"
         summary_path = out / "summary.json"
         if not summary_path.exists():
@@ -426,7 +581,7 @@ done
         (self.logs_dir / "trajectory.json").write_text(format_trajectory_json(trajectory.to_json_dict()))
         if trajectory.final_metrics:
             populate_context_from_final_metrics(context, trajectory.final_metrics)
-        context.metadata = {**(context.metadata or {}), "decorum": {**_context_metadata(summary), "dataset": self.dataset}}
+        context.metadata = {**(context.metadata or {}), "decorum": {**_context_metadata(summary), **meta}}
 
 
 class DecorumSingle(DecorumForum):
