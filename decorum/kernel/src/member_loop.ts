@@ -25,6 +25,7 @@ import type { AgentHandle, Usage } from "./agents.ts";
 import { runPrompt } from "./agents.ts";
 import { MANAGER, WORKTREES_DIR } from "./constants.ts";
 import type { InboxItem } from "./delivery.ts";
+import { memberPromptContext } from "./prompts.ts";
 import type { TaskRecord } from "./plan.ts";
 import type { MemberEntry } from "./trace.ts";
 import { errorText, log } from "./trace.ts";
@@ -36,7 +37,7 @@ export interface MemberRecord {
 	name: string;
 	/** The role card's name (team/<name>.md), or null. */
 	role_card: string | null;
-	/** The plan's persona, else the card's body, else null. */
+	/** The plan's persona, or null (the member prompt then shows the card's body, if any). */
 	persona: string | null;
 	state: MemberState;
 	/** Task ids in assignment order. */
@@ -69,12 +70,11 @@ export interface MemberRecord {
 }
 
 /** A new, unspawned member for a team entry. */
-export function newMember(rt: ForumRuntime, entry: TeamEntry): MemberRecord {
-	const card = entry.role_card !== null ? (rt.registry?.roleCards.get(entry.role_card) ?? null) : null;
+export function newMember(_rt: ForumRuntime, entry: TeamEntry): MemberRecord {
 	return {
 		name: entry.name,
 		role_card: entry.role_card,
-		persona: entry.persona ?? (card?.body.trim() || null),
+		persona: entry.persona,
 		state: "unspawned",
 		tasks: [],
 		current_task: null,
@@ -324,17 +324,9 @@ async function createMemberSession(rt: ForumRuntime, rec: MemberRecord, task: Ta
 		cwd = ws.dir;
 		branch = ws.branch;
 	}
-	const card = rec.role_card !== null ? (rt.registry?.roleCards.get(rec.role_card) ?? null) : null;
-	const prompt = rt.ports.render.member({
-		name: rec.name,
-		persona: rec.persona,
-		role_card: card ? { name: card.name, tools: card.tools } : null,
-		cwd,
-		branch,
-		commit_policy: rt.o.commitPolicy,
-		playbook: rt.registry?.playbook.member ?? "",
-		reference_guide: rt.referenceGuide(),
-	});
+	const prompt = rt.ports.render.member(
+		memberPromptContext(rt.registry!, { name: rec.name, persona: rec.persona, roleCard: rec.role_card, cwd, branch, commitPolicy: rt.o.commitPolicy, referenceGuide: rt.referenceGuide() }),
+	);
 	rec.system_prompt_sha256 = sha256(prompt);
 	rec.cwd = cwd;
 	rec.branch = branch;
@@ -493,6 +485,11 @@ export function wakeMember(rt: ForumRuntime, name: string, cause: string): boole
 	rec.pending_prompt = null;
 	startLoop(rt, rec, h, prompt);
 	return true;
+}
+
+/** @deprecated base-0 delivery.ts (stream B replaces it) wakes a worker with this; forum v2 uses wakeMember. */
+export function revive(rt: ForumRuntime, w: AgentHandle): void {
+	wakeMember(rt, w.name, "post");
 }
 
 /**

@@ -31,6 +31,7 @@ import {
 import type { RawPlan, RawTask, TaskRecord } from "../plan.ts";
 import { PlanError } from "../plan.ts";
 import type { RequestRecord } from "../requests.ts";
+import { digestLine } from "../prompts.ts";
 import type { Schema2Event } from "../trace.ts";
 import type { ForumRuntime } from "../trial.ts";
 import { commitAll, mergeBranch } from "../workspace.ts";
@@ -376,7 +377,7 @@ export function applyAmend(rt: ForumRuntime, by: string, change: PlanChange): st
 			// the owners of dependents already started are told (P-6)
 			for (const d of rt.plan.dependentsOf(t.id))
 				if (d.owner && d.owner !== t.owner && (d.state === "in_progress" || d.state === "close_pending" || d.state === "closed"))
-					tell(rt, d.owner, ev, `[${t.id}] reopened by ${by}: ${change.reason} (your task ${d.id} depends on it)`);
+					tell(rt, d.owner, ev, `${digestLine.taskReopened(t.id, by, change.reason)} (your task ${d.id} depends on it)`);
 			return `Reopened ${t.id}${t.owner ? `; ${t.owner} is told` : ""}.`;
 		}
 	}

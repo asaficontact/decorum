@@ -17,7 +17,7 @@ import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { parse as parseYaml } from "yaml";
 import type { AgentHandle, Usage } from "./agents.ts";
 import { createAgent, modelId } from "./agents.ts";
-import type { HookName, RoleCardTools, RuleValue, RulebookView, ToolCallRecord } from "./api.ts";
+import type { DecisionView, Effect, HookName, RoleCardTools, RuleValue, RulebookView, ToolCallRecord } from "./api.ts";
 import { API_VERSION, HOOKS } from "./api.ts";
 import { FORUM_LOG_FILE, MANAGER, MANAGER_WAKES_MAX, SUMMARY_FILE, TICK_SEC, VERSION, WORK_DIR_DEFAULT, WORKER_NUDGES_MAX } from "./constants.ts";
 import { deliverTo, queueTo, routeMessage, wait } from "./delivery.ts";
@@ -34,28 +34,27 @@ import { finalizeMembers, KERNEL } from "./member_loop.ts";
 import { authorityLoop, managerLoop } from "./manager_loop.ts";
 import type { AgentReport, ApplyResult, LayerSpec, Topology } from "./modes/evomas.ts";
 import { DEFAULT_AGENTS, DEFAULT_RESERVE, layeredTrial } from "./modes/evomas.ts";
-import type { ReferenceGuideContext } from "./prompts.ts";
 import {
 	AUTHORITY,
+	managerPromptContext,
 	renderBrief,
 	renderDigest,
 	renderManager,
 	renderManagerSentBack,
 	renderMember,
 	renderNudge,
-	renderReferenceGuide,
 	renderRefusal,
 } from "./prompts.ts";
 import type { Rulebook } from "./rulebook.ts";
 import { legacyRulebookView } from "./rulebook.ts";
 import type { Scheduler, TimerHandle } from "./scheduler.ts";
 import { realScheduler } from "./scheduler.ts";
-import { buildGuideContext } from "./tools/guide.ts";
+import { buildReferenceGuide } from "./tools/guide.ts";
 import { managerTools } from "./tools/manager.ts";
 import type { EndReason2, TraceRulebook, TrialStats } from "./trace.ts";
 import { buildLegacySummary, buildSummary2, emptyStats, errorText, log, TraceLog } from "./trace.ts";
 import { PlanStore } from "./plan.ts";
-import type { ForumVersion, RoleCard, RuleModes } from "./registry.ts";
+import type { ForumVersion, RegistryEntry, RoleCard, RuleModes } from "./registry.ts";
 import { buildRegistry, ENFORCE_ALL, loadForumVersion, readRulebookView } from "./registry.ts";
 import { Requests } from "./requests.ts";
 import { commitAll, headSha, prepareGit, removeStaleIndexLock, resetToBase } from "./workspace.ts";
@@ -126,6 +125,12 @@ export interface RuntimeOptions {
 
 /** The hook bus as the forum path uses it (hooks.ts HookBus; all 20 hooks raisable from M4, stream B). */
 export interface ForumBus {
+	/** The rules, in rule-key order (F-6). */
+	readonly rules: readonly (RegistryEntry & { call(hook: HookName, eventJson: string, stateJson: string, valueJson: string): { readonly effects: readonly Effect[]; readonly errors: readonly { readonly code: "threw" | "timeout"; readonly message: string }[]; readonly ms: number }; describe(value: RuleValue): string })[];
+	/** The hooks raised so far, probes included. */
+	readonly raised: Set<HookName>;
+	/** The last non-allow decisions (S-9). */
+	readonly decisions: DecisionView[];
 	raise<H extends HookName>(hook: H, fields: HookFields<H>, at: RecordAt): Outcome<H>;
 	probe<H extends HookName>(hook: H, fields: HookFields<H>): Outcome<H>;
 	evaluate<H extends HookName>(hook: H, fields: HookFields<H>): Outcome<H>;
@@ -152,14 +157,14 @@ export interface ForumPorts {
 	render: {
 		manager: typeof renderManager;
 		member: typeof renderMember;
-		referenceGuide: typeof renderReferenceGuide;
 		brief: typeof renderBrief;
 		digest: typeof renderDigest;
 		nudge: typeof renderNudge;
 		refusal: typeof renderRefusal;
 		managerSentBack: typeof renderManagerSentBack;
 	};
-	guideContext(rt: ForumRuntime): ReferenceGuideContext;
+	/** The trial's reference guide, rendered (tools/guide.ts over prompts.ts referenceGuide). */
+	referenceGuide(rt: ForumRuntime): string;
 	/** summary.json for forum mode (trace.ts buildSummary2, stream D); `members` is finalizeMembers' result. */
 	buildSummary(rt: ForumRuntime, x: ForumSummaryInputs): { cost_usd?: number; [k: string]: unknown };
 }
@@ -201,14 +206,13 @@ export const DEFAULT_PORTS: ForumPorts = {
 	render: {
 		manager: renderManager,
 		member: renderMember,
-		referenceGuide: renderReferenceGuide,
 		brief: renderBrief,
 		digest: renderDigest,
 		nudge: renderNudge,
 		refusal: renderRefusal,
 		managerSentBack: renderManagerSentBack,
 	},
-	guideContext: buildGuideContext,
+	referenceGuide: buildReferenceGuide,
 	buildSummary: (rt, x) => buildSummary2(rt, x) as unknown as { cost_usd?: number },
 };
 
@@ -430,8 +434,10 @@ export class ForumRuntime {
 
 	// ---------- the trial ----------
 
-	async run(): Promise<Summary | LegacySummary | { cost_usd?: number; [k: string]: unknown }> {
-		if (this.o.mode === "forum") return this.runForum();
+	async run(): Promise<Summary | LegacySummary> {
+		// forum mode returns the schema 2 summary (trace.ts Summary2); typed as the legacy union until the
+		// integrator retires the schema 1 forum tests that read it
+		if (this.o.mode === "forum") return (await this.runForum()) as unknown as Summary;
 		const startedIso = new Date(this.startedAtMs).toISOString();
 		prepareGit(this.o.repo);
 		const baseSha = headSha(this.o.repo);
@@ -507,15 +513,9 @@ export class ForumRuntime {
 		let endReason = "manager_done";
 		try {
 			this.startForum();
-			const prompt = this.ports.render.manager({
-				repo: this.o.repo,
-				member_model: modelId(this.o.workerModel),
-				commit_policy: this.o.commitPolicy,
-				thread_types: Object.keys(v.rulebook.thread_types).map((name) => ({ name })),
-				role_cards: [...v.roleCards.values()].map((c) => ({ name: c.name, when_to_use: c.when_to_use })),
-				playbook: v.playbook.manager,
-				reference_guide: this.referenceGuide(),
-			});
+			const prompt = this.ports.render.manager(
+				managerPromptContext(v, { repo: this.o.repo, memberModel: modelId(this.o.workerModel), commitPolicy: this.o.commitPolicy, referenceGuide: this.referenceGuide() }),
+			);
 			this.managerPromptSha256 = createHash("sha256").update(prompt).digest("hex");
 			const manager = await this.ports.createAgent(this, {
 				name: MANAGER,
@@ -596,7 +596,7 @@ export class ForumRuntime {
 
 	/** The reference guide (rendered once per trial; K-7a: independent of the rule mode). */
 	referenceGuide(): string {
-		this.guide ??= this.ports.render.referenceGuide(this.ports.guideContext(this));
+		this.guide ??= this.ports.referenceGuide(this);
 		return this.guide;
 	}
 

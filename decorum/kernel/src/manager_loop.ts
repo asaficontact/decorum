@@ -41,7 +41,7 @@ export async function managerLoop(rt: ForumRuntime, m: AgentHandle): Promise<str
 			}
 			bus.record(d, at);
 			rt.authorityWakes++;
-			prompt = rt.ports.render.managerSentBack({ reason: d.reason ?? "" });
+			prompt = rt.ports.render.managerSentBack({ reason: rt.ports.render.refusal({ rule: d.rule ?? "", reason: d.reason ?? "" }) });
 			continue;
 		}
 		if (rt.authorityWakes >= rt.o.maxAuthorityWakes) {
