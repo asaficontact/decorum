@@ -346,11 +346,17 @@ test("TRANSITIONAL (until v000-base0 is deleted): a base-0-format version still 
 	const r = cli(smokeArgs(V0, out, "single"));
 	assert.equal(r.code, 0, r.err);
 	assert.deepEqual(JSON.parse(readFileSync(join(out, "summary.json"), "utf8")).rulebook, BASE_RULEBOOK, "the pinned goldens' rulebook");
-	const set = cli([...smokeArgs(V0, tempDir(), "single"), "--set", "forum.team.max=4"]);
+	const set = cli([...smokeArgs(V0, tempDir(), "single"), "--set", "forum.thread.read=all"]);
 	assert.equal(set.code, 2);
 	assert.match(set.err, /--set needs a section 6\.1 rulebook/);
-	const flags = cli([...smokeArgs(V0, tempDir(), "single"), "--max-workers", "4"]);
+	const flagOut = tempDir();
+	const flags = cli([...smokeArgs(V0, flagOut, "single"), "--max-workers", "4", "--set", "forum.team.max_live=2"]);
 	assert.equal(flags.code, 0, flags.err);
+	const budget = JSON.parse(readFileSync(join(flagOut, "summary.json"), "utf8")).rulebook.budget;
+	assert.equal(budget.max_workers_total, 4);
+	assert.equal(budget.max_live_workers, 2);
+	const mode = cli([...smokeArgs(V0, tempDir(), "forum"), "--rule-mode", "all=describe_only"]);
+	assert.equal(mode.code, 2);
 });
 
 // ---------- main.ts hash (W3.1; contracts/cli.md section 4) ----------

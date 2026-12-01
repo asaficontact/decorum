@@ -5,9 +5,13 @@
         resolve VERSION (a name under decorum/versions/ or the path of a version folder, cli.md 7.2) and print one
         line: <name> TAB <absolute folder> TAB <the adapter kwarg value>. The kwarg is the name for a named version
         and the absolute folder otherwise. Exit 2 with the reason (an unknown name lists the known versions).
+    python3 base_forum/scripts/job_record.py rule-mode --version-dir DIR --mode M [ENTRY...]
+        check the rule-mode entries (cli.md 5.2, 7.2: all=enforce, all=describe_only, <rule-key>=describe_only; a
+        rule key the version does not have, all=enforce with all=describe_only, or anything but all=enforce outside
+        forum mode exits 2) and print {"rule_mode": ..., "rule_modes": {...}} as one JSON line.
     python3 base_forum/scripts/job_record.py build --version-dir DIR --mode M --tasks ID[,ID...] --concurrency N
             --manager-model X --manager-thinking T [--member-model Y --member-thinking U] [--dataset REF]
-            [--override section.key=value]... --out FILE
+            [--override section.key=value]... [--rule-mode ENTRY]... --out FILE
         write the job config's `decorum` member (layouts.md 9.3) to FILE: the version, both content hashes (computed
         with `node decorum/kernel/src/main.ts hash`, so node must be on PATH or DECORUM_NODE set), the mode, rule mode, overrides,
         dataset, tasks and the run environment. Exit 2 on any error.
@@ -118,6 +122,43 @@ def override_value(text: str) -> object:
     return text
 
 
+RULE_KEY = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*")
+
+
+def version_rule_keys(folder: Path) -> list[str]:
+    """The rule keys of a version folder: its rules/<key>.ts files, test files excluded (R-9, R-16)."""
+    rules = folder / "rules"
+    if not rules.is_dir():
+        return []
+    return sorted(p.name[:-3] for p in rules.iterdir() if p.name.endswith(".ts") and not p.name.endswith(".test.ts"))
+
+
+def rule_modes(entries: list[str], mode: str, folder: Path) -> dict:
+    """`rule_mode` and `rule_modes` of the rule-mode entries (TR-5, B-6), checked as cli.md 5.2 says."""
+    keys = version_rule_keys(folder)
+    alls: set[str] = set()
+    described: set[str] = set()
+    for e in entries:
+        target, _, m = e.partition("=")
+        if target == "all" and m in ("enforce", "describe_only"):
+            alls.add(m)
+        elif target != "all" and RULE_KEY.fullmatch(target) and m == "describe_only":
+            if target not in keys:
+                raise RecordError(f"RULE_MODE: version {folder.name} has no rule {target!r} (its rules: {', '.join(keys)})")
+            described.add(target)
+        else:
+            raise RecordError(f"RULE_MODE: {e!r} is not all=enforce, all=describe_only or <rule-key>=describe_only")
+    if len(alls) > 1:
+        raise RecordError("RULE_MODE: all=enforce and all=describe_only cannot be combined")
+    if mode != "forum" and any(e != "all=enforce" for e in entries):
+        raise RecordError(f"RULE_MODE: mode {mode} loads no rule; only all=enforce is accepted")
+    if "describe_only" in alls:
+        return {"rule_mode": "describe_only", "rule_modes": {k: "describe_only" for k in keys}}
+    if described:
+        return {"rule_mode": "per_rule", "rule_modes": {k: "describe_only" for k in sorted(described)}}
+    return {"rule_mode": "enforce", "rule_modes": {}}
+
+
 def build(a: argparse.Namespace, decorum_dir: Path = DECORUM_DIR) -> dict:
     if a.mode not in MODES:
         raise RecordError(f"mode must be one of {', '.join(MODES)}, got {a.mode!r}")
@@ -146,9 +187,7 @@ def build(a: argparse.Namespace, decorum_dir: Path = DECORUM_DIR) -> dict:
         "version_sha256": node_hash(["version", str(folder)], decorum_dir),
         "kernel_sha256": node_hash(["kernel"], decorum_dir),
         "mode": a.mode,
-        # Only all=enforce until W4.24 (run_baseline.sh refuses any other RULE_MODE).
-        "rule_mode": "enforce",
-        "rule_modes": {},
+        **rule_modes(list(a.rule_mode or []), a.mode, folder),
         "overrides": overrides,
         "dataset": a.dataset or None,
         "tasks": tasks,
@@ -198,7 +237,12 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--member-thinking")
     b.add_argument("--dataset")
     b.add_argument("--override", action="append", default=[])
+    b.add_argument("--rule-mode", action="append", default=[])
     b.add_argument("--out", required=True, type=Path)
+    r = sub.add_parser("rule-mode", help="check rule-mode entries and print rule_mode and rule_modes as JSON")
+    r.add_argument("--version-dir", required=True)
+    r.add_argument("--mode", required=True)
+    r.add_argument("entries", nargs="*")
     d = sub.add_parser("add", help="add the record to <job>/config.json")
     d.add_argument("job", type=Path)
     d.add_argument("record", type=Path)
@@ -207,6 +251,9 @@ def main(argv: list[str] | None = None) -> int:
         if a.cmd == "version":
             name, folder, kwarg = resolve_version(a.value)
             print(f"{name}\t{folder}\t{kwarg}")
+        elif a.cmd == "rule-mode":
+            _, folder, _ = resolve_version(str(a.version_dir))
+            print(json.dumps(rule_modes(list(a.entries), a.mode, folder)))
         elif a.cmd == "build":
             a.out.write_text(json.dumps(build(a), indent=2) + "\n")
         else:

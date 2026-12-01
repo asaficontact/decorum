@@ -52,9 +52,9 @@ RUN_LISTS = (
 )  # the task list of each run started from the page
 RUN_BASELINE = SCRIPTS / "run_baseline.sh"
 # The version folders the New-run sheet offers (02-architecture.md 5; contracts/layouts.md 1): every folder under
-# decorum/versions/ named like a version (E-5). The default is the launcher's (cli.md 7.2): v000-base0 until M4.
+# decorum/versions/ named like a version (E-5). The default is the launcher's (cli.md 7.2): v000-base from M4 (W4.14).
 VERSIONS_DIR = HERE.parent.parent / "decorum" / "versions"
-DEFAULT_VERSION = "v000-base0"
+DEFAULT_VERSION = "v000-base"
 VERSION_NAME_RE = re.compile(r"v[0-9]{3}-[a-z0-9-]+|c-[a-z0-9-]+", re.ASCII)
 THINKING = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
 # provider/model or provider/vendor/model, ASCII only and matched whole (no trailing newline slips through)

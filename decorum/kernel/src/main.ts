@@ -169,7 +169,7 @@ async function main(argv: string[]): Promise<number> {
 	// The version folder (V-1, V-2, V-4): refused with the reason (exit 2), or loaded with its warnings.
 	const { loadVersion } = await import("./manifest.ts");
 	const version = loadVersion(versionDir);
-	const { rulebook, forumVersion } = await loadRunRulebook(versionDir, mode, sets, ruleModeEntries, flags, v.set ?? []);
+	const { rulebook, forumVersion } = await loadRunRulebook(versionDir, mode, sets, ruleModeEntries);
 	const commitPolicy = v["commit-policy"] as CommitPolicy;
 	if (commitPolicy !== "commit" && commitPolicy !== "leave") throw new ConfigError(`--commit-policy must be commit or leave, got "${commitPolicy}".`);
 	const wallClockSec = v["wall-clock-sec"] === undefined ? undefined : Number(v["wall-clock-sec"]);
@@ -259,8 +259,6 @@ async function loadRunRulebook(
 	mode: Mode,
 	sets: readonly string[],
 	ruleModes: readonly string[],
-	flags: Record<string, string | undefined>,
-	explicitSets: readonly string[],
 ): Promise<{ readonly rulebook: Rulebook; readonly forumVersion: ForumVersion | null }> {
 	const registry = await import("./registry.ts");
 	const { KERNEL_CONFIG, comparisonRulebook, crossKeyProblem } = await import("./options.ts");
@@ -274,21 +272,26 @@ async function loadRunRulebook(
 	};
 	if (isLegacyRulebook(raw)) {
 		enforceOnly(`${file} is in the base-0 format of M1 to M3, which runs no rule mode`);
-		if (explicitSets.length > 0) throw new ConfigError(`--set: ${file} is in the base-0 format of M1 to M3; --set needs a section 6.1 rulebook (v000-base).`);
-		const { loadRulebook, withBudget } = await import("./rulebook.ts");
-		const num = (k: string): number | undefined => {
-			const x = flags[k];
-			if (x === undefined) return undefined;
-			const n = Number(x);
-			if (x.trim() === "" || !Number.isFinite(n)) throw new ConfigError(`--${k} must be a number, got "${x}".`);
-			return n;
+		// Only the four budget keys can be set on it (the budget flags and their --set spellings, R-25 aliases).
+		const BUDGET_OF: Record<string, "min_workers_total" | "max_workers_total" | "max_live_workers" | "usd_per_trial"> = {
+			"forum.team.min": "min_workers_total",
+			"forum.team.max": "max_workers_total",
+			"forum.team.max_live": "max_live_workers",
+			"limits.usd_per_trial": "usd_per_trial",
 		};
-		const rulebook = withBudget(loadRulebook(file), {
-			min_workers_total: num("min-workers"),
-			max_workers_total: num("max-workers"),
-			max_live_workers: num("max-live-workers"),
-			usd_per_trial: num("budget-usd"),
-		});
+		const budget: Partial<Record<(typeof BUDGET_OF)[string], number>> = {};
+		for (const entry of sets) {
+			const eq = entry.indexOf("=");
+			const key = eq < 0 ? entry : entry.slice(0, eq);
+			const field = BUDGET_OF[key];
+			if (field === undefined) throw new ConfigError(`--set ${entry}: ${file} is in the base-0 format of M1 to M3; --set needs a section 6.1 rulebook (v000-base), except the budget keys ${Object.keys(BUDGET_OF).join(", ")}.`);
+			const text = entry.slice(eq + 1).trim();
+			const n = Number(text);
+			if (text === "" || !Number.isFinite(n)) throw new ConfigError(`--set ${entry}: must be a number, got "${text}".`);
+			budget[field] = n;
+		}
+		const { loadRulebook, withBudget } = await import("./rulebook.ts");
+		const rulebook = withBudget(loadRulebook(file), budget);
 		return { rulebook, forumVersion: null };
 	}
 	if (mode === "forum") {
