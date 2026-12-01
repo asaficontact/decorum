@@ -531,12 +531,16 @@ def _check_kernel(run: Run) -> None:
 
 
 def refuse(run: Run, command: str) -> None:
-    """EA-40, EA-9: `finalists` and `test` refuse in a setup run, while a hold is set, and while the phase is
-    `init`, `noise` or `rounds` with no `state.stop`; `test` needs the plan and runs once; `report` needs the
-    finalists phase."""
+    """EA-40, EA-9: `finalists`, `test` and `report` refuse in a setup run and in an explore run (which has no
+    VALIDATION or TEST split); `finalists` and `test` refuse while a hold is set, and while the phase is `init`,
+    `noise` or `rounds` with no `state.stop`; `test` needs the plan and runs once; `report` needs the finalists
+    phase."""
     st, cfg = run.state(), run.config
     if cfg["run"]["kind"] == "setup":
         raise FinalistsError(ENV, f"a setup run refuses {command} (EA-9)")
+    if cfg["run"]["kind"] == "explore":
+        raise FinalistsError(ENV, f"an explore run refuses {command}: it has no VALIDATION or TEST split "
+                                  "(only datasets.evolve); finalists, test and report belong to a main run")
     phase = st["phase"]
     if command == "report":
         if phase not in ("finalists", "test", "closed"):

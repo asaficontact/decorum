@@ -107,11 +107,17 @@ class Archive:
         return f"{dataset['name']}@{dataset['hash']}"
 
     def evolve_dataset(self) -> dataset_file.Dataset:
-        """The run's EVOLVE split file, `decorum/evolver/splits/<name>.json` of the run's tree, checked against
+        """The run's EVOLVE split file, `decorum/evolver/splits/<name>.json` of the run's tree (in an explore run
+        the dataset file `datasets.evolve` may name instead: `dataset_file.resolve`), checked against
         `state.dataset`."""
         if self._dataset is None:
             name = self.state()["dataset"]["name"]
-            dataset = dataset_file.load(self.run_dir.parents[1] / "splits" / f"{name}.json")
+            path = self.run_dir.parents[1] / "splits" / f"{name}.json"
+            named = ((self.config() or {}).get("datasets") or {}).get("evolve") \
+                if (self.run_dir / "config.yaml").is_file() else None
+            if dataset_file.is_path(named):
+                path = dataset_file.resolve(self.run_dir.parents[3], named)
+            dataset = dataset_file.load(path)
             if dataset.ref != self.evolve_ref():
                 raise ArchiveError(f"the split file of {name} is {dataset.ref}, the run's is {self.evolve_ref()}")
             self._dataset = dataset

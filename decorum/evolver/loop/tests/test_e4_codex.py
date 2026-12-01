@@ -142,8 +142,8 @@ def test_a_proposer_key_equal_to_the_trial_key_is_refused(ws, tmp_path, monkeypa
 def test_a_trial_provider_the_launcher_does_not_know_is_refused(ws, tmp_path, monkeypatch):
     """EA-32 b fails closed: an unknown provider's key cannot be named, so it cannot be kept from the proposer."""
     monkeypatch.setenv("OPENAI_API_KEY", KEY)
-    monkeypatch.setenv("WORKER_MODEL", "openai/gpt-6.2-sol")
-    with pytest.raises(proposer.EnvironmentRefused, match="provider 'openai' is not one the launcher knows"):
+    monkeypatch.setenv("WORKER_MODEL", "mistral/devstral-9")
+    with pytest.raises(proposer.EnvironmentRefused, match="provider 'mistral' is not one the launcher knows"):
         proposer.build_env(codex_config(), ws, launch(tmp_path))
 
 

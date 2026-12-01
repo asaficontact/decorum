@@ -16,6 +16,13 @@ Commands, each with `--run <id>` (an id under `decorum/evolver/runs/`, or the pa
 
 Exit codes (EA-9): 0 stopped normally; 1 crash; 2 usage or environment; 3 stopped by a cap; 4 paused by a hold.
 
+`run.kind` is `main` (the preregistered experiment), `setup` (05 section 5) or `explore` (the owner's exploration
+runs): an explore run needs only `datasets.evolve`, which may be a dataset file path (`dataset_file.resolve`); it is
+never order-gated, keeps no reserve for finalists and test, refuses `finalists`, `test` and `report`, and only
+`run --rounds n` (with the caps, `STOP` and the holds) limits its rounds: `stop.max_rounds` and
+`stop.max_full_passes` are ignored. Any run may set `trials` (the trial models and thinking levels passed to
+`evaluate.sh`, `proposer_lib.trial_env`) and `proposer.allow_shared_trial_key`.
+
 The decisions of a round are taken behind a narrow seam, `Decisions` (below), answered by `select.py` and
 `gates.py` through `loop/decisions.py`. The proposer is the other seam (`Proposer`). Both, and the backend, are
 made in `_make_context`: `backend: fake` is `loop/fake/backend.py`; `local`, `prime` and `faux` run the tree's
@@ -84,6 +91,7 @@ CONFIG_KEYS = {
 }
 MAIN_RUN_KEYS = {"datasets": ("validation", "test"), "finalists": ("top_k", "validation_passes"),
                  "test": ("attempts", "arms", "optional_arms")}
+RUN_KINDS = ("main", "setup", "explore")  # explore: the owner's exploration runs, outside the preregistered protocol
 RAISE_CAP_CEILING = 10  # EA-50: `raise-cap` refuses a cap above 10 x budget.run_usd (a raise cannot be undone)
 REAL_PROPOSER_KEYS = ("cli", "model", "key_env", "repair_timeout_sec", "prices", "max_usd_per_min", "container_image",
                       "api_host")
@@ -295,8 +303,8 @@ def round_reserve(cfg: dict, n_tasks: int) -> float:
 def reserved_final_usd(cfg: dict, n_validation: int, n_test: int) -> float:
     """EA-50: the money kept for VALIDATION and TEST, at the fallback trial cost: (top_k + 1) finalists x
     validation passes x the validation split, plus each main arm's attempts and each optional arm's one attempt
-    over the test split. A setup run keeps nothing (it refuses `finalists` and `test`)."""
-    if cfg["run"]["kind"] == "setup":
+    over the test split. A setup or explore run keeps nothing (it refuses `finalists` and `test`)."""
+    if cfg["run"]["kind"] != "main":
         return 0.0
     validation = (cfg["finalists"]["top_k"] + 1) * cfg["finalists"]["validation_passes"] * n_validation
     test = (len(cfg["test"]["arms"]) * cfg["test"]["attempts"] + len(cfg["test"]["optional_arms"])) * n_test
@@ -371,14 +379,17 @@ def _round_admission(ctx: Ctx) -> float | None:
 
 def should_stop(ctx: Ctx) -> str | None:
     """EA-27, checked before each round: caps, `max_full_passes`, `max_rounds`, a `STOP` file, and two proposer
-    launch failures in a row (EA-32 h). SEL-6 is answered by `select_parent`. Rejections never stop the run."""
+    launch failures in a row (EA-32 h). SEL-6 is answered by `select_parent`. Rejections never stop the run. An
+    explore run ignores `max_full_passes` and `max_rounds`: only `run --rounds n` limits its rounds (with the caps,
+    the `STOP` file and the holds as in any run)."""
     st, cfg = ctx.state(), ctx.config
     outcomes = [m["outcome"] for m in ctx.archive.all() if m["id"] != "c000"]
+    explore = cfg["run"]["kind"] == "explore"
     if _round_admission(ctx) is None:
         return "budget"
-    if st["full_passes_started"] >= cfg["stop"]["max_full_passes"]:
+    if not explore and st["full_passes_started"] >= cfg["stop"]["max_full_passes"]:
         return "max_full_passes"
-    if st["round"] >= cfg["stop"]["max_rounds"]:
+    if not explore and st["round"] >= cfg["stop"]["max_rounds"]:
         return "max_rounds"
     if (ctx.run_dir / "STOP").exists():
         return "stop_file"
@@ -1479,7 +1490,7 @@ def validate_config(cfg: object) -> list[str]:
     if not isinstance(cfg, dict):
         return ["config.yaml is not a mapping"]
     wanted = dict(CONFIG_KEYS)
-    if (cfg.get("run") or {}).get("kind") != "setup":
+    if (cfg.get("run") or {}).get("kind") not in ("setup", "explore"):  # only a main run has VALIDATION and TEST
         wanted.update({k: CONFIG_KEYS.get(k, ()) + v for k, v in MAIN_RUN_KEYS.items()})
     problems = [f"missing {section}.{key}" for section, keys in wanted.items() for key in keys
                 if not isinstance(cfg.get(section), dict) or key not in cfg[section]]
@@ -1487,8 +1498,12 @@ def validate_config(cfg: object) -> list[str]:
         return problems
     if cfg.get("backend") not in ("local", "prime", "faux", "fake"):
         problems.append("backend must be local, prime, faux or fake")
-    if cfg["run"]["kind"] not in ("main", "setup") or cfg["run"]["tier"] not in ("full", "pilot"):
-        problems.append("run.kind must be main or setup, run.tier full or pilot")
+    if cfg["run"]["kind"] not in RUN_KINDS or cfg["run"]["tier"] not in ("full", "pilot"):
+        problems.append("run.kind must be main, setup or explore, run.tier full or pilot")
+    problems += _dataset_problems(cfg)
+    problems += _trials_problems(cfg)
+    if not isinstance(cfg["proposer"].get("allow_shared_trial_key", False), bool):
+        problems.append("proposer.allow_shared_trial_key must be true or false")
     if cfg["proposer"]["isolation_level"] not in ISOLATION_LEVELS:
         problems.append(f"proposer.isolation_level must be one of {ISOLATION_LEVELS}")
     if cfg["proposer"]["kind"] not in ("claude_code", "fake"):
@@ -1505,9 +1520,50 @@ def validate_config(cfg: object) -> list[str]:
     return problems
 
 
+def _dataset_problems(cfg: dict) -> list[str]:
+    """`datasets.<split>` values: a slug under `decorum/evolver/splits/`; in an explore run `datasets.evolve` may
+    instead be the path of a dataset file (absolute, or relative to the tree root)."""
+    problems = []
+    for split, value in (cfg.get("datasets") or {}).items():
+        if not isinstance(value, str) or not value:
+            problems.append(f"datasets.{split} must be a dataset slug or path")
+        elif dataset_file.is_path(value) and not (split == "evolve" and cfg["run"]["kind"] == "explore"):
+            problems.append(f"datasets.{split} is a path; only an explore run's datasets.evolve may name a file "
+                            "outside decorum/evolver/splits/")
+    return problems
+
+
+def _trials_problems(cfg: dict) -> list[str]:
+    """The optional `trials` block: the trial models (`<provider>/<model>`, a provider of the launcher's table) and
+    thinking levels the run's `evaluate.sh` calls launch with; a key left out keeps the launcher's environment and
+    defaults (`proposer_lib.trial_env`)."""
+    trials = cfg.get("trials")
+    if trials is None:
+        return []
+    if not isinstance(trials, dict):
+        return ["trials must be a mapping"]
+    problems = [f"trials.{k} is not a key of trials ({', '.join(proposer_lib.TRIAL_SETTINGS)})"
+                for k in trials if k not in proposer_lib.TRIAL_SETTINGS]
+    for key in ("manager_model", "worker_model"):
+        value = trials.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, str) or not proposer_lib.MODEL_ID.fullmatch(value):
+            problems.append(f"trials.{key} must be a model id <provider>/<model>")
+        elif value.split("/", 1)[0] not in proposer_lib.PROVIDER_KEYS:
+            problems.append(f"trials.{key}: provider {value.split('/', 1)[0]!r} is not one the launcher knows "
+                            f"({', '.join(sorted(proposer_lib.PROVIDER_KEYS))})")
+    for key in ("manager_thinking", "worker_thinking"):
+        value = trials.get(key)
+        if value is not None and value not in proposer_lib.TRIAL_THINKING:
+            problems.append(f"trials.{key} must be one of {', '.join(proposer_lib.TRIAL_THINKING)}")
+    return problems
+
+
 def load_dataset(tree: Path, name: str) -> dict:
-    """A split's dataset file (`contracts/layouts.md` section 6), read through `dataset_file.load`."""
-    path = tree / "decorum" / "evolver" / "splits" / f"{name}.json"
+    """A split's dataset file (`contracts/layouts.md` section 6), read through `dataset_file.load`: `name` is a slug
+    under `decorum/evolver/splits/` or, in an explore run, the path of a dataset file (`dataset_file.resolve`)."""
+    path = dataset_file.resolve(tree, name)
     try:
         data = dataset_file.load(path)
     except dataset_file.DatasetError as e:
@@ -1544,6 +1600,7 @@ def _make_context(run_dir: Path, archive: Archive) -> Ctx:
     else:
         backend = EvaluateShBackend(run_dir, label=cfg["backend"], evaluate_sh=tree / "decorum" / "evolver" / "evaluate.sh",
                                     trial_margin_sec=cfg["eval"]["trial_margin_sec"],
+                                    trial_env=proposer_lib.trial_env(cfg.get("trials")),
                                     commands=ScriptCommands(tree, log_dir=run_dir / "host", gate_timeout_sec=float(
                                         (cfg.get("stage0") or {}).get("gate_timeout_sec", 1800))),
                                     on_wait=lambda message: log.event("lock_wait", message=message), **common)
@@ -1652,13 +1709,13 @@ def cmd_init(args: argparse.Namespace) -> int:
     if ev["concurrency_full"] + ev["concurrency_sentinel"] > ev["concurrency_total"] or \
             ev["concurrency_small"] > ev["concurrency_total"]:
         raise Exit(ENV, "eval concurrency values exceed eval.concurrency_total (EA-52)")
-    if cfg["run"]["kind"] != "setup" and max(cfg["finalists"]["top_k"] + 1, len(cfg["test"]["arms"])
+    if cfg["run"]["kind"] == "main" and max(cfg["finalists"]["top_k"] + 1, len(cfg["test"]["arms"])
                                              + len(cfg["test"]["optional_arms"])) > ev["concurrency_total"]:
         raise Exit(ENV, "a VALIDATION or TEST window would start more calls than eval.concurrency_total (EA-52)")
     if cfg["proposer"]["isolation_level"] != "container" and not cfg["proposer"]["isolation_accepted"]:
         raise Exit(ENV, "an isolation level below container needs proposer.isolation_accepted (EA-48)")
     dataset = load_dataset(tree, cfg["datasets"]["evolve"])
-    sizes = [0, 0] if cfg["run"]["kind"] == "setup" else \
+    sizes = [0, 0] if cfg["run"]["kind"] != "main" else \
         [len(load_dataset(tree, cfg["datasets"][s])["tasks"]) for s in ("validation", "test")]
     commit = git_head(tree)
     if commit is None:

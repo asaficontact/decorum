@@ -15,7 +15,7 @@ import re
 from fractions import Fraction
 from pathlib import Path
 
-from loop import digest, gates, leak
+from loop import dataset_file, digest, gates, leak
 from loop import select as selection
 from loop.archive import Archive, read_json
 from loop.backend import read_results
@@ -28,7 +28,13 @@ def tasks_of(archive: Archive) -> list[str]:
 
 
 def min_attempts(archive: Archive) -> int:
-    return int(archive.config()["gates"]["min_attempts_for_class"])
+    """The scored attempts a task class needs (CLS-2): `gates.min_attempts_for_class`, but never more than
+    `noise.passes` (owner decision, explore runs): with one base pass every task is `always` or `never` and nothing
+    is flaky; with two or more passes `flaky` applies. The noise classes and every later round use this value."""
+    cfg = archive.config()
+    wanted = int(cfg["gates"]["min_attempts_for_class"])
+    passes = (cfg.get("noise") or {}).get("passes")
+    return min(wanted, int(passes)) if isinstance(passes, int) and passes >= 1 else wanted
 
 
 def version_classes(archive: Archive, cid: str, cut: dict | None = None) -> dict[str, str]:
@@ -193,9 +199,9 @@ class GateDecisions:
     def corpus(self) -> leak.Corpus:
         """G0.7: the task text of every split the run names (EVOLVE alone in a setup run), loaded once."""
         if self._corpus is None:
-            splits = self.tree / "decorum" / "evolver" / "splits"
             gate_cfg = self.cfg["gates"]
-            self._corpus = leak.load_corpus({k: splits / f"{v}.json" for k, v in self.cfg["datasets"].items()},
+            self._corpus = leak.load_corpus({k: dataset_file.resolve(self.tree, v)
+                                             for k, v in self.cfg["datasets"].items()},
                                             span=gate_cfg["leak_span_tokens"], allow=gate_cfg["leak_allow_tokens"])
         return self._corpus
 
