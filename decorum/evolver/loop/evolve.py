@@ -1515,7 +1515,8 @@ def cmd_promote(args: argparse.Namespace) -> int:
             line = promote.promote(archive, _tree(archive.run_dir), args.candidate)
         except promote.PromoteError as e:
             raise Exit(ENV, str(e)) from e
-        Log(archive).event("promote", candidate=args.candidate, commit=archive.get(args.candidate)["promotion"]["commit"])
+        commit = archive.get(args.candidate)["promotion"]["commit"]
+        Log(archive).event("promote", candidate=args.candidate, commit=commit)
         print(line)
     return OK
 

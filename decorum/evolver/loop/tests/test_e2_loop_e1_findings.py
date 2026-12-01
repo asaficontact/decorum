@@ -76,7 +76,8 @@ def test_fresh_retry_stopped_by_the_budget_stops_the_others(tmp_path, monkeypatc
         (env.run_dir / "host" / cid / "eval" / "fresh-1" / "results.json").unlink()
     archive.update_state(fresh_pending=["c001", "c002"])
     real_admit = evolve.admit
-    monkeypatch.setattr(evolve, "admit", lambda ctx, bucket, *a: None if bucket == "fresh" else real_admit(ctx, bucket, *a))
+    monkeypatch.setattr(evolve, "admit",
+                        lambda ctx, bucket, *a: None if bucket == "fresh" else real_admit(ctx, bucket, *a))
     assert env.evolve("run") == evolve.CAP
     assert env.state()["stop"]["reason"] == "budget" and env.state()["fresh_pending"] == ["c001", "c002"]
     assert [e["candidate"] for e in env.log() if e["event"] == "fresh"][-1:] == ["c001"]

@@ -165,8 +165,7 @@ class GateDecisions:
         snap = self.archive.get(cid)["s_snapshot"] or {}
         return {t: cls for cls, tasks in snap.items() for t in tasks}
 
-    def trials(self, owner: str, cid: str, call: str, cut: dict | None = None, *,
-               ran: bool = False) -> gates.Trials | None:
+    def trials(self, owner: str, cid: str, call: str, *, ran: bool = False) -> gates.Trials | None:
         """The trials of the call `host/<cid>/eval/<call>` of version `owner`. A call whose `results.json` is
         unusable, or incomplete with no stop, is infra-broken (EA-17); so is a call that `ran` but left no
         `results.json`. Without one and without `ran`: None (the call was never made)."""
@@ -179,7 +178,7 @@ class GateDecisions:
         usable = problem is None and results is not None
         broken = not usable or (not results["complete"] and results["stopped"] is None)
         stopped = usable and results["stopped"] == "too_many_invalid"
-        mine = [a for a in attempts(self.archive, owner, cut) if a["source"]["out"] == out]
+        mine = [a for a in self.archive.attempts(owner) if a["source"]["out"] == out]
         folders = {a.data["task"]: a for a in digest.read_attempts(self.archive.candidates_dir / owner)
                    if a.data["source"]["out"] == out}
         summaries = {t: (a.summary() if a.traced else None) for t, a in folders.items()}
@@ -270,7 +269,8 @@ class GateDecisions:
                                        drift_flips=gate_cfg["drift_flips"],
                                        drift_rate_trials=gate_cfg["drift_rate_trials"],
                                        drift_rate_min=gate_cfg["drift_rate_min"])
-        outcome = gates.full_pass_outcome(self.trials(cid, cid, "full-1", ran=True), self.plan(cid)["treatment_tasks"],
+        outcome = gates.full_pass_outcome(self.trials(cid, cid, "full-1", ran=True),
+                                          self.plan(cid)["treatment_tasks"],
                                           abort_after_invalid=self.cfg["eval"]["abort_after_invalid"])
         return {"outcome": outcome, "sentinel": {**record, "drift_rerun": False}}
 
@@ -282,12 +282,12 @@ class GateDecisions:
         rerun = self.trials(parent, cid, "parent_rerun-1", ran=ran)
         return rerun is not None and (rerun.broken or rerun.stopped)
 
-    def _pairing(self, cid: str, cut: dict | None = None):
-        meta = self.archive.get(cid)
-        parent = attempts(self.archive, meta["parent"], cut)
-        pairing = gates.pair(self.trials(cid, cid, "full-1", ran=True), version_classes(self.archive, meta["parent"], cut),
+    def _pairing(self, cid: str):
+        """G2.8 on the D-snapshot (the parent's attempts now, after stage 2 and any re-run) and SC-3's mean."""
+        parent = self.archive.get(cid)["parent"]
+        pairing = gates.pair(self.trials(cid, cid, "full-1", ran=True), version_classes(self.archive, parent),
                              self.plan(cid))
-        return pairing, selection.parent_mean(parent, pairing.scored)
+        return pairing, selection.parent_mean(self.archive.attempts(parent), pairing.scored)
 
     def confirm_record(self, cid: str) -> dict:
         """G3.1, G3.2: `meta.confirm` on the D-snapshot, written before the confirmation call."""

@@ -834,14 +834,10 @@ def _roles(task: str, meta: Mapping, plan: Mapping | None, decision: Mapping | N
 
 
 def _plan(cdir: Path) -> dict | None:
-    """A candidate's `check_plan.json` when it has the shape of 02 section 5.4; None when it is absent or broken
-    (stage 0 rejects such a plan, G0.1 and G0.8, and the evidence of the round must still be written)."""
+    """A candidate's `check_plan.json` when it is an object with a list of treatment tasks; None when it is absent
+    or broken (stage 0 rejects such a plan, G0.1 and G0.8, and the evidence of the round must still be written)."""
     plan = _json_or_none(cdir / "check_plan.json")
     if not isinstance(plan, dict) or not isinstance(plan.get("treatment_tasks"), list):
-        return None
-    expected = plan.get("expected")
-    if not isinstance(expected, dict) or not {"rule", "hook", "effect"} <= set(expected) or \
-            not {"min_count", "max_count"} & set(expected):
         return None
     return plan
 
@@ -1060,9 +1056,10 @@ def failure_digest(run_dir: Path, parent_id: str, classes: Mapping[str, str]) ->
 
 
 def _expected(plan: Mapping | None) -> str:
-    if not plan:
+    x = (plan or {}).get("expected")
+    if not isinstance(x, Mapping) or not {"rule", "hook", "effect"} <= set(x) or \
+            not {"min_count", "max_count"} & set(x):
         return "-"
-    x = plan["expected"]
     bound = f">={x['min_count']}" if "min_count" in x else f"={x['max_count']}"
     return f"{x['rule']}@{x['hook']} {x['effect']}{bound}"
 
