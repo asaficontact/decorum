@@ -861,7 +861,7 @@ def test_q_e3_2_a_trace_that_does_not_render_still_gets_its_folder(tmp_path, run
     forum.unlink()
     folder = digest.write_attempt(trial, cdir, "noise", 2, call=call)
     assert (folder / "trial.md").read_text().splitlines()[2] == (
-        "No kernel output: forum.jsonl missing; infra_reason none.")
+        "No usable kernel output: forum.jsonl missing; infra_reason none.")
     write_json(run_dir / "state.json", {"dataset": {"name": "fixture-2", "hash": ds.hash, "tasks": list(ds.tasks)}})
     assert "A. Per task" in digest.failure_digest(run_dir, "c000", {TASK_A: "flaky", TASK_B: "unknown"})
 
@@ -960,7 +960,7 @@ def test_q_e3_2_a_summary_the_loop_cannot_read_is_not_archived(variant, tmp_path
     (folder, *_) = collect(run_dir, "c000", RESULTS, trials, ds, "host/c000/eval/noise-1", "noise")
     assert not (folder / "summary.json").exists() and (folder / "forum.jsonl").exists()
     assert (folder / "trial.md").read_text().splitlines()[2] == (
-        "No kernel output: summary.json missing; infra_reason none.")
+        "No usable kernel output: summary.json not readable; infra_reason none.")
     assert "not a schema 2 summary the loop can read" in caplog.text
     attempts = digest.read_attempts(run_dir / "candidates/c000")
     assert not next(a for a in attempts if a.folder == folder).traced
@@ -983,7 +983,7 @@ def test_q_e3_2_schema_1_summary_and_empty_forum(tmp_path, run_dir):
     (decorum_dir / "summary.json").write_text(good.replace('"schema_version": 2', '"schema_version": 1', 1))
     with pytest.raises(digest.TraceSchemaError):
         digest.write_attempt(trial, cdir, "noise", 1, call=call)
-    assert not list(cdir.rglob("attempt-*"))
+    assert not cdir.exists()  # neither the attempt nor task.md
     (decorum_dir / "summary.json").write_text(good)
     (decorum_dir / "forum.jsonl").write_text("")
     folder = digest.write_attempt(trial, cdir, "noise", 1, call=call)
@@ -1040,3 +1040,65 @@ def test_q_e3_1_layout_checker_never_follows_a_link(synthetic_run, tmp_path):
     shutil.rmtree(synthetic_run / "candidates")
     os.symlink(outside, synthetic_run / "candidates")
     assert digest.check_layout(synthetic_run) == ["candidates: a symbolic link"]
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Third review
+
+
+def test_q_e3_2_summary_that_is_not_utf8_is_not_archived(tmp_path, run_dir):
+    """Q-E3-2: a summary.json with invalid UTF-8 inside a string is not readable: it is not copied, so no strict
+    reader (digest, rule-activity table, task_classes.json) can fail on it."""
+    trials = copy_trials(tmp_path / "jobs")
+    summary = trials / "trial-decisions/agent/decorum/summary.json"
+    summary.write_bytes(summary.read_bytes().replace(b"[placeholder summary]", b"[bad \xff byte]", 1))
+    ds = dataset("fixture-2")
+    write_json(run_dir / "state.json", {"kernel_sha256": "0" * 64,
+                                        "dataset": {"name": "fixture-2", "hash": ds.hash, "tasks": list(ds.tasks)}})
+    write_json(run_dir / "candidates/c000/meta.json", meta("c000", "v000-base", None, "flagged"))
+    (folder, *_) = collect(run_dir, "c000", RESULTS, trials, ds, "host/c000/eval/noise-1", "noise")
+    assert not (folder / "summary.json").exists()
+    assert (folder / "trial.md").read_text().splitlines()[2] == (
+        "No usable kernel output: summary.json not readable; infra_reason none.")
+    classes = {TASK_A: "flaky", TASK_B: "unknown"}
+    assert "A. Per task" in digest.failure_digest(run_dir, "c000", classes)
+    digest.write_rule_activity(run_dir, "c000", run_dir / "host/rule-activity.md")
+    digest.write_task_classes(run_dir, classes, HEALTH)
+
+
+@pytest.mark.parametrize("change, raises", [
+    (lambda forum, summary: (forum.replace('"schema":2,', "", 1), summary), False),
+    (lambda forum, summary: (forum, summary.replace('"schema_version": 2,', "", 1)), False),
+    (lambda forum, summary: (forum.replace('"schema":2', '"schema":3', 1), summary), True),
+], ids=["forum names no schema", "summary names no schema", "forum names schema 3"])
+def test_q_e3_2_a_missing_schema_is_untraced_another_schema_raises(change, raises, tmp_path, run_dir):
+    """Q-E3-2 (EP-17): a trace that names no schema gets the short trial.md, in forum.jsonl and summary.json alike;
+    one that names another schema is an error."""
+    trials = copy_trials(tmp_path / "jobs")
+    decorum_dir = trials / "trial-decisions/agent/decorum"
+    forum, summary = change((decorum_dir / "forum.jsonl").read_text(), (decorum_dir / "summary.json").read_text())
+    (decorum_dir / "forum.jsonl").write_text(forum)
+    (decorum_dir / "summary.json").write_text(summary)
+    call = digest.Call("host/c000/eval/noise-1", 1, "attempt-1", "0" * 64, "0" * 64, dataset("fixture-2"), (), 1.5)
+    trial = {**RESULTS["attempts"][0]["trials"][0], "trial_dir": str(decorum_dir)}
+    if raises:
+        with pytest.raises(digest.TraceSchemaError):
+            digest.write_attempt(trial, run_dir / "candidates/c000", "noise", 1, call=call)
+        return
+    folder = digest.write_attempt(trial, run_dir / "candidates/c000", "noise", 1, call=call)
+    assert len((folder / "trial.md").read_text().splitlines()) == 3
+
+
+def test_q_e3_2_integer_valued_floats_count_as_integers(tmp_path, run_dir):
+    """Q-E3-2 (TR-5): a count written as `2.0` is the integer 2: the summary is archived and counts print whole."""
+    trials = copy_trials(tmp_path / "jobs")
+    summary = trials / "trial-decisions/agent/decorum/summary.json"
+    summary.write_text(summary.read_text().replace('"schema_version": 2', '"schema_version": 2.0', 1)
+                       .replace('"refuse": 1,', '"refuse": 1.0,'))
+    ds = dataset("fixture-2")
+    write_json(run_dir / "candidates/c000/meta.json", meta("c000", "v000-base", None, "flagged"))
+    (folder, *_) = collect(run_dir, "c000", RESULTS, trials, ds, "host/c000/eval/noise-1", "noise")
+    assert (folder / "summary.json").read_bytes() == summary.read_bytes()
+    assert "| task.verify | test_run | task.close | 3 | 2 | 1 | 0 | 0 | 0 | 0 |" in (folder / "trial.md").read_text()
+    table = digest.write_rule_activity(run_dir, "c000", run_dir / "host/rule-activity.md").read_text()
+    assert "| task.verify | task.close | refuse | 2 | 2 |" in table  # with trial-failed

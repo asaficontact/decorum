@@ -14,7 +14,7 @@ its folder is the workspace root, whose parent is outside the workspace.
 """
 
 if __package__ in (None, ""):  # run as a script: nothing beside this file may shadow the standard library
-    import os  # already loaded at start-up, like sys, so neither can be shadowed; nothing else is imported first
+    import os  # Python 3.11+ (required): os and sys are frozen and loaded at start-up, so neither is shadowed
     import sys
 
     _here = os.path.dirname(os.path.realpath(__file__))

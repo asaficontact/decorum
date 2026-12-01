@@ -295,21 +295,33 @@ def attempt_record(trial: Mapping, candidate: str, stage: str, n: int, call: Cal
     }
 
 
-def _read_trace_file(path: Path, prefixes: Mapping[str, str]) -> str | None:
-    """A regular file of the trial, scrubbed; None when absent. A symbolic link is never followed (EP-14)."""
+def _read_trace_file(path: Path, prefixes: Mapping[str, str], errors: str = "surrogateescape") -> str | None:
+    """A regular file of the trial, scrubbed; None when absent. A symbolic link is never followed (EP-14). With
+    `errors="strict"`, a file that is not UTF-8 raises `UnicodeDecodeError`."""
     if path.is_symlink():
         log.warning("not copied, a symbolic link: %s", path)
         return None
     if not path.is_file():
         return None
-    return scrub_paths(path.read_bytes().decode("utf-8", errors="surrogateescape"), prefixes)
+    return scrub_paths(path.read_bytes().decode("utf-8", errors=errors), prefixes)
+
+
+def _integral(text: str) -> int | float:
+    number = float(text)
+    return int(number) if number.is_integer() else number
+
+
+def load_summary(text: str) -> object:
+    """Parse `summary.json`. A number written as `2.0` reads as the integer 2, so a count the trace schema calls an
+    integer is one, whichever way the writer printed it."""
+    return json.loads(text, parse_float=_integral)
 
 
 def _real_dir(path: Path) -> bool:
     return path.is_dir() and not path.is_symlink()
 
 
-_HOOK_COUNTS = ("evaluations", "allow", "refuse", "defer", "notify", "route", "errors")
+_HOOK_COUNTS = ("evaluations", "allow", "refuse", "defer", "notify", "route", "errors")  # TR-5
 _REQUEST_COUNTS = ("opened", "approved", "rejected", "expired", "approved_then_refused")
 _SUMMARY_COUNTS = ("rule_errors", "notifications_dropped", "manager_wakes", "peak_live_members")
 
@@ -346,19 +358,32 @@ def _summary_fits(s: object) -> bool:
         return False
 
 
-def _read_trace(trial_dir: Path, prefixes: Mapping[str, str]) -> tuple[str | None, str | None, dict[str, str]]:
+@dataclass
+class _Trace:
+    """What `write_attempt` copies from a trial folder. `summary` is the parsed `summary_text`; a summary.json that
+    is present but not readable (not strict UTF-8, not JSON, not the shape of `_summary_fits`) is not copied and
+    is named in `unreadable`."""
+
+    summary_text: str | None
+    summary: dict | None
+    forum: str | None
+    sessions: dict[str, str]
+    unreadable: list[str]
+
+
+def _read_trace(trial_dir: Path, prefixes: Mapping[str, str]) -> _Trace:
     """`summary.json`, `forum.jsonl` and the one `.jsonl` of each `sessions/<agent>/` (TR-6), by a fixed list."""
-    summary = _read_trace_file(trial_dir / "summary.json", prefixes)
-    if summary is not None:
-        try:
-            parsed = json.loads(summary)
-        except ValueError:
-            parsed = None
-        if isinstance(parsed, dict) and parsed.get("schema_version", 2) != 2:
-            raise TraceSchemaError(f"summary.json is not trace schema 2 (EP-17): {trial_dir}")
-        if not _summary_fits(parsed):
-            log.warning("summary.json is not a schema 2 summary the loop can read; not copied: %s", trial_dir)
-            summary = None
+    try:
+        summary_text = _read_trace_file(trial_dir / "summary.json", prefixes, errors="strict")
+        summary = load_summary(summary_text) if summary_text is not None else None
+    except ValueError:  # UnicodeDecodeError and JSONDecodeError
+        summary_text, summary = "", None
+    if isinstance(summary, dict) and "schema_version" in summary and summary["schema_version"] != 2:
+        raise TraceSchemaError(f"summary.json is not trace schema 2 (EP-17): {trial_dir}")
+    unreadable = []
+    if summary_text is not None and not _summary_fits(summary):
+        log.warning("summary.json is not a schema 2 summary the loop can read; not copied: %s", trial_dir)
+        summary_text, summary, unreadable = None, None, ["summary.json"]
     forum = _read_trace_file(trial_dir / "forum.jsonl", prefixes)
     sessions: dict[str, str] = {}
     root = trial_dir / "sessions"
@@ -371,7 +396,7 @@ def _read_trace(trial_dir: Path, prefixes: Mapping[str, str]) -> tuple[str | Non
                         "file; the attempt is written without that session: %s", agent, trial_dir)
             continue
         sessions[agent] = text
-    return summary, forum, sessions
+    return _Trace(summary_text, summary, forum, sessions, unreadable)
 
 
 def _write_bytes(path: Path, text: str) -> None:
@@ -400,20 +425,21 @@ def write_attempt(trial: Mapping, dest: Path, stage: str, n: int, *, call: Call,
     if final.exists():
         raise FileExistsError(f"{final} is finished and is never rewritten (EP-16)")
     record = attempt_record(trial, dest.name, stage, n, call, sentinel_kind)
+    trace = _read_trace(trial_dir, _scrub_prefixes(trial_dir.parent.parent, call.host_paths))
+    trial_md = _trial_md(record, trace, trial_dir)  # a schema 1 trace raises here, before anything is written
     write_task_md(task, task_dir, call.dataset)
     tmp = task_dir / f"attempt-{n}.tmp"
     if tmp.exists():
         shutil.rmtree(tmp)
     tmp.mkdir(parents=True)
     try:
-        summary, forum, sessions = _read_trace(trial_dir, _scrub_prefixes(trial_dir.parent.parent, call.host_paths))
-        for name, text in (("summary.json", summary), ("forum.jsonl", forum)):
+        for name, text in (("summary.json", trace.summary_text), ("forum.jsonl", trace.forum)):
             if text is not None:
                 _write_bytes(tmp / name, text)
-        for agent, text in sessions.items():
+        for agent, text in trace.sessions.items():
             _write_bytes(tmp / "sessions" / f"{agent}.jsonl", text)
         (tmp / "attempt.json").write_text(_json_text(record), encoding="utf-8")
-        (tmp / "trial.md").write_text(_trial_md(record, summary, forum, sessions, trial_dir), encoding="utf-8")
+        (tmp / "trial.md").write_text(trial_md, encoding="utf-8")
         os.replace(tmp, final)
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -421,15 +447,17 @@ def write_attempt(trial: Mapping, dest: Path, stage: str, n: int, *, call: Call,
     return final
 
 
-def _trial_md(record: Mapping, summary: str | None, forum: str | None, sessions: Mapping[str, str],
-              trial_dir: Path) -> str:
-    """`trial.md` of a new attempt. A trace that is missing or does not render gets the short form, so one bad
-    trace never blocks collection (EA-19); a schema 1 trace is an error (EP-17)."""
-    missing = [name for name, text in (("summary.json", summary), ("forum.jsonl", forum)) if text is None]
-    if missing:
-        return render_untraced(record, f"No kernel output: {' and '.join(missing)} missing")
+def _trial_md(record: Mapping, trace: _Trace, trial_dir: Path) -> str:
+    """`trial.md` of a new attempt. A trace that is missing, unreadable or does not render gets the short form, so
+    one bad trace never blocks collection (EA-19); a trace that names another schema is an error (EP-17)."""
+    absent = [n for n, t in (("summary.json", trace.summary_text), ("forum.jsonl", trace.forum))
+              if t is None and n not in trace.unreadable]
+    if trace.unreadable or absent:
+        why = [f"{' and '.join(absent)} missing"] if absent else []
+        why += [f"{' and '.join(trace.unreadable)} not readable"] if trace.unreadable else []
+        return render_untraced(record, f"No usable kernel output: {'; '.join(why)}")
     try:
-        return render_trial(record, forum, json.loads(summary), sessions)
+        return render_trial(record, trace.forum, trace.summary, trace.sessions)
     except TraceSchemaError:
         raise
     except (ValueError, KeyError, TypeError, IndexError, AttributeError) as e:
@@ -510,8 +538,6 @@ def _rule_value(rulebook: Mapping, rule: str) -> str:
     return ", ".join(per_type) or "-"
 
 
-_COUNT_COLUMNS = ("evaluations", "allow", "refuse", "defer", "notify", "route", "errors")
-
 
 def _rule_table(summary: Mapping) -> list[str]:
     """One row per rule and hook with a decision other than allow, or an error; a last row sums the other rule
@@ -520,13 +546,13 @@ def _rule_table(summary: Mapping) -> list[str]:
     for rule in sorted(summary["rules"]):
         for hook, counts in sorted(summary["rules"][rule]["by_hook"].items()):
             if any(counts[c] for c in (*EFFECTS, "errors")):
-                shown.append([rule, _rule_value(summary["rulebook"], rule), hook, *(counts[c] for c in _COUNT_COLUMNS)])
+                shown.append([rule, _rule_value(summary["rulebook"], rule), hook, *(counts[c] for c in _HOOK_COUNTS)])
             else:
-                other.update({c: counts[c] for c in _COUNT_COLUMNS})
+                other.update({c: counts[c] for c in _HOOK_COUNTS})
                 n_other += 1
     if n_other:
-        shown.append([f"({n_other} other rule hooks)", "", "", *(other[c] for c in _COUNT_COLUMNS)])
-    return _table(["rule", "value", "hook", *_COUNT_COLUMNS], shown)
+        shown.append([f"({n_other} other rule hooks)", "", "", *(other[c] for c in _HOOK_COUNTS)])
+    return _table(["rule", "value", "hook", *_HOOK_COUNTS], shown)
 
 
 def _plan_section(summary: Mapping) -> list[str]:
@@ -696,7 +722,9 @@ def render_trial(attempt: Mapping, forum_jsonl: str, summary: Mapping, sessions:
     first = json.loads(raw_lines[0]) if raw_lines else None
     if not isinstance(first, dict) or first.get("kind") != "trial_started":
         raise ValueError("forum.jsonl does not start with trial_started")
-    if first.get("schema") != 2 or summary.get("schema_version") != 2:
+    if "schema" not in first or "schema_version" not in summary:
+        raise ValueError("the trace names no schema")
+    if first["schema"] != 2 or summary["schema_version"] != 2:
         raise TraceSchemaError("render_trial accepts trace schema 2 only (EP-17, TR-1)")
     events = sorted(((i, json.loads(line)) for i, line in enumerate(raw_lines, 1) if line.strip()),
                     key=lambda item: item[1]["seq"])
@@ -751,7 +779,7 @@ class Attempt:
         return (self.folder / "summary.json").is_file() and (self.folder / "forum.jsonl").is_file()
 
     def summary(self) -> dict:
-        return _read_json(self.folder / "summary.json")
+        return load_summary((self.folder / "summary.json").read_text(encoding="utf-8"))
 
     def events(self) -> list[dict]:
         """The events of `forum.jsonl`; a line that does not parse as an event (a truncated trace) is skipped."""
