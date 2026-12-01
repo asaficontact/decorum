@@ -4,6 +4,7 @@ them `promote c004` makes one commit on `evolver/main` holding only `decorum/ver
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -99,5 +100,7 @@ def test_q_e2_16_a_setup_run_refuses_promote(tmp_path, monkeypatch, capsys):
     frozen = env.run_dir / "config.yaml"
     os.chmod(frozen, 0o644)
     frozen.write_text(frozen.read_text().replace("kind: main", "kind: setup"))
+    # as if init had frozen a setup configuration (an edited copy alone is refused first, 02 section 5.1)
+    Archive(env.run_dir).update_state(config_sha256=hashlib.sha256(frozen.read_bytes()).hexdigest())
     assert env.evolve("promote", "c001") == evolve.ENV
     assert "setup run" in capsys.readouterr().err
