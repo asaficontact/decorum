@@ -7,7 +7,7 @@ Updated 2026-12-01.
 |---|---|---|
 | MC | done | `phase1-contracts` |
 | M0 | done 2026-12-01 (PR #12; evaluators: coverage GO, quality GO, re-review GO). Runnable: `test_all.sh` with goldens, prompt corpus, legacy reader snapshots, injectable scheduler. Counts in `baseline-test-counts.md` | `phase1-m0` |
-| M1 | in progress: merged W1.1 move, W1.2 split, W1.4 sandbox/registry/testing.ts, W1.6 `v000-base0` rule files (runtime suite 229); in progress W1.3/1.5/1.7/1.8 hook wiring, W1.9 lint/mutation; M3 hash/manifest/viewer started early | - |
+| M1 | **done 2026-12-01** (evaluators: coverage GO; quality NO-GO → fixed → re-review GO). Kernel in `decorum/kernel`, hook bus (7 hooks raised), `node:vm` rule sandbox (synchronous rules, R-16f), registry, `testing.ts`, `v000-base0` rule files, lint + mutation tests, Docker faux smoke passed. Note for M6a: rule `*.test.ts` run natively (unsandboxed) under `node --test`, so the gate's rule_tests step must run in a contained environment | `phase1-m1` |
 
 `test_all.sh` is green on `main` in a clean worktree (no `base_forum/.env` needed).
 

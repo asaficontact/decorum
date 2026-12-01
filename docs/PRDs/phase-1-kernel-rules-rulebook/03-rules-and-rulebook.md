@@ -429,7 +429,11 @@ export default rule;
   load error naming the file, and `Promise` is not among the sandbox globals. A timeout that interrupts a promise
   job inside a `vm` context aborts the whole Node process when async hooks are enabled, so promises cannot be
   allowed in rule code. A handler returns its effect directly; a thenable result is a `threw` rule error. A rule
-  that exhausts memory crashes its trial (`vm` cannot cap memory; `spike-rule-sandbox.md`, decision).
+  that exhausts memory crashes its trial (`vm` cannot cap memory; `spike-rule-sandbox.md`, decision). To make the
+  check exact, the loader also refuses, as load errors naming the file and line: a backslash or a non-ASCII
+  character in code (identifiers must be ASCII; strings, template text, regular expressions and comments may hold any
+  character), the HTML-like comments `<!--` and `-->`, and a `/` whose reading as division or regular expression is
+  ambiguous (put the expression in parentheses). The R-10 identifiers are refused at load the same way.
 
 ### 5.5 API surface
 
