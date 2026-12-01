@@ -217,6 +217,7 @@ if [ -d "$TASK_ROOT" ]; then
   [ -n "$limit" ] || die "no [agent] timeout_sec in the tasks' task.toml"
 else
   # only a dry run gets here (a real launch has just fetched the tasks): the benchmark's limit from its catalog
+  [ -n "${DRY_RUN:-}" ] || die "the tasks are not in $TASK_ROOT after fetching them"
   limit=$(sed -n 's/.*"agent_timeout_sec": *\([0-9][0-9]*\).*/\1/p' "$BASE/tasks/catalog/$BENCHMARK.json" | head -1)
   [ -n "$limit" ] || die "no agent_timeout_sec in $BASE/tasks/catalog/$BENCHMARK.json"
   echo "run_baseline: the tasks are not fetched yet (a real launch clones them into $TASK_ROOT); time limit: the benchmark's $limit s" >&2
