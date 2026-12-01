@@ -55,6 +55,16 @@ if [ -f "$ROOT/decorum/kernel/package.json" ]; then KERNEL_PKG="$ROOT/decorum/ke
 NODE_MODULES="${DECORUM_NODE_MODULES:-$KERNEL_PKG/node_modules}"
 export DECORUM_NODE_MODULES="$NODE_MODULES"
 
+# The SWE-bench Pro task clone (base_forum/.swebench-pro) is untracked, so a git worktree has none of its own: the
+# Evolver tests marked needs_m3 read it through SWEPRO_DIR. When neither SWEPRO_DIR nor this tree has v2/tasks, use the
+# main worktree's clone. With no clone anywhere, those tests skip, and a skip fails this script, as it should.
+if [ -z "${SWEPRO_DIR:-}" ] && [ ! -d "$ROOT/base_forum/.swebench-pro/v2/tasks" ]; then
+  main_tree="$(git -C "$ROOT" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+  if [ -n "$main_tree" ] && [ -d "$main_tree/base_forum/.swebench-pro/v2/tasks" ]; then
+    export SWEPRO_DIR="$main_tree/base_forum/.swebench-pro"
+  fi
+fi
+
 declare -a REPORT=()
 FAILED=0
 
