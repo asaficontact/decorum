@@ -116,8 +116,13 @@ export async function scriptedRuntime(policies: Record<string, Policy>, cost = {
 			calls.push(who);
 			const p = policies[who] ?? policies["*"];
 			if (!p) return say(`(no policy for ${who})`);
-			const turn = turnOf(ctx, who, who === "manager" ? "manager" : "member");
-			return p({ step: turn.step, seen: transcript(ctx), ctx, made: turn.made, lastResults: turn.lastResults });
+			// made and lastResults are computed only when a policy reads them (a long trial's contexts are large)
+			let full: ReturnType<typeof turnOf> | null = null;
+			const lazy = () => (full ??= turnOf(ctx, who, who === "manager" ? "manager" : "member"));
+			const turn: Turn = { step: ctx.messages.filter((m) => m.role === "assistant").length, seen: transcript(ctx), ctx };
+			Object.defineProperty(turn, "made", { enumerable: true, get: () => lazy().made });
+			Object.defineProperty(turn, "lastResults", { enumerable: true, get: () => lazy().lastResults });
+			return p(turn);
 		}),
 	);
 	return {
