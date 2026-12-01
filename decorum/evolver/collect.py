@@ -761,7 +761,8 @@ def launcher_settings(call: Call, job: str, tasks: list[str]) -> dict[str, str]:
 
 
 def launch_line(settings: dict[str, str], argv: list[str]) -> str:
-    return "launch: " + " ".join([f"{k}={shlex.quote(v)}" for k, v in settings.items()] + [shlex.quote(a) for a in argv])
+    words = [f"{k}={shlex.quote(v)}" for k, v in settings.items()] + [shlex.quote(a) for a in argv]
+    return "launch: " + " ".join(words)
 
 
 def launcher_env(settings: dict[str, str], dry_run: bool) -> dict[str, str]:

@@ -67,8 +67,8 @@ def bench(tmp_path) -> dict:
             "meta": meta, "swepro": swepro, "tmp": tmp_path}
 
 
-def run_splits(b: dict, out: Path, *extra: str) -> subprocess.CompletedProcess:
-    return subprocess.run([sys.executable, str(SCRIPT), "--seed", SEED, "--dataset-revision", "synthetic-1",
+def run_splits(b: dict, out: Path, *extra: str, seed: str = SEED) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, str(SCRIPT), "--seed", seed, "--dataset-revision", "synthetic-1",
                            "--env-faults", str(b["faults_file"]), "--benchmark", str(b["bench"]), "--smoke",
                            str(b["smoke"]), "--dev-tasks", str(b["dev"]), "--out-dir", str(out), *extra],
                           capture_output=True, text=True, env={"SWEPRO_DIR": str(b["swepro"]), "PATH": "/usr/bin:/bin"})
@@ -128,11 +128,8 @@ def test_q_e5_4_the_same_inputs_and_seed_rebuild_the_same_lists(bench):
     assert split_tasks(first) == split_tasks(second)
     assert load(first / "splits.lock.json")["repositories"] == load(second / "splits.lock.json")["repositories"]
     third = bench["tmp"] / "three"
-    p = subprocess.run([sys.executable, str(SCRIPT), "--seed", SEED + "-other", "--dataset-revision", "x",
-                        "--env-faults", str(bench["faults_file"]), "--benchmark", str(bench["bench"]), "--smoke",
-                        str(bench["smoke"]), "--dev-tasks", str(bench["dev"]), "--out-dir", str(third)],
-                       capture_output=True, text=True, env={"SWEPRO_DIR": str(bench["swepro"]), "PATH": "/usr/bin:/bin"})
-    assert p.returncode == 0 and split_tasks(third) != split_tasks(first)
+    assert run_splits(bench, third, seed=SEED + "-other").returncode == 0
+    assert split_tasks(third) != split_tasks(first)
 
 
 def test_q_e5_4_draws_are_sha256_order_as_sha256sum_computes_it(bench):

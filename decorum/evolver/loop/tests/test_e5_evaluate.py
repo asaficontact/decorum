@@ -16,7 +16,7 @@ import pytest
 from e5_support import (FIXTURE_2, REWARDS, TASK_A, TASK_B, V900_SHA, clean_env, copy_version, evaluate_sh, load,
                         stub_calls, stub_env, stub_tree, validate_results, write_lock)
 
-from conftest import EVOLVER, FIXTURES
+from conftest import EVOLVER, FIXTURES, REPO_ROOT
 
 import collect
 from loop import hashes
@@ -238,7 +238,7 @@ def test_q_e5_1_dry_run_prints_the_launches_and_writes_nothing(tmp_path):
     assert not out.exists() and load(v900 / "manifest.json")["scores"] == []
 
 
-@pytest.mark.parametrize("dataset", ["fixture-2", str(EVOLVER.parents[1] / "base_forum/tasks/datasets/ansible-smoke.json")])
+@pytest.mark.parametrize("dataset", ["fixture-2", str(REPO_ROOT / "base_forum/tasks/datasets/ansible-smoke.json")])
 def test_q_e5_1_dataset_is_a_new_form_file_path(faux, tmp_path, dataset):
     """A dataset name is not a file; an old-form file (no schema_version) is refused (layouts.md 6.4)."""
     assert faux(copy_version(tmp_path), dataset=Path(dataset)) == 2
