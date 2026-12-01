@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -32,6 +33,9 @@ from loop.archive import Archive, read_json
 
 CONFIGS = Path(__file__).resolve().parent / "configs"
 PLACEHOLDER_MDE = "<MDE from E2>"
+# The placeholder where a figure belongs; a quoted mention ("<MDE from E2>", in the sentences that ask for it to be
+# replaced) is not one.
+_MDE_IN_PLACE = re.compile(r'(?<!")<MDE from E2>(?!")')
 PROTOCOL_DOCS = Path("docs/PRDs/phase-2-evolver")
 BUDGETS = {  # 06 WE8.1, 02 section 5.1
     "full": {"budget.run_usd": 1400, "budget.rounds_usd": 530},
@@ -161,8 +165,7 @@ def _comparable(cfg: dict) -> dict:
 
 def _documents(tree: Path, st: dict) -> list[dict]:
     docs = sorted((tree / PROTOCOL_DOCS).glob("*.md"))
-    holding = [p.name for p in docs if PLACEHOLDER_MDE in p.read_text(encoding="utf-8", errors="replace")
-               and p.name != "preregistration-template.md"]
+    holding = [p.name for p in docs if _MDE_IN_PLACE.search(p.read_text(encoding="utf-8", errors="replace"))]
     checks = [_check(f'no protocol document holds "{PLACEHOLDER_MDE}"', not holding, ", ".join(holding))]
     prereg = tree / order_gate.PREREGISTRATION
     text = prereg.read_text(encoding="utf-8", errors="replace") if prereg.is_file() else ""
