@@ -83,10 +83,12 @@ it never lowers it. The cap can go up to 10 x the starting cap.
 
 - **local** (the default): `evaluate.sh --backend local` runs the trials on this host through `run_baseline.sh` and
   Docker. Expect about 5 h for a 20-task pass at `--parallel 4`.
-- **prime**: `evaluate.sh --backend prime` runs them in Prime sandboxes through `base_forum/scripts/run_prime.py`.
-  It needs that launcher's own setup (`base_forum/.venv-prime`, the Prime key in the env file). Use about
-  `--parallel 10`. The owner deferred Prime (decision O-5), and the Evolver's Prime tests are not yet run
-  (`needs_prime`). Try it on a smoke dataset first.
+- **prime**: `evaluate.sh --backend prime` runs them in Prime Intellect sandboxes through
+  `base_forum/scripts/run_prime.py` (phase 1, PR #41; the loop itself stays on this host). Use `--parallel 20` for a
+  20-task pass. One-time setup, from the repository root (`PRIME_API_KEY` in the env file):
+  `uv venv --python 3.13 base_forum/.venv-prime && uv pip install --python base_forum/.venv-prime/bin/python -e './base_forum/pier_adapter[prime]'`
+  (see `base_forum/README.md`, "Prime Intellect"). Phase 1's live smoke ran one Luna trial for $0.17. The Evolver's own
+  Prime path is tested with phase 1's mocked SDK only, so try `--rounds 0` on Prime first.
 
 The keys are read by name from `ENV_FILE`. The default is this checkout's `base_forum/.env`, else the main
 worktree's. The scripts never read the file.
