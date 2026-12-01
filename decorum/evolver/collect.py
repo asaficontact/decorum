@@ -4,8 +4,8 @@
     collect.py evaluate <version> <dataset> [flags]     # what evaluate.sh runs: flags and exit codes in cli.md 5
 
 One call evaluates one version on one dataset file. Attempt k of the requested tasks is one launcher job
-(`local`: run_baseline.sh, `prime`: run_prime.py, `faux`: an in-process replay of the contract's fixture trials,
-cli.md 6); its `infra_error` trials are re-run in retry jobs, and a `--resume` launches only what is missing. The
+(`local`: run_baseline.sh, `prime`: run_prime.py, `faux`: in process, cli.md 6: each trial the kernel's scripted trial
+`--faux smoke` run on the host with the version (from phase1-m4, WE6.2), or a copy of a contract fixture trial before); its `infra_error` trials are re-run in retry jobs, and a `--resume` launches only what is missing. The
 job folder is watched while the job runs; every trial that finishes is classified by the scoring rules of cli.md
 5.7 and `<out>/results.json` is rewritten atomically. Nothing is copied out of a trial folder.
 
@@ -83,6 +83,14 @@ STOP_EXIT_GRACE_SEC = 60.0
 OUT_LOCK = ".evaluate.lock"  # held by the call running on an out folder; removed when it ends
 SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)  # end the call: stop the launcher job, then exit 1
 STOP_GRACE_SEC = 10.0  # the host sends SIGKILL 30 s after SIGTERM (02 EA-16); stop the launcher well before
+# The faux trial source (cli.md 6.1). `kernel`: the kernel's scripted trial (WE6.2, phase 1 W4.18), when the tree's
+# main.ts has it (the `--faux smoke|deadlock` scripts and `--rule-mode`), node runs it and the kernel's packages are
+# installed; `fixture`: a copy of a contract fixture trial (before phase1-m4). DECORUM_FAUX_TRIAL=kernel|fixture
+# forces one (kernel and not available: exit 2); unset, the kernel's when available.
+FAUX_TRIAL_ENV = "DECORUM_FAUX_TRIAL"
+KERNEL_SCRIPT_MARKS = ("--faux smoke|deadlock", '"rule-mode"')
+KERNEL_PACKAGE = Path("node_modules") / "@earendil-works" / "pi-coding-agent" / "package.json"
+KERNEL_TRIAL_SEC = 300.0  # one scripted trial takes about a second; past this it is ended and has no summary
 SCORING_RULES = """scoring rules (contracts/cli.md 5.7, E-16):
   reward: regrade/reward.json, then verifier/reward.json, then result.json verifier_result.rewards.reward
     (faux: the rewards file); a value other than 0 or 1 is logged and the next place is tried
@@ -271,6 +279,7 @@ class Call:
     manifest_write: bool = True
     dry_run: bool = False
     rewards: dict[str, list] = field(default_factory=dict)
+    faux_trial: str = "fixture"  # faux only: `kernel` (the scripted trial) or `fixture` (cli.md 6.1)
 
     @property
     def results_path(self) -> Path:
@@ -463,6 +472,7 @@ def prepare_call(args: Args) -> Call:
                 dry_run="--dry-run" in args.switches)
     if backend == "faux":
         call.rewards = load_rewards(call)
+        call.faux_trial = faux_trial_source()
     if call.writes_score and not isinstance((read_dict(version_dir / "manifest.json") or {}).get("scores"), list):
         raise UsageError(f"{version_dir}/manifest.json has no scores list to append to (or give --no-manifest-write)")
     return call
@@ -672,6 +682,83 @@ def faux_spec(rewards: dict[str, list], task: str, attempt: int, retry: bool) ->
     return FauxSpec("valid", entry)
 
 
+def kernel_trial_unavailable(tree: Path = TREE) -> str | None:
+    """Why the kernel's scripted trial (cli.md 6.1, from phase1-m4) cannot run in `tree`, or None when it can."""
+    main = tree / "decorum" / "kernel" / "src" / "main.ts"
+    try:
+        text = main.read_text(encoding="utf-8")
+    except OSError:
+        return f"no kernel at {main}"
+    if not all(mark in text for mark in KERNEL_SCRIPT_MARKS):
+        return f"{main} has no scripted trial with --rule-mode (phase 1 W4.18, K-7a)"
+    if hashes.implementation(tree / "decorum") != "kernel":
+        return f"node cannot run {main}: {hashes.unusable_reason()}"
+    if not any((d / KERNEL_PACKAGE).is_file() for d in (main.parents[1], *main.parents[1].parents)):
+        return f"the kernel's packages are not installed (run npm ci in {main.parents[1]})"
+    return None
+
+
+def faux_trial_source() -> str:
+    """`kernel` or `fixture` (FAUX_TRIAL_ENV, else the kernel's when available)."""
+    wanted = os.environ.get(FAUX_TRIAL_ENV) or None
+    if wanted not in (None, "kernel", "fixture"):
+        raise UsageError(f"{FAUX_TRIAL_ENV}={wanted!r}: give kernel or fixture")
+    if wanted == "fixture":
+        return "fixture"
+    why = kernel_trial_unavailable()
+    if why is not None and wanted == "kernel":
+        raise UsageError(f"{FAUX_TRIAL_ENV}=kernel: {why}")
+    return "fixture" if why else "kernel"
+
+
+def run_kernel_trial(decorum: Path, task: str, call: Call, log: Log | None) -> None:
+    """The kernel's `--faux smoke` scripted trial with the call's version, mode and rule mode (cli.md 6.1), run on
+    the host against a scratch git repository under $TMPDIR, writing its trace into `decorum` (`agent/decorum/` of
+    the trial folder) and its exit code into `kernel_exit.json` (layouts.md 8.5). A trial that does not end within
+    KERNEL_TRIAL_SEC is ended (its process group) and has no summary."""
+    node = hashes.node_binary()
+    main = TREE / "decorum" / "kernel" / "src" / "main.ts"
+    with tempfile.TemporaryDirectory(prefix="decorum-faux-") as scratch:
+        s = Path(scratch)
+        # The runtime adds safe.directory to the global git config on every trial: give it a private one.
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(GIT_CONFIG_GLOBAL=str(s / "gitconfig"), GIT_CONFIG_NOSYSTEM="1", PI_TELEMETRY="0")
+        (s / "gitconfig").write_text("")
+        repo = s / "repo"
+        repo.mkdir()
+        (repo / "README.md").write_text(f"Faux trial of {task}.\n")
+        ident = ["-c", "user.name=faux", "-c", "user.email=faux@example.invalid", "-c", "commit.gpgsign=false"]
+        for args in (["init", "-q", "-b", "main"], ["add", "-A"], [*ident, "commit", "-q", "-m", "base"]):
+            subprocess.run(["git", "-C", str(repo), *args], check=True, env=env, capture_output=True)
+        argv = [node, str(main), "run", "--version-dir", str(call.version_dir), "--instruction",
+                f"Faux trial of task {task}.", "--repo", str(repo), "--out", str(decorum), "--work-dir",
+                str(s / "work"), "--faux", "smoke", "--mode", call.mode]
+        for entry in call.rule_entries:
+            argv += ["--rule-mode", entry]
+        decorum.mkdir(parents=True, exist_ok=True)
+        with open(s / "kernel.out", "w+", encoding="utf-8") as output:
+            proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, env=env,
+                                    start_new_session=True)
+            code: int | None = None
+            try:
+                code = proc.wait(timeout=KERNEL_TRIAL_SEC)
+            except subprocess.TimeoutExpired:
+                pass
+            finally:
+                if proc.poll() is None:  # a timeout, or a stop signal (Terminated) while it ran
+                    signal_group(proc.pid, signal.SIGKILL)
+                    proc.wait()
+            if code != 0 and log is not None:
+                output.seek(0)
+                log(f"faux: the kernel's scripted trial of {task} "
+                    + (f"exited {code}" if code is not None else f"ran past {KERNEL_TRIAL_SEC:.0f} s and was ended")
+                    + f": {output.read()[-1000:].strip()}")
+    if code is None:
+        (decorum / "summary.json").unlink(missing_ok=True)
+    else:
+        write_json_atomic(decorum / "kernel_exit.json", {"exit_code": code})
+
+
 def comparison_summary(fixture: dict, call: Call, cost: float) -> dict:
     """The schema 1 summary a single, vote or peer-review trial writes (TR-2, TR-7; cli.md 6.1)."""
     return {"mode": call.mode, "valid": True, "validity": "valid", "infra_reason": None,
@@ -690,11 +777,21 @@ def apply_activation(summary: dict, activation: list) -> None:
         counts[a["effect"]] = a["count"]
 
 
-def write_faux_trial(job_dir: Path, task: str, spec: FauxSpec, call: Call) -> Path:
-    """Copy a fixture trial into the job folder as the trial of `task` (cli.md 6.1); the folder appears whole."""
+def write_faux_trial(job_dir: Path, task: str, spec: FauxSpec, call: Call, log: Log | None = None) -> Path:
+    """Write the trial of `task` into the job folder (cli.md 6.1); the folder appears whole.
+
+    The folder is a copy of a fixture trial (`trial-rule-error/` for a `"rule_error"` entry). With the kernel's
+    scripted trial (`call.faux_trial == "kernel"`) a valid entry's `agent/decorum/` is instead the trace of the
+    kernel's `--faux smoke` trial of the version, so the version's rules really run; a `"rule_error"` entry stays the
+    fixture's rule error and an infra entry has no summary either way (cli.md 6.2: rewards-file semantics unchanged).
+    """
     name = f"{task[:32]}__{secrets.token_hex(4)[:7]}"
     tmp = job_dir / f".{name}.tmp"
     shutil.copytree(FIXTURES / ("trial-rule-error" if spec.kind == "rule_error" else "trial-decisions"), tmp)
+    scripted = call.faux_trial == "kernel" and spec.kind == "valid"
+    if scripted:
+        shutil.rmtree(tmp / "agent" / "decorum")
+        run_kernel_trial(tmp / "agent" / "decorum", task, call, log)
     task_path = str(PurePosixPath("/faux/tasks") / task)
     config = read_dict(tmp / "config.json")
     config["task"]["path"] = task_path
@@ -703,20 +800,34 @@ def write_faux_trial(job_dir: Path, task: str, spec: FauxSpec, call: Call) -> Pa
     result["config"]["task"]["path"] = task_path
     result["agent_result"] = {"cost_usd": spec.cost_usd}
     summary_path = tmp / "agent" / "decorum" / "summary.json"
+    summary = read_dict(summary_path) if spec.kind != "infra" else None
     if spec.kind == "infra":
         summary_path.unlink()
         (tmp / "verifier" / "reward.json").unlink()
         result["verifier_result"] = None
     else:
-        summary = read_dict(summary_path)
-        if call.mode == "forum":
+        if summary is None:  # the scripted trial wrote no (parseable) summary: the collector classes it as such
+            pass
+        elif scripted:
+            # The scripted trial writes its own version, kernel, mode and rule mode; the faux cost and the call's
+            # models (the launcher defaults it records, cli.md 5.3) are set as in a fixture copy.
+            summary["cost_usd"] = spec.cost_usd
+            lead, member = ("manager", "member") if call.mode == "forum" else ("authority", "worker")
+            if isinstance(summary.get("models"), dict):
+                summary["models"].update({lead: call.models["manager"], member: call.models["member"],
+                                          f"{lead}_thinking": call.thinking["manager"],
+                                          f"{member}_thinking": call.thinking["member"]})
+            if call.mode == "forum" and isinstance(summary.get("rules"), dict):
+                apply_activation(summary, spec.activation)
+        elif call.mode == "forum":
             summary["version"].update(name=call.version, sha256=call.version_sha256)
             summary["kernel"]["sha256"] = call.kernel_sha256
             summary.update(mode=call.mode, rule_mode=call.rule_mode, rule_modes=call.rule_modes, cost_usd=spec.cost_usd)
             apply_activation(summary, spec.activation)
         else:
             summary = comparison_summary(summary, call, spec.cost_usd)
-        write_json_atomic(summary_path, summary)
+        if summary is not None:
+            write_json_atomic(summary_path, summary)
         reward = read_dict(tmp / "verifier" / "reward.json")
         reward["reward"] = spec.reward
         write_json_atomic(tmp / "verifier" / "reward.json", reward)
@@ -731,8 +842,8 @@ def write_faux_trial(job_dir: Path, task: str, spec: FauxSpec, call: Call) -> Pa
 class FauxJob:
     """A faux job folder `<out>/jobs/<job>/` laid out as a launcher job; one trial is written per `advance`."""
 
-    def __init__(self, call: Call, job_dir: Path, attempt: int, tasks: list[str]) -> None:
-        self.call, self.dir, self.attempt, self.queue = call, job_dir, attempt, list(tasks)
+    def __init__(self, call: Call, job_dir: Path, attempt: int, tasks: list[str], log: Log | None = None) -> None:
+        self.call, self.dir, self.attempt, self.queue, self.log = call, job_dir, attempt, list(tasks), log
         self.retry = "-retry-" in job_dir.name
         self.killed = self.closed = False
         self.started_at = now()
@@ -743,14 +854,16 @@ class FauxJob:
                    "dataset": call.dataset.ref, "tasks": tasks, "backend": "faux", "concurrency": call.concurrency,
                    "models": call.models, "thinking": call.thinking, "host_arch": platform.machine() or "unknown",
                    "pi_version": "faux", "task_images": {t: None for t in tasks}, "created_at": self.started_at}
-        write_json_atomic(job_dir / "config.json", {"backend": "faux", "job_name": job_dir.name, "decorum": decorum})
+        write_json_atomic(job_dir / "config.json", {"backend": "faux", "job_name": job_dir.name,
+                                                    "faux_trial": call.faux_trial, "decorum": decorum})
 
     def running(self) -> bool:
         return bool(self.queue) and not self.killed
 
     def advance(self) -> None:
         task = self.queue.pop(0)
-        write_faux_trial(self.dir, task, faux_spec(self.call.rewards, task, self.attempt, self.retry), self.call)
+        write_faux_trial(self.dir, task, faux_spec(self.call.rewards, task, self.attempt, self.retry), self.call,
+                         self.log)
 
     def stop(self) -> None:
         if self.closed:
@@ -1204,7 +1317,7 @@ class Evaluation:
         self.log(f"job {job}: attempt {attempt}, {len(tasks)} task(s)" + (" (Prime resume)" if prime_resume else ""))
         job_dir = self.jobs_dir / job
         if self.call.backend == "faux":
-            return FauxJob(self.call, job_dir, attempt, tasks)
+            return FauxJob(self.call, job_dir, attempt, tasks, self.log)
         record = self.call.out / "launcher.json"
         if prime_resume:
             return LauncherJob(launcher_argv(self.call) + ["--resume", str(job_dir)], launcher_env({}, dry_run=False),

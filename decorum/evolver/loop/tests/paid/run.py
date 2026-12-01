@@ -11,6 +11,13 @@ cap, the spend with its estimated share, the isolation level, and pass or fail p
 |---|---|---|
 | Q-E4-10 | $0 (no model) | Docker; `--base-image` (default: the proposer image of `loop/container/`, built first) |
 | Q-E4-8 | at most $10 (one session) | Docker, the proposer image, `--config` (`proposer.*`), the key in `key_env` |
+| Q-E6-3 | at most $5 (one real trial) | `phase1-m4`; the trial model keys the launcher reads; Docker (`--backend local`) |
+| Q-E6-4 | at most $8 (three trials, a kill, a resume) | the same; `--dataset` an EVOLVE dataset file, 3 tasks taken |
+| Q-E6-5 | at most $4 (a cap of $1 stops the call) | the same; two tasks of `--dataset` |
+
+The E6 tests (07 Q-E6-3 to Q-E6-5; EA-39) call `evaluate.sh` with `--allow-unlocked`: no `kernel.lock` exists at
+`phase1-m4`, and these results never enter a run. `--version` (default `v000-base`) and `--backend` (default
+`local`) choose what runs; the spend is the calls' own `summary.cost_usd`.
 """
 
 if __package__ in (None, ""):  # run as a script: import as the `loop` package, not from loop/ itself
@@ -39,7 +46,8 @@ from loop import proposer, workspace
 TESTS = Path(__file__).resolve().parents[1]
 EVOLVER = TESTS.parents[1]
 E4 = TESTS / "fixtures" / "e4"
-CAPS = {"Q-E4-10": 0.0, "Q-E4-8": 10.0}
+CAPS = {"Q-E4-10": 0.0, "Q-E4-8": 10.0, "Q-E6-3": 5.0, "Q-E6-4": 8.0, "Q-E6-5": 4.0}
+SMOKE = EVOLVER.parents[1] / "base_forum" / "tasks" / "datasets" / "ansible-smoke.json"
 STANDIN_IMAGE = "decorum-proposer-standin:q-e4-10"
 DEFAULT_IMAGE = "decorum-proposer"  # loop/container/Dockerfile: Node, git, Python 3, the CLI
 STANDIN_KEY = "sk-stand-in-not-a-key"  # Q-E4-10 calls no model; a real key is never used there
@@ -209,6 +217,140 @@ def q_e4_8(args, report: dict) -> dict[str, bool]:
     }
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Q-E6-3 to Q-E6-5: real trials through evaluate.sh, unlocked (EA-39)
+
+
+def _evaluate(args, *flags: str, timeout: float = 4 * 3600) -> subprocess.CompletedProcess:
+    argv = [str(EVOLVER / "evaluate.sh"), args.version, *flags, "--backend", args.backend, "--no-manifest-write"]
+    print("+", shlex.join(argv), flush=True)
+    return subprocess.run(argv, text=True, capture_output=True, timeout=timeout)
+
+
+def _results(out: Path) -> dict:
+    path = out / "results.json"
+    return json.loads(path.read_text()) if path.is_file() else {}
+
+
+def _trials(results: dict) -> list[dict]:
+    return [t for a in results.get("attempts", []) for t in a["trials"]]
+
+
+def _out(test: str, name: str) -> Path:
+    base = EVOLVER / "runs" / "paid-tests" / test
+    base.mkdir(parents=True, exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix=f"{name}-", dir=base))
+
+
+def q_e6_3(args, report: dict) -> dict[str, bool]:
+    from loop import dataset_file, digest
+    from loop.archive import Archive, ArchiveError
+
+    dataset = args.dataset or str(SMOKE)
+    refused_out = _out("Q-E6-3", "without-flag")
+    refused = _evaluate(args, dataset, "--attempts", "1", "--max-cost-usd", str(args.max_cost_usd), "--out",
+                        str(refused_out / "out"))
+    out = _out("Q-E6-3", "unlocked") / "out"
+    done = _evaluate(args, dataset, "--attempts", "1", "--allow-unlocked", "--max-cost-usd", str(args.max_cost_usd),
+                     "--out", str(out))
+    r = _results(out)
+    trials = _trials(r)
+    report.update(spend_usd=r.get("summary", {}).get("cost_usd") or 0.0, exit_codes=[refused.returncode,
+                  done.returncode], out=str(out), stderr_tail=done.stderr[-2000:])
+    t = trials[0] if len(trials) == 1 else {}
+    rendered = refusal = False
+    if t:
+        try:  # the digest renders the trial in a scratch candidate folder (EP-43 scrub, attempt.json, trial.md)
+            ds = dataset_file.load(Path(dataset))
+            call = digest.Call(out="host/c000/eval/q-e6-3-1", attempt_index=1, job=r["attempts"][0]["job"],
+                               version_sha256=r["version_sha256"], kernel_sha256=r["kernel_sha256"], dataset=ds,
+                               host_paths=(EVOLVER.parents[1],), backend=r["backend"], fallback_cost_usd=1.5)
+            written = digest.write_attempt(t, Path(tempfile.mkdtemp()) / "c000", "full", 1, call=call)
+            rendered = (Path(written[0]) / "attempt.json").is_file()
+        except Exception as e:  # noqa: BLE001 - reported as a failed criterion
+            report["digest_error"] = repr(e)
+        archive = Archive(tempfile.mkdtemp())
+        archive._require_evolve = lambda *a: None  # only the unlocked check is under test here
+        try:
+            archive.add_attempts("c000", r, "full", r["dataset"], out="host/c000/eval/q-e6-3-1")
+        except ArchiveError as e:
+            refusal = "unlocked" in str(e)
+        except Exception as e:  # noqa: BLE001
+            report["archive_error"] = repr(e)
+    evidence = [p for p in (EVOLVER / "runs").rglob("verifier") if "candidates" in p.parts]
+    return {
+        "without_flag_exit_2": refused.returncode == 2,
+        "without_flag_nothing_launched": not (refused_out / "out" / "jobs").exists(),
+        "exit_0_complete": done.returncode == 0 and r.get("complete") is True,
+        "unlocked_true": r.get("unlocked") is True,
+        "one_valid_trial": t.get("validity") == "valid",
+        "cost_above_0_from_results": (t.get("cost_usd") or 0) > 0,
+        "trial_dir_holds_summary": bool(t) and (Path(t["trial_dir"]) / "summary.json").is_file(),
+        "digest_renders_it": rendered,
+        "no_verifier_output_under_candidates": not evidence,
+        "archive_refuses_unlocked": refusal,
+    }
+
+
+def q_e6_4(args, report: dict) -> dict[str, bool]:
+    import signal
+
+    if not args.dataset:
+        raise SystemExit("Q-E6-4 needs --dataset (an EVOLVE dataset file); its first three tasks are run")
+    tasks = json.loads(Path(args.dataset).read_text())["tasks"][:3]
+    out = _out("Q-E6-4", "run") / "out"
+    argv = [str(EVOLVER / "evaluate.sh"), args.version, args.dataset, "--tasks", ",".join(tasks), "--attempts", "1",
+            "--concurrency", "3", "--allow-unlocked", "--max-cost-usd", str(args.max_cost_usd), "--backend",
+            args.backend, "--no-manifest-write", "--out", str(out)]
+    print("+", shlex.join(argv), flush=True)
+    first = subprocess.Popen(argv, start_new_session=True, text=True)
+    deadline = time.monotonic() + 4 * 3600
+    while time.monotonic() < deadline and first.poll() is None and not _trials(_results(out)):
+        time.sleep(10)  # kill once mid-run: after the first trial is recorded
+    killed = first.poll() is None
+    if killed:
+        os.killpg(first.pid, signal.SIGTERM)  # our own child's group (EA-16: SIGTERM, then SIGKILL after 30 s)
+        try:
+            first.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            os.killpg(first.pid, signal.SIGKILL)
+            first.wait()
+    resumed = subprocess.run(argv + ["--resume"], text=True, capture_output=True, timeout=4 * 3600)
+    r = _results(out)
+    trials = _trials(r)
+    report.update(spend_usd=r.get("summary", {}).get("cost_usd") or 0.0, killed=killed, out=str(out),
+                  exit_codes=[first.returncode, resumed.returncode])
+    jobs = sorted(p.name for p in (out / "jobs").iterdir()) if (out / "jobs").is_dir() else []
+    folders = [p for j in jobs for p in (out / "jobs" / j).iterdir() if p.is_dir() and not p.name.startswith(".")]
+    return {
+        "killed_mid_run": killed,
+        "resume_exit_0_complete": resumed.returncode == 0 and r.get("complete") is True,
+        "three_trials_recorded_once": sorted(t["task"] for t in trials) == sorted(tasks),
+        "costs_recorded": all(t.get("cost_usd") is not None for t in trials if t["outcome"] != "infra_error"),
+        "ledger_equals_results": abs(sum(t.get("cost_usd") or 0 for t in trials) - report["spend_usd"]) < 1e-6,
+        "no_trial_run_twice": len(folders) == len(trials) + sum(t["infra_retries"] for t in trials),
+        # Durations against the EA-16 timeout formula are read by the operator in the report (calibrate.py).
+    }
+
+
+def q_e6_5(args, report: dict) -> dict[str, bool]:
+    if not args.dataset:
+        raise SystemExit("Q-E6-5 needs --dataset; its first two tasks are run")
+    tasks = json.loads(Path(args.dataset).read_text())["tasks"][:2]
+    out = _out("Q-E6-5", "run") / "out"
+    done = _evaluate(args, args.dataset, "--tasks", ",".join(tasks), "--attempts", "1", "--concurrency", "1",
+                     "--allow-unlocked", "--max-cost-usd", "1", "--out", str(out))
+    r = _results(out)
+    trials = _trials(r)
+    report.update(spend_usd=r.get("summary", {}).get("cost_usd") or 0.0, exit_codes=[done.returncode], out=str(out))
+    started = [p for j in (out / "jobs").iterdir() for p in j.iterdir() if p.is_dir() and not p.name.startswith(".")] \
+        if (out / "jobs").is_dir() else []
+    return {
+        "exit_3_max_cost": done.returncode == 3 and r.get("stopped") == "max_cost",
+        "second_trial_never_launched": len(trials) == 1 and len(started) == 1,
+    }
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("test", choices=sorted(CAPS))
@@ -218,6 +360,9 @@ def main(argv: list[str]) -> int:
                     help="Q-E4-10: a local image with Node and git; the default is built by "
                          "`docker build -t decorum-proposer decorum/evolver/loop/container`")
     ap.add_argument("--keep", action="store_true", help="Q-E4-10: keep the scratch folder for inspection")
+    ap.add_argument("--version", default="v000-base", help="Q-E6-*: the version evaluated")
+    ap.add_argument("--backend", default="local", choices=("local", "prime"), help="Q-E6-*: the real backend")
+    ap.add_argument("--dataset", help="Q-E6-3: default ansible-smoke; Q-E6-4, Q-E6-5: an EVOLVE dataset file")
     args = ap.parse_args(argv)
     if os.environ.get("DECORUM_PAID_TESTS") != "1":
         print("refused: set DECORUM_PAID_TESTS=1 to run a paid or live test", file=sys.stderr)
@@ -229,7 +374,8 @@ def main(argv: list[str]) -> int:
         return 2
     report = {"test": args.test, "command": shlex.join(["run.py", *argv]), "cap_usd": args.max_cost_usd,
               "spend_usd": 0.0, "estimated_share": 0.0, "started_at": _now()}
-    criteria = {"Q-E4-10": q_e4_10, "Q-E4-8": q_e4_8}[args.test](args, report)
+    criteria = {"Q-E4-10": q_e4_10, "Q-E4-8": q_e4_8, "Q-E6-3": q_e6_3, "Q-E6-4": q_e6_4,
+                "Q-E6-5": q_e6_5}[args.test](args, report)
     report.update(criteria=criteria, passed=all(criteria.values()), ended_at=_now())
     out = EVOLVER / "runs" / "paid-tests" / args.test / "report.json"
     out.parent.mkdir(parents=True, exist_ok=True)

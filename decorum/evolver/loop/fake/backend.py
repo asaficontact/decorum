@@ -34,6 +34,7 @@ import signal
 import subprocess
 import sys
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from loop import hashes
@@ -168,25 +169,8 @@ class FakeBackend(Backend):
 
     def _trial(self, req: EvalRequest, call: dict, task_knobs: dict, version: str, version_sha: str, task: str,
                job: str, attempt: int = 1) -> tuple[dict, dict | None]:
-        n = call_number(req.out)
-        code = self._code(call, task, attempt)
-        rule_error = [task, attempt] in (call.get("rule_error_on") or []) or code == "E"
-        infra_times = next((times for t, a, times in call.get("infra_error_on") or [] if (t, a) == (task, attempt)),
-                           0)
-        if code == "I":
-            infra_times = self.retry_infra + 1
-        runs = 1 if rule_error else min(infra_times, self.retry_infra) + 1  # a rule error is never re-run
-        infra = not rule_error and infra_times >= runs
-        rewards = task_knobs.get("rewards") or []
-        if code in ("0", "1"):
-            reward = int(code)
-        elif n <= len(rewards):
-            reward = int(rewards[n - 1])
-        else:
-            draw = random.Random(f"{self.scenario.seed}|{version_sha}|{task}|{req.out.name}|{attempt}").random()
-            reward = int(draw < float(task_knobs.get("p_pass", 1.0)))
-        per_run = float(task_knobs.get("cost_usd", self.scenario.cost_usd))
-        cost = None if [task, attempt] in (call.get("zero_cost_on") or []) else round(per_run * runs, 4)
+        plan = plan_trial(self.scenario, self.retry_infra, call, task_knobs, version_sha, task, req.out.name, attempt)
+        rule_error, infra, runs, reward, cost = plan.rule_error, plan.infra, plan.runs, plan.reward, plan.cost
         grade = "faux" if self.label == "faux" else "verifier"
         trial = {"task": task, "trial_dir": self._trial_dir(req.out, job, task), "reward": reward, "outcome": "passed",
                  "valid": True, "validity": "valid", "infra_reason": None, "infra_retries": runs - 1,
@@ -207,7 +191,9 @@ class FakeBackend(Backend):
         summary["cost_usd"] = cost
         rule_mode, rule_modes = _rule_mode(req)
         summary.update(mode=req.mode, rule_mode=rule_mode, rule_modes=rule_modes)
-        for activation in _activations(task_knobs.get("activation"), call, task, n, attempt):
+        # As on faux (cli.md 6.2): an activation override is written into a valid trial's summary only; a rule error
+        # is the fixture's rule error (06 WE6.6, parity of fake and faux).
+        for activation in plan.activations if not rule_error else []:
             _activate(summary, activation)
         return trial, summary
 
@@ -456,6 +442,49 @@ class FakeCommands:
         write_json_atomic(tmp / "manifest.json", manifest)
         os.replace(tmp, dest / name)
         return 0
+
+
+@dataclass
+class TrialPlan:
+    """What the scenario makes of one trial (02 section 6.5): shared by `FakeBackend` and the rewards-file builder
+    `loop/fake/rewards.py`, so a faux call with the built rewards file behaves as the fake call (06 WE6.6)."""
+
+    n: int                  # the call number of the out folder `<stage>-<n>`
+    code: str | None        # the call's `outcomes` character, if scripted
+    rule_error: bool
+    infra_times: int        # runs of the trial that are infra_invalid before a valid one
+    runs: int               # runs made: 1 for a rule error, else min(infra_times, retry_infra) + 1
+    infra: bool             # still infra_invalid after its runs
+    reward: int
+    cost: float | None      # summed over the runs; None for a `zero_cost_on` trial
+    per_run_cost: float
+    activations: list = field(default_factory=list)
+
+
+def plan_trial(scenario: Scenario, retry_infra: int, call: dict, task_knobs: dict, version_sha: str, task: str,
+               out_name: str, attempt: int = 1) -> TrialPlan:
+    """One trial of call `out_name` (`<stage>-<n>`) for `task`, attempt `attempt`, as the scenario's knobs say."""
+    n = call_number(out_name)
+    code = FakeBackend._code(call, task, attempt)
+    rule_error = [task, attempt] in (call.get("rule_error_on") or []) or code == "E"
+    infra_times = next((times for t, a, times in call.get("infra_error_on") or [] if (t, a) == (task, attempt)), 0)
+    if code == "I":
+        infra_times = retry_infra + 1
+    runs = 1 if rule_error else min(infra_times, retry_infra) + 1  # a rule error is never re-run
+    infra = not rule_error and infra_times >= runs
+    rewards = task_knobs.get("rewards") or []
+    if code in ("0", "1"):
+        reward = int(code)
+    elif n <= len(rewards):
+        reward = int(rewards[n - 1])
+    else:
+        draw = random.Random(f"{scenario.seed}|{version_sha}|{task}|{out_name}|{attempt}").random()
+        reward = int(draw < float(task_knobs.get("p_pass", 1.0)))
+    per_run = float(task_knobs.get("cost_usd", scenario.cost_usd))
+    cost = None if [task, attempt] in (call.get("zero_cost_on") or []) else round(per_run * runs, 4)
+    return TrialPlan(n=n, code=code, rule_error=rule_error, infra_times=infra_times, runs=runs, infra=infra,
+                     reward=reward, cost=cost, per_run_cost=per_run,
+                     activations=_activations(task_knobs.get("activation"), call, task, n, attempt))
 
 
 def _rule_mode(req: EvalRequest) -> tuple[str, dict]:

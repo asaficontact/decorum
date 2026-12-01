@@ -76,7 +76,7 @@ BASE_SCENARIO = {
 E4_FIXTURES = LOOP_FIXTURES / "e4"
 
 
-def make_tree(root: Path, *, faux: bool = False) -> Path:
+def make_tree(root: Path, *, faux: bool = False, kernel: bool = False) -> Path:
     """A git checkout with the files a run reads (see the module docstring), and what a workspace exports from it
     (02 EA-47): at the lock commit `decorum/kernel`, `decorum/prompts`, `decorum/evolver/contracts` and the stand-in
     `check.sh` and `new_version.sh` (`fixtures/e4`); at the next commit (HEAD, `guides_commit` at `init`) the
@@ -84,16 +84,31 @@ def make_tree(root: Path, *, faux: bool = False) -> Path:
 
     `faux`: the tree also holds this branch's `evaluate.sh` and `collect.py` (with the three loop modules they
     import) and a copy of the real contracts, so `evaluate.sh --backend faux` runs here and records `hash kernel`
-    of this tree, the value of the stand-in `kernel.lock` (`contracts/cli.md` section 6.1)."""
+    of this tree, the value of the stand-in `kernel.lock` (`contracts/cli.md` section 6.1).
+
+    `kernel` (with `faux`; 06 WE6.6): the tree holds this repository's real kernel instead of the stand-in
+    (`decorum/kernel/src`, its package files, `decorum/prompts`, and a link to its installed packages, which no hash
+    reads), so faux runs the kernel's scripted trial here."""
     tree = root / "tree"
     decorum = tree / "decorum"
     evolver = decorum / "evolver"
-    (decorum / "kernel" / "src").mkdir(parents=True)
-    (decorum / "kernel" / "src" / "main.ts").write_text("// stand-in kernel\n")
-    (decorum / "kernel" / "package.json").write_text("{}\n")
-    (decorum / "kernel" / "package-lock.json").write_text("{}\n")
-    (decorum / "prompts").mkdir()
-    (decorum / "prompts" / "manager.md").write_text("stand-in prompt\n")
+    if kernel:
+        real = EVOLVER.parent
+        shutil.copytree(real / "kernel" / "src", decorum / "kernel" / "src")
+        for f in ("package.json", "package-lock.json"):
+            shutil.copy2(real / "kernel" / f, decorum / "kernel" / f)
+        if (real / "prompts").is_dir():
+            shutil.copytree(real / "prompts", decorum / "prompts")
+        if (real / "kernel" / "node_modules").is_dir():
+            (decorum / "kernel" / "node_modules").symlink_to(real / "kernel" / "node_modules")
+        tree.joinpath(".gitignore").write_text("node_modules\n")  # never committed, never exported (layouts.md 4.2)
+    else:
+        (decorum / "kernel" / "src").mkdir(parents=True)
+        (decorum / "kernel" / "src" / "main.ts").write_text("// stand-in kernel\n")
+        (decorum / "kernel" / "package.json").write_text("{}\n")
+        (decorum / "kernel" / "package-lock.json").write_text("{}\n")
+        (decorum / "prompts").mkdir()
+        (decorum / "prompts" / "manager.md").write_text("stand-in prompt\n")
     evolver.mkdir()
     if faux:
         shutil.copytree(EVOLVER / "contracts", evolver / "contracts",
@@ -165,9 +180,9 @@ class Env:
     is also set for in-process calls (`evolve`); without it only subprocess calls (`evolve_proc`) see it."""
 
     def __init__(self, root: Path, monkeypatch=None, cfg: dict | None = None, scen: dict | None = None,
-                 run: str = "r1", faux: bool = False):
+                 run: str = "r1", faux: bool = False, kernel: bool = False):
         self.root = root
-        self.tree = root / "tree" if (root / "tree").exists() else make_tree(root, faux=faux)
+        self.tree = root / "tree" if (root / "tree").exists() else make_tree(root, faux=faux, kernel=kernel)
         self.config_path = write_yaml(root / "config" / f"{run}.yaml", cfg or config(root))
         self.scenario_path = write_yaml(root / "scenarios" / f"{run}.yaml", scen or scenario())
         self.run_dir = self.tree / "decorum" / "evolver" / "runs" / run
