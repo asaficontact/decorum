@@ -1176,6 +1176,16 @@ def test_the_catalog_has_both_benchmarks_with_their_saved_lists(jobs: Path) -> N
     assert d["save"] is True and isinstance(d["setups"], list)
 
 
+
+def test_the_catalog_opens_in_a_checkout_without_an_env_file(jobs: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A fresh checkout has no base_forum/.env: the New run sheet still opens (Prime shows as not configured, and the
+    version selector lists decorum/versions/)."""
+    monkeypatch.setenv("ENV_FILE", str(tmp_path / "no-such.env"))
+    monkeypatch.delenv("PRIME_API_KEY", raising=False)
+    d = fv.Store([jobs]).catalog()
+    assert d["backends"]["prime"]["configured"] is False
+    assert "v000-base" in [v["name"] for v in d["versions"]] and d["default_version"] == "v000-base"
+
 def test_prime_run_creation_routes_thirty_tasks_without_local_docker(jobs, monkeypatch):
     store, calls = starter(jobs, monkeypatch)
     monkeypatch.setattr(fv.run_prime, "connection_status", lambda: {"configured": True, "installed": True, "max_concurrency": 30, "benchmarks": ["swebenchpro"]})

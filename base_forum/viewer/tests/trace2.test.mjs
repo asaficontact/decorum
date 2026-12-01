@@ -220,3 +220,19 @@ test("a valid schema 2 trial shows no banner; an unknown kind is a generic row i
   assert.equal(document.querySelectorAll("#threads .decision").length, 2, "the refusal and the deferral, in T2");
   assert.equal(document.querySelectorAll("#plan tbody tr").length, 3);
 });
+
+test("a schema 2 run's team analysis says manager and members; a legacy run's still says authority and workers", async () => {
+  const {document, context} = await page("trial-decisions");
+  const task = (schema) => ({job: "j", trial: "t1", task: "instance_fixture__alpha-1", title: "Alpha", status: "finished", reward: 1, schema, threads: 2,
+    posts_authority: 1, posts_workers: 2, sent_back: 1, refusals: 1, cost_usd: 0.1, duration_sec: 60, thread_list: [],
+    team: [{worker: "m1", role: "implementer", persona: "implementer", title: "alpha", sent_back: 1}, {worker: "m2", role: "tester", persona: "tester", title: "alpha", sent_back: 0}]});
+  const run = {job: "j", benchmark: "SWE-bench Pro", planned: 1, authority_model: "moonshotai/kimi-k3", worker_model: "moonshotai/kimi-k2.7-code", faux: false};
+  context.__d = {tasks: [task(2)], setup: {commit_policy: "commit"}, run: {...run, version: "v000-base"}};
+  vm.runInContext("renderTeams(__d)", context);
+  assert.equal(document.getElementById("ta-lede").textContent, "The manager staffed 1 task with 2 members. Every team had an implementer and a tester. The manager sent work back 1 time, in 1 task.");
+  assert.match(document.getElementById("ta-setup").textContent, /Managermoonshotai\/kimi-k3.*Membersmoonshotai\/kimi-k2\.7-code.*the manager commits/);
+  context.__d = {tasks: [task(undefined)], setup: {commit_policy: "commit"}, run: {...run, rulebook: "base-0"}};
+  vm.runInContext("renderTeams(__d)", context);
+  assert.match(document.getElementById("ta-lede").textContent, /^The authority staffed 1 task with 2 workers\./);
+  assert.match(document.getElementById("ta-setup").textContent, /Authoritymoonshotai\/kimi-k3.*Workersmoonshotai/);
+});
