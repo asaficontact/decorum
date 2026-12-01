@@ -377,13 +377,18 @@ exist, and each is quoted with its label wherever the MDE is stated:
 |---|---|---|---|---|
 | Design-review approximation (one-sided 5%, no effect heterogeneity), percentage points. It is optimistic | 19 | 14 | 11 | 9 |
 | Independent check with the pre-registered two-sided bootstrap | | about 17 to 21 (the pilot) | about 14 to 18 | |
-| Computed in E2 with the real analysis code (XP-40) | | <MDE from E2> | <MDE from E2> | |
+| Computed in E2 with the real analysis code (XP-40; effects that differ between tasks) | | about 16 | about 13 | |
 
 - **XP-40 MDE from E2.** Step E2 computes the MDE with the real analysis code of `finalists.py` (the
   two-sided paired bootstrap of this section, 30 tasks, 3 passes per arm, and the pilot's 2), on task models
   from `reference_model.yaml`, with effects that differ between tasks (`06` WE2.11; `07` Q-E2-22). That
   figure replaces the placeholder "<MDE from E2>" here, in sections 13, 17 and 19, and in the other documents,
   before signature 2 of the pre-registration (section 18). Until then no single MDE is stated as fact.
+  E2's result (`loop/tests/sim/reports/mde.json`, seed 20261201, 2,000 simulated tests per effect, 10,000
+  resamples; per-task effects as a logit shift with a per-task spread of 1.0 on the logit scale, the `mde`
+  block of `reference_model.yaml`): 13.4 points at 3 passes and 15.9 at 2, quoted as about 13 and about 16.
+  With no effect, 3.5% (3 passes) and 2.8% (2 passes) of the intervals lie above zero, and 7.3% and 5.8% exclude
+  zero in either direction.
 
 Rules of reporting:
 
@@ -445,7 +450,7 @@ Refusal reasons and notices of the evolved rules never appear in that arm, becau
 | C1, C2 and C3 all above zero (XP-37) | "The claim is supported in this experiment: this evolved rulebook beat the base and one hand-written rulebook by a large margin, and enforcing its evolved rules added to describing them." |
 | Any of C1, C2, C3 not above zero | "The claim is not supported by this experiment." Then each comparison in the words of its row below, as shown or not shown |
 | C1 interval above zero | "The evolved rulebook passed more held-out tasks than the base (estimate, interval)." |
-| C1 interval includes zero | "No difference between the evolved rulebook and the base was detected. The test could detect about <MDE from E2> points; smaller effects are not excluded." |
+| C1 interval includes zero | "No difference between the evolved rulebook and the base was detected. The test could detect about 13 points (16 in the pilot); smaller effects are not excluded." |
 | C1 interval below zero | "The evolved rulebook passed fewer held-out tasks than the base." Reported as the main result |
 | C2 above zero | "The evolved rulebook beat one hand-written fixed rulebook." Not "fixed topologies" in general |
 | C2 includes zero or below | "The evolved rulebook was not shown to beat a hand-written fixed rulebook." |
@@ -556,7 +561,7 @@ The fallback of resolution R5, on the M4 and M6a kernel. Everything not listed i
 | Planned comparisons | C1, C2, C3 | C1 only; the primary analysis of XP-37 cannot be made |
 | Minimum detectable effect: design-review approximation (optimistic) | 11 points | 14 points |
 | The same: independent check with the two-sided bootstrap | About 14 to 18 points | About 17 to 21 points |
-| The same: computed in E2 (XP-40) | <MDE from E2> | <MDE from E2> |
+| The same: computed in E2 (XP-40) | About 13 points | About 16 points |
 | Best-of-N bound | N = 1 to 3 | N = 1 to 2 |
 | Planned cost | About $1,260 | About $525 |
 | Hard cap of the run | $1,400 | $600 |
@@ -638,8 +643,9 @@ never task ids of VALIDATION or TEST. Later deviations are appended, dated.
 
 ## 19. What cannot be concluded at this budget
 
-- **Small effects.** The minimum detectable effect of the test is <MDE from E2> points (XP-40). Until E2 has
-  run, two sets of figures exist: the design-review approximation, 11 points at 3 passes and 14 in the pilot
+- **Small effects.** The minimum detectable effect of the test is about 13 points at 3 passes and about 16
+  in the pilot, computed in E2 with the real analysis code (XP-40). Two earlier sets of figures stay quoted
+  with their labels: the design-review approximation, 11 points at 3 passes and 14 in the pilot
   (one-sided 5%, no effect heterogeneity; optimistic), and an independent check with the pre-registered
   two-sided bootstrap, about 14 to 18 points at 3 passes and about 17 to 21 in the pilot. The expected true
   gain of the search is about 8 points on EVOLVE (*design-review simulation*, not reproduced) and probably
