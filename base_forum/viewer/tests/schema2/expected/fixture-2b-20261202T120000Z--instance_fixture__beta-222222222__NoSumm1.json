@@ -1,0 +1,30 @@
+{
+  "about": "contracts/fixtures/trial-no-summary: the sandbox never started, so there is no agent/ folder and no trace of either schema: the trial is listed as failed to run, with the exception, and has no schema 2 fields.",
+  "job": "fixture-2b-20261202T120000Z",
+  "trial": "instance_fixture__beta-222222222__NoSumm1",
+  "overview": {
+    "status": "failed",
+    "reward": null,
+    "cost_usd": 0.0,
+    "workers": 0,
+    "threads": 0,
+    "posts": 0,
+    "end_reason": null,
+    "problem": "The trial failed before the agents finished: RuntimeError: Fixture placeholder: the sandbox could not be started, so the kernel never ran."
+  },
+  "absent": [
+    "schema",
+    "valid",
+    "validity",
+    "rule_errors"
+  ],
+  "detail": {
+    "agents": [
+      {
+        "name": "authority",
+        "role": "authority"
+      }
+    ],
+    "events": []
+  }
+}

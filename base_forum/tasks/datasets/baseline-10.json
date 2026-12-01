@@ -1,4 +1,5 @@
 {
+  "schema_version": 1,
   "name": "Baseline 10",
   "benchmark": "deepswe",
   "description": "The 10 DeepSWE tasks of the first baseline (tasks/baseline-10.tsv has the leaderboard's Kimi K3 / K2.7-code pass rates).",
@@ -15,5 +16,58 @@
     "mobly-grouped-test-barriers",
     "cliffy-config-file-parsing",
     "participle-grammar-conflict-analysis"
-  ]
+  ],
+  "hash": "d0d9fb902f51",
+  "task_meta": {
+    "onedump-dump-encryption-pipeline": {
+      "repo": "liweiyi88/onedump",
+      "language": "go",
+      "patch_lines": 525
+    },
+    "igel-persist-feature-schema": {
+      "repo": "nidhaloff/igel",
+      "language": "python",
+      "patch_lines": 603
+    },
+    "obsidian-linter-auto-table-of-contents": {
+      "repo": "platers/obsidian-linter",
+      "language": "typescript",
+      "patch_lines": 550
+    },
+    "bandit-incremental-cache-control": {
+      "repo": "PyCQA/bandit",
+      "language": "python",
+      "patch_lines": 691
+    },
+    "go-critic-doc-link-checker": {
+      "repo": "go-critic/go-critic",
+      "language": "go",
+      "patch_lines": 835
+    },
+    "clack-async-autocomplete-options": {
+      "repo": "bombshell-dev/clack",
+      "language": "typescript",
+      "patch_lines": 542
+    },
+    "csstree-shorthand-expansion-compression": {
+      "repo": "csstree/csstree",
+      "language": "javascript",
+      "patch_lines": 518
+    },
+    "mobly-grouped-test-barriers": {
+      "repo": "google/mobly",
+      "language": "python",
+      "patch_lines": 617
+    },
+    "cliffy-config-file-parsing": {
+      "repo": "c4spar/cliffy",
+      "language": "typescript",
+      "patch_lines": 865
+    },
+    "participle-grammar-conflict-analysis": {
+      "repo": "alecthomas/participle",
+      "language": "go",
+      "patch_lines": 764
+    }
+  }
 }

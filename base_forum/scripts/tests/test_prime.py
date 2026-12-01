@@ -223,7 +223,7 @@ def test_unchanged_solution_is_still_evaluated_without_git_apply(tmp_path):
 
 def test_runtime_mutation_is_an_explicit_infrastructure_error(tmp_path):
     job, env = plan(tmp_path)
-    (job / ".runtime/package.json").write_text("{}")
+    (job / ".runtime/kernel/package.json").write_text("{}")
     client = FakePrime()
     run(job, env, client)
     result = rp.read_json(next(job.glob("instance_*")) / "result.json")
@@ -580,3 +580,52 @@ def test_no_management_key_is_injected_into_agent_or_verifier(tmp_path):
     assert client.requests[1].secrets == {}
     assert all("PRIME_API_KEY" not in request.secrets for request in client.requests)
     assert all("model-key" not in str(kw) for _, _, kw in client.background)
+
+
+def fake_decorum(root):
+    """A decorum/ folder with M1's subfolders, a non-TypeScript file, and things that must not be snapshotted."""
+    from decorum_pier.agent import RUNTIME_DIR
+    files = {"kernel/src/main.ts": "// main\n", "kernel/src/rulebook.ts": "// rulebook\n",
+             "kernel/src/tools/shared.ts": "// nested\n", "kernel/src/modes/evomas.ts": "// nested\n",
+             "kernel/src/templates/manager.njk": "{{ not typescript }}\n",
+             "kernel/package.json": (RUNTIME_DIR / "package.json").read_text(),
+             "kernel/package-lock.json": (RUNTIME_DIR / "package-lock.json").read_text(),
+             "kernel/test/runtime.test.ts": "// not snapshotted\n", "kernel/node_modules/pkg/index.js": "no",
+             "versions/v000-base0/rulebook.yaml": "visibility: all\n",
+             "versions/v000-base0/rules/posting.ts": "// rule\n"}
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    return root
+
+
+def test_prime_snapshot_and_upload_cover_the_tree_the_pier_adapter_stages(tmp_path, monkeypatch):
+    # B-4 / Q-M1-9: the snapshot mirrors decorum/ as decorum_pier.agent.stage_tree stages it, and the coordinator uploads it.
+    from decorum_pier import agent
+    decorum = fake_decorum(tmp_path / "decorum")
+    monkeypatch.setattr(agent, "RUNTIME_DIR", decorum / "kernel")
+    staged = agent.stage_tree(tmp_path / "pier-stage", decorum)
+    assert {"kernel/src/tools/shared.ts", "kernel/src/modes/evomas.ts", "kernel/src/templates/manager.njk",
+            "versions/v000-base0/rules/posting.ts"} <= set(staged)
+    job, env = plan(tmp_path)
+    snapshot = sorted(p.relative_to(job / ".runtime").as_posix() for p in (job / ".runtime").rglob("*") if p.is_file())
+    assert snapshot == sorted(staged + ["kernel/package-lock.json", "rulebook.yaml"])
+    client = FakePrime()
+    run(job, env, client)
+    uploaded = sorted(remote[len(rp.REMOTE) + 1:] for sb, remote in client.uploads if sb == "sb-1")
+    assert uploaded == sorted(staged + ["instruction.md", "rulebook.yaml"])
+    link = next(c for c in client.commands if "ln -sfn" in c)
+    assert f"{rp.REMOTE}/kernel/node_modules" in link and f"{rp.REMOTE}/kernel/src/rulebook.ts" in link
+    assert f"{rp.REMOTE}/kernel/src/main.ts run" in client.background[0][1]
+    assert rp.read_json(next(job.glob("*/result.json")))["exception_info"] is None
+
+
+def test_prime_snapshot_of_the_repository_holds_every_kernel_source_file(tmp_path):
+    from decorum_pier.agent import RUNTIME_DIR
+    job, _ = plan(tmp_path)
+    src = RUNTIME_DIR / "src"
+    expected = sorted(p.relative_to(src).as_posix() for p in src.rglob("*") if p.is_file())
+    assert sorted(p.relative_to(job / ".runtime/kernel/src").as_posix() for p in (job / ".runtime/kernel/src").rglob("*") if p.is_file()) == expected
+    for name in ("package.json", "package-lock.json"):
+        assert (job / ".runtime/kernel" / name).read_bytes() == (RUNTIME_DIR / name).read_bytes()
+    assert (job / ".runtime/versions/v000-base0").is_dir() == (RUNTIME_DIR.parent / "versions/v000-base0").is_dir()

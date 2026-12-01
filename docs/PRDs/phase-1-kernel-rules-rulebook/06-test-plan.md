@@ -118,6 +118,19 @@ Forum goldens are replaced once, at M4, by design.
 | Q-M1-9 | Launch path | Adapter test: the staged upload contains `src/tools/shared.ts`, `src/modes/evomas.ts` and `versions/v000-base0/rules/*.ts`. Prime plan test: the snapshot contains the same. Docker smoke completes |
 | Q-M1-10 | Sandbox under load | 10,000 hook raises with a 200-entry history while four scripted agents run and the CPU is throttled: zero timeouts, 99th-percentile handler time under 10 ms. Spike report filed |
 
+
+Deviations recorded at M1 (review, 30 November 2026):
+
+- Q-M1-8, rule-key lint: the allowed files are `options.ts`, `rulebook.ts` and also `prompts.ts`, which still
+  holds today's prompt texts that name rule keys; M2 (templates) was folded into M4, so `prompts.ts` keeps them
+  until the templates replace it.
+- Q-M1-8, mutation: the paired behaviour tests that `runtime.test.ts` does not have (the posting and resume
+  values) live in `kernel/test/rules-behaviour.test.ts`, because Q-M1-1 keeps `runtime.test.ts` unchanged. The
+  mutation test pairs each rule with tests in either file.
+- Q-M1-10: "the CPU is throttled" is defined as two child processes that each spin one core for the whole
+  measurement (`DECORUM_Q_M1_10_BURNERS` sets the number), beside the four scripted agents and the other test
+  files `node --test` runs at the same time. The handler time is the sandbox calls of a raise; the test also
+  reports the whole raise (state built and serialised, plus the handlers).
 ### M2 — Templates
 
 | Id | Test | Pass condition |

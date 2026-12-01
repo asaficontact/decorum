@@ -71,7 +71,7 @@ HERE = Path(__file__).resolve().parent
 FIXTURES = HERE / "fixtures"
 JOBS = FIXTURES / "pier-jobs"
 BASE_FORUM = HERE.parents[2]
-RUNTIME = BASE_FORUM / "runtime"
+RUNTIME = BASE_FORUM.parent / "decorum" / "kernel"
 
 REAL = {
     # Few trials, to keep the fixtures near 2 MB: a redacted session entry is still ~500 bytes (ids, usage, cost).

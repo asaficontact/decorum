@@ -6,7 +6,9 @@
     python3 base_forum/scripts/watch.py base_forum/jobs/<job> --once   # print what is there and exit
 
 Reads the files the runtime writes while it works (<trial>/agent/decorum/forum.jsonl and sessions/*/*.jsonl);
-Docker bind-mounts them to the host, so this needs nothing but python3. Ctrl-C to stop.
+Docker bind-mounts them to the host, so this needs nothing but python3. Ctrl-C to stop. Both trace schemas are read
+(trace_schema.py): schema 1, an authority and its workers; schema 2 (from M4), a manager, its members, a plan of
+tasks, rule decisions and requests. An event of a kind it does not know is printed as a generic line.
 """
 
 from __future__ import annotations
@@ -17,6 +19,8 @@ import os
 import sys
 import time
 from pathlib import Path
+
+import trace_schema  # same folder: which schema a trial wrote
 
 COLOR = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
 PALETTE = ["36", "33", "35", "32", "34", "31", "96", "93"]
@@ -52,6 +56,12 @@ class Tail:
         return [line for line in done if line.strip()]
 
 
+# Tool calls whose effect the forum already shows as an event: not printed again as a tool call.
+SHOWN_ELSEWHERE_1 = {"post", "open_thread", "assign_workers", "finish", "close_thread"}
+SHOWN_ELSEWHERE_2 = {"post", "open_thread", "close_thread", "join_thread", "submit_plan", "amend_plan", "assign_task",
+                     "reopen_task", "decide", "claim_task", "close_task", "propose_task"}  # fmt: skip
+
+
 class Trial:
     def __init__(self, path: Path, label: str) -> None:
         self.path = path
@@ -61,6 +71,7 @@ class Trial:
         self.cost: dict[str, float] = {}
         self.colors: dict[str, str] = {}
         self.done = False
+        self.schema: int | None = None  # from the first forum event (trace_schema.detect)
 
     def who(self, agent: str) -> str:
         if agent not in self.colors:
@@ -70,7 +81,10 @@ class Trial:
     def poll(self, quiet: bool) -> list[str]:
         out: list[str] = []
         for line in self.forum.lines():
-            out.append(self.forum_line(json.loads(line)))
+            e = json.loads(line)
+            if self.schema is None:
+                self.schema = trace_schema.detect([e])
+            out.append(self.forum_line2(e) if self.schema == trace_schema.SCHEMA_2 else self.forum_line(e))
         sess_dir = self.path / "agent" / "decorum" / "sessions"
         if not quiet and sess_dir.exists():
             for f in sorted(sess_dir.glob("*/*.jsonl")):
@@ -86,9 +100,103 @@ class Trial:
             except json.JSONDecodeError:
                 return out
             self.done = True
+            if s.get("schema_version") == 2:
+                out.append(paint(self.ended2(s), "1"))
+                return out
             out.append(paint(f"■ trial ended: {s.get('end_reason')}, ${s.get('cost_usd', 0):.2f}, {s.get('duration_sec', 0) / 60:.1f} min, "
                              f"{(s.get('forum') or {}).get('posts', 0)} posts, auto-commit {s.get('auto_committed')}", "1"))  # fmt: skip
         return out
+
+    def ended2(self, s: dict) -> str:
+        """The last line of a schema 2 trial: why it ended, what it cost, its plan, and whether it counts."""
+        tasks = ((s.get("plan") or {}).get("tasks")) or []
+        closed = sum(1 for t in tasks if isinstance(t, dict) and t.get("state") == "closed")
+        valid = "valid" if s.get("valid") else f"INVALID ({s.get('validity')}{', ' + s['infra_reason'] if s.get('infra_reason') else ''})"
+        modes = s.get("rule_modes") or {}
+        return (f"■ trial ended: {s.get('end_reason')}, ${s.get('cost_usd') or 0:.2f}, {(s.get('duration_sec') or 0) / 60:.1f} min, "
+                f"{closed} of {len(tasks)} tasks closed, {len(s.get('members') or [])} members, "
+                f"{s.get('rule_errors', 0)} rule errors, rule mode {s.get('rule_mode')}"
+                f"{' (' + ', '.join(sorted(modes)) + ' described only)' if modes else ''}, {valid}")  # fmt: skip
+
+    def forum_line2(self, e: dict) -> str:
+        """One line for a schema 2 event (trace.schema.json, P1 02 6.2): who acted, and the kind's key fields."""
+        k = e.get("kind")
+        actor = trace_schema.actor_of(e) or "kernel"
+        a = self.who(actor)
+        tid = trace_schema.thread_id(e)
+        where = f" in {tid}" + (f" [{e['thread_type']}]" if e.get("thread_type") else "") if tid else ""
+        try:
+            if k == "trial_started":
+                v, rb, kn = e.get("version") or {}, e.get("rulebook") or {}, e.get("kernel") or {}
+                return paint(f"▶ {a}: trial started, version {v.get('name')}, rulebook {rb.get('name')}, kernel {kn.get('version')}", "1")
+            if k == "plan_submitted":
+                p = e.get("plan") or {}
+                tasks = ", ".join(f"{t.get('id')} {short(t.get('title', ''), 40)} → {t.get('owner') or 'unowned'}" for t in p.get("tasks") or [])
+                team = ", ".join(f"{m.get('name')} ({m.get('role_card') or 'no role card'})" for m in p.get("team") or [])
+                return paint(f"▶ {a} submitted plan r{p.get('revision')}: {tasks}", "1") + (f"; team {team}" if team else "")
+            if k == "plan_amended":
+                ch = e.get("change") or {}
+                rest = ", ".join(f"{x}: {short(v, 80)}" for x, v in ch.items() if x not in ("kind", "task"))
+                return f"  ✎ {a} amended the plan to r{e.get('revision')}: {ch.get('kind')} {ch.get('task') or ''}" + (f" ({rest})" if rest else "")
+            if k == "thread_opened":
+                t = e.get("thread") or {}
+                return paint(f"▶ {t.get('id')} [{t.get('type')}] opened by ", "1") + a + paint(f": {t.get('title')}", "1") + f" — {short(t.get('goal') or '', 120)}"
+            if k == "thread_closed":
+                t = e.get("thread") or {}
+                return paint(f"■ {t.get('id')} [{t.get('type')}] closed by ", "1") + a + paint(f": {short(t.get('closing_summary') or '', 160)}", "1")
+            if k == "thread_joined":
+                return f"  + {a}: {self.who(e.get('member') or '?')} joins {e.get('thread')}" + (f" [{e['thread_type']}]" if e.get("thread_type") else "") + f" ({e.get('cause')})"
+            if k == "post":
+                p = e.get("post") or {}
+                kind = f" ({p.get('kind')})" if p.get("kind") and p.get("kind") != "note" else ""
+                return f"  {p.get('thread')}{' [' + e['thread_type'] + ']' if e.get('thread_type') else ''} {a}{kind}: {short(p.get('text', ''), 300)}"
+            if k == "task_assigned":
+                how = "claimed" if e.get("claim") else "assigned"
+                prev = f" (was {e['previous_owner']})" if e.get("previous_owner") else ""
+                return f"  → {a} {how} {e.get('task')} to {self.who(e.get('assignee') or '?')}{prev}{where}"
+            if k == "member_spawned":
+                return f"  + {a} spawned {self.who(e.get('member') or '?')} ({e.get('role_card') or 'no role card'}) for {e.get('task') or 'no task'}{where}"
+            if k == "task_started":
+                return f"  ▷ {a}: {self.who(e.get('member') or '?')} started {e.get('task')}{where}"
+            if k == "task_closed":
+                ev = f" · evidence: {short(e['evidence'], 160)}" if e.get("evidence") else ""
+                return f"  ✓ {a} closed {e.get('task')} (by {e.get('by')}): {short(e.get('summary') or '', 200)}{ev}"
+            if k == "task_stalled":
+                return paint(f"  ✗ {e.get('task')} stalled ({actor}; member {e.get('member')}): {short(e.get('last_text') or '', 160)}", "33")
+            if k in ("task_reopened", "task_cancelled"):
+                verb = "reopened" if k == "task_reopened" else "cancelled"
+                return f"  {'↺' if verb == 'reopened' else '✗'} {a} {verb} {e.get('task')} (by {e.get('by')}): {short(e.get('reason') or '', 160)}"
+            if k == "decision":
+                also = [*(e.get("also_refused") or []), *(e.get("also_deferred") or [])]
+                rule = f"{e.get('rule')} = {json.dumps(e.get('value'))}" + (f"; also {', '.join(also)}" if also else "")
+                target = f" on {e['task']}" if e.get("task") else ""
+                if e.get("effect") == "defer":
+                    return paint(f"  ? deferred {actor} {e.get('tool')}{target} ({rule}), request {e.get('request')}: {short(e.get('reason') or '', 160)}", "33")
+                return paint(f"  ! refused {actor} {e.get('tool')}{target} ({rule}): {short(e.get('reason') or '', 160)}", "31")
+            if k == "notification":
+                flags = "dropped" if e.get("dropped") else "queued" if e.get("queued") else "sent"
+                to = ", ".join(e.get("recipients") or []) or "nobody"
+                return paint(f"  » {e.get('rule')} = {json.dumps(e.get('value'))} told {to} ({flags}; about {actor}): {short(e.get('text') or '', 160)}", "36")
+            if k == "routing":
+                return paint(f"  » {e.get('rule')} = {json.dumps(e.get('value'))} routed #{e.get('message_seq')} from {actor}: "
+                             f"deliver {', '.join(e.get('deliver') or []) or 'none'}; queue {', '.join(e.get('queue') or []) or 'none'}", "2")  # fmt: skip
+            if k == "quiescent":
+                return paint(f"  … {actor}: quiescent, waiting {', '.join(e.get('waiting') or []) or 'nobody'}", "2")
+            if k == "request_opened":
+                return paint(f"  ? {e.get('request')} opened by {a} ({e.get('requester')} asks {e.get('approver')}; rule {e.get('rule')} on {e.get('hook')}): "
+                             f"{short(e.get('question') or '', 160)}", "33")  # fmt: skip
+            if k == "request_closed":
+                return paint(f"  ? {e.get('request')} {e.get('state')} by {actor}" + (f": {short(e['note'], 160)}" if e.get("note") else ""), "33")
+            if k == "rule_error":
+                return paint(f"  !! rule error in {e.get('rule')} on {e.get('hook')} ({e.get('code')}; {actor}): {short(e.get('message') or '', 160)}", "1;31")
+            if k == "limit_stop":
+                return paint(f"■ {actor}: limit {e.get('limit')} stopped the trial: {short(e.get('reason') or '', 160)}", "1;31")
+            if k == "note":
+                return f"  · {self.who(e.get('agent') or actor)}: {short(e.get('text', ''), 160)}"
+        except (AttributeError, TypeError, ValueError):
+            pass  # a known kind with an unexpected shape: the generic line below
+        rest = {x: v for x, v in e.items() if x not in ("seq", "at", "kind", "actor")}
+        return f"  · {a}: {k} {short(json.dumps(rest, ensure_ascii=False), 160)}"
 
     def forum_line(self, e: dict) -> str:
         k = e.get("kind")
@@ -127,20 +235,17 @@ class Trial:
         cost = ((msg.get("usage") or {}).get("cost") or {}).get("total") or 0.0
         self.cost[agent] = self.cost.get(agent, 0.0) + cost
         lines = []
+        schema2 = self.schema == trace_schema.SCHEMA_2
+        shown = SHOWN_ELSEWHERE_2 if schema2 else SHOWN_ELSEWHERE_1
         for c in msg.get("content") or []:
-            if c.get("type") != "toolCall" or c.get("name") in {
-                "post",
-                "open_thread",
-                "assign_workers",
-                "finish",
-                "close_thread",
-            }:
+            if c.get("type") != "toolCall" or c.get("name") in shown:
                 continue
             args = c.get("arguments") or {}
             detail = (
                 args.get("command")
                 or args.get("path")
                 or args.get("thread")
+                or (args.get("task") or args.get("request") if schema2 else None)
                 or json.dumps(args)[:120]
             )
             lines.append(paint(f"    {agent} › {c['name']} {short(detail, 140)}", "2"))

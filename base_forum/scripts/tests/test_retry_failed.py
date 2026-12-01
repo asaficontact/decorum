@@ -472,3 +472,44 @@ def test_naming_a_task_never_picks_its_graded_attempts(tmp_path: Path) -> None:
         (r["task"], r["trial"]) for r in picked
     ]
     assert ("c-crash", "c-crash__x1") in [(r["task"], r["trial"]) for r in picked]
+
+
+def _tree(root: Path) -> dict[str, bytes]:
+    return {p.relative_to(root).as_posix(): (p.read_bytes() if p.is_file() else b"<dir>") for p in sorted(root.rglob("*"))}
+
+
+def _with_kwargs(job: Path, **kwargs) -> None:
+    cfg = json.loads((job / "config.json").read_text())
+    cfg["agents"][0]["kwargs"].update(kwargs)
+    (job / "config.json").write_text(json.dumps(cfg))
+
+
+@pytest.mark.parametrize("flags", [["--yes"], ["--dry-run"], ["--yes", "--graded-errors", "--force"]])
+def test_a_pre_phase_1_job_is_refused_with_the_b7_message_and_nothing_changes(tmp_path: Path, flags: list[str]) -> None:
+    """Q-M3-6 (W3.7, B-7): a job whose config has `rulebook` and no `version` stops, names the tag pre-phase1, exits 2."""
+    job = make_job(tmp_path)
+    _with_kwargs(job, rulebook="base-0")
+    before = _tree(tmp_path)
+    r = run([str(job), *flags], env={**os.environ, "PATH": str(tmp_path / "no-pier")})
+    assert r.returncode == 2
+    assert "pre-phase1" in r.stderr and "before phase 1" in r.stderr and "Nothing was changed" in r.stderr
+    assert r.stdout == ""
+    assert _tree(tmp_path) == before and not (job / ".attempts").exists()
+
+
+def test_which_jobs_are_pre_phase_1() -> None:
+    kw = lambda **k: {"agents": [{"import_path": "decorum_pier:DecorumForum", "kwargs": k}]}  # noqa: E731
+    assert rf.is_pre_phase1(kw(rulebook="base-0", worker_model="m/x"))
+    assert not rf.is_pre_phase1(kw(version="v000-base0"))
+    assert not rf.is_pre_phase1(kw(rulebook="base-0", version="v000-base0"))
+    assert not rf.is_pre_phase1({**kw(rulebook="base-0"), "decorum": {"version": "v000-base0"}}), "the B-6 record decides"
+    assert not rf.is_pre_phase1(kw()), "no rulebook kwarg: the run used the adapter's default, not a named rulebook"
+    assert not rf.is_pre_phase1({})
+
+
+def test_a_phase_1_job_with_a_version_is_retried_as_before(tmp_path: Path) -> None:
+    job = make_job(tmp_path)
+    _with_kwargs(job, version="v000-base0")
+    r = run([str(job), "--dry-run"])
+    assert r.returncode == 0, r.stderr
+    assert "pier job resume" in r.stdout and "pre-phase1" not in r.stderr

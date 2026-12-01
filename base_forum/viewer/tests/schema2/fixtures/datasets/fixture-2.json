@@ -1,0 +1,11 @@
+{
+  "name": "Fixture 2",
+  "benchmark": "swebenchpro",
+  "description": "The two tasks of the trace schema 2 contract fixtures (layouts.md 8.6).",
+  "how": "decorum/evolver/contracts/fixtures",
+  "created_at": "2026-12-02T00:00:00+00:00",
+  "tasks": [
+    "instance_fixture__alpha-1111111111111111111111111111111111111111-v0000000000000000000000000000000000000000",
+    "instance_fixture__beta-2222222222222222222222222222222222222222-v0000000000000000000000000000000000000000"
+  ]
+}
