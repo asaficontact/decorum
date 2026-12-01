@@ -60,7 +60,7 @@ import yaml
 import collect
 from loop import dataset_file, decisions, evolve, hashes, leak, workspace
 from loop import proposer as proposer_lib
-from loop.archive import Archive, ArchiveError, read_json, write_json_atomic, write_text_atomic
+from loop.archive import Archive, ArchiveError, read_json, write_text_atomic
 from loop.backend import Backend, CheckResult, EvalRequest, git_head, run_process_group
 
 EVOLVER = Path(__file__).resolve().parents[1]
@@ -572,7 +572,7 @@ def write_report(ctx: evolve.Ctx, args, trials: list[Trial], notes: list[str], s
               f"- session log: `{run_dir / result['log']}`"]
     else:
         L.append("- no session result (see Outcome)")
-    L += [f"- ledger, proposer buckets: " + (", ".join(f"{e['id']} ${e['usd']} ({e['source']})" for e in session_cost)
+    L += ["- ledger, proposer buckets: " + (", ".join(f"{e['id']} ${e['usd']} ({e['source']})" for e in session_cost)
                                              or "none")]
     L += ["", "## Stage 0", ""]
     if size:
