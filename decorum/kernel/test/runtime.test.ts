@@ -19,10 +19,15 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { createAgent } from "../src/agents.ts";
 import { currentBrief, fauxMessage, identifyAgent, turnOf } from "../src/faux.ts";
 import type { AgentScript, ScriptedCall, ScriptTurn } from "../src/testing.ts";
 import { mentionsIn } from "../src/forum.ts";
 import type { Schema2Event } from "../src/trace.ts";
+import type { ForumRuntime } from "../src/trial.ts";
+import { DEFAULT_PORTS } from "../src/trial.ts";
+import { ManualScheduler } from "../src/scheduler.ts";
+import { TICK_SEC } from "../src/constants.ts";
 import type { Policy } from "./helpers.ts";
 import { call, gitOut, managerScript as managerScriptOf, memberScript as memberScriptOf, plan, planTask, runTrial, say, workThread } from "./helpers.ts";
 
@@ -57,6 +62,10 @@ interface S2 {
 	members: Array<{ name: string; tasks: string[]; state: string; session_file: string | null; usage: { llmCalls: number } }>;
 	manager: { session_file: string | null; usage: { llmCalls: number } };
 	manager_wakes: number;
+	valid: boolean;
+	validity: string;
+	infra_reason: string | null;
+	model_call_retries: { total: number; exhausted: number };
 	rules: { [key: string]: { by_hook: { [hook: string]: { refuse: number } } } };
 }
 const s2 = (x: unknown) => x as S2;
@@ -106,6 +115,7 @@ test("single mode is one pi agent with no forum tools", async () => {
 
 test("the dollar limit stops every agent with limit_stop, and what was done is still committed", async () => {
 	let calls = 0;
+	const lines: string[] = [];
 	const { summary, repo, outDir } = await runTrial(
 		{
 			manager: ({ step }) => {
@@ -114,10 +124,13 @@ test("the dollar limit stops every agent with limit_stop, and what was done is s
 				return call("bash", { command: "true" });
 			},
 		},
-		{ set: { "forum.manager.edits": true, "forum.team.min": 0, "limits.usd_per_trial": 0.05 }, cost: { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 } },
+		{ set: { "forum.manager.edits": true, "forum.team.min": 0, "limits.usd_per_trial": 0.05 }, cost: { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 }, extra: { log: (l) => lines.push(l) } },
 	);
 	const s = s2(summary);
 	assert.equal(s.end_reason, "limits.usd_per_trial");
+	// N-2 (M4 review): runtime.log names the limit as forum mode does
+	assert.ok(lines.some((l) => l.includes("] stopping: limits.usd_per_trial: ")), lines.join("\n"));
+	assert.ok(!lines.some((l) => l.includes("budget.usd_per_trial")));
 	assert.ok(s.cost_usd >= 0.05);
 	assert.ok(calls < 50, `stopped promptly (${calls} calls)`);
 	assert.ok(existsSync(join(repo, "partial.txt")));
@@ -379,3 +392,111 @@ test("two spawning tool calls in one message share the name counter: no name is 
 	assert.deepEqual(spawned.sort(), ["m1", "m2"], "the second submit_plan is an error; nothing is spawned twice");
 });
 
+
+test("B-2 (M4 review): a model call that fails with an error pi does not retry makes the trial infra_invalid, model_api", async () => {
+	// a 429 for an exhausted balance: pi's retry patterns class "billing" as not retryable, so no auto_retry_* event
+	const broke = fauxAssistantMessage("", { stopReason: "error", errorMessage: '429 {"error":"Your account is suspended due to insufficient balance; check your billing details"}' });
+	const { summary } = await runTrial({ manager: () => broke }, { set: { "forum.team.min": 0 } });
+	const s = s2(summary);
+	assert.equal(s.end_reason, "manager_done");
+	assert.deepEqual([s.valid, s.validity, s.infra_reason], [false, "infra_invalid", "model_api"]);
+	assert.deepEqual(s.model_call_retries, { total: 0, exhausted: 1 });
+});
+
+test("B-2 (M4 review): a failed model call that pi retries successfully leaves the trial valid", async () => {
+	let n = 0;
+	const flaky = () => (n++ === 0 ? fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 service unavailable" }) : say("Done."));
+	const { summary } = await runTrial({ manager: flaky }, { set: { "forum.team.min": 0 } });
+	const s = s2(summary);
+	assert.deepEqual([s.end_reason, s.valid, s.validity, s.infra_reason], ["manager_done", true, "valid", null]);
+	assert.deepEqual(s.model_call_retries, { total: 1, exhausted: 0 });
+});
+
+test("S-2 (M4 review): a member whose session cannot be created is stopped and its task stalled; the trial does not wait on it until the wall clock", async () => {
+	let runtime!: ForumRuntime;
+	const { summary, outDir } = await runTrial(
+		{
+			manager: ({ step }) => {
+				if (step === 0) return call("submit_plan", plan([planTask("m1")], ["m1"]));
+				return runtime.plan.tasks.get("K1")?.state === "stalled" ? say("K1 stalled; ending.") : call("wait", { timeout_sec: 30 });
+			},
+		},
+		{
+			set: { "forum.team.min": 0 },
+			extra: {
+				wallClockSec: 10,
+				ports: {
+					createAgent: (rt, spec) => (spec.role === "member" ? Promise.reject(new Error("worktree setup failed")) : createAgent(rt, spec)),
+				},
+			},
+			onRuntime: (r) => (runtime = r),
+		},
+	);
+	const s = s2(summary);
+	assert.equal(s.end_reason, "manager_done");
+	const m1 = s.members.find((m) => m.name === "m1")!;
+	assert.equal(m1.state, "stopped");
+	const evs = events(outDir);
+	assert.ok(evs.some((e) => e.kind === "task_stalled" && e.task === "K1" && e.member === "m1"), "K1 is stalled");
+	assert.ok(evs.some((e) => e.kind === "note" && /m1 could not be created \(worktree setup failed\)/.test(String(e.text))), "a kernel note says why");
+	assert.ok(!evs.some((e) => e.kind === "member_spawned"), "no session, no member_spawned");
+});
+
+test("S-4 (M4 review): an error in the clock.tick timer stops the trial with end_reason error and a summary (infra_invalid, kernel_crash)", async () => {
+	const scheduler = new ManualScheduler();
+	let open!: () => void;
+	const gate = new Promise<void>((resolve) => (open = resolve));
+	let asked = false;
+	const run = runTrial(
+		{
+			manager: async () => {
+				asked = true;
+				await gate;
+				return say("Done.");
+			},
+		},
+		{
+			set: { "forum.team.min": 0 },
+			extra: { scheduler },
+			onRuntime: (r) => {
+				const raise = r.raise.bind(r);
+				r.raise = ((hook, fields, at, opts) => {
+					if (hook === "clock.tick") throw new Error("a rule host fault");
+					return raise(hook, fields, at, opts);
+				}) as typeof r.raise;
+			},
+		},
+	);
+	while (!asked) await new Promise((resolve) => setImmediate(resolve));
+	await scheduler.advance(TICK_SEC * 1000); // without the catch, the throw escapes the timer here
+	open();
+	const { summary, outDir } = await run;
+	const s = s2(summary);
+	assert.deepEqual([s.end_reason, s.valid, s.validity, s.infra_reason], ["error", false, "infra_invalid", "kernel_crash"]);
+	assert.ok(existsSync(join(outDir, "summary.json")));
+	assert.ok(events(outDir).some((e) => e.kind === "note" && /clock\.tick failed: a rule host fault/.test(String(e.text))));
+});
+
+test("S-4 (M4 review): a failure while building the summary writes it again with end_reason error", async () => {
+	let first = true;
+	const { summary, outDir } = await runTrial(
+		{ manager: () => say("Done.") },
+		{
+			set: { "forum.team.min": 0 },
+			extra: {
+				ports: {
+					buildSummary: (rt, x) => {
+						if (first) {
+							first = false;
+							throw new Error("a summary fault");
+						}
+						return DEFAULT_PORTS.buildSummary(rt, x);
+					},
+				},
+			},
+		},
+	);
+	const s = s2(summary);
+	assert.deepEqual([s.end_reason, s.validity, s.infra_reason], ["error", "infra_invalid", "kernel_crash"]);
+	assert.equal(JSON.parse(readFileSync(join(outDir, "summary.json"), "utf8")).end_reason, "error");
+});

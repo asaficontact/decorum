@@ -88,7 +88,8 @@ function mulberry32(seed: number): () => number {
 	};
 }
 
-// The full property is 200 combinations (06 Q-M4-17); the default here is 20 to fit the suite's time on one machine.
+// The full property is 200 combinations (06 Q-M4-17); the default here is 20 to fit the suite's time on one machine
+// (DECORUM_PROPERTY_RUNS=200 runs it in full; 06-test-plan.md, M4 deviations).
 const RUNS = Number(process.env.DECORUM_PROPERTY_RUNS ?? 20);
 
 test(`Q-M4-17: for ${RUNS} random combinations of base rule values the smoke trial ends before the wall clock`, { timeout: RUNS * 120_000 }, async () => {

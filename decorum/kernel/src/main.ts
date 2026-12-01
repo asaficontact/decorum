@@ -180,6 +180,11 @@ async function main(argv: string[]): Promise<number> {
 	if (commitPolicy !== "commit" && commitPolicy !== "leave") throw new ConfigError(`--commit-policy must be commit or leave, got "${commitPolicy}".`);
 	const wallClockSec = v["wall-clock-sec"] === undefined ? undefined : Number(v["wall-clock-sec"]);
 	if (wallClockSec !== undefined && !(wallClockSec > 0)) throw new ConfigError(`--wall-clock-sec must be a positive number of seconds.`);
+	const wakesText = v["max-authority-wakes"];
+	const maxAuthorityWakes = wakesText === undefined ? undefined : Number(wakesText);
+	if (maxAuthorityWakes !== undefined && (wakesText!.trim() === "" || !Number.isInteger(maxAuthorityWakes) || maxAuthorityWakes < 0)) {
+		throw new ConfigError(`--max-authority-wakes must be a whole number of wakes (0 or more), got "${wakesText}".`);
+	}
 	mkdirSync(outDir, { recursive: true });
 	const logFile = join(outDir, "runtime.log");
 	const log = (line: string) => {
@@ -232,7 +237,7 @@ async function main(argv: string[]): Promise<number> {
 		workDir,
 		commitPolicy,
 		wallClockSec,
-		maxAuthorityWakes: v["max-authority-wakes"] ? Number(v["max-authority-wakes"]) : undefined,
+		...(maxAuthorityWakes !== undefined ? { maxAuthorityWakes } : {}),
 		agentsPerLayer,
 		instanceId: v["instance-id"],
 		aggregatorReserve,

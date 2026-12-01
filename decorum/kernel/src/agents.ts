@@ -169,6 +169,7 @@ export async function createAgent(rt: ForumRuntime, spec: {
 	// The member's record (stream C) carries the hash too (S-5, summary members[]).
 	const rec = rt.members.get(spec.name);
 	if (rec) rec.system_prompt_sha256 = handle.systemPromptSha256;
+	let unretriedError = false;
 	session.subscribe((ev) => {
 		if (ev.type === "tool_execution_end") {
 			if (rt.o.mode === "forum") {
@@ -179,15 +180,26 @@ export async function createAgent(rt: ForumRuntime, spec: {
 		}
 		// B-6: pi's retries of a failed model call. `total` counts calls retried at least once; `exhausted` calls
 		// whose retries ran out (a retry cancelled by a stop is not exhaustion). Every mode (TR-7 validity).
+		// A failed call pi does not retry at all (a non-retryable provider error, e.g. a 429 "insufficient balance ...
+		// billing"; no auto_retry_* event) has no retry left either: it counts as exhausted when the run settles with it
+		// still the last answer (M4 review B-2). A retry, a later answer or a compaction (context overflow) clears it.
 		if (ev.type === "auto_retry_start") {
+			unretriedError = false;
 			if (ev.attempt === 1) rt.stats.model_call_retries.total++;
 			return;
 		}
 		if (ev.type === "auto_retry_end") {
+			unretriedError = false;
 			if (!ev.success && ev.finalError !== "Retry cancelled") rt.stats.model_call_retries.exhausted++;
 			return;
 		}
+		if (ev.type === "agent_settled") {
+			if (unretriedError) rt.stats.model_call_retries.exhausted++;
+			unretriedError = false;
+			return;
+		}
 		if (ev.type === "compaction_end") {
+			unretriedError = false;
 			// Compaction is an LLM call too, and on a large context an expensive one.
 			const cu = ev.result?.usage;
 			if (cu) {
@@ -224,6 +236,7 @@ export async function createAgent(rt: ForumRuntime, spec: {
 			handle.answer = textOut;
 		}
 		if (m.stopReason === "error" && m.errorMessage) handle.errors.push(m.errorMessage);
+		unretriedError = m.stopReason === "error";
 		raiseUsage(rt, spec.name, delta);
 		const d = checkBudget(limitsOf(rt), state(rt));
 		if (!d.ok) stop(rt, d.rule, d.reason);

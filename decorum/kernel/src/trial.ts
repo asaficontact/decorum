@@ -377,12 +377,13 @@ export class ForumRuntime {
 		const scheduler = opts.scheduler ?? realScheduler;
 		const now = opts.now ?? (() => scheduler.now());
 		this.o = {
-			maxAuthorityWakes: MANAGER_WAKES_MAX,
-			maxWorkerNudges: WORKER_NUDGES_MAX,
-			commitPolicy: "commit",
 			wallClockSec: undefined as unknown as number,
-			instanceId: "",
 			...opts,
+			// an option given as undefined (main.ts passes every flag, given or not) keeps its default (B-1 of the M4 review)
+			maxAuthorityWakes: opts.maxAuthorityWakes ?? MANAGER_WAKES_MAX,
+			maxWorkerNudges: opts.maxWorkerNudges ?? WORKER_NUDGES_MAX,
+			commitPolicy: opts.commitPolicy ?? "commit",
+			instanceId: opts.instanceId ?? "",
 			agentsPerLayer: opts.agentsPerLayer ?? (isEvomas(opts.mode) ? DEFAULT_AGENTS[opts.mode] : 0),
 			aggregatorReserve: opts.aggregatorReserve ?? (isEvomas(opts.mode) ? DEFAULT_RESERVE[opts.mode] : 0),
 			workDir: opts.workDir ?? WORK_DIR_DEFAULT,
@@ -520,16 +521,44 @@ export class ForumRuntime {
 			log(this, `error: ${errorText(e)}`);
 		}
 		if (this.stopped) endReason = this.stopped;
-		this.stopTicks();
-		await stopAll(this, this.stopped ? this.stopReason : "The manager ended the trial.");
-		if (this.wallTimer) this.scheduler.clearTimeout(this.wallTimer);
-		const { autoCommitted, commitsUndone } = this.finishGit(baseSha);
-		// F-21: every request still pending expires at trial end
-		if ([...this.requests.all.values()].some((r) => r.state === "pending")) this.requests.expire(new Date(this.o.now()).toISOString(), true);
-		const members = finalizeMembers(this);
-		const summary = this.ports.buildSummary(this, { startedIso, baseSha, endReason: forumEndReason(endReason), autoCommitted, commitsUndone, members });
-		writeFileSync(join(this.o.outDir, SUMMARY_FILE), JSON.stringify(summary, null, 2) + "\n");
-		for (const a of this.agents.values()) a.session.dispose();
+		// M4 review S-4: a failure in the wrap-up (stopping, git, request expiry, the summary) still leaves a
+		// summary.json, with end_reason `error` (validity `infra_invalid`, `kernel_crash`)
+		const crashed = (what: string, e: unknown) => {
+			endReason = "error";
+			this.errors.push(`${what}: ${errorText(e)}`);
+			log(this, `error: ${what}: ${errorText(e)}`);
+		};
+		let git = { autoCommitted: false, commitsUndone: 0 };
+		try {
+			this.stopTicks();
+			await stopAll(this, this.stopped ? this.stopReason : "The manager ended the trial.");
+			if (this.wallTimer) this.scheduler.clearTimeout(this.wallTimer);
+			git = this.finishGit(baseSha);
+			// F-21: every request still pending expires at trial end
+			if ([...this.requests.all.values()].some((r) => r.state === "pending")) this.requests.expire(new Date(this.o.now()).toISOString(), true);
+		} catch (e) {
+			crashed("the end of the trial failed", e);
+		}
+		const writeSummary = () => {
+			const s = this.ports.buildSummary(this, { startedIso, baseSha, endReason: forumEndReason(endReason), ...git, members: finalizeMembers(this) });
+			writeFileSync(join(this.o.outDir, SUMMARY_FILE), JSON.stringify(s, null, 2) + "\n");
+			return s;
+		};
+		let summary: ReturnType<ForumPorts["buildSummary"]>;
+		try {
+			summary = writeSummary();
+		} catch (e) {
+			// once more as a crash; a second failure propagates (exit 1: the collector classes a missing summary, E-16)
+			crashed("writing summary.json failed", e);
+			summary = writeSummary();
+		}
+		for (const a of this.agents.values()) {
+			try {
+				a.session.dispose();
+			} catch (e) {
+				log(this, `${a.name}: dispose failed: ${errorText(e)}`);
+			}
+		}
 		const cost = [...this.agents.values()].reduce((s, a) => s + a.usage.costUsd, 0);
 		log(this, `done: end_reason=${forumEndReason(endReason)} cost=$${cost.toFixed(4)} members=${this.members.size} tasks=${this.plan.tasks.size} threads=${this.forum.threads().length}`);
 		return summary;
@@ -554,8 +583,17 @@ export class ForumRuntime {
 			this.tickTimer = null;
 			if (this.stopped) return;
 			const elapsed = Math.round((this.o.now() - this.startedAtMs) / 1000);
-			this.raise("clock.tick", { actor: KERNEL, thread: null, task: null, elapsed_sec: elapsed }, { agent: "kernel", tool: "clock.tick" });
-			checkQuiescence(this);
+			try {
+				this.raise("clock.tick", { actor: KERNEL, thread: null, task: null, elapsed_sec: elapsed }, { agent: "kernel", tool: "clock.tick" });
+				checkQuiescence(this);
+			} catch (e) {
+				// a throw in a timer callback would end the process with no summary.json (M4 review S-4): stop the
+				// trial instead; its end reason is `error` (validity `infra_invalid`, `kernel_crash`)
+				this.errors.push(`clock.tick failed: ${errorText(e)}`);
+				log(this, `error: clock.tick failed: ${errorText(e)}`);
+				this.stop("error", `clock.tick failed: ${errorText(e)}`);
+				return;
+			}
 			if (!this.stopped) this.tickTimer = this.scheduler.setTimeout(tick, TICK_SEC * 1000);
 		};
 		this.tickTimer = this.scheduler.setTimeout(tick, TICK_SEC * 1000);

@@ -268,6 +268,14 @@ Deviations recorded at M4 (integration, 1 December 2026):
   Enabling it also runs the whole suite a second time inside `test_all.sh`.
 - Kernel fix found by the no-lost-wake successor: the manager's `wait` returns with the no-work notice when its
   last working member goes idle while it waits (before, only the wait's timeout ended it).
+- Q-M4-17 property run counts (M4 review S-3): the orderings property (`liveness-property.test.ts`: close,
+  reopen, mention, `wait` and deferred close across four members, team.max_live 2, seeded) runs 50 orderings by
+  default and the full 500 with `DECORUM_ORDERINGS_RUNS=500`; the rule-value property
+  (`rules-behaviour-smoke.test.ts`) runs 20 combinations by default and the full 200 with
+  `DECORUM_PROPERTY_RUNS=200`. The defaults keep `test_all.sh` fast on one machine; both full counts pass.
+- Kernel fix found by the orderings property: a task started for an idle (spawned) owner, e.g. a reopened task,
+  now raises `member.resume` (H-9, cause `task_started`) before the brief, so team.max_live holds; a refusal
+  leaves the task pending and the start is retried when a member goes idle.
 
 ### M5 — Readers
 

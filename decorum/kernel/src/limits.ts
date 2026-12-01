@@ -87,7 +87,8 @@ export function stop(rt: ForumRuntime, rule: string, reason: string, agent = "ru
 			else rt.trace.emit({ kind: "note", agent: "kernel", text: `stopping: ${rule}: ${reason}` });
 		}
 	}
-	log(rt, `stopping: ${rule}: ${reason}`);
+	// forum mode names a limit as schema 2 does (`limits.*`); the comparison modes keep their `budget.*` lines
+	log(rt, `stopping: ${rt.legacy === null ? limitName(rule) : rule}: ${reason}`);
 	rt.abort.abort();
 	for (const a of rt.agents.values()) {
 		if (a.waiting) {

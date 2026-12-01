@@ -79,6 +79,27 @@ test("--faux smoke runs a whole forum v2 trial (base-1) from the command line an
 	for (const k of ["K1", "K2", "K3"]) assert.match(files, new RegExp(`DECORUM_SMOKE_${k}\\.md`));
 });
 
+test("B-1 (M4 review): without --max-authority-wakes the manager wake limit (MANAGER_WAKES_MAX = 60) holds on the command line", () => {
+	// the smoke manager ends its turn once its work is done; team.min=4 (its plan starts 3 members) refuses trial.end
+	// each time, so it is sent back until the wake limit ends the trial, well before the 20 s wall clock
+	const out = tempDir();
+	const r = cli(["run", "--version-dir", V, "--instruction", "Write smoke files.", "--repo", gitRepo(), "--out", out, "--work-dir", tempDir(), "--faux", "smoke",
+		"--set", "forum.team.min=4", "--wall-clock-sec", "20"]);
+	assert.equal(r.code, 0, r.err);
+	const s = JSON.parse(readFileSync(join(out, "summary.json"), "utf8"));
+	assert.equal(s.end_reason, "manager_wake_limit");
+	assert.equal(s.manager_wakes, 60);
+	assert.equal(s.kernel.constants.MANAGER_WAKES_MAX, 60);
+	// the flag, when given, still sets the limit
+	const out2 = tempDir();
+	const r2 = cli(["run", "--version-dir", V, "--instruction", "Write smoke files.", "--repo", gitRepo(), "--out", out2, "--work-dir", tempDir(), "--faux", "smoke",
+		"--set", "forum.team.min=4", "--wall-clock-sec", "20", "--max-authority-wakes", "2"]);
+	assert.equal(r2.code, 0, r2.err);
+	const s2 = JSON.parse(readFileSync(join(out2, "summary.json"), "utf8"));
+	assert.deepEqual([s2.end_reason, s2.manager_wakes], ["manager_wake_limit", 2]);
+	assert.equal(cli(["run", "--version-dir", V, "--instruction", "x", "--repo", gitRepo(), "--out", tempDir(), "--faux", "smoke", "--max-authority-wakes", "lots"]).code, 2);
+});
+
 test("--min-workers, --max-workers, --max-live-workers and --budget-usd are --set aliases in forum mode (R-25): the resolved rulebook and rulebook_overrides carry them", () => {
 	const repo = gitRepo();
 	const out = tempDir();

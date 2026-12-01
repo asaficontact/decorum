@@ -476,8 +476,11 @@ export interface Validity {
 
 /**
  * TR-5 / TR-7: `rule_invalid` when a rule erred (takes precedence); `infra_invalid` when the trial ended on `error`
- * (`kernel_crash`) or `signal`, or a model call ran out of retries (`model_api`); else `valid`. The comparison modes
- * pass `ruleErrors: 0` (they load no rule file), so they are never `rule_invalid`.
+ * (`kernel_crash`) or `signal`, or a model call ran out of retries (`model_api`); else `valid`. A model call that
+ * failed with an error pi does not retry (no retry was possible: a non-retryable provider error such as a 429 for an
+ * exhausted balance) counts in `retriesExhausted` too (agents.ts; M4 review B-2): one such call, from any agent,
+ * makes the trial `infra_invalid` / `model_api`, as one exhausted retry does. The comparison modes pass
+ * `ruleErrors: 0` (they load no rule file), so they are never `rule_invalid`.
  */
 export function validityOf(x: { ruleErrors: number; endReason: string; retriesExhausted: number }): Validity {
 	if (x.ruleErrors > 0) return { valid: false, validity: "rule_invalid", infra_reason: null };

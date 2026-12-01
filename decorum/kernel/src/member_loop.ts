@@ -229,7 +229,28 @@ export function startTask(rt: ForumRuntime, t: TaskRecord): boolean {
 		if (!spawnMember(rt, rec, "task", t.assigned_by_call, t)) return false;
 		return true;
 	}
+	// an idle member handed a brief is woken (H-9; team.max_live counts it from now): a refusal leaves the task
+	// pending, and onMemberIdle retries the start (Q-M4-17 orderings property: a reopened task of an idle owner)
+	if (rec.state === "idle" && !resumeAllowed(rt, rec, { thread: t.thread, task: t.id, cause: "task_started" })) return false;
 	beginTask(rt, rec, t);
+	return true;
+}
+
+/** H-9 for one member: a real raise the first time, a probe on a retry with the same refusal (adopted resolution 1). */
+function resumeAllowed(rt: ForumRuntime, rec: MemberRecord, at: { readonly thread: string | null; readonly task: string | null; readonly cause: string }): boolean {
+	const fields = { actor: KERNEL, thread: refOf(rt, at.thread), task: at.task, member: rec.name, cause: at.cause };
+	const where = { agent: "kernel", tool: "member.resume" };
+	let o;
+	if (rec.resume_refused != null) {
+		const p = rt.probe("member.resume", fields);
+		if (p.effect === "refuse" && p.reason === rec.resume_refused) return false;
+		o = rt.promote(p, where);
+	} else o = rt.raise("member.resume", fields, where);
+	if (o.effect === "refuse") {
+		rec.resume_refused = o.reason ?? "";
+		return false;
+	}
+	rec.resume_refused = null;
 	return true;
 }
 
@@ -310,8 +331,27 @@ export function spawnMember(rt: ForumRuntime, rec: MemberRecord, cause: "task" |
 	rt.assignLock = run.catch((e: unknown) => {
 		rt.errors.push(`spawn of ${rec.name} failed: ${errorText(e)}`);
 		log(rt, `spawn of ${rec.name} failed: ${errorText(e)}`);
+		spawnFailed(rt, rec, errorText(e));
 	});
 	return true;
+}
+
+/**
+ * A spawn whose session could not be created (M4 review S-2): the member was marked live before the await (F-12a),
+ * so without this it would count as working for the rest of the trial and the manager would wait on it until the
+ * wall clock. A kernel `note` says why; the member is stopped (no task starts on it again, startTask); its task in
+ * progress is stalled (`task_stalled`, routed to the manager, who may reassign it); the manager is woken when no
+ * member is live any more.
+ */
+function spawnFailed(rt: ForumRuntime, rec: MemberRecord, why: string): void {
+	setMemberState(rt, rec, "stopped");
+	if (rt.stopped) return;
+	rt.trace.emit({ kind: "note", agent: "kernel", text: `The session of ${rec.name} could not be created (${why}); ${rec.name} is stopped.` });
+	const cur = rec.current_task !== null ? rt.plan.tasks.get(rec.current_task) : undefined;
+	if (cur !== undefined && cur.state === "in_progress") stallTask(rt, rec, cur, "");
+	else rec.current_task = null;
+	rec.pending_prompt = null;
+	onMemberIdle(rt);
 }
 
 /** The asynchronous part of a spawn (in the action queue): worktree, prompt, session, trace, auto joins, first prompt. */
@@ -472,19 +512,7 @@ export function wakeMember(rt: ForumRuntime, name: string, cause: string): boole
 	const h = rec.handle ?? null;
 	if (h === null || h.loop || rec.state === "stopped" || rec.state === "unspawned") return false;
 	const cur = rt.plan.currentTaskOf(name);
-	const fields = { actor: KERNEL, thread: refOf(rt, cur?.thread ?? null), task: cur?.id ?? null, member: name, cause };
-	const where = { agent: "kernel", tool: "member.resume" };
-	let o;
-	if (rec.resume_refused != null) {
-		const p = rt.probe("member.resume", fields);
-		if (p.effect === "refuse" && p.reason === rec.resume_refused) return false;
-		o = rt.promote(p, where);
-	} else o = rt.raise("member.resume", fields, where);
-	if (o.effect === "refuse") {
-		rec.resume_refused = o.reason ?? "";
-		return false;
-	}
-	rec.resume_refused = null;
+	if (!resumeAllowed(rt, rec, { thread: cur?.thread ?? null, task: cur?.id ?? null, cause })) return false;
 	rec.idle_turns = 0;
 	const prompt = rec.pending_prompt ?? digestOf(rt, h);
 	rec.pending_prompt = null;
