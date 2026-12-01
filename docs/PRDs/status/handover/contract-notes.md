@@ -39,8 +39,12 @@ are never refused.
   and the token usage priced with `proposer.prices` (each message id at its largest usage); when the session did not
   end with its own final `result` (timeout, kill, crash, a voided session), `proposer.fallback_cost_usd` is a floor.
   `result-N.json` `cost_source` names the signal that set the charge (`cli`, `tokens`, `estimate`).
-- Every session is started with the CLI's `--max-budget-usd` at `proposer.fallback_cost_usd`.
+- With Claude Code every session is started with the CLI's `--max-budget-usd` at `proposer.fallback_cost_usd`.
+  The Codex CLI (`proposer.cli: codex`, owner decision O-6) has no spending cap: its stream reports token usage per
+  turn (`turn.completed`) and no cost, so the charge is the tokens priced at `gpt-6.2-sol`'s long-context rates (an
+  upper bound) with the same floors; the time limit bounds a session, and the per-run key below is the only hard cap.
 - A session whose CLI never reached its first event records no spend entry, unless its log holds a cost, which is
   then charged; `result-N.json` then has `cost_usd` and `cost_source` null.
-- Owner action recommended before any paid round: give each run its own proposer API key with a spending limit set
-  at the provider, so a session that hides its cost from the log cannot spend beyond it.
+- Owner action recommended before any paid round (required in effect with Codex, which has no cap of its own): give
+  each run its own proposer API key (an OpenAI project key) with a spending limit set at the provider, so a session
+  that hides its cost from the log cannot spend beyond it.
