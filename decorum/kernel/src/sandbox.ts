@@ -23,12 +23,20 @@
 //   `Function`, which ignores the context's code-generation setting), and the host never calls a function or
 //   reads a property of a value a rule built: errors are classified with `util.types` and own data
 //   descriptors only.
-// - Unhandled rejections. V8 tracks promise rejections per isolate, so a promise a rule rejects and drops
-//   would reach Node's default `unhandledRejection` behaviour (exit the process). The first rule context
-//   installs one process-level guard: a rejected promise from a rule's realm (recognised by identity checks
-//   on its prototype chain) is recorded as an asynchronous rule error (`takeAsyncRuleErrors`, code `threw`,
-//   attributed to the rule and the hook it last ran); any other rejection is rethrown, which keeps Node's
-//   default (unless another listener handles it).
+// - No promises (beyond the spike; R-1: handlers are synchronous). Rule code cannot create a promise: the
+//   loader rejects the keywords `async` and `await` (a small lexer skips comments, strings, template text and
+//   regular expressions), `Promise` is not on the allow-list, `Array.fromAsync` is deleted, and `import()` is
+//   rejected statically. Reason: when async hooks or promise hooks are enabled in the process (node:test
+//   enables them; AsyncLocalStorage on Node 22 too), a timeout that terminates a promise job inside the
+//   context leaves Node's async-hook stack corrupted and Node aborts the whole process ("async hook stack has
+//   become corrupted"), which `microtaskMode: "afterEvaluate"` alone does not prevent. With no promise there is
+//   no promise job, no unhandled rejection and no such abort.
+// - Unhandled rejections (defence in depth, spike Q2). V8 tracks promise rejections per isolate, so a promise
+//   a rule rejects and drops would reach Node's default `unhandledRejection` behaviour (exit the process). The
+//   first rule context installs one process-level guard: a rejected promise from a rule's realm (recognised
+//   by identity checks on its prototype chain against each context's Promise.prototype) is recorded as an
+//   asynchronous rule error (`takeAsyncRuleErrors`, code `threw`, attributed to the rule and the hook it last
+//   ran); any other rejection is rethrown, which keeps Node's default (unless another listener handles it).
 //
 // KNOWN LIMITATION (spike Q5, R-16e): `vm` cannot cap memory. A handler that allocates without bound is
 // stopped at HANDLER_TIMEOUT_MS, but if the process runs out of heap first the whole kernel process aborts
@@ -160,8 +168,8 @@ export interface NormalizedResult {
 /**
  * Normalises a handler's return value (F-1: nothing, one effect or a list) to plain effect objects, copying
  * only the known fields and truncating rule-authored texts to `maxText`. A value that is not an effect is
- * discarded with code `effect_not_accepted`; a promise (an async handler, R-1) with code `threw`, after a
- * rejection handler is attached so it cannot become an unhandled rejection. SELF-CONTAINED (injected).
+ * discarded with code `effect_not_accepted`; a thenable (R-1: handlers are synchronous) with code `threw`, after
+ * a rejection handler is attached so a native promise cannot become an unhandled rejection. SELF-CONTAINED (injected).
  */
 export function normalizeResult(result: unknown, maxText: number): NormalizedResult {
 	const effects: Effect[] = [];
@@ -173,7 +181,7 @@ export function normalizeResult(result: unknown, maxText: number): NormalizedRes
 		} catch {
 			// a hostile thenable: nothing to clean up
 		}
-		errors.push({ code: "threw", message: "the handler returned a promise; handlers must be synchronous (R-1)" });
+		errors.push({ code: "threw", message: "the handler returned a promise or thenable; handlers must be synchronous (R-1)" });
 		return { effects, errors };
 	}
 	const text = (x: unknown) => String(x).slice(0, maxText);
@@ -316,11 +324,11 @@ function installEntrypoints(
  * The globals a rule sees (R-10, R-16b): deterministic ECMAScript built-ins. Removed from a fresh context:
  * eval, Function, Date (and Math.random), console, Intl (reads the clock, ICU-dependent), WebAssembly,
  * WeakRef and FinalizationRegistry (GC timing), Atomics, SharedArrayBuffer, ArrayBuffer, DataView and the
- * typed arrays (blocking or large off-heap allocations, brief risk 8), AsyncDisposableStack, and anything a
- * Node flag injects. Node 24 adds `SuppressedError` and `DisposableStack`, which are kept.
+ * typed arrays (blocking or large off-heap allocations, brief risk 8), Promise and AsyncDisposableStack (no
+ * promise jobs, see the header), and anything a Node flag injects. Node 24 adds `SuppressedError` and `DisposableStack`, which are kept.
  */
 export const ALLOWED_GLOBALS: readonly string[] = [
-	"Object", "Array", "Number", "Boolean", "String", "Symbol", "BigInt", "Promise", "RegExp", "JSON", "Math", "Reflect",
+	"Object", "Array", "Number", "Boolean", "String", "Symbol", "BigInt", "RegExp", "JSON", "Math", "Reflect",
 	"Proxy", "Map", "Set", "WeakMap", "WeakSet", "Iterator", "Error", "AggregateError", "EvalError", "RangeError",
 	"ReferenceError", "SyntaxError", "TypeError", "URIError", "SuppressedError", "DisposableStack", "globalThis",
 	"undefined", "NaN", "Infinity", "isFinite", "isNaN", "parseFloat", "parseInt", "decodeURI", "decodeURIComponent",
@@ -355,6 +363,7 @@ const LOCKDOWN = `"use strict";
 	const left = Reflect.ownKeys(g).filter((n) => typeof n !== "string" || !allow.has(n));
 	if (left.length > 0) throw new Error("globals that cannot be removed: " + left.map(String).join(", "));
 	delete Math.random;
+	delete Array.fromAsync;
 	const seen = new Set();
 	const walk = (o) => {
 		if (o === null || (typeof o !== "object" && typeof o !== "function") || seen.has(o)) return;
@@ -379,17 +388,19 @@ const LOCKDOWN = `"use strict";
 	Object.preventExtensions(g);
 })();`;
 
+const promisePrototype = new Script("Object.getPrototypeOf((async () => {})())", { filename: "decorum-sandbox-realm.js" });
 const prelude = new Script(PRELUDE, { filename: "decorum-sandbox-prelude.js" });
 const lockdown = new Script(LOCKDOWN, { filename: "decorum-sandbox-lockdown.js" });
 const callScript = new Script("__call()", { filename: "decorum-sandbox-call.js" });
 const describeScript = new Script("__describe()", { filename: "decorum-sandbox-describe.js" });
 
-function newContext(): Context {
+function newContext(owner: RealmOwner): Context {
 	const ctx = createContext(vmConstants.DONT_CONTEXTIFY, {
 		name: "decorum-rule",
 		codeGeneration: { strings: false, wasm: false },
 		microtaskMode: "afterEvaluate",
 	});
+	trackRealm(promisePrototype.runInContext(ctx) as object, owner);
 	prelude.runInContext(ctx);
 	lockdown.runInContext(ctx);
 	return ctx;
@@ -409,7 +420,8 @@ export interface AsyncRuleError {
 	readonly message: string;
 }
 
-interface RealmOwner {
+/** Whose realm a context is: the rule (file, key) and the hook it ran last. */
+export interface RealmOwner {
 	file: string | null;
 	key: string | null;
 	lastHook: HookName | null;
@@ -448,6 +460,16 @@ function installRejectionGuard(): void {
 	if (guardInstalled) return;
 	guardInstalled = true;
 	process.on("unhandledRejection", rejectionGuard);
+}
+
+/**
+ * Registers a context's intrinsic Promise.prototype as a rule's realm and installs the rejection guard. The
+ * sandbox calls it for every context it creates; it is exported so the guard can be tested with a context
+ * whose code can create promises (rule code cannot).
+ */
+export function trackRealm(promisePrototype: object, owner: RealmOwner): void {
+	realms.set(promisePrototype, owner);
+	installRejectionGuard();
 }
 
 /** Returns and clears the asynchronous rule errors recorded since the last call (code `threw`). */
@@ -515,6 +537,99 @@ function stripTypes(text: string): string {
 	}
 }
 
+const IDENT_START = /[A-Za-z_$\u0080-\uffff]/;
+const IDENT_PART = /[\w$\u0080-\uffff]/;
+/** After one of these tokens a `/` starts a regular expression, not a division. */
+const BEFORE_REGEX = new Set(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield"]);
+
+/**
+ * The first occurrence of one of `names` as an identifier or keyword in JavaScript text (comments, string
+ * literals, template text and regular-expression literals skipped), with its 1-based line, or null.
+ */
+export function findKeyword(js: string, names: readonly string[]): { readonly name: string; readonly line: number } | null {
+	const wanted = new Set(names);
+	const templates: number[] = []; // brace depth at which each open template's `${` was entered
+	let depth = 0;
+	let prev: string | null = null; // the previous significant token: an identifier, a number, or a punctuator
+	let i = 0;
+	const line = (at: number) => js.slice(0, at).split("\n").length;
+	const skipString = (quote: string) => {
+		i++;
+		while (i < js.length && js[i] !== quote) i += js[i] === "\\" ? 2 : 1;
+		i++;
+	};
+	const skipTemplateText = () => {
+		// at the character after "`" or after the "}" closing a substitution
+		while (i < js.length) {
+			const c = js[i];
+			if (c === "\\") i += 2;
+			else if (c === "`") {
+				i++;
+				return;
+			} else if (c === "$" && js[i + 1] === "{") {
+				i += 2;
+				templates.push(depth);
+				depth++;
+				return;
+			} else i++;
+		}
+	};
+	while (i < js.length) {
+		const c = js[i] as string;
+		if (c === "/" && js[i + 1] === "/") {
+			while (i < js.length && js[i] !== "\n") i++;
+		} else if (c === "/" && js[i + 1] === "*") {
+			const end = js.indexOf("*/", i + 2);
+			i = end < 0 ? js.length : end + 2;
+		} else if (c === "'" || c === '"') {
+			skipString(c);
+			prev = "string";
+		} else if (c === "`") {
+			i++;
+			skipTemplateText();
+			prev = "string";
+		} else if (c === "/" && (prev === null || BEFORE_REGEX.has(prev) || (!IDENT_PART.test(prev[prev.length - 1] as string) && prev !== ")" && prev !== "]" && prev !== "}" && prev !== "string"))) {
+			i++;
+			let inClass = false;
+			while (i < js.length && (js[i] !== "/" || inClass) && js[i] !== "\n") {
+				if (js[i] === "\\") i++;
+				else if (js[i] === "[") inClass = true;
+				else if (js[i] === "]") inClass = false;
+				i++;
+			}
+			i++;
+			while (i < js.length && IDENT_PART.test(js[i] as string)) i++;
+			prev = "string";
+		} else if (IDENT_START.test(c)) {
+			const start = i;
+			while (i < js.length && IDENT_PART.test(js[i] as string)) i++;
+			const name = js.slice(start, i);
+			if (wanted.has(name)) return { name, line: line(start) };
+			prev = name;
+		} else if (/[0-9]/.test(c)) {
+			while (i < js.length && /[\w.]/.test(js[i] as string)) i++;
+			prev = "0";
+		} else if (/\s/.test(c)) {
+			i++;
+		} else {
+			if (c === "{") depth++;
+			else if (c === "}") {
+				depth--;
+				if (templates.length > 0 && templates[templates.length - 1] === depth) {
+					templates.pop();
+					i++;
+					skipTemplateText();
+					prev = "string";
+					continue;
+				}
+			}
+			prev = c;
+			i++;
+		}
+	}
+	return null;
+}
+
 const FINAL_EXPORT = /export\s+default\s+([A-Za-z_$][\w$]*)\s*;?\s*$/;
 
 /**
@@ -531,11 +646,25 @@ export function toDeclareScript(text: string, where: string, file: string | null
 	} catch (e) {
 		const code = types.isNativeError(e) ? (e as { code?: unknown }).code : undefined;
 		const message = types.isNativeError(e) ? e.message.split("\n")[0] : String(e);
+		if (code === "ERR_INVALID_TYPESCRIPT_SYNTAX") {
+			// The stripper reports no position; V8 does when the text is also invalid JavaScript.
+			let at = "";
+			try {
+				new Script(text, { filename: where });
+			} catch (js) {
+				const first = types.isNativeError(js) ? (js.stack ?? "").split("\n")[0] : "";
+				if (first) at = ` (${first})`;
+			}
+			fail(`syntax error: ${message}${at}`);
+		}
 		fail(`TypeScript that cannot be stripped (R-11)${typeof code === "string" ? ` [${code}]` : ""}: ${message}`);
 	}
 	if (/^[ \t]*import(?=[\s{*"'])\s*(?![(.])/m.test(js))
 		fail("only `import type` is allowed in a rule file; a value import was found (R-10)");
 	if (/\bimport\s*\(/.test(js)) fail("dynamic import() is not allowed in a rule file (R-10)");
+	const keyword = findKeyword(js, ["async", "await"]);
+	if (keyword !== null)
+		fail(`line ${keyword.line}: \`${keyword.name}\` is not allowed in a rule file: handlers are synchronous and rule code creates no promises (R-1)`);
 	if (/\bimport\s*\.\s*meta\b/.test(js)) fail("import.meta is not allowed in a rule file (R-10)");
 	const m = FINAL_EXPORT.exec(js);
 	const before = m === null ? "" : js.slice(0, m.index);
@@ -554,15 +683,13 @@ export function toDeclareScript(text: string, where: string, file: string | null
 export function loadRuleSource(text: string, file: string | null): SandboxRule {
 	const where = file ?? "rule";
 	const source = toDeclareScript(text, where, file);
+	const owner: RealmOwner = { file, key: null, lastHook: null };
 	let ctx: Context;
 	try {
-		ctx = newContext();
+		ctx = newContext(owner);
 	} catch (e) {
 		throw new RuleConfigError(`${where}: the rule sandbox cannot be set up: ${classify(e, 0).message}`, file, null);
 	}
-	const owner: RealmOwner = { file, key: null, lastHook: null };
-	realms.set(new Script("Promise.prototype").runInContext(ctx) as object, owner);
-	installRejectionGuard();
 	let script: Script;
 	try {
 		script = new Script(source, { filename: file ?? "rule.ts" });
