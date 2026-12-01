@@ -539,7 +539,8 @@ A removal plan: `"expected": { "rule": "manager.edits", "hook": "tool.call", "ef
 
 Buckets: `noise`, `proposer`, `repair`, `canary`, `full`, `sentinel`, `parent_rerun`, `confirm`, `fresh`,
 `validation`, `test`. `source` is `cli`, `tokens`, `results` or `estimate`. Entry ids are
-`<candidate>:<bucket>:<n>` (for example `c004:full:1`; the noise calls are `c000:noise:1` to `c000:noise:5`).
+`<candidate>:<bucket>:<n>` (for example `c004:full:1`; the noise calls are `c000:noise:1` to `c000:noise:5`). A VALIDATION call is `<finalist>:validation:1`; a TEST arm has no candidate id, so its entry uses the
+arm name in the `candidate` field (`winner:test:1`, `c-hand:test:1`).
 
 ```json
 { "schema_version": 1, "caps": { "run_usd": 1400, "rounds_usd": 530 }, "reserved_final_usd": 720.0,

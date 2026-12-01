@@ -30,8 +30,8 @@ import math
 import random
 import re
 import statistics
+import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path
@@ -43,12 +43,11 @@ from loop import hashes
 from loop import select as selection
 from loop.archive import (BUCKETS, ROUND_BUCKETS, Archive, money, read_json, trial_cost, utc_now, write_json_atomic,
                           write_text_atomic)
-from loop.backend import Backend, EvalRequest, EvalResult
+from loop.backend import Backend, EvalRequest, EvalResult, trial_models
 
 OK, CRASH, ENV, CAP, HOLD = 0, 1, 2, 3, 4
 SCHEMA_VERSION = 1
 BASE = "c000"
-MAIN_ARMS = ("winner", "base", "winner-describe", "c-hand", "base-describe")
 OPTIONAL_ARMS = ("c-star", "c-open", "single")
 EFFECTS = ("allow", "refuse", "defer", "notify", "route")
 NON_ALLOW = ("refuse", "defer", "notify", "route")
@@ -158,8 +157,9 @@ def pass_at_k(counts: Mapping[str, tuple[int, int]], k: int) -> tuple[Fraction |
 
 def best_of_n_bound(counts: Mapping[str, tuple[int, int]], n: int) -> Fraction:
     """XP-32: the mean over tasks of the chance that at least one of `n` attempts drawn from the task's `k` scored
-    attempts passed, `1 - C(k - s, n) / C(k, n)`. A task with fewer than `n` scored attempts counts all of them
-    (1 if any passed); a task with none is dropped (XP-26). An upper bound: it assumes an oracle selector."""
+    attempts passed, `1 - C(k - s, n) / C(k, n)`. A task with fewer than `n` scored attempts (an unscored trial)
+    counts as 1 if any of its attempts passed, else 0: biased upward, which keeps the curve a bound; a task with no
+    scored attempt is dropped (XP-26). An upper bound: it assumes an oracle selector."""
     terms = []
     for k, s in counts.values():
         if k == 0:
@@ -213,7 +213,10 @@ class Comparison:
         return "includes zero"
 
     @property
-    def mcnemar_p(self) -> float | None:
+    def sign_test_p(self) -> float | None:
+        """Exact two-sided sign test on the tasks with d(i) > 0 against d(i) < 0 (ties dropped), computed with
+        `mcnemar_exact` (the same binomial formula); d(i) are fractions, so this is a sign test, not McNemar's
+        test on paired binary outcomes. Reporting only."""
         return mcnemar_exact(self.better, self.worse) if self.interval is not None else None
 
 
@@ -261,9 +264,16 @@ def primary_verdict(comparisons: Mapping[str, Comparison], tier: str) -> dict:
     pilot the primary analysis cannot be made (`05` section 17)."""
     if tier == "pilot":
         return {"verdict": "not made", "reason": "pilot tier: C1 only; the primary analysis of XP-37 cannot be made"}
+    if "C1" in comparisons and comparisons["C1"].status == "base_won":
+        return {"verdict": "not supported", "reason": "the base won VALIDATION, so no evolved version went to TEST "
+                                                      "and C1 has no estimate (XP-19)"}
     missing = [c for c in ("C1", "C2", "C3") if c not in comparisons or comparisons[c].interval is None]
     if missing:
-        return {"verdict": "not supported", "reason": f"{', '.join(missing)} not estimated"}
+        why = {"not_testable": "not testable for this winner (XP-36: the evolved delta has no rule file)",
+               "not_planned": "not planned"}
+        return {"verdict": "not supported", "reason": "; ".join(
+            f"{c} {why.get(comparisons[c].status, 'not estimated') if c in comparisons else 'not planned'}"
+            for c in missing)}
     if all(comparisons[c].interval.low > 0 for c in ("C1", "C2", "C3")):
         return {"verdict": "supported", "reason": "C1, C2 and C3 all have 95% intervals above zero"}
     below = [c for c in ("C1", "C2", "C3") if comparisons[c].interval.low <= 0]
@@ -453,71 +463,18 @@ def window_concurrency(total: int, calls: int) -> int:
     return max(1, total // calls)
 
 
-# ============================================================================================ command lines
-
-
-@dataclass(frozen=True)
-class ArmRequest(EvalRequest):
-    """An `evaluate.sh` call of VALIDATION or TEST: an `EvalRequest` with the arm's mode and rule modes. The host's
-    command line for it is `arm_command` (XP-22), not `Backend.command` (which always passes forum and
-    `all=enforce`, the form of the noise run and the rounds)."""
-
-    mode: str = "forum"
-    rule_modes: tuple[tuple[str, str], ...] = (("all", "enforce"),)
-
-
-def arm_command(evaluate_sh: str | Path, req: ArmRequest, backend_label: str, retry_infra: int) -> list[str]:
-    """The command line of one VALIDATION or TEST call, exactly as `05` XP-22 writes it:
-
-        evaluate.sh <version> <dataset> --mode <m> --rule-mode <k>=<mode> ... --backend <b> --attempts <n>
-            --concurrency <c> --retry-infra 1 --no-manifest-write --max-cost-usd <x> --out <out> [--resume]
-
-    No `--tasks`, no `--abort-after-invalid`, never `--allow-unlocked`."""
-    cmd = [str(evaluate_sh), str(req.version_dir), str(req.dataset), "--mode", req.mode]
-    for key, mode in req.rule_modes:
-        cmd += ["--rule-mode", f"{key}={mode}"]
-    cmd += ["--backend", backend_label, "--attempts", str(req.attempts), "--concurrency", str(req.concurrency),
-            "--retry-infra", str(retry_infra), "--no-manifest-write", "--max-cost-usd", f"{req.max_cost_usd:.4f}",
-            "--out", str(req.out)]
-    if req.resume:
-        cmd.append("--resume")
-    return cmd
-
-
-def bind_arm_commands(backend: Backend) -> None:
-    """Make the backend build `arm_command` for an `ArmRequest` (an instance attribute over `Backend.command`, so
-    `EvaluateShBackend._launch` runs the XP-22 line). To move into `backend.py` at integration (see the report)."""
-    if getattr(backend, "_arm_commands_bound", False):
-        return
-    plain = backend.command
-
-    def command(req: EvalRequest) -> list[str]:
-        if isinstance(req, ArmRequest):
-            return arm_command(backend.evaluate_sh, req, backend.label, backend.retry_infra)
-        return plain(req)
-
-    backend.command = command
-    backend._arm_commands_bound = True
+# ============================================================================================ the window
 
 
 def run_window(backend: Backend, requests: Sequence[EvalRequest],
                on_progress: Callable[[EvalRequest, dict], None] | None = None) -> list[EvalResult]:
-    """One evaluation window (EA-28, XP-21): the host lock once, every call started together in the given order
-    (all within seconds), the host waits for all; an early stop of one does not stop another. Their concurrency
-    values add up to at most `eval.concurrency_total` (EA-52). One fingerprint line per call (`02` section 5.16)."""
-    bind_arm_commands(backend)
-    if not requests:
-        return []
-    total = sum(r.concurrency for r in requests)
-    if total > backend.concurrency_total:
-        raise FinalistsError(ENV, f"window concurrency {total} exceeds eval.concurrency_total "
-                                  f"{backend.concurrency_total} (EA-52)")
-    with backend._window(), ThreadPoolExecutor(max_workers=len(requests)) as pool:
-        futures = [pool.submit(backend._evaluate, req, on_progress) for req in requests]
-        results = [f.result() for f in futures]
-    for result in results:
-        backend._record(result)
-    return results
+    """One VALIDATION or TEST window (EA-28, XP-21): `Backend.evaluate_window`, whose command lines carry each
+    request's mode and rule modes (05 XP-22: no `--tasks`, no `--abort-after-invalid`, never `--allow-unlocked`).
+    A window that would exceed `eval.concurrency_total` is refused (EA-52)."""
+    try:
+        return backend.evaluate_window(list(requests), on_progress)
+    except ValueError as e:
+        raise FinalistsError(ENV, f"window refused (EA-52): {e}") from e
 
 
 # ============================================================================================ the run
@@ -600,14 +557,18 @@ def refuse(run: Run, command: str) -> None:
         raise FinalistsError(ENV, "the test has run; it runs once (XP-21, EA-9)")
 
 
-def _charge(run: Run, owner: str, req: EvalRequest, results: dict, *, final: bool) -> None:
-    """EA-18, EA-20, EA-24: the call's ledger entry `<owner>:<bucket>:1`, rewritten as its `results.json` grows."""
-    trials = [t for entry in results["attempts"] for t in entry["trials"]]
+def _charge(run: Run, req: EvalRequest, trials: list[dict], label: str | None, *, final: bool) -> None:
+    """EA-18, EA-20, EA-24: the call's ledger entry `<owner>:<bucket>:1`, rewritten as its `results.json` grows. The
+    owner is the finalist id (VALIDATION) or the arm name (TEST), which stands in the `candidate` field (02
+    section 5.7). A trial whose cost cannot be read is charged the fallback, as the loop does."""
     if not trials:
         return
     fallback = run.config["eval"]["fallback_trial_cost_usd"]
-    costs = [trial_cost(t, results["backend"], fallback) for t in trials]
+    readable = [t.get("cost_usd") if isinstance(t.get("cost_usd"), (int, float))
+                and not isinstance(t.get("cost_usd"), bool) else None for t in trials]
+    costs = [trial_cost({"cost_usd": usd}, label, fallback) for usd in readable]
     estimated = sum(source == "estimate" for _, source in costs)
+    owner = req.candidate
     entry = {"id": f"{owner}:{req.bucket}:1", "bucket": req.bucket, "candidate": owner,
              "usd": sum(usd for usd, _ in costs), "source": "estimate" if estimated == len(trials) else "results",
              "trials": len(trials), "estimated_trials": estimated, "ref": run.rel(req.out / "results.json")}
@@ -617,42 +578,70 @@ def _charge(run: Run, owner: str, req: EvalRequest, results: dict, *, final: boo
                   trials=len(trials), estimated_trials=estimated)
 
 
+def _charge_call(run: Run, result: EvalResult) -> None:
+    """The final ledger entry of a call, as `evolve._charge_call`: results the host refuses to use (another hash,
+    a broken schema) still show money spent; a `results.json` that cannot be read at all is charged the call's
+    planned trials at the fallback (EA-25); a call that left no `results.json` launched nothing."""
+    from loop.evolve import _trials_of
+
+    req = result.request
+    path = req.out / "results.json"
+    shown = result.results
+    if shown is None and path.exists():
+        try:
+            shown = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            shown = {}
+    if shown is None:
+        return
+    trials = _trials_of(shown)
+    if trials is None:
+        planned = req.attempts * len(json.loads(req.dataset.read_text(encoding="utf-8"))["tasks"])
+        trials = [{"cost_usd": None}] * planned
+    _charge(run, req, trials, shown.get("backend"), final=True)
+
+
 def _entry_usd(run: Run, owner: str, bucket: str) -> float:
     entry_id = f"{owner}:{bucket}:1"
     return sum(e["usd"] for e in run.archive.spend()["entries"] if e["id"] == entry_id)
 
 
-def _launch(run: Run, requests: list[ArmRequest]) -> list[EvalResult]:
+def _launch(run: Run, requests: list[EvalRequest]) -> list[EvalResult]:
     """Start the calls in one window, then give each crashed call one `--resume` call (EA-17, EA-42); a call that
     fails again keeps the status `crash`. Every call is charged and logged."""
     def progress(req: EvalRequest, results: dict) -> None:
-        _charge(run, req.candidate, req, results, final=False)
+        _charge(run, req, [t for e in results["attempts"] for t in e["trials"]], results["backend"], final=False)
 
     results = run_window(run.backend, requests, progress)
     for result in results:
         _after_call(run, result)
     crashed = [i for i, r in enumerate(results) if r.status == "crash"]
     if crashed:
-        retries = [replace(results[i].request, resume=True) for i in crashed]
+        baseline = tuple(run.state()["models_baseline"])
+        retries = [replace(results[i].request, resume=True, models_baseline=baseline) for i in crashed]
         for i, again in zip(crashed, run_window(run.backend, retries, progress)):
             results[i] = again
             _after_call(run, again)
     for result in results:
-        if result.results is not None and result.problem is None:
-            _charge(run, result.request.candidate, result.request, result.results, final=True)
+        _charge_call(run, result)
     return results
 
 
 def _after_call(run: Run, result: EvalResult) -> None:
-    """Log the call (EA-36). A returned model id that differs from the baseline is reported, not held: during the
-    test window the test goes on and the report states it per pass (`05` section 14)."""
+    """Log the call (EA-36) and act on its fingerprint as the loop does (EA-46, 05 section 14, XP-44): the first
+    returned model ids become `state.models_baseline`; a later change sets the hold `model_changed`
+    (`evolve.set_hold`). VALIDATION then stops before the plan is written; the TEST window is not stopped."""
+    from loop.evolve import set_hold
+
     fp = result.fingerprint or {}
     run.event("call", candidate=result.request.candidate, state=run.state()["phase"],
               command=" ".join(run.backend.command(result.request)), exit_code=result.exit_code,
               timed_out=result.timed_out, out=fp.get("out"), status=result.status, problem=result.problem)
-    if fp.get("model_changed"):
-        run.event("model_changed", level="warning", candidate=result.request.candidate, out=fp.get("out"),
-                  models_returned=fp.get("models_returned"))
+    baseline = run.state()["models_baseline"]
+    if not baseline and fp.get("models_returned"):
+        run.archive.update_state(models_baseline=fp["models_returned"])
+    elif fp.get("model_changed"):
+        set_hold(run, "model_changed", f"{fp['out']} returned {fp['models_returned']}, baseline {baseline}")
 
 
 def _raise_on_status(run: Run, results: Sequence[EvalResult], what: str) -> None:
@@ -662,7 +651,7 @@ def _raise_on_status(run: Run, results: Sequence[EvalResult], what: str) -> None
         if r.status in ("unlocked", "env_error"):
             why = "returned unlocked results (EA-39)" if r.status == "unlocked" else "exited 2"
             raise FinalistsError(ENV, f"{run.rel(r.request.out)}: evaluate.sh {why}")
-    stopped = [run.rel(r.request.out) for r in results if r.status in ("max_cost", "too_many_invalid")]
+    stopped = [run.rel(r.request.out) for r in results if r.status == "max_cost"]
     if stopped:
         raise FinalistsError(CAP, f"{what}: {', '.join(stopped)} stopped by the cost cap; after the owner agrees, "
                                   "raise-cap and run the command again to resume (XP-23, EA-50)")
@@ -672,7 +661,7 @@ def _raise_on_status(run: Run, results: Sequence[EvalResult], what: str) -> None
                                     "command again to resume")
 
 
-def _finished(run: Run, req: ArmRequest) -> EvalResult | None:
+def _finished(run: Run, req: EvalRequest) -> EvalResult | None:
     """A call that already finished (`complete: true`) is read, never repeated."""
     if not (req.out / "results.json").exists():
         return None
@@ -701,7 +690,7 @@ def run_validation(run: Run, finalists: Sequence[str]) -> dict[str, list[dict]]:
     for cid in finalists:
         meta = run.archive.get(cid)
         out = run.finalists_dir / "validation" / cid
-        requests.append(ArmRequest(version_dir=run.archive.version_dir(cid), dataset=dataset["path"], out=out,
+        requests.append(EvalRequest(version_dir=run.archive.version_dir(cid), dataset=dataset["path"], out=out,
                                    bucket="validation", candidate=cid, concurrency=concurrency, max_cost_usd=0.0,
                                    version_sha256=meta["version_sha256"], attempts=passes,
                                    resume=(out / "results.json").exists(),
@@ -731,6 +720,10 @@ def run_validation(run: Run, finalists: Sequence[str]) -> dict[str, list[dict]]:
         caps = window_caps(left, [cfg["budget"]["stage_caps_usd"]["validation_arm"]] * len(todo))
         todo = [replace(r, max_cost_usd=cap) for r, cap in zip(todo, caps)]
         launched = _launch(run, todo)
+        hold = run.state()["hold"]
+        if hold is not None:
+            raise FinalistsError(HOLD, f"VALIDATION: the hold {hold['reason']} was set ({hold['detail']}); no plan is "
+                                       "written; after release-hold, run finalists again (EA-46, XP-44)")
         _raise_on_status(run, launched, "VALIDATION")
         results.update({r.request.candidate: r for r in launched})
     check_combinable(run, [{"name": f"finalist {cid}", "results": results[cid].results,
@@ -835,8 +828,8 @@ def run_test(run: Run) -> dict:
     plan_path = run.finalists_dir / "plan.json"
     plan = read_json(plan_path)
     if not plan["arms"]:
-        raise FinalistsError(ENV, "the plan has no test arms (the base won the pilot's validation, or nothing was "
-                                  "flagged): no test (05 section 17)")
+        raise FinalistsError(ENV, "the plan has no test arms: in the pilot, nothing was flagged or the base won the "
+                                  "minimal validation, so TEST is not run (05 section 17)")
     cfg, st = run.config, run.state()
     if st["phase"] != "test":
         run.archive.update_state(phase="test")
@@ -849,7 +842,7 @@ def run_test(run: Run) -> dict:
     requests = []
     for arm in plan["arms"]:
         out = run.run_dir / arm["out"]
-        requests.append(ArmRequest(version_dir=run.version_path(arm["version"]), dataset=dataset["path"], out=out,
+        requests.append(EvalRequest(version_dir=run.version_path(arm["version"]), dataset=dataset["path"], out=out,
                                    bucket="test", candidate=arm["name"], concurrency=arm["concurrency"],
                                    max_cost_usd=0.0, version_sha256=arm["version_sha256"], attempts=arm["attempts"],
                                    resume=(out / "results.json").exists(),
@@ -869,6 +862,9 @@ def run_test(run: Run) -> dict:
                                       "the owner may raise-cap")
         caps = window_caps(left, [arm_cap(cfg, r.attempts) for r in todo])
         launched = _launch(run, [replace(r, max_cost_usd=cap) for r, cap in zip(todo, caps)])
+        hold = run.state()["hold"]
+        if hold is not None:  # 05 section 14: the test is not stopped; the report states the change per pass
+            run.say(f"hold {hold['reason']} set during the test window ({hold['detail']}); the test was not stopped")
         _raise_on_status(run, launched, "TEST")
     plan["test"]["completed_at"] = utc_now()
     write_json_atomic(plan_path, plan)
@@ -1046,6 +1042,16 @@ WORDING = {
     ("C3", "below zero"): "Enforcement was not shown to add to the rule text. A gain over the base, if any, may "
                           "come from the text",
     "C1C3": "The search found a better rulebook; this experiment cannot say that enforcement is why.",
+    ("C2", "above zero", "base"): "The base rulebook beat one hand-written fixed rulebook",
+    ("C2", "includes zero", "base"): "The base rulebook was not shown to beat a hand-written fixed rulebook",
+    ("C2", "below zero", "base"): "The base rulebook was not shown to beat a hand-written fixed rulebook",
+    ("C3", "above zero", "base"): "Enforcing the base's rules passed more tasks than describing them all "
+                                  "(`all=describe_only`); this measures enforcement of the whole base rulebook, not "
+                                  "of an evolved change",
+    ("C3", "includes zero", "base"): "Enforcement of the base rulebook was not shown to add to its rule text "
+                                     "(`all=describe_only`)",
+    ("C3", "below zero", "base"): "Enforcement of the base rulebook was not shown to add to its rule text "
+                                  "(`all=describe_only`)",
     "base_won": "The search did not produce a rulebook that beat the base on VALIDATION. Validation selection is noisy "
                 "(2 passes on 20 tasks); this does not show that no evolved version is better.",
 }
@@ -1056,11 +1062,49 @@ def _mde_figures() -> dict:
     return read_json(path) if path.exists() else {}
 
 
+MDE_MODELS = (("sparse_fix", "sparse fixes"), ("logit_shift", "diffuse effects"))  # conservative first
+
+
+def mde_figure(mde: Mapping, model: str, design: str):
+    """The rounded MDE of one effect model and design from the simulation report, or None."""
+    return (((mde.get("models") or {}).get(model) or {}).get("designs", {}).get(design) or {}).get("mde_pp_rounded")
+
+
+def mde_text(mde: Mapping, design: str) -> str:
+    """The MDE as the documents quote it: the conservative (sparse) figure first, each with its effect model."""
+    parts = [(mde_figure(mde, m, design), label) for m, label in MDE_MODELS]
+    if parts[0][0] is None:
+        return "<MDE from E2>"
+    text = f"{parts[0][0]} ({parts[0][1]})"
+    if parts[1][0] is not None:
+        text += f", or about {parts[1][0]} with {parts[1][1]}"
+    return text
+
+
+XP36_LIMITS = [
+    "A change to a rulebook value (a rule's value, a kernel option, a thread type) cannot be made describe-only; "
+    "such a change stays enforced in both arms and C3 does not measure it.",
+    "For a built-in rule the winner changed, the whole rule is described and not enforced in the describe arm, "
+    "including what it enforced in the base.",
+    "If the delta has no rule file (rulebook values only, or only a deleted rule), the describe arm is left out "
+    "and C3 is not testable for this winner; the claim cannot then be called supported.",
+    "A described but unenforced `defer` or `route` rule may mislead agents (they read that an action will be "
+    "deferred or routed, and it is not), so the twin can do worse for that reason alone and C3 can overstate "
+    "what enforcement adds.",
+]
+REPORT_NOTES = [
+    "The best-of-N curve is a bound: it assumes an oracle that always picks a passing attempt. A task with fewer "
+    "than N scored attempts counts as passed if any of its attempts passed, which biases the curve upward and keeps "
+    "it a bound (XP-32).",
+    "Spend of the TEST arms is entered in spend.json as `<arm>:test:1`, with the arm name in the `candidate` field "
+    "(02 section 5.7); VALIDATION calls are `<finalist>:validation:1`.",
+]
+
+
 def conclusions(plan: Mapping, comps: Mapping[str, Comparison], verdict: Mapping, mde: Mapping) -> list[str]:
     """The sentences of `05` section 13 for this result, each with its estimate and interval."""
     design = "pilot" if plan["tier"] == "pilot" else "full"
-    figure = (mde.get("designs", {}).get(design) or {}).get("mde_pp_rounded")
-    mde_text = str(figure) if figure is not None else "<MDE from E2>"
+    figure = mde_text(mde, design)
     lines = []
     if verdict["verdict"] in WORDING:
         lines.append(WORDING[verdict["verdict"]])
@@ -1079,7 +1123,8 @@ def conclusions(plan: Mapping, comps: Mapping[str, Comparison], verdict: Mapping
             lines.append(f"{cid}: {what}.")
             continue
         shown = "shown" if c.shown else "not shown"
-        text = WORDING[(cid, c.direction)].format(mde=mde_text)
+        key = (cid, c.direction, "base") if plan["winner_is_base"] else (cid, c.direction)
+        text = WORDING[key].format(mde=figure)
         lines.append(f"{cid} ({c.a} minus {c.b}), {shown}: {text} (estimate {c.interval.estimate:+.1f} points, 95% "
                      f"interval {c.interval.low:+.1f} to {c.interval.high:+.1f}).")
     c1, c3 = comps.get("C1"), comps.get("C3")
@@ -1090,6 +1135,16 @@ def conclusions(plan: Mapping, comps: Mapping[str, Comparison], verdict: Mapping
         if c is not None and c.interval is not None:
             lines.append(f"{cid} ({c.a} minus {c.b}), descriptive (XP-38): estimate {c.interval.estimate:+.1f} points, "
                          f"95% interval {c.interval.low:+.1f} to {c.interval.high:+.1f}.")
+    c3 = comps.get("C3")
+    if c3 is not None and c3.status != "not_planned":
+        if plan["winner_is_base"]:
+            lines.append("Limits of C3 (XP-36): the base won, so the describe arm uses `all=describe_only`, which "
+                         "measures enforcement of the base's whole rulebook, not of an evolved change.")
+        else:
+            lines.append("Limits of C3 (XP-36):")
+            lines += [f"{i}. {text}" for i, text in enumerate(XP36_LIMITS, start=1)]
+    lines.append("Notes:")
+    lines += [f"- {note}" for note in REPORT_NOTES]
     return lines
 
 
@@ -1123,6 +1178,27 @@ def _spend_summary(run: Run) -> dict:
             entry = read_json(path).get("spend")
             total_paid += float((entry.get("usd") if isinstance(entry, dict) else entry) or 0.0)
         out["integration_usd"] = money(total_paid)
+    return out
+
+
+def model_changes(run: Run, plan: Mapping | None) -> list[tuple[str, int, list[str]]]:
+    """05 section 14: a returned model id that changed during the test window, per arm and pass: the distinct ids
+    of the trials' session files of that pass (`backend.trial_models`) against `state.models_baseline`."""
+    baseline = set(run.state().get("models_baseline") or [])
+    if plan is None or not baseline:
+        return []
+    out = []
+    for arm in plan["arms"]:
+        path = run.run_dir / arm["out"] / "results.json"
+        if not path.exists():
+            continue
+        results = read_json(path)
+        for entry in results.get("attempts", []):
+            models: set[str] = set()
+            for trial in entry.get("trials", []):
+                models |= trial_models(trial["trial_dir"])
+            if models and models != baseline:
+                out.append((arm["name"], entry["attempt"], sorted(models)))
     return out
 
 
@@ -1238,9 +1314,9 @@ def analyse(run: Run) -> dict:
     acceptance = SIM_REPORTS / "acceptance.json"
     t8 = [["design-review approximation (one-sided 5%, no effect heterogeneity; optimistic)", 11, 14],
           ["independent check with the pre-registered two-sided bootstrap", "about 14 to 18", "about 17 to 21"],
-          ["computed in E2 with the real analysis code (XP-40)",
-           (mde.get("designs", {}).get("full") or {}).get("mde_pp_rounded", "<MDE from E2>"),
-           (mde.get("designs", {}).get("pilot") or {}).get("mde_pp_rounded", "<MDE from E2>")]]
+          *[[f"computed in E2 with the real analysis code (XP-40), {label}",
+             mde_figure(mde, model, "full") or "<MDE from E2>", mde_figure(mde, model, "pilot") or "<MDE from E2>"]
+            for model, label in MDE_MODELS]]
     _csv(out / "mde.csv", ["figures", "full protocol (3 passes), points", "pilot (2 passes), points"], t8)
     write_json_atomic(out / "simulation.json", {"mde": mde, "acceptance": read_json(acceptance)
                                                 if acceptance.exists() else "not in loop/tests/sim/reports/"})
@@ -1278,10 +1354,8 @@ def analyse(run: Run) -> dict:
         dev.append(["released hold", h["reason"], h.get("release_reason", "")])
     if st.get("isolation_level") != "container":
         dev.append(["accepted isolation level", st.get("isolation_level"), "preregistration.md"])
-    test_outs = {a["out"] for a in plan["arms"]} if plan else set()
-    for fp in _fingerprints(run):
-        if fp.get("out") in test_outs and fp.get("model_changed"):
-            dev.append(["returned model id changed in the test window", fp["out"], ",".join(fp["models_returned"])])
+    for arm, n, models in model_changes(run, plan):
+        dev.append(["returned model id changed in the test window", f"arm {arm}, pass {n}", ",".join(models)])
     _csv(out / "deviations.csv", ["deviation", "detail", "reason"], dev)
     files["T12"] = "deviations.csv"
     report["deviations"] = dev
@@ -1346,13 +1420,13 @@ def _analyse_test(run: Run, plan: Mapping, out: Path, files: dict, *, seed, resa
     _csv(out / "paired.csv",
          ["comparison", "role", "a", "b", "status", "tasks_used", "tasks_dropped", "dropped_for", "estimate_pp",
           "ci_low_pp", "ci_high_pp", "shown", "direction", "tasks_better", "tasks_equal", "tasks_worse",
-          "mcnemar_p (reporting only)"],
+          "sign_test_p (exact, reporting only)"],
          [[c.id, c.role, c.a, c.b, c.status, len(c.tasks), len(set().union(*c.dropped.values())) if c.dropped else 0,
            "; ".join(f"{arm}: {len(ts)}" for arm, ts in c.dropped.items() if ts),
            _num(c.interval.estimate if c.interval else None), _num(c.interval.low if c.interval else None),
            _num(c.interval.high if c.interval else None), ("shown" if c.shown else "not shown") if c.interval else "",
            c.direction, c.better if c.interval else None, c.equal if c.interval else None,
-           c.worse if c.interval else None, _num(c.mcnemar_p, 6)] for c in comps.values()])
+           c.worse if c.interval else None, _num(c.sign_test_p, 6)] for c in comps.values()])
     files["T7"] = files["F3"] = "paired.csv"
     write_json_atomic(out / "verdict.json", {**verdict, "rule": "XP-37: supported only if C1, C2 and C3 all have "
                                                                "95% intervals above zero"})
@@ -1479,11 +1553,11 @@ def _command(name: str, body: Callable[[Run], object], args, backend: Backend | 
             body(run)
         return OK
     except FinalistsError as e:
-        print(f"evolve.py {name}: {e.message}", file=__import__("sys").stderr)
+        print(f"evolve.py {name}: {e.message}", file=sys.stderr)
         return e.code
     except evolve.Exit as e:
         if e.message:
-            print(f"evolve.py {name}: {e.message}", file=__import__("sys").stderr)
+            print(f"evolve.py {name}: {e.message}", file=sys.stderr)
         return e.code
 
 

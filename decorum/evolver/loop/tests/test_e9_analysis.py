@@ -127,6 +127,45 @@ def test_e_a_result_carried_by_one_repository():
     assert finalists.per_repository(even, REPO)["depends_on"] == []
 
 
+def test_base_won_wording_is_about_the_base_and_states_why_c1_is_missing():
+    """XP-19: C2 and C3 are reported for the base, in words about the base; the verdict says why C1 is missing."""
+    arms = {"base": trials({}, "110"), "base-describe": trials({}, "100"), "c-hand": trials({}, "000")}
+    p = plan(winner_is_base=True)
+    comps, verdict = analysed(arms, p)
+    assert comps["C1"].status == "base_won"
+    assert verdict == {"verdict": "not supported", "reason": "the base won VALIDATION, so no evolved version went "
+                                                              "to TEST and C1 has no estimate (XP-19)"}
+    text = "\n".join(finalists.conclusions(p, comps, verdict, {}))
+    assert "C2 (base minus c-hand), shown: The base rulebook beat one hand-written fixed rulebook" in text
+    assert "C3 (base minus base-describe), shown: Enforcing the base's rules passed more tasks" in text
+    assert "evolved rulebook beat" not in text and "winner's evolved rules" not in text
+    assert "measures enforcement of the base's whole rulebook" in text
+
+
+def test_report_states_the_xp36_limits_and_the_notes():
+    arms = {"winner": trials(WINNER), "base": trials({}, "100"), "winner-describe": trials({}, "110"),
+            "c-hand": trials({}, "000")}
+    comps, verdict = analysed(arms)
+    lines = finalists.conclusions(plan(), comps, verdict, {})
+    assert "Limits of C3 (XP-36):" in lines
+    for limit in finalists.XP36_LIMITS:
+        assert any(line.endswith(limit) for line in lines)
+    assert any("biases the curve upward" in line for line in lines)
+    assert any("`<arm>:test:1`" in line for line in lines)
+    no_c3 = {"winner": trials(WINNER), "base": trials({}, "100"), "c-hand": trials({}, "000")}
+    comps, verdict = analysed(no_c3)
+    lines = finalists.conclusions(plan(), comps, verdict, {})
+    assert "C3: not testable for this winner (XP-36)." in lines and "Limits of C3 (XP-36):" in lines
+    assert "not testable for this winner" in verdict["reason"]
+
+
+def test_mde_text_leads_with_the_sparse_figure():
+    mde = {"models": {"sparse_fix": {"designs": {"full": {"mde_pp_rounded": 18}, "pilot": {"mde_pp_rounded": 21}}},
+                      "logit_shift": {"designs": {"full": {"mde_pp_rounded": 13}, "pilot": {"mde_pp_rounded": 16}}}}}
+    assert finalists.mde_text(mde, "full") == "18 (sparse fixes), or about 13 with diffuse effects"
+    assert finalists.mde_text({}, "pilot") == "<MDE from E2>"
+
+
 def test_pilot_verdict_cannot_be_made():
     comps, verdict = analysed({"winner": trials(WINNER), "base": trials({}, "100")}, plan(tier="pilot"))
     assert verdict["verdict"] == "not made" and comps["C2"].status == "not_planned"
@@ -150,8 +189,8 @@ def _run_to_test(tmp_path, monkeypatch, test_outcomes: dict, cost_usd: float = 1
     assert finalists.cmd_finalists(Args(env.run_dir), backend=backend_for(
         env, outcomes={"c001": {"*": "11"}, "c000": {"*": "10"}}, cost_usd=cost_usd)) == 0
     tb = backend_for(env, outcomes=test_outcomes, cost_usd=cost_usd,
-                     summary=lambda out, task, n: {"rule_modes": {}, "rules": {"task.verify": {"by_hook": {
-                         "task.close": {"evaluations": 2, "allow": 1, "refuse": 1}}}}} if out == "winner" else None)
+                     activation_on={"winner": {"rule": "task.verify", "hook": "task.close", "effect": "refuse",
+                                               "count": 1}})
     assert finalists.cmd_test(Args(env.run_dir), backend=tb) == 0
     return env
 
@@ -190,25 +229,28 @@ def test_report_data_bundle_q_e9_5(tmp_path, monkeypatch):
     assert [r["N"] for r in oracle] == ["1", "2", "3"] and all("bound" in r["label"] for r in oracle)
     spend = report["spend"]
     assert spend["buckets"]["validation"]["usd"] == pytest.approx(3 * 0 + 2 * 40 * 1.25)
-    assert spend["buckets"]["test"]["usd"] == pytest.approx((4 * 60 - 1) * 1.25)  # c-hand's infra trials cost too
+    assert spend["buckets"]["test"]["usd"] == pytest.approx((4 * 60 - 1 + 3) * 1.25)  # c-hand's 3 infra trials ran twice
     assert "estimated_share" in spend and spend["search_usd"] == pytest.approx(spend["buckets"]["validation"]["usd"])
-    assert report["mde"]["computed in E2 with the real analysis code (XP-40)"]["full"] is not None
+    for label in ("sparse fixes", "diffuse effects"):
+        assert isinstance(report["mde"][f"computed in E2 with the real analysis code (XP-40), {label}"]["full"], int)
     assert report["per_repository"]["C1"]["repositories"]
     assert ["raised cap", "1400 -> 1450", "owner agreed"] in report["deviations"]
     assert ["released hold", "sentinel_drift", "checked"] in report["deviations"]
     assert {c["id"]: c["outcome"] for c in report["candidates"]} == {
         "c000": "", "c001": "flagged", "c002": "rejected:below_parent_mean"}
     paired = {r["comparison"]: r for r in _csv_rows(out / "paired.csv")}
+    assert "sign_test_p (exact, reporting only)" in paired["C1"]
     assert paired["C2"]["dropped_for"] == "c-hand: 1" and paired["C1"]["shown"] == "shown"
     activity = _csv_rows(out / "rule_activity.csv")
-    assert {(r["arm"], r["rule"], r["effect"]) for r in activity} == {("winner", "task.verify", "allow"),
-                                                                       ("winner", "task.verify", "refuse")}
-    assert int(next(r for r in activity if r["effect"] == "refuse")["count"]) == 60
+    refusals = {(r["arm"], r["hook"]): int(r["count"]) for r in activity
+                if r["rule"] == "task.verify" and r["effect"] == "refuse"}
+    assert refusals == {("winner", "task.close"): 60}  # the activation of every winner trial, and no other arm
+    assert {r["arm"] for r in activity} == {"winner", "base", "winner-describe", "c-hand"}  # fixture rules too
     per_task = _csv_rows(out / "per_task.csv")
     assert len(per_task) == 20 and per_task[1]["base scored"] == "2"
     assert "EVOLVE, selected, biased upward" in (out / "trajectory.csv").read_text()
     assert "task.verify" in (out / "changes.md").read_text()
-    assert (out / "mde.csv").read_text().count("\n") == 4
+    assert (out / "mde.csv").read_text().count("\n") == 5
     assert "| T13 | `per_repository.csv` |" in (out / "index.md").read_text()
     # repeatable, and the same numbers each time
     first = (out / "paired.csv").read_text()
@@ -237,7 +279,7 @@ def test_freeze_check_q_e9_2(tmp_path, monkeypatch):
     baseline = f"| v000-base | {base} |\n| c-hand | {chand} |\n"
     problems = finalists.freeze_check(run, prereg, baseline)
     assert problems == ["state.phase is rounds, not finalists"]
-    Archive(env.run_dir).update_state(phase="finalists")
+    run.archive.update_state(phase="finalists")
     assert finalists.freeze_check(run, prereg, baseline) == []
     late = prereg.replace("2000-01-02", "2999-01-01")
     assert any("not dated" in p for p in finalists.freeze_check(run, late, baseline))

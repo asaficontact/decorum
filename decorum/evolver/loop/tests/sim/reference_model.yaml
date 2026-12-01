@@ -64,6 +64,15 @@ mde:
   effect:
     model: logit_shift
     heterogeneity_sd_logit: 1.0
+  # A second effect model (05 XP-40 reports both, the conservative one first): sparse fixes, the shape of the
+  # candidates fix-2 and fix-3 above. Each task whose pass probability is below p_fixed goes to p_fixed with
+  # probability q (drawn per task), q solved so that the expected effect is the stated effect; the largest
+  # reachable effect is q = 1, 29.4 points.
+  sparse_effect:
+    model: sparse_fix
+    p_fixed: 0.9
+    effects_pp: [0, 29, 1]
   effects_pp: [0, 30, 1]    # true effects scanned, percentage points: from, to (inclusive), step
   reps: 2000                # simulated experiments per effect and design (sim_full)
   seed: 20261201            # run.seed of config.yaml
+  null_two_sided_max: 0.06  # 07 Q-E2-22: with no effect, at most this share of intervals may exclude zero

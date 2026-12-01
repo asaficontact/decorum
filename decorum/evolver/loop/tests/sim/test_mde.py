@@ -1,19 +1,17 @@
 """Q-E2-22: the minimum detectable effect (05 XP-40; 06 WE2.11; 07 section 3, E2).
 
-The quick form runs in `test_all.sh` (fewer experiments and resamples); the full form (`-m sim_full`, run by hand)
-runs the full simulation twice, checks it gives the same figures, and writes the simulation report
-`loop/tests/sim/reports/mde.json`, whose MDE replaces "<MDE from E2>" in the documents.
-
-"With a true effect of zero the share of intervals excluding zero is at most 6%" is checked on intervals that
-exclude zero in the winner's favour, the reading of "exclude zero" that 05 section 20 item 17 fixes for XP-37
-(the only exclusion that can call a comparison shown for the winner). The two-sided share is recorded in the
-report beside it.
+The quick form runs in `test_all.sh`: it checks the code path (the analysis code itself, both effect models) and
+that the same seed gives the same figures, with few experiments and resamples; it checks no calibration bound.
+The full form (`-m sim_full`, run by hand) runs both effect models twice, checks the figures repeat, writes the
+simulation report `loop/tests/sim/reports/mde.json`, and checks the calibration criterion of Q-E2-22: with no
+effect, the share of intervals excluding zero (two-sided) is at most `mde.null_two_sided_max` of
+`reference_model.yaml` (6%). For the full design the pre-registered percentile interval measures 7.3%, so this
+check fails until the owner decides (docs/PRDs/status/handover/owner-decision-mde-calibration.md).
 """
 
 from __future__ import annotations
 
 import json
-import os
 
 import pytest
 
@@ -57,32 +55,43 @@ def test_mde_interpolation():
     assert mde.mde_from_curve([(0, 0.02), (10, 0.5)], 0.8) is None
 
 
-def test_quick_form_is_deterministic_and_sane():
-    kw = dict(reps=120, resamples=1000, effects_pp=[0, 15, 30], workers=1)
+def test_sparse_fixes_reach_at_most_their_headroom():
+    model = reference_model.load()
+    assert mde.fix_headroom(model, 0.9) == pytest.approx((4 * 0.87 + 6 * 0.4) / 20)
+    assert model.mde["sparse_effect"] == {"model": "sparse_fix", "p_fixed": 0.9, "effects_pp": [0, 29, 1]}
+    assert model.mde["null_two_sided_max"] == 0.06
+    with pytest.raises(ValueError):
+        mde.simulate(effect_model="sparse_fix", reps=1, resamples=10, effects_pp=[30])
+
+
+@pytest.mark.parametrize("effect_model", mde.MODELS)
+def test_quick_form_is_deterministic_and_runs_the_analysis_code(effect_model):
+    kw = dict(reps=100, resamples=500, effects_pp=[0, 15, 25], workers=1, effect_model=effect_model)
     first = mde.simulate(**kw)
     second = mde.simulate(**kw)
     for report in (first, second):
         report.pop("seconds")
     assert first == second
     for design in ("full", "pilot"):
-        curve = first["designs"][design]["curve"]
-        powers = [c["power"] for c in curve]
-        assert powers == sorted(powers) and powers[-1] >= 0.8
-        assert curve[0]["power"] <= 0.06  # no effect: intervals above zero at most 6%
-    assert first["designs"]["full"]["curve"][1]["power"] >= first["designs"]["pilot"]["curve"][1]["power"]
+        d = first["designs"][design]
+        powers = [c["power"] for c in d["curve"]]
+        assert powers[0] < powers[-1]  # an effect is detected more often than no effect
+        assert d["null_excludes_zero"] >= d["null_above_zero"]
 
 
 @pytest.mark.sim_full
 def test_full_mde_simulation_twice_and_report():
-    workers = max(1, (os.cpu_count() or 2) - 2)
-    first = mde.simulate(workers=workers)
-    second = mde.simulate(workers=workers)
-    seconds = first.pop("seconds") + second.pop("seconds")
+    workers = 4
+    first = mde.simulate_all(workers=workers)
+    second = mde.simulate_all(workers=workers)
+    for report in (first, second):
+        for m in report["models"].values():
+            m.pop("seconds")
     assert first == second  # same seed, same figures
-    for design in ("full", "pilot"):
-        d = first["designs"][design]
-        assert d["mde_pp"] is not None
-        assert d["curve"][0]["effect_pp"] == 0 and d["curve"][0]["power"] <= 0.06
-    first["seconds"] = round(seconds / 2, 1)
     mde.REPORT.parent.mkdir(parents=True, exist_ok=True)
     mde.REPORT.write_text(json.dumps(first, indent=2) + "\n", encoding="utf-8")
+    bound = reference_model.load().mde["null_two_sided_max"]
+    for name, m in first["models"].items():
+        for design, d in m["designs"].items():
+            assert d["mde_pp"] is not None, (name, design)
+            assert d["null_excludes_zero"] <= bound, (name, design, d["null_excludes_zero"])  # Q-E2-22
