@@ -183,6 +183,9 @@ export async function createAgent(rt: ForumRuntime, spec: {
 		// A failed call pi does not retry at all (a non-retryable provider error, e.g. a 429 "insufficient balance ...
 		// billing"; no auto_retry_* event) has no retry left either: it counts as exhausted when the run settles with it
 		// still the last answer (M4 review B-2). A retry, a later answer or a compaction (context overflow) clears it.
+		// A call the kernel itself aborted (a limit, the trial's end, an EvoMAS layer stop) is neither: pi may record the
+		// abort as `stopReason: "error"` ("This operation was aborted") rather than "aborted", so a failure that comes
+		// in once the kernel is stopping this agent is not counted, however pi words it (stoppedByKernel).
 		if (ev.type === "auto_retry_start") {
 			unretriedError = false;
 			if (ev.attempt === 1) rt.stats.model_call_retries.total++;
@@ -190,7 +193,7 @@ export async function createAgent(rt: ForumRuntime, spec: {
 		}
 		if (ev.type === "auto_retry_end") {
 			unretriedError = false;
-			if (!ev.success && ev.finalError !== "Retry cancelled") rt.stats.model_call_retries.exhausted++;
+			if (!ev.success && ev.finalError !== "Retry cancelled" && !stoppedByKernel(rt, handle)) rt.stats.model_call_retries.exhausted++;
 			return;
 		}
 		if (ev.type === "agent_settled") {
@@ -236,7 +239,7 @@ export async function createAgent(rt: ForumRuntime, spec: {
 			handle.answer = textOut;
 		}
 		if (m.stopReason === "error" && m.errorMessage) handle.errors.push(m.errorMessage);
-		unretriedError = m.stopReason === "error";
+		unretriedError = m.stopReason === "error" && !stoppedByKernel(rt, handle);
 		raiseUsage(rt, spec.name, delta);
 		const d = checkBudget(limitsOf(rt), state(rt));
 		if (!d.ok) stop(rt, d.rule, d.reason);
@@ -244,6 +247,16 @@ export async function createAgent(rt: ForumRuntime, spec: {
 	});
 	rt.agents.set(spec.name, handle);
 	return handle;
+}
+
+/**
+ * The kernel is stopping this agent, so a model call of it that fails now was aborted by the kernel, not by the
+ * provider: the trial is stopping (limits.ts stop: `rt.stopped` is set before its AbortSignal fires and every
+ * running session is aborted) or, in EvoMAS, the agent's layer was stopped (stopLayer: `cutShort`). Such a failure
+ * is not a model-call retry exhausted (B-6, TR-7): the trial ends on its own reason.
+ */
+export function stoppedByKernel(rt: Pick<ForumRuntime, "stopped" | "abort">, a: Pick<AgentHandle, "cutShort">): boolean {
+	return rt.stopped !== null || rt.abort.signal.aborted || a.cutShort;
 }
 
 export async function runPrompt(rt: ForumRuntime, a: AgentHandle, text: string): Promise<void> {
