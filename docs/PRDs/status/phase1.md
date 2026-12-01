@@ -6,7 +6,8 @@ Updated 2026-12-01.
 | Milestone | State | Tag |
 |---|---|---|
 | MC | done | `phase1-contracts` |
-| M0 | implemented on `phase1/m0-safety-net` (PR to `phase1/main`, awaiting owner review); viewer-py hermetic fix already on `main` (PR #10, #11); tag `pre-phase1` = `phase1-contracts` commit | `phase1-m0` after merge |
+| M0 | done 2026-12-01 (PR #12; evaluators: coverage GO, quality GO, re-review GO). Runnable: `test_all.sh` with goldens, prompt corpus, legacy reader snapshots, injectable scheduler. Counts in `baseline-test-counts.md` | `phase1-m0` |
+| M1 | next: kernel extraction, hook bus, sandbox, rules as files; launcher items for R-E-1/R-E-4 in parallel | - |
 
 `test_all.sh` is green on `main` in a clean worktree (no `base_forum/.env` needed).
 
