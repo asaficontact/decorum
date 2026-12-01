@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "description": "Rulebook version folders (decorum/versions/<name>/). type: module makes their rule files ES modules for tsc (the kernel tsconfig includes ../versions/**/*.ts); the kernel loads rule files as text through its sandbox, so this file is never staged.",
+  "type": "module"
+}

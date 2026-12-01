@@ -1,7 +1,7 @@
 """Pier agents for the Decorum base forum.
 
 ``DecorumForum`` runs one trial of the base forum inside a Pier task sandbox: the authority agent and its
-workers (pi sessions in one Node process, ``base_forum/runtime``) work in the task checkout, the rulebook is
+workers (pi sessions in one Node process, the kernel ``decorum/kernel``) work in the task checkout, the rulebook is
 enforced at every tool call, and the trial's trace lands in ``/logs/agent/decorum``. ``DecorumSingle`` runs
 the same runtime with one agent and no forum, the single-agent condition the forum is compared with.
 ``DecorumVote`` and ``DecorumPeerReview`` run two of EvoMAS's systems on the same runtime: N coding agents solve the
@@ -15,9 +15,9 @@ aggregator (the -m model) writes the final patch.
     pier run -p ... --agent-import-path decorum_pier:DecorumPeerReview \\
         -m moonshotai/kimi-k2.7-code --ak worker_model=moonshotai/kimi-k2.7-code --ak workers=6
 
-Build-time install (network open): Node and the runtime's npm dependencies, pinned by the runtime's
-package-lock.json. Setup (network closed): the runtime's source and the rulebook are uploaded. Run: only the
-model providers' API hosts are reachable, through Pier's egress proxy.
+Build-time install (network open): Node and the runtime's npm dependencies, pinned by the kernel's
+package-lock.json. Setup (network closed): the kernel's source tree, the version folder and the rulebook are uploaded
+(``stage_tree``). Run: only the model providers' API hosts are reachable, through Pier's egress proxy.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ import json
 import math
 import os
 import shlex
+import shutil
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -42,13 +43,21 @@ from pier.utils.trajectory_utils import format_trajectory_json
 
 from decorum_pier.atif import build_trajectory
 
-BASE_FORUM_DIR = Path(os.environ.get("DECORUM_BASE_FORUM_DIR", Path(__file__).resolve().parents[2]))
-RUNTIME_DIR = BASE_FORUM_DIR / "runtime"
+# The repository root (default: found from this file, base_forum/pier_adapter/decorum_pier/agent.py). The kernel and
+# the version folders live under DECORUM_ROOT/decorum; the legacy rulebooks under base_forum/rulebooks.
+DECORUM_ROOT = Path(os.environ.get("DECORUM_ROOT", Path(__file__).resolve().parents[3]))
+DECORUM_DIR = DECORUM_ROOT / "decorum"
+# The kernel package (the name RUNTIME_DIR is kept from base_forum/runtime, where it lived before phase 1 M1).
+RUNTIME_DIR = DECORUM_DIR / "kernel"
+BASE_FORUM_DIR = Path(os.environ.get("DECORUM_BASE_FORUM_DIR", DECORUM_ROOT / "base_forum"))
 RULEBOOKS_DIR = BASE_FORUM_DIR / "rulebooks"
+# The version folder the kernel loads from a fixed path until M3 (decorum/versions/v000-base0); uploaded when present.
+BASE_VERSION = "v000-base0"
 
 NODE_VERSION = "24.21.0"
 OPT = "/opt/decorum"
 REMOTE = "/installed-agent/decorum"
+KERNEL = f"{REMOTE}/kernel"
 OUT = "/logs/agent/decorum"
 
 # Where each provider's API lives, for the run-time network allowlist, and the key pi reads for it.
@@ -65,6 +74,26 @@ PROVIDERS: dict[str, tuple[list[str], list[str]]] = {
 }
 
 THINKING = {"off", "minimal", "low", "medium", "high", "xhigh", "max"}
+
+# What never goes to the sandbox from the staged tree.
+_STAGE_IGNORE = ("node_modules", "__pycache__", "*.pyc", ".DS_Store")
+
+
+def stage_tree(stage: Path, decorum_dir: Path = DECORUM_DIR) -> list[str]:
+    """Copy what the sandbox runs into ``stage``, mirroring ``decorum/``; return the staged files' relative paths.
+
+    Staged, recursively and including non-TypeScript files: ``kernel/src/**``, ``kernel/package.json`` and, when it
+    exists, ``versions/v000-base0/**``. Uploaded to /installed-agent/decorum, the kernel runs as
+    /installed-agent/decorum/kernel/src/main.ts and finds the version folder at kernel/../versions/v000-base0.
+    The Pier upload and the Prime snapshot both use this, so the two cannot stage different trees.
+    """
+    ignore = shutil.ignore_patterns(*_STAGE_IGNORE)
+    shutil.copytree(decorum_dir / "kernel" / "src", stage / "kernel" / "src", ignore=ignore, dirs_exist_ok=True)
+    shutil.copyfile(decorum_dir / "kernel" / "package.json", stage / "kernel" / "package.json")
+    version = decorum_dir / "versions" / BASE_VERSION
+    if version.is_dir():
+        shutil.copytree(version, stage / "versions" / BASE_VERSION, ignore=ignore, dirs_exist_ok=True)
+    return sorted(p.relative_to(stage).as_posix() for p in stage.rglob("*") if p.is_file())
 
 
 def _as_bool(value: bool | str, name: str) -> bool:
@@ -295,16 +324,13 @@ done
         await super().setup(environment)
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp) / "decorum"
-            (stage / "src").mkdir(parents=True)
-            for f in (RUNTIME_DIR / "src").glob("*.ts"):
-                (stage / "src" / f.name).write_text(f.read_text())
-            (stage / "package.json").write_text((RUNTIME_DIR / "package.json").read_text())
+            stage_tree(stage, DECORUM_DIR)
             (stage / "rulebook.yaml").write_text(self.rulebook_path.read_text())
             await environment.upload_dir(stage, REMOTE)
         await self.exec_as_root(
             environment,
-            command=f"ln -sfn {OPT}/deps/node_modules {REMOTE}/node_modules && chmod -R a+rX {REMOTE} && "
-            f"{OPT}/node/bin/node -e \"import('{REMOTE}/src/rulebook.ts').then(m => m.loadRulebook('{REMOTE}/rulebook.yaml'))\"",
+            command=f"ln -sfn {OPT}/deps/node_modules {KERNEL}/node_modules && chmod -R a+rX {REMOTE} && "
+            f"{OPT}/node/bin/node -e \"import('{KERNEL}/src/rulebook.ts').then(m => m.loadRulebook('{REMOTE}/rulebook.yaml'))\"",
         )
 
     def network_allowlist(self) -> NetworkAllowlist:
@@ -318,7 +344,7 @@ done
     def _command(self) -> str:
         args = [
             f"{OPT}/node/bin/node",
-            f"{REMOTE}/src/main.ts",
+            f"{KERNEL}/src/main.ts",
             "run",
             "--instruction-file", f"{REMOTE}/instruction.md",
             "--repo", self.repo,

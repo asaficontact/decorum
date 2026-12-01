@@ -11,7 +11,7 @@
 # HEAD, and tests marked sim_full are deselected always (run them by hand: docs/PRDs/phase-2-evolver/07-test-plan.md).
 #
 # Suites:
-#   runtime      kernel tests (node --test), base_forum/runtime until M1 moves it to decorum/kernel
+#   runtime      kernel tests (node --test): decorum/kernel/test, and the version folders' rule tests once they exist
 #   typecheck    tsc --noEmit over the kernel package
 #   adapter      base_forum/pier_adapter pytest
 #   scripts      base_forum/scripts/tests pytest (the live Docker witness test_prime_docker.py is run by hand)
@@ -107,7 +107,8 @@ evolver_markers() {
 for suite in "${SUITES[@]}"; do
   case "$suite" in
     runtime)
-      node_suite runtime "$KERNEL_PKG" test/*.test.ts ;;
+      # The rule-test glob is quoted: node --test expands it and skips it when nothing matches (no version folder yet).
+      node_suite runtime "$KERNEL_PKG" test/*.test.ts '../versions/**/rules/*.test.ts' ;;
     typecheck)
       echo "== typecheck"
       if [ -x "$NODE_MODULES/.bin/tsc" ]; then

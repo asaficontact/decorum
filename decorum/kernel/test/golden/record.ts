@@ -1,6 +1,6 @@
 // (Re-)record golden traces. The normal test run never records; this script does, and only when asked:
 //
-//   cd base_forum/runtime
+//   cd decorum/kernel
 //   GOLDEN_RECORD=1 node test/golden/record.ts            # every group that is not pinned (today: forum)
 //   GOLDEN_RECORD=1 node test/golden/record.ts forum      # one group (golden file)
 //
