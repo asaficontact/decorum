@@ -126,6 +126,26 @@ test("a spawn exceeding both worker caps gets the live cap's reason, as before t
 	assert.deepEqual(o.alsoRefused, ["budget.max_workers_total"]);
 });
 
+test("member.spawn raised with its fixture rule (R-16a): allow, refuse, notify; an effect it does not accept; a long reason", () => {
+	const fields = { actor: actorOf("authority"), thread: null, task: null, members: [{ name: "w1", role_card: null, persona: "p" }], count: 1, cause: "assign_workers" as const };
+	const run = (value: string) => {
+		const { bus, log } = harness([fx("fx.member_spawn")], { "fx.member_spawn": value });
+		return { o: bus.raise("member.spawn", fields, { agent: "authority", tool: "assign_workers" }), log };
+	};
+	const allowed = run("allow");
+	assert.deepEqual([allowed.o.effect, allowed.log], ["allow", { refusals: [], errors: [], notes: [], stateBuilds: 1 }]);
+	const refused = run("refuse");
+	assert.deepEqual([refused.o.effect, refused.o.rule, refused.o.reason], ["refuse", "fx.member_spawn", "fx.member_spawn refuses member.spawn by authority"]);
+	assert.deepEqual(refused.log.refusals, [{ agent: "authority", tool: "assign_workers", rule: "fx.member_spawn", reason: refused.o.reason, also: [] }]);
+	const notified = run("notify");
+	assert.equal(notified.o.effect, "allow");
+	assert.deepEqual(notified.log.notes, [{ agents: ["authority"], text: "fx.member_spawn saw member.spawn by authority" }]);
+	const wrong = run("wrong");
+	assert.equal(wrong.o.effect, "allow");
+	assert.deepEqual(wrong.log.errors.map((e) => [e.rule, e.hook, e.code]), [["fx.member_spawn", "member.spawn", "effect_not_accepted"]]);
+	assert.equal(run("long").o.reason!.length, RULE_TEXT_MAX_CHARS);
+});
+
 test("notifications are collected from every handler whatever the outcome; an allow logs nothing", () => {
 	const { bus, log } = harness([fx("fx.tool_call"), v0("authority")], { "fx.tool_call": "notify" });
 	const o = bus.raise("tool.call", toolCall("authority", "edit"), { agent: "authority", tool: "edit" });
