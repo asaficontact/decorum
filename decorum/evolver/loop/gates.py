@@ -96,9 +96,9 @@ def signature(summary: Summary | None, expected: Mapping) -> bool:
 class Limits(NamedTuple):
     """`config.yaml` `limits` (G0.5)."""
 
-    rule_files: int = 2
-    rulebook_keys: int = 3
-    changed_lines: int = 150
+    rule_files: int = 3
+    rulebook_keys: int = 5
+    changed_lines: int = 400
 
 
 class GateRun(NamedTuple):

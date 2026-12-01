@@ -95,7 +95,7 @@ Phase 1 makes the rules editable. It does not search them. A search must work un
  SELECT PARENT ---> PROPOSE ---> STAGE 0 ---> STAGE 1 ---> STAGE 2 ----------> STAGE 3 ---------> RECORD
  host code:         1 session    free         canary       full pass           confirm + decide   decision,
  best flagged,      45 min,      checks,      3 trials     20 trials + 5       re-run qualifying  history,
- or the next one    <= 150       1 repair     ~$5          parent sentinels    fixes and lost     spend
+ or the next one    <= 400       1 repair     ~$5          parent sentinels    fixes and lost     spend
  if it stalled      lines        turn                      ~$30                tasks ~$3;
                                                                                4 conditions
                                                                                    |
@@ -168,7 +168,7 @@ protocol). Pointers name sections (§) or ids of those documents.
 | EV-13 | The preservation task and the sentinels are picked by the host from a seed, and any implementation reproduces the pick. The sentinel order is fixed once over all 20 tasks | P0 | 03 PRES-1, SENT-1, SENT-2 |
 | | **Proposer** | | |
 | EV-14 | One session per round, 45-minute timeout, model set in the configuration, in a container around an exported copy of the kernel-lock commit (EV-61) | P0 | 02 §9 (EA-47, EA-48); 04 §1, EP-5, EP-6 |
-| EV-15 | It may change only the child version folder: `rulebook.yaml`, `rules/*.ts`, rule tests, `manifest.json`. Limits: 2 rule files, 3 rulebook keys, 150 changed lines | P0 | 03 G0.2 to G0.5 |
+| EV-15 | It may change only the child version folder: `rulebook.yaml`, `rules/*.ts`, rule tests, `manifest.json`. Limits: 3 rule files, 5 rulebook keys, 400 changed lines | P0 | 03 G0.2 to G0.5 |
 | EV-16 | It writes `proposal.md` (six headings) and `check_plan.json` to `out/`, outside the version folder. Hook requests go to `out/hook-requests/` and the host files them | P0 | 02 §5.4, EA-44; 03 G0.1, G0.9; 04 EP-2, EP-41 |
 | EV-17 | One repair turn in the same session if stage 0 fails; none after later stages. An unchanged child is rejected with no repair turn | P0 | 03 §3; 02 §4 |
 | EV-18 | The prompt is one committed template. It asks for one mechanism, a diagnosis from raw traces, and a justification that does not depend on any one task | P0 | 04 §11, §12 |
@@ -389,7 +389,7 @@ time, not run time.
 |---|---|
 | D-E1 | Staged greedy loop with an append-only archive and a flagged set. One proposal per round. |
 | D-E2 | Host code selects the parent and decides acceptance. No model critic anywhere. |
-| D-E3 | The proposer edits rules and the rulebook only, within 2 rule files, 3 rulebook keys and 150 changed lines. |
+| D-E3 | The proposer edits rules and the rulebook only, within 3 rule files, 5 rulebook keys and 400 changed lines (owner decision of 2026-12-01; was 2, 3 and 150). |
 | D-E4 | Treatment tasks must be tasks the parent never passed: 0 passes pooled over all attempts of the parent and all its ancestors. The host picks the preservation task. |
 | D-E5 | The acceptance rule has four conditions (ACC-1 to ACC-4). A flagged version gets one fresh full pass, and its score is the mean of its fresh passes only. |
 | D-E6 | Splits: EVOLVE 20, VALIDATION 20, TEST 30, repository-disjoint, frozen before the noise run. |

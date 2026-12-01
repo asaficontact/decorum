@@ -4,7 +4,7 @@
   "parent_sha256": "c81d739827a3e4309fb8803dbd9b3a38e3c9ca898f25794bb014cc7497af12c4",
   "created_at": "2026-12-01T12:11:05Z",
   "api_version": 1,
-  "kernel_sha256": "209b4dcf49689cfafb835733b65a75686e63d3c4aaa3f6a9baeb0a4bca284e11",
+  "kernel_sha256": "e577c38e86310e88bb9798026f6c395c730f0e5d69705d6ba9e01791c195a090",
   "summary": "Comparison rulebook c-open (P1 07 E-17, P1): base-1 with values changed only, so the team is flat. Every post in the general thread reaches everyone, anyone opens and joins threads, members claim pending tasks themselves and change the plan without the manager's approval. Same rules, playbook and team library as v000-base.",
   "changes": [
     {

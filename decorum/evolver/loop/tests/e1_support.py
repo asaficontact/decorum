@@ -43,7 +43,7 @@ BASE_CONFIG = {
                  "repair_timeout_sec": 900, "prices": {}, "fallback_cost_usd": 10.0, "max_usd_per_min": 4.0,
                  "isolation_level": "container",
                  "isolation_accepted": False, "container_image": "none", "api_host": "none"},
-    "limits": {"rule_files": 2, "rulebook_keys": 3, "changed_lines": 150},
+    "limits": {"rule_files": 3, "rulebook_keys": 5, "changed_lines": 400},
     "gates": {"sentinels_treatment": 2, "sentinels_always": 3, "drift_flips": 2, "drift_rate_min": 0.8,
               "drift_rate_trials": 9, "stall_children": 2, "stall_window_tasks": 1.0, "min_attempts_for_class": 2,
               "leak_span_tokens": 8, "leak_allow_tokens": []},

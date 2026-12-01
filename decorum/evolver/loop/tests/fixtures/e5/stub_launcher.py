@@ -30,6 +30,8 @@ and it honours the stop file `<job>/STOP` of cli.md 7.5:
                      in KeyboardInterrupt, no verifier result), then exit
     STUB_CANCEL_COST the `agent_result.cost_usd` of such a result.json (default null)
     STUB_RETRY_SEC   seconds a trial runs in a retry job (`-retry-` in the job name), overriding the others
+    STUB_KERNEL_OUTPUT any value: a trial writes `agent/decorum/stdout.txt` at its start, as the adapter does once
+                     the kernel runs (so a trial cut short shows it was running)
     STUB_EVENTS      a file: one line per event, `start <task>`, `end <task>`, `stopped <ids>`, `exit <code>`,
                      `signal <name>` (a signal the stub received: it then exits as before)
 """
@@ -109,6 +111,9 @@ def start_trial(job: Path, task: str) -> Path:
     config = json.loads((FIXTURES / "trial-decisions" / "config.json").read_text())
     config["task"]["path"] = f"/stub/tasks/{task}"
     (trial / "config.json").write_text(json.dumps(config))
+    if os.environ.get("STUB_KERNEL_OUTPUT"):
+        (trial / "agent" / "decorum").mkdir(parents=True)
+        (trial / "agent" / "decorum" / "stdout.txt").write_text("kernel started\n")
     event(f"start {task}")
     return trial
 
@@ -118,7 +123,10 @@ def end_trial(job: Path, trial: Path, task: str, version_dir: str, rule_mode: st
     whole = build_trial(job, task, version_dir, rule_mode)
     for p in whole.iterdir():
         if p.name not in ("config.json", "result.json"):
-            p.rename(trial / p.name)
+            if (trial / p.name).is_dir():  # agent/ made at the start (STUB_KERNEL_OUTPUT)
+                shutil.copytree(p, trial / p.name, dirs_exist_ok=True)
+            else:
+                p.rename(trial / p.name)
     (whole / "result.json").rename(trial / ".result.json.tmp")
     shutil.rmtree(whole)
     (trial / ".result.json.tmp").rename(trial / "result.json")

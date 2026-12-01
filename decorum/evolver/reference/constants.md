@@ -24,6 +24,8 @@ and `request.timeout_sec` (default 600) ([`rulebook.md`](rulebook.md)).
 | member default names | `m1`, `m2`, ... | Names given to team entries that name none |
 | `AGENT_TOOLS_DEFAULT` | `read`, `bash`, `edit`, `write`, `grep`, `find`, `ls` | The coding tools every agent has |
 | `MODEL_RETRIES_MAX` | 4 | Retries of a failed model call; when they are exhausted the trial is `infra_invalid` (`model_api`) |
+| `MODEL_CALL_IDLE_TIMEOUT_SEC` | 600 | A model call from which nothing has streamed for this many seconds is aborted and counted as exhausted; the trial stops (kernel note `stopping: model_call_timeout`, `end_reason` `error`) and is `infra_invalid` (`model_api`) |
+| `MODEL_CALL_MAX_SEC` | 900 | The same for a model call that has run this many seconds in all, streaming or not (a runaway generation). Neither of these two is listed in `summary.json` `kernel.constants` (that would change the contract fixtures) |
 | `LAST_TEXT_MAX_CHARS` | 2000 | How much of an agent's last text is kept (the `last_text` of `member.idle` and `task_stalled`) |
 
 ## Constants of the rule machinery

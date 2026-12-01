@@ -9,7 +9,7 @@ Members close tasks on their own word. The manager does not check, so an unteste
 
 ## Change
 
-Add rules task.verify, task.scope and task.reopen with their tests and turn all three on.
+Add rules task.verify, task.scope, task.reopen and task.handoff with their tests and turn all four on.
 
 ## Expected effect
 

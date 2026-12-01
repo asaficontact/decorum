@@ -57,7 +57,7 @@ def test_q_e4_7_one_never_task_asks_for_one_treatment_task():
 def test_q_e4_7_limits_headings_and_check_plan_shape(rendered):
     text, _ = rendered
     flat = _flat(text)
-    assert ("at most 2 rule files changed or added, 3 rulebook keys changed, and 150 changed lines" in flat)
+    assert ("at most 3 rule files changed or added, 5 rulebook keys changed, and 400 changed lines" in flat)
     for i, heading in enumerate(HEADINGS, 1):
         assert f"{i}. `## {heading}`" in flat
     plan = json.loads(re.search(r"```json\n(.*?)\n```", text, re.S).group(1))
