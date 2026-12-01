@@ -39,6 +39,7 @@ Updated 2026-12-01 (evening). Tags pushed: `phase1-m0`, `phase1-m1`, `phase1-m3`
 - **P1-N2 (notice, 2026-12-01): generated references deferred.** `decorum/evolver/generate.sh` will be a stub (exit
   2) in the lock, so the seven hash-locked paths stay as frozen. Guide 04 / references are hand-written.
 - **P1-N5 (notice, 2026-12-01): rule tests coupled to base values.** Six single value changes fail gate step 7 unless the candidate edits the matching built-in test (list in `comparison-rulebooks.md`); workaround: set the value under a thread type the test doesn't check. Asked whether you want a fix before the noise run (would touch v000-base and possibly relock).
+- **P1-N6 (notice, 2026-12-01): `agent/final.diff` per trial** (Evolver request; PR #37, adapter only, no relock). Each trial now writes the team's patch against its base commit and `agent/final_diff.json` (base/head sha, bytes, truncated at 5 MB, files, gitlinks, kernel ok/failed/cancelled) before the verifier runs. Best effort; not yet in `contracts/layouts.md`. Also: the Evolver's container `check.sh` EACCES was a Docker Desktop bind-mount quirk; fix is `TMPDIR=/tmp` in the container, no `check.sh` change.
 - **P1-N4 (notice, 2026-12-01): rule code is synchronous (R-16f).** The sandbox rejects rule files containing
   `async`/`await` or `import()` (load error naming the file) and offers no `Promise` global, because a timeout in a
   promise job aborts the Node process. Every v900-fixture rule loads unchanged. Please make sure the proposer

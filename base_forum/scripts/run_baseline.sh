@@ -219,6 +219,10 @@ if [ -z "${DRY_RUN:-}" ]; then
         moonshotai|moonshotai-cn) key=MOONSHOT_API_KEY ;;
         openrouter) key=OPENROUTER_API_KEY ;;
         kimi-coding) key=KIMI_API_KEY ;;
+        openai) key=OPENAI_API_KEY ;;
+        anthropic) key=ANTHROPIC_API_KEY ;;
+        fireworks) key=FIREWORKS_API_KEY ;;
+        together) key=TOGETHER_API_KEY ;;
         *) key="" ;;
       esac
       if [ -n "$key" ] && ! grep -qE "^(export +)?$key=." "$ENV_FILE"; then die "$ENV_FILE has no $key for $model"; fi

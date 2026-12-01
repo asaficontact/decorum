@@ -106,6 +106,36 @@ PROVIDERS: dict[str, tuple[list[str], list[str]]] = {
 
 THINKING = {"off", "minimal", "low", "medium", "high", "xhigh", "max"}
 
+# The kernel's work folder in the sandbox; the kernel reads an optional pi models file from it (main.ts:
+# ModelRuntime.create({modelsPath: <work-dir>/pi-models.json})).
+WORK_DIR = "/tmp/decorum-work"
+PI_MODELS_FILE = f"{WORK_DIR}/pi-models.json"
+# Models newer than the kernel's pinned pi (0.85.1) knows, added through that file so no kernel change (and no relock) is
+# needed. Entries are copied from a later pi's own model data (@earendil-works/pi-ai 1.7.0, providers/data/openai.json),
+# keeping only the fields pi 0.85.1 reads. Built-in models stay available (pi upserts by id).
+EXTRA_MODELS: dict[str, dict[str, Any]] = {
+    "openai/gpt-6-luna": {
+        "id": "gpt-6-luna", "name": "GPT-6 Luna", "api": "openai-responses", "baseUrl": "https://api.openai.com/v1",
+        "reasoning": True, "input": ["text", "image"],
+        "cost": {"input": 0.1, "output": 0.5, "cacheRead": 0.01, "cacheWrite": 0.125,
+                 "tiers": [{"inputTokensAbove": 272000, "input": 0.2, "output": 0.75, "cacheRead": 0.02, "cacheWrite": 0.25}]},
+        "contextWindow": 272000, "maxTokens": 128000,
+        "thinkingLevelMap": {"off": "none", "minimal": None, "low": "low", "medium": "medium", "high": "high",
+                             "xhigh": "xhigh", "max": "max"},
+        "compat": {"supportsStrictMode": True, "supportsOpenAIGrammarTools": True, "supportsAdditionalTools": True,
+                   "supportsToolSearch": True, "supportsExplicitPromptCacheMode": True},
+    },
+}
+
+
+def pi_models_json(models: list[str]) -> str | None:
+    """The pi models file for the trial's models that pi 0.85.1 does not know (EXTRA_MODELS), or None if none."""
+    providers: dict[str, dict[str, Any]] = {}
+    for spec in dict.fromkeys(models):
+        if spec in EXTRA_MODELS:
+            providers.setdefault(spec.split("/", 1)[0], {"models": []})["models"].append(EXTRA_MODELS[spec])
+    return json.dumps({"providers": providers}, indent=2) + "\n" if providers else None
+
 # What never goes to the sandbox from the staged tree.
 _STAGE_IGNORE = ("node_modules", "__pycache__", "*.pyc", ".DS_Store")
 
@@ -553,7 +583,7 @@ done
             "--version-dir", REMOTE_VERSION,
             "--authority-thinking", self.authority_thinking,
             "--worker-thinking", self.worker_thinking,
-            "--work-dir", "/tmp/decorum-work",
+            "--work-dir", WORK_DIR,
             "--commit-policy", "commit" if self.commit else "leave",
         ]  # fmt: skip
         if self.wall_clock_sec is not None:
@@ -610,6 +640,7 @@ done
                 if value := self._get_env(key):
                     env[key] = value
         await self.exec_as_root(environment, command=f"mkdir -p {OUT} && chmod a+r {REMOTE}/instruction.md")
+        await self._upload_pi_models(environment)
         base = await self._base_sha(environment)
         kernel = "failed"
         try:
@@ -626,6 +657,26 @@ done
             raise
         finally:
             await self._record_final_diff(environment, base, kernel)
+
+    def pi_models_json(self) -> str | None:
+        """The pi models file this trial needs (models newer than the kernel's pi), or None."""
+        return None if self.faux else pi_models_json(self._models())
+
+    async def _upload_pi_models(self, environment: BaseEnvironment) -> None:
+        """Write <work-dir>/pi-models.json, readable by the agent user, before the kernel starts (models newer than the
+        kernel's pinned pi; see EXTRA_MODELS)."""
+        text = self.pi_models_json()
+        if text is None:
+            return
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            f.write(text)
+            local = f.name
+        try:
+            await self.exec_as_root(environment, command=f"mkdir -p {WORK_DIR} && chmod 1777 {WORK_DIR}")
+            await environment.upload_file(local, PI_MODELS_FILE)
+            await self.exec_as_root(environment, command=f"chmod a+r {PI_MODELS_FILE}")
+        finally:
+            os.unlink(local)
 
     # ---------- the team's final code change (agent/final.diff) ----------
 

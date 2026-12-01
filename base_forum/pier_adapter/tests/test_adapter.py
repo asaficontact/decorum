@@ -919,3 +919,54 @@ def test_no_base_commit_means_no_final_diff_and_no_error(tmp_path):
     env = RunEnvironment(base="")
     asyncio.run(forum.run("do it", env, SimpleNamespace(metadata=None)))
     assert not any("read-tree" in c for c in env.commands)
+
+
+# ---------- models newer than the kernel's pi (pi-models.json) ----------
+
+
+def test_luna_trials_get_a_pi_models_file_and_kimi_trials_none(tmp_path):
+    luna = make(tmp_path / "a", model_name="openai/gpt-6-luna", worker_model="openai/gpt-6-luna")
+    doc = json.loads(luna.pi_models_json())
+    assert [m["id"] for m in doc["providers"]["openai"]["models"]] == ["gpt-6-luna"]  # once, though used twice
+    assert make(tmp_path / "b").pi_models_json() is None
+    assert make(tmp_path / "c", model_name="openai/gpt-6-luna", faux="smoke").pi_models_json() is None
+    assert "--work-dir /tmp/decorum-work" in luna._command()
+
+
+def test_run_writes_the_pi_models_file_before_the_kernel_starts(tmp_path):
+    forum = make(tmp_path, model_name="openai/gpt-6-luna", worker_model="openai/gpt-6-luna")
+    uploads = []
+
+    class Env(RunEnvironment):
+        async def upload_file(self, source, target):
+            uploads.append((target, Path(source).read_text()))
+            self.commands.append(f"upload {target}")
+
+    env = Env()
+    asyncio.run(forum.run("do it", env, SimpleNamespace(metadata=None)))
+    targets = [t for t, _ in uploads]
+    assert "/tmp/decorum-work/pi-models.json" in targets
+    up = env.commands.index("upload /tmp/decorum-work/pi-models.json")
+    kernel = next(i for i, c in enumerate(env.commands) if "main.ts run" in c)
+    assert up < kernel
+    assert json.loads(dict(uploads)["/tmp/decorum-work/pi-models.json"])["providers"]["openai"]["models"][0]["id"] == "gpt-6-luna"
+
+
+@pytest.mark.skipif(shutil.which("node") is None or not (RUNTIME_DIR / "node_modules").exists(), reason="needs node and npm ci in decorum/kernel/")
+def test_the_kernels_pi_resolves_luna_from_the_models_file(tmp_path):
+    """pi 0.85.1 (the kernel's) does not list gpt-6-luna; with the adapter's file it resolves, priced, built-ins kept."""
+    (tmp_path / "pi-models.json").write_text(make(tmp_path / "t", model_name="openai/gpt-6-luna").pi_models_json())
+    probe = RUNTIME_DIR / f"_luna_probe_{os.getpid()}.mjs"
+    probe.write_text(
+        'import { ModelRuntime } from "@earendil-works/pi-coding-agent";\n'
+        'import { resolveModel } from "./src/models.ts";\n'
+        f'const rt = await ModelRuntime.create({{ authPath: "{tmp_path}/auth.json", modelsPath: "{tmp_path}/pi-models.json" }});\n'
+        'const m = await resolveModel(rt, "openai/gpt-6-luna");\n'
+        'console.log(JSON.stringify({ api: m.api, input: m.cost.input, output: m.cost.output, kept: !!rt.getModel("openai", "gpt-5.6-luna") }));\n')
+    try:
+        r = subprocess.run(["node", str(probe)], cwd=RUNTIME_DIR, capture_output=True, text=True, timeout=60,
+                           env={**os.environ, "OPENAI_API_KEY": "sk-test"})
+    finally:
+        probe.unlink(missing_ok=True)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout.strip().splitlines()[-1]) == {"api": "openai-responses", "input": 0.1, "output": 0.5, "kept": True}
