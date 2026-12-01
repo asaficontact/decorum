@@ -19,10 +19,10 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
 | Milestone | State | Tag | Runnable | Evaluator verdict |
 |---|---|---|---|---|
 | E1 archive, fake backend, loop skeleton | building (`evolver/e1-loop`) | | | |
-| E2 selection, gates, acceptance, simulation | pure code building (`evolver/e2-gates`); wiring, simulation, MDE after E1 | | | |
-| E3 evidence | building (`evolver/e3-digest`); end-to-end tests after E1 | | | |
-| E4 workspace, real proposer | building (`evolver/e4-workspace`); paid Q-E4-8 written, not run | | | |
-| E5 `evaluate.sh`, collector, splits | building (`evolver/e5-evaluate`); the loop over faux (WE5.7) after E1 | | | |
+| E2 selection, gates, acceptance, simulation | pure code done (`evolver/e2-gates` `fefbaf1`, 199 tests); wiring, simulation, MDE after E1 | | | pure code: GO (coverage + adversarial) |
+| E3 evidence | standalone part done (`evolver/e3-digest` `c5eaa0b`, 59 tests); end-to-end tests after E1 | | | GO (round 3) |
+| E4 workspace, real proposer | done (`evolver/e4-workspace` `68fed59`); Q-E4-10 live 19/19 at `container`; paid Q-E4-8 written, not run | | | in review (coverage + adversarial) |
+| E5 `evaluate.sh`, collector, splits | fixing review findings (`evolver/e5-evaluate`); the loop over faux (WE5.7) after E1 | | | NO-GO round 1 (cap stop on macOS, orphaned launcher) |
 | E6 real trials | waits for `phase1-m4` | | | |
 | E7 real gate, setup check | waits for `phase1-m6a` | | | |
 | E8, E9 | free preparation after E5; paid steps only on the owner's go-ahead | | | |
@@ -41,11 +41,21 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
 ## Decisions made where the docs are silent
 
 1. Import convention for the loop package (above). Recorded in `loop/__init__.py`.
+2. 03 G3.2 vs G3.3/§10: an infra-broken confirmation RETRY call maps its tasks to `unscored` and ACC-4 decides;
+   only a broken first call gives `void:confirm_infra`. 03 amended to say so.
+3. 03 SC-2: the sum of per-task rates is normative; the §1 example data was corrected so both formulas the doc
+   quotes give 13.8 where the worked examples use it.
+4. SC-2 fallback: an infra-invalid fresh trial counts as no score attempt; the task falls back to its stage 2
+   trial and the score is marked provisional.
+5. PRES-1 fallback never picks a treatment task (03 §10 amended).
+6. Path scrub (04 EP-43): the trial folder becomes `<trial>`, other host prefixes `<host>`; a prefix is scrubbed
+   unless a letter or digit follows it.
+7. 05 XP-4 (whole split assignments ordered by SHA-256) is followed over the shorter wording of 02 §5.13.
 
 ## Known issues
 
-- `base_forum/scripts/test_all.sh` fails `viewer-py` without `base_forum/.env` on `main`; phase 1 fixed it on
-  `phase1/main` (PR #10). No Evolver PR to `main` until it is on `main`.
+- None open. (The `viewer-py` failure without `base_forum/.env` was fixed by phase 1 and reached `main` in PR #11;
+  merged into `evolver/main` on 2026-11-30.)
 
 ## Requests to phase 1
 
