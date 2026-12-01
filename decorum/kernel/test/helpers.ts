@@ -12,6 +12,19 @@ import { BASE_RULEBOOK } from "../src/rulebook.ts";
 import type { Mode, RuntimeOptions } from "../src/trial.ts";
 import { ForumRuntime } from "../src/trial.ts";
 
+/** v000-base0, the version folder every scripted trial runs unless a test names another. */
+export const V0_DIR = join(import.meta.dirname, "..", "..", "versions", "v000-base0");
+
+/**
+ * Test-only injection of the version folder (the kernel reads no environment variable for it; main.ts takes
+ * `--version-dir`): runTrial passes `versionDir` = this variable, else v000-base0. The mutation test sets it in the
+ * child test process it runs against a mutated copy of the version (test/mutation.test.ts, Q-M1-8).
+ */
+export const TEST_VERSION_DIR_ENV = "DECORUM_TEST_VERSION_DIR";
+export function testVersionDir(): string {
+	return process.env[TEST_VERSION_DIR_ENV] || V0_DIR;
+}
+
 export function tempDir(prefix = "decorum-test-"): string {
 	return mkdtempSync(join(tmpdir(), prefix));
 }
@@ -96,6 +109,7 @@ export async function runTrial(
 		outDir,
 		mode: opts.mode ?? "forum",
 		rulebook,
+		versionDir: testVersionDir(),
 		modelRuntime: rt,
 		authorityModel: authority,
 		workerModel: worker,

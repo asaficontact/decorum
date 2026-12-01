@@ -7,6 +7,20 @@ import { gitOut, gitRepo, tempDir } from "./helpers.ts";
 
 const MAIN = join(import.meta.dirname, "..", "src", "main.ts");
 
+const V0 = join(import.meta.dirname, "..", "..", "versions", "v000-base0");
+
+/** A copy of v000-base0 with `rules/<name>` replaced (or added) by `text`; `null` deletes the file. */
+function versionWith(changes: Record<string, string | null>): string {
+	const dir = tempDir("decorum-version-");
+	cpSync(V0, dir, { recursive: true, filter: (src) => !src.endsWith(".test.ts") });
+	for (const [name, text] of Object.entries(changes)) {
+		const file = join(dir, name);
+		if (text === null) rmSync(file);
+		else writeFileSync(file, text);
+	}
+	return dir;
+}
+
 function cli(args: string[], env: Record<string, string> = {}) {
 	const clean = { ...process.env, MOONSHOT_API_KEY: "", OPENROUTER_API_KEY: "", ...env };
 	const r = spawnSync(process.execPath, [MAIN, ...args], { encoding: "utf8", env: clean, timeout: 60_000 });
@@ -14,23 +28,24 @@ function cli(args: string[], env: Record<string, string> = {}) {
 }
 
 test("a missing provider key is a configuration error that names the variable", () => {
-	const r = cli(["run", "--instruction", "x", "--repo", gitRepo(), "--out", tempDir(), "--work-dir", tempDir(), "--authority-model", "moonshotai/kimi-k3", "--worker-model", "moonshotai/kimi-k2.7-code"]);
+	const r = cli(["run", "--version-dir", V0, "--instruction", "x", "--repo", gitRepo(), "--out", tempDir(), "--work-dir", tempDir(), "--authority-model", "moonshotai/kimi-k3", "--worker-model", "moonshotai/kimi-k2.7-code"]);
 	assert.equal(r.code, 2);
 	assert.match(r.err, /No credentials for provider "moonshotai": set MOONSHOT_API_KEY/);
 });
 
 test("an unknown model, a bad rulebook and a missing flag exit 2 with the reason", () => {
 	const repo = gitRepo();
-	const base = ["run", "--instruction", "x", "--repo", repo, "--out", tempDir(), "--work-dir", tempDir()];
+	const base = ["run", "--version-dir", V0, "--instruction", "x", "--repo", repo, "--out", tempDir(), "--work-dir", tempDir()];
 	const unknown = cli([...base, "--mode", "single", "--authority-model", "moonshotai/kimi-k9"], { MOONSHOT_API_KEY: "sk-test" });
 	assert.equal(unknown.code, 2);
 	assert.match(unknown.err, /pi knows no model "kimi-k9"/);
-	const rb = join(tempDir(), "bad.yaml");
-	writeFileSync(rb, "review: 2\n");
-	const bad = cli([...base, "--rulebook", rb, "--faux", "smoke"]);
+	// the version's rulebook.yaml is the rulebook (W3.1); an unknown key in it exits 2 naming the file
+	const badVersion = versionWith({ "rulebook.yaml": "review: 2\n" });
+	const bad = cli(["run", "--version-dir", badVersion, ...base.slice(3), "--faux", "smoke"]);
 	assert.equal(bad.code, 2);
 	assert.match(bad.err, /unknown rule "review"/);
-	const noRepo = cli(["run", "--instruction", "x", "--out", tempDir()]);
+	assert.ok(bad.err.includes(join(badVersion, "rulebook.yaml")), bad.err);
+	const noRepo = cli(["run", "--version-dir", V0, "--instruction", "x", "--out", tempDir()]);
 	assert.equal(noRepo.code, 2);
 	assert.match(noRepo.err, /--repo is required/);
 	const badPolicy = cli([...base, "--faux", "smoke", "--commit-policy", "squash"]);
@@ -47,7 +62,7 @@ test("an unknown model, a bad rulebook and a missing flag exit 2 with the reason
 test("--faux smoke runs a whole forum trial from the command line and writes the trace", () => {
 	const repo = gitRepo();
 	const out = tempDir();
-	const r = cli(["run", "--instruction", "Write smoke files.", "--repo", repo, "--out", out, "--work-dir", tempDir(), "--faux", "smoke"]);
+	const r = cli(["run", "--version-dir", V0, "--instruction", "Write smoke files.", "--repo", repo, "--out", out, "--work-dir", tempDir(), "--faux", "smoke"]);
 	assert.equal(r.code, 0, r.err);
 	for (const f of ["forum.jsonl", "summary.json", "runtime.log"]) assert.ok(existsSync(join(out, f)), f);
 	const s = JSON.parse(readFileSync(join(out, "summary.json"), "utf8"));
@@ -59,7 +74,7 @@ test("--faux smoke runs a whole forum trial from the command line and writes the
 test("--min-workers, --max-workers, --max-live-workers and --budget-usd set the rulebook's budget for the run", () => {
 	const repo = gitRepo();
 	const out = tempDir();
-	const r = cli(["run", "--instruction", "Write smoke files.", "--repo", repo, "--out", out, "--work-dir", tempDir(), "--faux", "smoke",
+	const r = cli(["run", "--version-dir", V0, "--instruction", "Write smoke files.", "--repo", repo, "--out", out, "--work-dir", tempDir(), "--faux", "smoke",
 		"--min-workers", "2", "--max-workers", "3", "--max-live-workers", "2", "--budget-usd", "4"]);
 	assert.equal(r.code, 0, r.err);
 	const s = JSON.parse(readFileSync(join(out, "summary.json"), "utf8"));
@@ -67,7 +82,7 @@ test("--min-workers, --max-workers, --max-live-workers and --budget-usd set the 
 	assert.equal(s.rulebook.budget.max_workers_total, 3);
 	assert.equal(s.rulebook.budget.max_live_workers, 2);
 	assert.equal(s.rulebook.budget.usd_per_trial, 4);
-	const base = ["run", "--instruction", "x", "--repo", gitRepo(), "--out", tempDir(), "--work-dir", tempDir(), "--faux", "smoke"];
+	const base = ["run", "--version-dir", V0, "--instruction", "x", "--repo", gitRepo(), "--out", tempDir(), "--work-dir", tempDir(), "--faux", "smoke"];
 	const flipped = cli([...base, "--min-workers", "5", "--max-workers", "2"]);
 	assert.equal(flipped.code, 2);
 	assert.match(flipped.err, /min_workers_total \(5\) is more than budget.max_workers_total \(2\)/);
@@ -79,7 +94,7 @@ test("--min-workers, --max-workers, --max-live-workers and --budget-usd set the 
 test("--mode vote --faux smoke runs a whole majority vote from the command line", () => {
 	const repo = gitRepo();
 	const out = tempDir();
-	const r = cli(["run", "--instruction", "Write smoke files.", "--repo", repo, "--out", out, "--work-dir", tempDir(), "--faux", "smoke",
+	const r = cli(["run", "--version-dir", V0, "--instruction", "Write smoke files.", "--repo", repo, "--out", out, "--work-dir", tempDir(), "--faux", "smoke",
 		"--mode", "vote", "--workers", "3", "--instance-id", "smoke__smoke-1", "--commit-policy", "leave"]);
 	assert.equal(r.code, 0, r.err);
 	const s = JSON.parse(readFileSync(join(out, "summary.json"), "utf8"));
@@ -92,7 +107,7 @@ test("--mode vote --faux smoke runs a whole majority vote from the command line"
 });
 
 test("vote mode checks its flags", () => {
-	const base = ["run", "--instruction", "x", "--repo", gitRepo(), "--out", tempDir(), "--work-dir", tempDir(), "--mode", "vote"];
+	const base = ["run", "--version-dir", V0, "--instruction", "x", "--repo", gitRepo(), "--out", tempDir(), "--work-dir", tempDir(), "--mode", "vote"];
 	const workers = cli([...base, "--faux", "smoke", "--workers", "0"]);
 	assert.equal(workers.code, 2);
 	assert.match(workers.err, /--workers must be a whole number from 1 to 20, got "0"/);
@@ -110,7 +125,7 @@ test("vote mode checks its flags", () => {
 test("--mode peer-review --faux smoke runs creators, reviewers, revisers and an aggregator from the command line", () => {
 	const repo = gitRepo();
 	const out = tempDir();
-	const r = cli(["run", "--instruction", "Write smoke files.", "--repo", repo, "--out", out, "--work-dir", tempDir(), "--faux", "smoke",
+	const r = cli(["run", "--version-dir", V0, "--instruction", "Write smoke files.", "--repo", repo, "--out", out, "--work-dir", tempDir(), "--faux", "smoke",
 		"--mode", "peer-review", "--workers", "2", "--commit-policy", "leave"]);
 	assert.equal(r.code, 0, r.err);
 	const s = JSON.parse(readFileSync(join(out, "summary.json"), "utf8"));
@@ -122,20 +137,6 @@ test("--mode peer-review --faux smoke runs creators, reviewers, revisers and an 
 });
 
 // ---------- rulebook check (R-24, K-8, Q-M1-7) ----------
-
-const V0 = join(import.meta.dirname, "..", "..", "versions", "v000-base0");
-
-/** A copy of v000-base0 with `rules/<name>` replaced (or added) by `text`; `null` deletes the file. */
-function versionWith(changes: Record<string, string | null>): string {
-	const dir = tempDir("decorum-version-");
-	cpSync(V0, dir, { recursive: true, filter: (src) => !src.endsWith(".test.ts") });
-	for (const [name, text] of Object.entries(changes)) {
-		const file = join(dir, name);
-		if (text === null) rmSync(file);
-		else writeFileSync(file, text);
-	}
-	return dir;
-}
 
 const ruleText = (key: string, o: { value?: string; dflt?: string; describe?: string; on?: string; tail?: string } = {}) =>
 	`import type { RuleFactory } from "../../../kernel/src/api.ts";
@@ -182,7 +183,115 @@ test("rulebook check: each registry error exits 2 naming the file (Q-M1-7)", () 
 
 test("a broken rule file in the version folder stops a forum trial before it starts: exit 2 naming the file (R-16)", () => {
 	const dir = versionWith({ "rules/posting.ts": ruleText("posting", { dflt: '"nobody"' }) });
-	const r = cli(["run", "--instruction", "x", "--repo", gitRepo(), "--out", tempDir(), "--work-dir", tempDir(), "--faux", "smoke"], { DECORUM_VERSION_DIR: dir });
+	const r = cli(["run", "--version-dir", dir, "--instruction", "x", "--repo", gitRepo(), "--out", tempDir(), "--work-dir", tempDir(), "--faux", "smoke"]);
 	assert.equal(r.code, 2, r.err);
 	assert.ok(r.err.includes(join(dir, "rules", "posting.ts")), r.err);
+});
+
+// ---------- --version-dir (W3.1, B-1; Q-M3-1 through the command line) ----------
+
+const smokeArgs = (version: string, out = tempDir(), mode = "forum") =>
+	["run", "--version-dir", version, "--instruction", "Write smoke files.", "--repo", gitRepo(), "--out", out, "--work-dir", tempDir(), "--faux", "smoke", "--mode", mode];
+
+/** A copy of v000-base0 whose manifest.json has these members changed. */
+function versionWithManifest(changes: Record<string, unknown>): string {
+	const m = { ...JSON.parse(readFileSync(join(V0, "manifest.json"), "utf8")), ...changes };
+	return versionWith({ "manifest.json": JSON.stringify(m, null, 2) + "\n" });
+}
+
+test("W3.1: --rulebook is removed: it exits 2 naming --version-dir; run without --version-dir exits 2", () => {
+	for (const flag of [["--rulebook", join(V0, "rulebook.yaml")], [`--rulebook=${join(V0, "rulebook.yaml")}`]]) {
+		const r = cli(["run", "--instruction", "x", "--repo", gitRepo(), "--out", tempDir(), "--faux", "smoke", ...flag]);
+		assert.equal(r.code, 2, r.err);
+		assert.match(r.err, /--rulebook is removed: give the version folder with --version-dir DIR/);
+	}
+	const none = cli(["run", "--instruction", "x", "--repo", gitRepo(), "--out", tempDir(), "--faux", "smoke"]);
+	assert.equal(none.code, 2);
+	assert.match(none.err, /--version-dir is required/);
+});
+
+test("Q-M3-1: each broken version folder exits 2 with the reason before the trial starts", () => {
+	const unknownEntry = versionWith({ "notes.md": "x\n" });
+	const cases: Array<[string, string, RegExp]> = [
+		["unknown top-level entry", unknownEntry, /unknown entry notes\.md/],
+		["missing manifest.json", versionWith({ "manifest.json": null }), /missing manifest\.json/],
+		["missing rulebook.yaml", versionWith({ "rulebook.yaml": null }), /missing rulebook\.yaml/],
+		["unsupported api_version", versionWithManifest({ api_version: 2 }), /needs api_version 2; this kernel supports 1/],
+		["a manifest that breaks the schema", versionWithManifest({ summary: 3 }), /manifest\.summary: must be a string/],
+		["not a folder", join(V0, "rulebook.yaml"), /is not a folder/],
+		["no such folder", join(tempDir(), "missing"), /--version-dir .*missing/],
+	];
+	for (const [what, dir, re] of cases) {
+		const out = tempDir();
+		const r = cli(smokeArgs(dir, out));
+		assert.equal(r.code, 2, `${what}: ${r.out}${r.err}`);
+		assert.match(r.err, re, what);
+		assert.ok(!existsSync(join(out, "summary.json")) && !existsSync(join(out, "forum.jsonl")), `${what}: no trial ran`);
+	}
+});
+
+test("Q-M3-1: a kernel-hash mismatch warns (standard error and runtime.log) and the trial runs; an equal hash does not warn", () => {
+	const mismatch = versionWithManifest({ kernel_sha256: "0".repeat(64) });
+	const out = tempDir();
+	const r = cli(smokeArgs(mismatch, out, "single"));
+	assert.equal(r.code, 0, r.err);
+	const warning = /warning: version v000-base0 was checked against kernel 000000000000, this kernel is [0-9a-f]{12}; running it anyway\./;
+	assert.match(r.err, warning);
+	assert.match(readFileSync(join(out, "runtime.log"), "utf8"), warning);
+	assert.equal(JSON.parse(readFileSync(join(out, "summary.json"), "utf8")).end_reason, "authority_done");
+	const kernel = spawnSync(process.execPath, [MAIN, "hash", "kernel"], { encoding: "utf8" }).stdout.trim();
+	const equal = versionWithManifest({ kernel_sha256: kernel });
+	const quiet = cli(smokeArgs(equal, tempDir(), "single"));
+	assert.equal(quiet.code, 0, quiet.err);
+	assert.doesNotMatch(quiet.err, /warning: version/);
+});
+
+test("W3.1: the trial runs the version folder's rulebook.yaml and its rules; v000-base0's rulebook is base-0", async () => {
+	const { BASE_RULEBOOK, loadRulebook } = await import("../src/rulebook.ts");
+	assert.deepEqual(loadRulebook(join(V0, "rulebook.yaml")), BASE_RULEBOOK, "v000-base0 runs exactly base-0 (the M0 goldens' rulebook)");
+	const yaml = readFileSync(join(V0, "rulebook.yaml"), "utf8").replace(/^  max_live_workers: 4/m, "  max_live_workers: 2").replace(/^name: base-0/m, "name: base-0-two");
+	const dir = versionWith({ "rulebook.yaml": yaml });
+	const out = tempDir();
+	const r = cli(smokeArgs(dir, out));
+	assert.equal(r.code, 0, r.err);
+	const s = JSON.parse(readFileSync(join(out, "summary.json"), "utf8"));
+	assert.equal(s.rulebook.name, "base-0-two");
+	assert.equal(s.rulebook.budget.max_live_workers, 2);
+	assert.match(readFileSync(join(out, "runtime.log"), "utf8"), new RegExp(`version: ${dir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\(7 rules`));
+});
+
+// ---------- main.ts hash (W3.1; contracts/cli.md section 4) ----------
+
+test("main.ts hash kernel | version | tree print what hash.ts computes, one line, exit 0; errors exit 2 with nothing on stdout", async () => {
+	const { hashKernel, hashTree, hashVersion } = await import("../src/hash.ts");
+	const hash = (...a: string[]) => spawnSync(process.execPath, [MAIN, "hash", ...a], { encoding: "utf8" });
+	const want: Array<[string[], string]> = [
+		[["kernel"], hashKernel()],
+		[["version", V0], hashVersion(V0)],
+		[["tree", join(V0, "rules")], hashTree(join(V0, "rules"))],
+	];
+	for (const [argv, sha] of want) {
+		const r = hash(...argv);
+		assert.equal(r.status, 0, r.stderr);
+		assert.equal(r.stdout, `${sha}\n`, argv.join(" "));
+		assert.equal(r.stderr, "");
+	}
+	for (const argv of [["version", join(tempDir(), "missing")], [], ["nope"], ["kernel", "x"], ["version", V0, "--x"]]) {
+		const r = hash(...argv);
+		assert.equal(r.status, 2, JSON.stringify(argv));
+		assert.equal(r.stdout, "");
+		assert.match(r.stderr, /^hash: /);
+	}
+});
+
+test("main.ts hash loads no npm package: it runs in a copy of the kernel without node_modules", () => {
+	const root = tempDir("decorum-hash-tree-");
+	const decorum = join(import.meta.dirname, "..", "..");
+	cpSync(join(decorum, "kernel"), join(root, "kernel"), { recursive: true, filter: (src) => !src.includes("node_modules") });
+	if (existsSync(join(decorum, "prompts"))) cpSync(join(decorum, "prompts"), join(root, "prompts"), { recursive: true }); // from M2
+	assert.ok(!existsSync(join(root, "kernel", "node_modules")));
+	const inCopy = spawnSync(process.execPath, [join(root, "kernel", "src", "main.ts"), "hash", "kernel"], { encoding: "utf8" });
+	assert.equal(inCopy.status, 0, inCopy.stderr);
+	const here = spawnSync(process.execPath, [MAIN, "hash", "kernel"], { encoding: "utf8" });
+	assert.equal(inCopy.stdout, here.stdout, "the copy has the same kernel files, so the same hash");
 });

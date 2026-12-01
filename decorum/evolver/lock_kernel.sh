@@ -53,9 +53,8 @@ usage_error() { say "$1"; echo "$USAGE" >&2; exit 2; }
 env_error() { say "$1"; exit 2; }
 refuse() { say "$1"; say "no lock written"; exit 1; }
 
-# The one place this script invokes the kernel CLI (cli.md section 4). Until main.ts wires its `hash` subcommand,
-# hash.ts is run directly; at that point this becomes: node "$KERNEL/src/main.ts" hash "$@".
-kernel_hash() { node "$KERNEL/src/hash.ts" "$@"; }
+# The one place this script invokes the kernel CLI (cli.md section 4). main.ts loads no npm package for `hash`.
+kernel_hash() { node "$KERNEL/src/main.ts" hash "$@"; }
 
 RELOCK_VERSIONS=0
 while [ $# -gt 0 ]; do
