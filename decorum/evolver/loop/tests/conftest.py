@@ -24,6 +24,12 @@ CONTRACTS = EVOLVER / "contracts"
 FIXTURES = CONTRACTS / "fixtures"
 LOOP_FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
+# The import root of the loop package (`from loop import archive`); see loop/__init__.py. Never loop/ itself.
+import sys  # noqa: E402
+
+if str(EVOLVER) not in sys.path:
+    sys.path.insert(0, str(EVOLVER))
+
 # Environment variables that would let a free test reach a paid model. Their presence is a failure.
 TRIAL_MODEL_KEYS = (
     "MOONSHOT_API_KEY",
