@@ -99,3 +99,16 @@ def test_q_e3_6_render_session_runs_as_a_script(workspace):
                          capture_output=True, text=True, check=False)
     assert run.returncode == 0, run.stderr
     assert [n for n, _ in blocks(run.stdout)] == [1, 2]
+
+
+def test_q_e3_6_render_session_adds_no_folder_to_the_import_path(workspace):
+    """Q-E3-6 (EP-30): run as a script from the workspace root, it imports nothing from the root or its parent:
+    a planted `json.py` in either is never loaded."""
+    script = workspace / "render_session.py"
+    shutil.copy(EVOLVER / "loop" / "render_session.py", script)
+    for folder in (workspace, workspace.parent):
+        (folder / "json.py").write_text("raise SystemExit('planted json.py was imported')\n")
+    run = subprocess.run([sys.executable, str(script), SESSION_ARG, "--to", "1"], cwd=workspace,
+                         capture_output=True, text=True, check=False)
+    assert run.returncode == 0, run.stderr
+    assert [n for n, _ in blocks(run.stdout)] == [1]

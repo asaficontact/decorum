@@ -25,7 +25,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import NamedTuple
 
-from loop.render_session import clip
+from loop.render_session import clip, split_lines
 
 log = logging.getLogger(__name__)
 
@@ -37,7 +37,7 @@ EFFECTS = ("refuse", "defer", "notify", "route")
 CLASSES = ("never", "flaky", "always", "unknown")  # the order of failure digest table A
 AGENT_NAME = re.compile(r"[a-z][a-z0-9-]{0,23}")
 ATTEMPT_DIR = re.compile(r"attempt-([1-9][0-9]*)")
-CANDIDATE_ID = re.compile(r"c[0-9]{3,}")
+CANDIDATE_ID = re.compile(r"c[0-9]{3}")  # EA-11
 
 # 04 section 6.3
 CLIP_POST = 600  # post text
@@ -164,7 +164,7 @@ class Dataset:
         """The instruction text exactly as the manager receives it (layouts.md section 7)."""
         var, default, sub = _TASK_ROOTS[self.benchmark]
         root = Path(os.environ.get(var) or CHECKOUT / "base_forum" / default) / sub
-        lines = (root / task / "instruction.md").read_text(encoding="utf-8").split("\n")
+        lines = (root / task / "instruction.md").read_bytes().decode("utf-8").split("\n")  # no line-ending change
         i = 0
         while i < len(lines) and _CANARY.match(lines[i].strip()):
             i += 1
@@ -213,12 +213,14 @@ def _spellings(path: Path) -> set[str]:
 
 
 def scrub_paths(text: str, prefixes: Mapping[str, str]) -> str:
-    """Replace each absolute path prefix by its token. The longest prefix wins; a prefix matches only as whole path
-    components; no line is added, removed or reordered."""
+    """Replace each absolute path prefix by its token; the longest prefix wins. A prefix matches unless a letter or
+    digit follows it, so `/Users/x` never matches inside `/Users/xy`, while `/Users/x.`, `/Users/x-old` and
+    `/Users/x_1` are scrubbed: over-scrubbing a sibling's prefix is safe, leaving a host path is not. No line is
+    added, removed or reordered."""
     if not prefixes:
         return text
     alternatives = "|".join(re.escape(p) for p in sorted(prefixes, key=lambda p: (-len(p), p)))
-    return re.sub(f"(?:{alternatives})(?![A-Za-z0-9._-])", lambda m: prefixes[m.group(0)], text)
+    return re.sub(f"(?:{alternatives})(?![A-Za-z0-9])", lambda m: prefixes[m.group(0)], text)
 
 
 def _scrub_prefixes(trial_folder: Path, hosts: Iterable[Path]) -> dict[str, str]:
@@ -253,7 +255,10 @@ class Call:
 
 
 def trial_cost(trial: Mapping, fallback_cost_usd: float | None) -> tuple[float, str]:
-    """EA-24: `(cost_usd, cost_source)` of a trial entry; null or 0 is charged the fallback where one applies."""
+    """EA-24: `(cost_usd, cost_source)` of a trial entry; null or 0 is charged the fallback where one applies.
+    A fallback is positive, so an estimate is never 0 (EA-25)."""
+    if fallback_cost_usd is not None and not fallback_cost_usd > 0:
+        raise ValueError(f"the fallback trial cost must be positive, not {fallback_cost_usd}")
     if fallback_cost_usd is not None and not trial["cost_usd"]:
         return fallback_cost_usd, "estimate"
     return trial["cost_usd"] or 0.0, "results"
@@ -261,7 +266,8 @@ def trial_cost(trial: Mapping, fallback_cost_usd: float | None) -> tuple[float, 
 
 def attempt_record(trial: Mapping, candidate: str, stage: str, n: int, call: Call,
                    sentinel_kind: str | None = None) -> dict:
-    """`attempt.json` (02 section 5.6). `reward` becomes `pass`; no other grading field is kept."""
+    """`attempt.json` (02 section 5.6). `reward` becomes `pass`; no other grading field is kept. A `rule_invalid`
+    trial counts as a fail whatever its reward (cli.md, `outcome` `invalid`); an `infra_invalid` one has none."""
     if stage not in STAGE_LETTERS:
         raise ValueError(f"unknown stage {stage!r}")
     if (stage == "sentinel") != (sentinel_kind in SENTINEL_KINDS):
@@ -271,7 +277,7 @@ def attempt_record(trial: Mapping, candidate: str, stage: str, n: int, call: Cal
     return {
         "schema_version": 1, "candidate": candidate, "task": trial["task"], "attempt": n, "stage": stage,
         "for_candidate": call.for_candidate, "sentinel_kind": sentinel_kind,
-        "pass": None if infra else trial["reward"] == 1,
+        "pass": None if infra else trial["validity"] == "valid" and trial["reward"] == 1,
         "valid": trial["valid"], "validity": trial["validity"], "scored": not infra,
         "rule_errors": trial["rule_errors"], "end_reason": trial["end_reason"], "infra_reason": trial["infra_reason"],
         "infra_retries": trial["infra_retries"], "cost_usd": cost, "cost_source": cost_source,
@@ -350,24 +356,45 @@ def write_attempt(trial: Mapping, dest: Path, stage: str, n: int, *, call: Call,
     if tmp.exists():
         shutil.rmtree(tmp)
     tmp.mkdir(parents=True)
-    summary, forum, sessions = _read_trace(trial_dir, _scrub_prefixes(trial_dir.parent.parent, call.host_paths))
-    for name, text in (("summary.json", summary), ("forum.jsonl", forum)):
-        if text is not None:
-            _write_bytes(tmp / name, text)
-    for agent, text in sessions.items():
-        _write_bytes(tmp / "sessions" / f"{agent}.jsonl", text)
-    (tmp / "attempt.json").write_text(_json_text(record), encoding="utf-8")
-    if summary is not None and forum is not None:
-        trial_md = render_trial(record, forum, json.loads(summary), sessions)
-    else:
-        trial_md = render_untraced(record)
-    (tmp / "trial.md").write_text(trial_md, encoding="utf-8")
-    os.replace(tmp, final)
+    try:
+        summary, forum, sessions = _read_trace(trial_dir, _scrub_prefixes(trial_dir.parent.parent, call.host_paths))
+        for name, text in (("summary.json", summary), ("forum.jsonl", forum)):
+            if text is not None:
+                _write_bytes(tmp / name, text)
+        for agent, text in sessions.items():
+            _write_bytes(tmp / "sessions" / f"{agent}.jsonl", text)
+        (tmp / "attempt.json").write_text(_json_text(record), encoding="utf-8")
+        (tmp / "trial.md").write_text(_trial_md(record, summary, forum, sessions, trial_dir), encoding="utf-8")
+        os.replace(tmp, final)
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
     return final
+
+
+def _trial_md(record: Mapping, summary: str | None, forum: str | None, sessions: Mapping[str, str],
+              trial_dir: Path) -> str:
+    """`trial.md` of a new attempt. A trace that is missing or does not render gets the short form, so one bad
+    trace never blocks collection (EA-19); a schema 1 trace is an error (EP-17)."""
+    missing = [name for name, text in (("summary.json", summary), ("forum.jsonl", forum)) if text is None]
+    if missing:
+        return render_untraced(record, f"No kernel output: {' and '.join(missing)} missing")
+    try:
+        return render_trial(record, forum, json.loads(summary), sessions)
+    except TraceSchemaError:
+        raise
+    except (ValueError, KeyError, TypeError, IndexError) as e:
+        log.warning("the trace does not render (%s: %s); trial.md has the short form: %s", type(e).__name__, e,
+                    trial_dir)
+        return render_untraced(record, "The trace does not render (see summary.json and forum.jsonl)")
 
 
 # --------------------------------------------------------------------------------------------------------------------
 # trial.md (04 section 6)
+
+
+class TraceSchemaError(ValueError):
+    """A trace that is not schema 2 (EP-17): the Evolver runs forum mode only."""
 
 
 def _heading(attempt: Mapping) -> str:
@@ -379,11 +406,10 @@ def _status_line(attempt: Mapping) -> str:
             f" · end {end_label(attempt)} · ${_half_up(attempt['cost_usd'], 2)} · {_mmss(attempt['duration_sec'])}")
 
 
-def render_untraced(attempt: Mapping) -> str:
-    """The three-line `trial.md` of an attempt with no kernel output (EP-12; 04 decision 9)."""
-    reason = attempt["infra_reason"] or "none"
-    return (f"{_heading(attempt)}\n{_status_line(attempt)}\n"
-            f"No kernel output (summary.json and forum.jsonl): infra_reason {reason}.\n")
+def render_untraced(attempt: Mapping, why: str) -> str:
+    """The three-line `trial.md` of an attempt whose trace cannot be rendered: no kernel output (EP-12; 04
+    decision 9), a missing file, or a trace that does not parse. `why` says which."""
+    return f"{_heading(attempt)}\n{_status_line(attempt)}\n{why}; infra_reason {attempt['infra_reason'] or 'none'}.\n"
 
 
 def _effect_totals(summary: Mapping) -> Counter:
@@ -443,18 +469,19 @@ _COUNT_COLUMNS = ("evaluations", "allow", "refuse", "defer", "notify", "route", 
 
 
 def _rule_table(summary: Mapping) -> list[str]:
-    """One row per rule and hook with a decision other than allow, or an error; a last row sums the others."""
-    shown, other = [], Counter()
-    other_rules = set()
+    """One row per rule and hook with a decision other than allow, or an error; a last row sums the other rule
+    and hook pairs (a rule may have one hook above and another in the sum), and is left out when there are none."""
+    shown, other, n_other = [], Counter(), 0
     for rule in sorted(summary["rules"]):
         for hook, counts in sorted(summary["rules"][rule]["by_hook"].items()):
             if any(counts[c] for c in (*EFFECTS, "errors")):
                 shown.append([rule, _rule_value(summary["rulebook"], rule), hook, *(counts[c] for c in _COUNT_COLUMNS)])
             else:
                 other.update({c: counts[c] for c in _COUNT_COLUMNS})
-                other_rules.add(rule)
-    rows = [*shown, [f"({len(other_rules)} other rules)", "", "", *(other[c] for c in _COUNT_COLUMNS)]]
-    return _table(["rule", "value", "hook", *_COUNT_COLUMNS], rows)
+                n_other += 1
+    if n_other:
+        shown.append([f"({n_other} other rule hooks)", "", "", *(other[c] for c in _COUNT_COLUMNS)])
+    return _table(["rule", "value", "hook", *_COUNT_COLUMNS], shown)
 
 
 def _plan_section(summary: Mapping) -> list[str]:
@@ -474,10 +501,14 @@ class _Entry:
     text: list[str]  # the rendered lines
 
 
+def _decision_head(e: Mapping) -> str:
+    """Rule, value, hook, task, thread and member of a rule-decision event (TR-4a)."""
+    return (f"{e['rule']}={_value_text(e['value'])} @ {e['hook']} · task {e['task'] or '-'}"
+            f" · thread {e['thread'] or '-'} · member {e['member'] or '-'}")
+
+
 def _decision_text(e: Mapping, session_lines: Mapping[str, list[str]]) -> str:
-    parts = [f"**{e['effect'].upper()}** {e['rule']}={_value_text(e['value'])} @ {e['hook']}",
-             f"task {e['task'] or '-'}", f"thread {e['thread'] or '-'}", f"member {e['member'] or '-'}",
-             _quote(e["reason"])]
+    parts = [f"**{e['effect'].upper()}** {_decision_head(e)}", _quote(e["reason"])]
     if e["also_refused"]:
         parts.append(f"also refused: {', '.join(e['also_refused'])}")
     if e["also_deferred"]:
@@ -537,11 +568,12 @@ def _describe(e: Mapping, requests: dict[str, Mapping], session_lines: Mapping[s
         return [_decision_text(e, session_lines)]
     if kind == "notification":
         status = "dropped" if e["dropped"] else "queued" if e["queued"] else "delivered"
-        return [f"NOTIFY {e['rule']}={_value_text(e['value'])} @ {e['hook']} · member {e['member'] or '-'}"
-                f" · to {_names(e['recipients'])} · {status} · {_quote(e['text'], CLIP_SHORT)}"]
+        text = "" if e["text"] == e["reason"] else f" · text: {_quote(e['text'], CLIP_SHORT)}"
+        return [f"NOTIFY {_decision_head(e)} · to {_names(e['recipients'])} · {status}"
+                f" · reason: {_quote(e['reason'], CLIP_SHORT)}{text}"]
     if kind == "routing":
-        return [f"ROUTE {e['rule']}={_value_text(e['value'])} @ {e['hook']} · member {e['member'] or '-'}"
-                f" · deliver {_names(e['deliver'])} · queue {_names(e['queue'])}"]
+        return [f"ROUTE {_decision_head(e)} · deliver {_names(e['deliver'])} · queue {_names(e['queue'])}"
+                f" · reason: {_quote(e['reason'], CLIP_SHORT)}"]
     if kind == "request_opened":
         requests[e["request"]] = e
         return [f"REQUEST {e['request']} opened @ {e.get('hook')} · rule {e.get('rule')}"
@@ -568,7 +600,7 @@ def _time(at: str) -> datetime:
 
 def _timeline(events: list[tuple[int, Mapping]], sessions: Mapping[str, str]) -> list[_Entry]:
     start = _time(events[0][1]["at"])
-    session_lines = {agent: text.splitlines() for agent, text in sessions.items()}
+    session_lines = {agent: split_lines(text) for agent, text in sessions.items()}
     requests: dict[str, Mapping] = {}
     entries = []
     for line, e in events:
@@ -614,16 +646,17 @@ def _session_order(agents: Iterable[str]) -> list[str]:
 def render_trial(attempt: Mapping, forum_jsonl: str, summary: Mapping, sessions: Mapping[str, str]) -> str:
     """`trial.md` (04 section 6) from the content of `attempt.json`, the copied `forum.jsonl` and `summary.json`, and
     the copied session files by agent name. Trace schema 2 only (EP-17). Same inputs, same bytes (EP-18)."""
-    raw_lines = forum_jsonl.splitlines()
+    raw_lines = split_lines(forum_jsonl)
+    first = json.loads(raw_lines[0]) if raw_lines else None
+    if (not isinstance(first, dict) or first.get("kind") != "trial_started" or first.get("schema") != 2
+            or summary.get("schema_version") != 2):
+        raise TraceSchemaError("render_trial accepts trace schema 2 only (EP-17, TR-1)")
     events = sorted(((i, json.loads(line)) for i, line in enumerate(raw_lines, 1) if line.strip()),
                     key=lambda item: item[1]["seq"])
-    first = events[0][1] if events else {}
-    if first.get("kind") != "trial_started" or first.get("schema") != 2 or summary.get("schema_version") != 2:
-        raise ValueError("render_trial accepts trace schema 2 only (EP-17, TR-1)")
     plain = [e for _, e in events]
     status = (f"{_status_line(attempt)} · rules {summary['rule_mode']} · {summary['version']['name']}")
     files = " · ".join([f"forum.jsonl ({len(raw_lines)} lines)", "summary.json",
-                        *(f"sessions/{a}.jsonl ({len(sessions[a].splitlines())} lines)"
+                        *(f"sessions/{a}.jsonl ({len(split_lines(sessions[a]))} lines)"
                           for a in _session_order(sessions))])
     folder = f"evidence/candidates/{attempt['candidate']}/tasks/{attempt['task']}/attempt-{attempt['attempt']}"
     open_tasks = ", ".join(f"{t['id']} ({t['state']})" for t in _unclosed(summary)) or "none"
@@ -674,8 +707,14 @@ class Attempt:
         return _read_json(self.folder / "summary.json")
 
     def events(self) -> list[dict]:
-        return [json.loads(line) for line in (self.folder / "forum.jsonl").read_text(encoding="utf-8").splitlines()
-                if line.strip()]
+        """The events of `forum.jsonl`; a line that does not parse (a truncated trace) is skipped."""
+        events = []
+        for line in split_lines((self.folder / "forum.jsonl").read_bytes().decode("utf-8", errors="replace")):
+            try:
+                events.append(json.loads(line))
+            except ValueError:
+                continue
+        return events
 
 
 def read_attempts(candidate_dir: Path) -> list[Attempt]:
@@ -980,7 +1019,7 @@ def _changed(version_dir: Path) -> str:
 def candidates_table(run_dir: Path, parent_id: str, scores: Mapping[str, Score]) -> str:
     """One row per finished candidate, in id order, the 30 newest kept; the parent's row is marked (04 section 7.4).
     `scores` holds the SC-2 score of every flagged version (`c000` included), as `select.score` computes it; the
-    others show their stage 2 total from `decision.json`."""
+    others show their stage 2 total, counted from their attempts as in `tasks/index.md`."""
     rows = []
     for cid in _candidate_ids(run_dir):
         cdir = run_dir / "candidates" / cid
@@ -991,7 +1030,7 @@ def candidates_table(run_dir: Path, parent_id: str, scores: Mapping[str, Score])
         if cid in scores:
             score = f"{scores[cid]}"
         else:
-            total = (decision.get("full") or {}).get("total")
+            total = _stage2_total(read_attempts(cdir))
             score = f"total {'-' if total is None else total}"
         rows.append([cid + (" <- parent" if cid == parent_id else ""), meta["version_name"], meta.get("parent") or "-",
                      meta.get("outcome") or "-", _expected(_read_json_if(cdir / "check_plan.json")), score,
@@ -1009,6 +1048,7 @@ def candidates_table(run_dir: Path, parent_id: str, scores: Mapping[str, Score])
 
 RUN_ENTRIES = {"config.yaml", "state.json", "spend.json", "history.md", "task_classes.json", "STOP", "candidates",
                "host", "finalists"}
+RUN_REQUIRED = ("state.json", "spend.json", "history.md")  # 07 Q-E3-1
 CANDIDATE_ENTRIES = {"version", "proposal.md", "check_plan.json", "meta.json", "decision.json", "stage0", "tasks"}
 NOT_IN_BASE = {"proposal.md", "check_plan.json", "stage0"}  # EA-4
 VERSION_ENTRIES = {"rulebook.yaml", "rules", "playbook", "team", "manifest.json"}  # V-1
@@ -1018,15 +1058,30 @@ ATTEMPT_FILES = {"attempt.json", "trial.md", "summary.json", "forum.jsonl"}
 def check_layout(run_dir: Path) -> list[str]:
     """Every way the run folder departs from the agreed layout, as messages; empty when it matches. Used by the
     tests and by `evolve.py status`."""
-    problems = [f"{name}: not part of a run folder" for name in _listdir(run_dir) if name not in RUN_ENTRIES]
+    entries = _listdir(run_dir)
+    problems = [f"{name}: not part of a run folder" for name in entries if name not in RUN_ENTRIES]
+    problems += [f"{name}: missing" for name in RUN_REQUIRED if name not in entries]
     for top, dirs, files in os.walk(run_dir / "candidates"):
         for name in dirs + files:
             if os.path.islink(os.path.join(top, name)):
                 problems.append(f"{os.path.relpath(os.path.join(top, name), run_dir)}: a symbolic link")
-    evolve = set(_evolve(run_dir)["tasks"]) if (run_dir / "state.json").is_file() else None
+    evolve = None
+    if "state.json" in entries:
+        state = _json_or_none(run_dir / "state.json")
+        try:
+            evolve = set(state["dataset"]["tasks"])
+        except (TypeError, KeyError):
+            problems.append("state.json: does not parse or names no dataset.tasks")
     for cid in _listdir(run_dir / "candidates"):
         problems += _check_candidate(run_dir / "candidates" / cid, cid, evolve)
     return problems
+
+
+def _json_or_none(path: Path) -> object:
+    try:
+        return _read_json(path)
+    except (OSError, ValueError):
+        return None
 
 
 def _check_candidate(cdir: Path, cid: str, evolve: set[str] | None) -> list[str]:
@@ -1071,13 +1126,17 @@ def _check_attempt(adir: Path, where: str, cid: str, task: str, n: int) -> list[
     entries = set(_listdir(adir))
     problems = [f"{where}/{e}: not part of an attempt folder" for e in sorted(entries - ATTEMPT_FILES - {"sessions"})]
     problems += [f"{where}/{e}: missing" for e in ("attempt.json", "trial.md") if e not in entries]
+    if "sessions" in entries and not (adir / "sessions").is_dir():
+        problems.append(f"{where}/sessions: not a folder")
     for name in _listdir(adir / "sessions"):
         agent = name.removesuffix(".jsonl")
         if name == agent or not AGENT_NAME.fullmatch(agent) or not (adir / "sessions" / name).is_file():
             problems.append(f"{where}/sessions/{name}: not a session file")
     if "attempt.json" in entries:
-        data = _read_json(adir / "attempt.json")
-        if (data.get("candidate"), data.get("task"), data.get("attempt")) != (cid, task, n):
+        data = _json_or_none(adir / "attempt.json")
+        if not isinstance(data, dict):
+            problems.append(f"{where}/attempt.json: does not parse")
+        elif (data.get("candidate"), data.get("task"), data.get("attempt")) != (cid, task, n):
             problems.append(f"{where}/attempt.json: names {data.get('candidate')}/{data.get('task')}/"
                             f"attempt-{data.get('attempt')}, not its own folder")
     return problems

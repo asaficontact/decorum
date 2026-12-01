@@ -19,6 +19,7 @@ import pytest
 
 from conftest import FIXTURES, LOOP_FIXTURES
 from loop import digest
+from loop.render_session import split_lines
 
 RESULTS = json.loads((FIXTURES / "results-complete.json").read_text())
 TASK_A, TASK_B = (t["task"] for t in RESULTS["attempts"][0]["trials"])
@@ -220,7 +221,7 @@ SECTIONS = ["## Signals", "## Rule decisions", "## Plan", "## Timeline", "## End
 
 def sections(text: str) -> dict[str, list[str]]:
     out, current = {}, "head"
-    for line in text.splitlines():
+    for line in split_lines(text):
         if line.startswith("## "):
             current = line
         out.setdefault(current, []).append(line)
@@ -230,7 +231,7 @@ def sections(text: str) -> dict[str, list[str]]:
 def check_pointers(text: str, forum: str, sessions: dict[str, str]) -> list[int]:
     """Every `L<n>` of the timeline is a line of forum.jsonl; every session pointer names a copied session file
     and a line holding the decision's tool call id. Returns the forum lines pointed at."""
-    forum_lines = forum.splitlines()
+    forum_lines = split_lines(forum)
     pointed = []
     for line in sections(text)["## Timeline"][1:]:
         m = re.match(r"`L(\d+)` \d\d+:\d\d ", line)
@@ -241,37 +242,41 @@ def check_pointers(text: str, forum: str, sessions: dict[str, str]) -> list[int]
         pointed.append(n)
         event = json.loads(forum_lines[n - 1])
         for agent, k in re.findall(r"sessions/([a-z][a-z0-9-]*)\.jsonl:L(\d+)", line):
-            assert agent == event["member"] and event["tool_call_id"] in sessions[agent].splitlines()[int(k) - 1]
+            assert agent == event["member"] and event["tool_call_id"] in split_lines(sessions[agent])[int(k) - 1]
     return pointed
 
 
 @pytest.mark.parametrize("name", ["trial-decisions", "trial-rule-error"])
 def test_q_e3_3_trial_md_of_the_fixtures(name):
     """Q-E3-3: the seven sections in order, Signals one full line, valid relative pointers, every rule decision with
-    rule, value, hook, effect, member and reason; same bytes twice; no verifier text; schema 1 refused."""
+    rule, value, hook, effect, task, thread, member and reason; same bytes twice; no verifier text; schema 1
+    refused. The notification's reason is made to differ from its text, so the reason itself is checked."""
     forum, summary, sessions = fixture_inputs(name)
+    notification_reason = '"reason":"m2 has ended 2 turns in a row without progress on K2."'
+    assert (notification_reason in forum) == (name == "trial-decisions")
+    forum = forum.replace(notification_reason, '"reason":"m2 is idle on K2."')
     attempt = fixture_attempt(name)
     text = digest.render_trial(attempt, forum, summary, sessions)
     assert text == digest.render_trial(attempt, forum, summary, sessions)
     assert text.startswith(f"# {attempt['task']} · c000 · attempt 1\nstage noise · **")
-    assert [line for line in text.splitlines() if line.startswith("## ")] == SECTIONS
+    assert [line for line in split_lines(text) if line.startswith("## ")] == SECTIONS
     parts = sections(text)
     assert len(parts["## Signals"]) == 3 and parts["## Signals"][2] == ""
     assert re.fullmatch(r"stalls \d+ · reopens \d+ · refusals \d+ · deferrals \d+ · requests \d+ \(.*\) · "
                         r"notifications \d+ \(dropped \d+\) · unclosed tasks \d+ · rule errors \d+ · "
                         r"manager wakes \d+ · peak live members \d+", parts["## Signals"][1])
     pointed = check_pointers(text, forum, sessions)
-    events = [json.loads(line) for line in forum.splitlines()]
+    events = [json.loads(line) for line in split_lines(forum)]
     timeline = parts["## Timeline"]
     for n, e in enumerate(events, 1):
         if e["kind"] in ("decision", "notification", "routing"):
             (line,) = [t for t in timeline if t.startswith(f"`L{n}` ")]
-            for part in (f"{e['rule']}={e['value']} @ {e['hook']}", f"member {e['member']}"):
+            for part in (f"{e['rule']}={e['value']} @ {e['hook']}", f"task {e['task'] or '-'}",
+                         f"thread {e['thread'] or '-'}", f"member {e['member']}",
+                         json.dumps(e["reason"]) if e["reason"] else "reason: -"):
                 assert part in line
             effect = {"refuse": "**REFUSE**", "defer": "**DEFER**", "notify": "NOTIFY", "route": "ROUTE"}[e["effect"]]
             assert effect in line
-            if e["reason"]:
-                assert json.dumps(e["reason"]) in line
         if e["kind"] == "rule_error":
             (line,) = [t for t in timeline if t.startswith(f"`L{n}` ")]
             assert "**RULE ERROR**" in line and json.dumps(e["message"]) in line
@@ -294,7 +299,7 @@ def synthetic_trial(n_events: int, refusals: list[int], rule_errors: list[int], 
     """A forum.jsonl of `n_events` events after `trial_started`: a 50,000-character post and long texts near the
     start, refusals and rule errors at the given event positions, notes elsewhere; matching session files."""
     forum, summary, _ = fixture_inputs("trial-decisions")
-    first = json.loads(forum.splitlines()[0])
+    first = json.loads(split_lines(forum)[0])
     summary = json.loads(json.dumps(summary))
     summary["plan"]["tasks"][0]["goal"] = "g" * 1000
     actor = {"name": "m1", "role": "member"}
@@ -358,7 +363,7 @@ def test_q_e3_3_clip_budget_and_middle_drop(monkeypatch):
         head = letter * ((1000 - cut) // 2)
         assert f"{head} ... [{cut} chars cut] ... {head}" in text
     pointed = check_pointers(text, forum, sessions)
-    lines = forum.splitlines()
+    lines = split_lines(forum)
     for position in [50] + middle_refusals + middle_errors:
         line = position + 1
         assert line in pointed
@@ -451,6 +456,7 @@ def build_synthetic_run(root: Path) -> Path:
     trials = copy_trials(root / "jobs")
     write_json(run_dir / "state.json", {"schema_version": 1, "kernel_sha256": RESULTS["kernel_sha256"],
                                         "dataset": {"name": "fixture-20", "hash": ds.hash, "tasks": list(ds.tasks)}})
+    write_json(run_dir / "spend.json", {"schema_version": 1, "entries": []})
     (run_dir / "host" / "c000").mkdir(parents=True)
     patterns = dict(zip(tasks, ["11111"] * 11 + NEVER + FLAKY))
     write_json(run_dir / "candidates/c000/meta.json", meta("c000", "v000-base", None, "flagged"))
@@ -680,7 +686,10 @@ def test_q_e3_6_failure_digest(synthetic_run):
 
 def test_q_e3_6_candidates_table(synthetic_run):
     """Q-E3-6 (04 section 7.4; EP-32, EP-33): one row per finished candidate in id order, the parent marked, the
-    30 newest kept with the count left out; with the digest under 12 KB; same bytes on rebuild."""
+    30 newest kept with the count left out; with the digest under 12 KB; same bytes on rebuild. The stage 2 total
+    is counted from the attempts, as in tasks/index.md, whatever decision.json says."""
+    decision = synthetic_run / "candidates/c001/decision.json"
+    write_json(decision, {**json.loads(decision.read_text()), "full": {"total": 99}})
     scores = {"c000": noise_score(synthetic_run)}
     table = digest.candidates_table(synthetic_run, "c000", scores)
     rows = table_rows("T\n\n" + table, "T")
@@ -775,3 +784,150 @@ def test_q_e3_1_layout_checker(synthetic_run):
         *(f"{held_out}/attempt-{n}/attempt.json: names c001/{tasks[0]}/attempt-{n}, not its own folder"
           for n in (1, 2)),
     ])
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Review findings: behaviour at the edges
+
+
+def test_q_e3_2_a_rule_invalid_trial_counts_as_a_fail_whatever_its_reward(tmp_path, run_dir):
+    """Q-E3-2 (cli.md `outcome`: `invalid` counts as a fail, its reward still recorded): a rule_invalid trial with
+    reward 1 has `pass: false`, and every count built on it agrees: index, history, task_classes, stage 2 total."""
+    ds = dataset("fixture-2")
+    trials = copy_trials(tmp_path / "jobs")
+    write_json(run_dir / "state.json", {"kernel_sha256": "0" * 64,
+                                        "dataset": {"name": "fixture-2", "hash": ds.hash, "tasks": list(ds.tasks)}})
+    invalid_pass = {**trial_entry(TASK_A, "E"), "reward": 1}
+    for cid, parent in (("c000", None), ("c001", "c000")):
+        write_json(run_dir / f"candidates/{cid}/meta.json", meta(cid, f"v{cid[1:]}-x", parent, "rejected"))
+    collect(run_dir, "c000", results_of([invalid_pass, trial_entry(TASK_B, "1")], "noise-1"), trials, ds,
+            "host/c000/eval/noise-1", "noise")
+    collect(run_dir, "c001", results_of([invalid_pass, trial_entry(TASK_B, "1")], "full-1"), trials, ds,
+            "host/c001/eval/full-1", "full")
+    record = json.loads((attempt_folder(run_dir, "c000", TASK_A, 1) / "attempt.json").read_text())
+    assert (record["pass"], record["validity"], record["scored"]) == (False, "rule_invalid", True)
+    classes = {TASK_A: "unknown", TASK_B: "unknown"}
+    index = digest.write_index(run_dir, "c000", classes, None).read_text()
+    assert f"| [{TASK_A}]({TASK_A}/task.md) | unknown | - | 1/1 | 0 | nE |" in index
+    assert digest.write_index(run_dir, "c001", classes, None).read_text().startswith(
+        "always 0 · never 0 · flaky 0 · unknown 2 · stage 2 total 1\n")
+    assert f"| c000 | v000-x | - | {TASK_A} | 1 | noise | RULE_ERROR |" in digest.write_history(run_dir).read_text()
+    tc = json.loads(digest.write_task_classes(run_dir, classes, HEALTH).read_text())
+    assert tc["totals"] == [1] and tc["tasks"][TASK_A]["pattern"] == "E" and tc["tasks"][TASK_A]["passed"] == 0
+    assert "| c001 | v001-x | c000 | - | - | total 1 |" in digest.candidates_table(run_dir, "c000", {})
+
+
+def test_q_e3_3_line_separators_inside_json_strings(tmp_path, run_dir, capsys, monkeypatch):
+    """Q-E3-3, Q-E3-6: U+2028, U+2029 and U+0085 inside JSON strings are not line breaks: the trace renders,
+    `L<n>` and session pointers name the right lines, and render_session prints one block per line."""
+    trials = copy_trials(tmp_path / "jobs")
+    decorum_dir = trials / "trial-decisions/agent/decorum"
+    odd = "a\u2028b\u2029c\u0085d"
+    forum = decorum_dir / "forum.jsonl"
+    forum.write_text(forum.read_text().replace("[placeholder note to m1]", odd), encoding="utf-8")
+    (session,) = (decorum_dir / "sessions/m2").glob("*.jsonl")
+    session.write_text(session.read_text().replace("[placeholder: thread header and posts]", odd, 1), encoding="utf-8")
+    assert odd in forum.read_text() and odd in session.read_text()
+    (folder, *_) = collect(run_dir, "c000", RESULTS, trials, dataset("fixture-2"), "host/c000/eval/noise-1", "noise")
+    text = (folder / "trial.md").read_text(encoding="utf-8")
+    copied = {a: (folder / f"sessions/{a}.jsonl").read_text(encoding="utf-8") for a in ("manager", "m1", "m2")}
+    pointed = check_pointers(text, (folder / "forum.jsonl").read_text(encoding="utf-8"), copied)
+    assert 18 in pointed and "sessions/m2.jsonl:L9" in text and f"  > @m1 {odd}" in text
+    assert "forum.jsonl (29 lines)" in text
+    monkeypatch.chdir(folder)
+    from loop import render_session
+    assert render_session.main(["sessions/m2.jsonl"]) == 0
+    assert len(re.findall(r"^### L\d+ · ", capsys.readouterr().out, re.M)) == copied["m2"].count("\n")
+
+
+def test_q_e3_2_a_trace_that_does_not_render_still_gets_its_folder(tmp_path, run_dir, caplog):
+    """Q-E3-2 (EA-19: one folder per trial): a truncated forum.jsonl gets the short trial.md with a warning and
+    leaves no attempt-N.tmp; the digest skips its broken line; a missing forum.jsonl is named; a schema 1 trace is
+    an error and leaves nothing behind."""
+    trials = copy_trials(tmp_path / "jobs")
+    ds = dataset("fixture-2")
+    call = digest.Call("host/c000/eval/noise-1", 1, "attempt-1", "0" * 64, "0" * 64, ds, (), 1.5)
+    trial = {**RESULTS["attempts"][0]["trials"][0], "trial_dir": str(trials / "trial-decisions/agent/decorum")}
+    forum = trials / "trial-decisions/agent/decorum/forum.jsonl"
+    whole = forum.read_text()
+    forum.write_text(whole[:-40])
+    cdir = run_dir / "candidates/c000"
+    folder = digest.write_attempt(trial, cdir, "noise", 1, call=call)
+    assert (folder / "trial.md").read_text().splitlines()[2] == (
+        "The trace does not render (see summary.json and forum.jsonl); infra_reason none.")
+    assert "does not render" in caplog.text and not list(cdir.rglob("*.tmp"))
+    assert len(digest.read_attempts(cdir)[0].events()) == 28
+
+    forum.unlink()
+    folder = digest.write_attempt(trial, cdir, "noise", 2, call=call)
+    assert (folder / "trial.md").read_text().splitlines()[2] == (
+        "No kernel output: forum.jsonl missing; infra_reason none.")
+    write_json(run_dir / "state.json", {"dataset": {"name": "fixture-2", "hash": ds.hash, "tasks": list(ds.tasks)}})
+    assert "A. Per task" in digest.failure_digest(run_dir, "c000", {TASK_A: "flaky", TASK_B: "unknown"})
+
+    forum.write_text(whole.replace('"schema":2', '"schema":1', 1))
+    with pytest.raises(digest.TraceSchemaError):
+        digest.write_attempt(trial, cdir, "noise", 3, call=call)
+    assert not (cdir / f"tasks/{TASK_A}/attempt-3").exists() and not list(cdir.rglob("*.tmp"))
+
+
+def test_q_e3_2_task_text_keeps_its_line_endings(tmp_path, monkeypatch, run_dir):
+    """Q-E3-2 (EP-13; layouts.md section 7): task.md holds the instruction text with no line-ending change."""
+    task = "instance_fixture__crlf-1"
+    (tmp_path / "v2/tasks" / task).mkdir(parents=True)
+    (tmp_path / "v2/tasks" / task / "instruction.md").write_bytes(b"Fix it.\r\nThen test.\r\n")
+    monkeypatch.setenv("SWEPRO_DIR", str(tmp_path))
+    ds = digest.Dataset("crlf", "swebenchpro", (task,), "0" * 12, {task: {"repo": "o/r"}})
+    path = digest.write_task_md(task, run_dir / "t", ds)
+    assert path.read_bytes() == f"# {task}\n\nrepository: o/r\n\nFix it.\r\nThen test.\r\n".encode()
+
+
+def test_q_e3_7_scrub_boundary():
+    """Q-E3-7 (EP-43): a prefix is scrubbed unless a letter or digit follows it."""
+    prefixes = {"/Users/x": "<host>"}
+    assert digest.scrub_paths("/Users/x. /Users/xy /Users/x-old/a /Users/x_1 /Users/x /Users/x/a /Users/x9",
+                              prefixes) == "<host>. /Users/xy <host>-old/a <host>_1 <host> <host>/a /Users/x9"
+
+
+def test_q_e3_3_rule_table_sum_row():
+    """Q-E3-3 (04 section 6.1): the last row sums the rule and hook pairs not shown and says how many; it is left
+    out when every pair is shown."""
+    _, summary, _ = fixture_inputs("trial-decisions")
+    rows = digest._rule_table(summary)
+    pairs = sum(len(r["by_hook"]) for r in summary["rules"].values())
+    assert rows[-1].startswith(f"| ({pairs - (len(rows) - 3)} other rule hooks) |  |  | ")
+    shown = json.loads(json.dumps(summary))
+    shown["rules"]["task.close"]["by_hook"]["thread.post"] = {**shown["rules"]["task.close"]["by_hook"]["task.close"]}
+    shown["rules"] = {k: v for k, v in shown["rules"].items() if k in ("task.close", "task.verify")}
+    rows = digest._rule_table(shown)
+    assert len(rows) == 2 + 3 and not any("other rule hooks" in r for r in rows)
+
+
+def test_q_e3_1_layout_checker_reports_bad_files_instead_of_raising(synthetic_run):
+    """Q-E3-1: a malformed attempt.json or state.json, a sessions file, missing run-level files and an id that is not
+    `c` and three digits (EA-11) are findings; the checker never raises."""
+    rebuild(synthetic_run)
+    (synthetic_run / "host/rule-activity.md").unlink()
+    tasks = sorted(json.loads((synthetic_run / "state.json").read_text())["dataset"]["tasks"])
+    attempt = synthetic_run / f"candidates/c001/tasks/{tasks[0]}/attempt-1"
+    (attempt / "attempt.json").write_text("{not json")
+    shutil.rmtree(attempt / "sessions")
+    (attempt / "sessions").write_text("x")
+    (synthetic_run / "state.json").write_text("[]")
+    (synthetic_run / "spend.json").unlink()
+    (synthetic_run / "history.md").unlink()
+    shutil.copytree(synthetic_run / "candidates/c002", synthetic_run / "candidates/c0003")
+    where = f"candidates/c001/tasks/{tasks[0]}/attempt-1"
+    assert sorted(digest.check_layout(synthetic_run)) == sorted([
+        "spend.json: missing", "history.md: missing", "state.json: does not parse or names no dataset.tasks",
+        f"{where}/attempt.json: does not parse", f"{where}/sessions: not a folder",
+        "candidates/c0003: not a candidate folder"])
+
+
+def test_q_e3_2_fallback_cost_must_be_positive():
+    """Q-E3-2 (EA-24, EA-25): an estimate is never 0."""
+    trial = {"cost_usd": None}
+    assert digest.trial_cost(trial, 1.5) == (1.5, "estimate") and digest.trial_cost(trial, None) == (0.0, "results")
+    for bad in (0, 0.0, -1.0):
+        with pytest.raises(ValueError, match="positive"):
+            digest.trial_cost(trial, bad)

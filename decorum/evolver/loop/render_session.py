@@ -6,16 +6,19 @@
 Standard library only. The host copies this file to the root of a proposer workspace. It reads only the file it is
 given, writes only under `out/` of the working directory, and treats the session format as opaque JSON lines: it
 shows the role and the text-like fields it finds and prints any other line as clipped JSON. `clip` is also the clip
-rule of `trial.md` (EP-22), imported by `digest.py`.
+rule of `trial.md` (EP-22) and `split_lines` its line rule; `digest.py` imports both.
+
+It imports nothing from the loop, so, run as a script, it only takes its own folder off `sys.path` (so a file
+beside it, such as `loop/select.py`, never shadows the standard library) and adds no other folder: in a workspace
+its folder is the workspace root, whose parent is outside the workspace.
 """
 
-if __package__ in (None, ""):  # run as a script: import as the `loop` package, not from loop/ itself
+if __package__ in (None, ""):  # run as a script: nothing beside this file may shadow the standard library
     import sys
     from pathlib import Path
 
     _here = Path(__file__).resolve().parent
     sys.path[:] = [p for p in sys.path if Path(p or ".").resolve() != _here]
-    sys.path.insert(0, str(_here.parent))
 
 import argparse
 import json
@@ -23,6 +26,13 @@ import sys
 from pathlib import Path
 
 ROLES = {"system": "system", "user": "user", "assistant": "assistant", "toolResult": "tool result"}
+
+
+def split_lines(text: str) -> list[str]:
+    """The lines of a JSON-lines text, split on LF only: a JSON string may hold U+2028, U+2029 or U+0085 raw, and
+    `str.splitlines` would split there and shift every line number after it."""
+    lines = text.split("\n")
+    return lines[:-1] if lines[-1] == "" else lines
 
 
 def clip(text: str, limit: int) -> str:
@@ -104,7 +114,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"render_session.py: --out must be under out/ of the working directory: {args.out}", file=sys.stderr)
             return 2
     try:
-        lines = args.session.read_bytes().decode("utf-8", errors="replace").splitlines()
+        lines = split_lines(args.session.read_bytes().decode("utf-8", errors="replace"))
     except OSError as e:
         print(f"render_session.py: cannot read {args.session}: {e.strerror}", file=sys.stderr)
         return 2
