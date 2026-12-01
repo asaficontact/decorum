@@ -33,7 +33,30 @@ Entry format:
 
 ## Entries
 
-(None yet. The freeze itself and the decisions taken in it are recorded below.)
+## 2026-12-01 — Launcher dry-run scope and stop file (R-E-1, R-E-2)
+- What: `cli.md` 7.2 `dry run` row (what a `run_baseline.sh` dry run checks and what it skips); new `cli.md` 7.5
+  (the stop file `<job>/STOP`: the launcher starts no further trial while it exists, lets running trials finish,
+  prints `stopped: <n> task(s) not started: <ids>` and exits 3; a start after the first `CONCURRENCY` waits 10 s
+  after the last trial end before it checks); `cli.md` 7.4 (exit 3) and 5.4 (`--max-cost-usd` creates the stop
+  file on a local job); `layouts.md` 8.1 and 9.2 (a task the stop file kept from starting has no trial folder;
+  the `STOP` entry). No schema, fixture or `API_VERSION` change; the 7.2 table keeps its six rows.
+- Why: requested by phase 1 and by the Evolver (`docs/PRDs/status/evolver.md` on `evolver/main`, requests R-E-1
+  and R-E-2). R-E-1: the 7.2 cell said "Runs every check of a real launch", but a dry run that checked Pier,
+  Docker, the clone and the env file needed Docker, the network and secrets (Q-E5-5 (a)); phase 1 implemented the
+  dry run that exits before those (`phase1/main` `base_forum/scripts/run_baseline.sh`), and the contract now says
+  so. R-E-2: on `--max-cost-usd` `evaluate.sh` had to end the launcher's job, killing the trials Pier started
+  after the cap with their cost unrecorded (EA-21, EA-25; Q-E6-5 expects the second trial never to start). Pier
+  (`datacurve-pier` 0.3.1) queues every trial of a `pier run` at once behind a semaphore and has no way to stop
+  starting trials (SIGTERM cancels the running ones too), so the stop file is checked by the launcher at the
+  moment a slot frees, before Pier creates the trial; the 10 s wait lets a caller that polls every few seconds
+  win the race at concurrency 1.
+- Who is affected: both. Phase 1: `run_baseline.sh` implements 7.5 in W3.9 (before `phase1-m3`) by starting
+  Pier through a small entry point of the Pier adapter that gates Pier's trial queue on the stop file (same
+  `run` arguments; Pier version pinned and checked), and exits 3 after a stop; the dry run is already as stated.
+  `run_prime.py`: from when Prime support lands (deferred). Evolver: `evaluate.sh` (`collect.py`) creates
+  `<job>/STOP` instead of ending a local job on `--max-cost-usd`, polls at least every 5 s, treats the
+  launcher's exit 3 as expected, and keeps ending the job on `--abort-after-invalid`, on a signal, and on Prime.
+- Approved by: <phase 1 lead>, <Evolver lead> (pending: `APPROVED (Evolver lead)` on the pull request)
 
 ## The freeze (MC = E0)
 
