@@ -10,6 +10,7 @@ Where the loop calls this module (02 section 4):
   `result-1.json`, written last (EA-45). `EnvironmentRefused` from `run` is exit 2 before any session (EA-32 b).
   A result with `launch_failed` is `void:proposer_failed`; `proposer_unavailable` tells when that stops the run.
 - `repair`: `repair` with `stage0/check-result.json`; `result-2.json` likewise.
+- Resuming `propose` or `repair` after a crash: `cleanup` removes the session's container by name (EA-14).
 
 The CLI flag spellings were confirmed against the installed CLI (Claude Code 2.1.333, `claude --help`) in E4 (WE4.6).
 """
@@ -78,6 +79,7 @@ PROBE_OTHER_HOSTS = ("1.1.1.1", "example.com")  # must be unreachable from the s
 KILL_GRACE_SEC = 10
 
 ACCEPTANCE_LINE = re.compile(r"^\s*isolation_level_accepted:\s*(\S+)\s*$", re.MULTILINE)
+HOST_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?")
 
 Docker = Callable[[list[str], float], subprocess.CompletedProcess]
 
@@ -216,7 +218,7 @@ def container_command(cfg: dict, ws: Workspace, inner: list[str], *, env_file: P
             "-v", f"{ws.out}:{WORK}/out:rw", "-v", f"{ws.tmp}:{WORK}/tmp:rw", "-v", f"{ws.home}:{WORK}/home:rw",
             "-v", f"{node_modules}:{DEPS}:ro"]
     if egress_ip is not None:
-        argv += ["--add-host", f"{cfg['proposer']['api_host']}:{egress_ip}"]
+        argv += ["--add-host", f"{_api_host(cfg)}:{egress_ip}"]
     keep = " ".join(f'{name}="${name}"' for name in ALLOW_LIST)
     return [*argv, cfg["proposer"]["container_image"], "/bin/sh", "-c", f'exec env -i {keep} "$@"', "sh", *inner]
 
@@ -229,11 +231,11 @@ def probe_isolation(cfg: dict, run_id: str, docker: Docker | None = None) -> str
     """Measure the level a session can run at now: `container` when Docker runs the image and, from the session's
     network, the model API host is reachable while other hosts are not; `container_open_net` when Docker runs the
     image but that egress allow-list cannot be shown to hold; `host_user` without a usable Docker."""
-    docker = docker or _docker
+    docker = docker or run_docker
     image = cfg["proposer"]["container_image"]
     if docker(["version"], 30).returncode != 0 or docker(["image", "inspect", image], 30).returncode != 0:
         return "host_user"
-    api = cfg["proposer"]["api_host"]
+    api = _api_host(cfg)
     try:
         with _egress(cfg, f"{run_id}-probe", docker) as (network, ip):
             probe = (CONTAINER_DIR / "egress_probe.js").read_text(encoding="utf-8")
@@ -282,7 +284,7 @@ def run(ws: Workspace, cfg: dict, launch: Launch, docker: Docker | None = None,
     `max_budget_usd` is passed to the CLI by the paid integration test only."""
     task = (ws.path / "TASK.md").read_text(encoding="utf-8")
     return _session(ws, cfg, launch, session_prompt(task), str(uuid.uuid4()), resume=False,
-                    timeout=float(cfg["proposer"]["timeout_sec"]), docker=docker or _docker,
+                    timeout=float(cfg["proposer"]["timeout_sec"]), docker=docker or run_docker,
                     max_budget_usd=max_budget_usd)
 
 
@@ -294,10 +296,11 @@ def repair(ws: Workspace, cfg: dict, launch: Launch, session_id: str, check_resu
     if Path(launch.log).exists():
         raise SessionRefused(f"a repair turn was already started: {launch.log}")
     target = ws.out / "check-result.json"
-    target.unlink(missing_ok=True)
+    if os.path.lexists(target):  # whatever the first session left there, a link or a folder included
+        shutil.rmtree(target) if os.path.isdir(target) and not os.path.islink(target) else target.unlink()
     shutil.copyfile(check_result, target)
     return _session(ws, cfg, launch, REPAIR_PROMPT, session_id, resume=True,
-                    timeout=float(cfg["proposer"]["repair_timeout_sec"]), docker=docker or _docker)
+                    timeout=float(cfg["proposer"]["repair_timeout_sec"]), docker=docker or run_docker)
 
 
 def _session(ws: Workspace, cfg: dict, launch: Launch, prompt: str, session_id: str, *, resume: bool,
@@ -333,9 +336,9 @@ def _session(ws: Workspace, cfg: dict, launch: Launch, prompt: str, session_id: 
             out.write(f"egress allow-list could not be built: {e}\n".encode())
         finally:
             if launch.level != "host_user":
-                docker(["rm", "-f", container_name(ws)], 30)
+                cleanup(ws, docker)
     ended = datetime.now(timezone.utc)
-    events = _events(launch.log)
+    events = read_events(launch.log)
     cost, source = _cost(events, cfg, launch.log)
     return ProposerResult(
         session_id=session_id, model=cfg["proposer"]["model"], started_at=_iso(started), ended_at=_iso(ended),
@@ -383,7 +386,7 @@ def parse_cost(log_path: Path, cfg: dict) -> tuple[float, str]:
     """(usd, source), never 0: the CLI's `total_cost_usd` of the last `result` event when above 0 (`cli`); else
     the token usage of the assistant messages priced with `proposer.prices` (`tokens`; a model missing from the
     table makes this step fail); else `proposer.fallback_cost_usd` (`estimate`, logged as a warning)."""
-    return _cost(_events(log_path), cfg, log_path)
+    return _cost(read_events(log_path), cfg, log_path)
 
 
 def _cost(events: list[dict], cfg: dict, log_path: Path) -> tuple[float, str]:
@@ -427,7 +430,7 @@ def _token_cost(events: list[dict], prices: dict) -> float | None:
     return total
 
 
-def _events(log_path: Path) -> list[dict]:
+def read_events(log_path: Path) -> list[dict]:
     """The JSON objects with a `type` in a stream log; other lines (stderr, a line cut by a kill) are skipped."""
     try:
         lines = Path(log_path).read_bytes().splitlines()
@@ -462,20 +465,22 @@ def _docker_env() -> dict[str, str]:
     return {k: os.environ[k] for k in names if k in os.environ}
 
 
-def _docker(args: list[str], timeout: float) -> subprocess.CompletedProcess:
+def run_docker(args: list[str], timeout: float) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(["docker", *args], env=_docker_env(), capture_output=True, text=True, timeout=timeout,
                               stdin=subprocess.DEVNULL)
     except FileNotFoundError as e:
         return subprocess.CompletedProcess(["docker", *args], 127, "", str(e))
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(["docker", *args], 124, "", f"no answer in {timeout} s")
 
 
 @contextmanager
 def _egress(cfg: dict, tag: str, docker: Docker) -> Iterator[tuple[str, str]]:
     """An internal network with no route out, and on it the egress forwarder: the one container that also sits on
     the default bridge and relays TCP port 443 to `proposer.api_host` only. Yields (network, forwarder address)."""
-    network, forwarder = f"decorum-net-{tag}", f"decorum-egress-{tag}"
-    image, api = cfg["proposer"]["container_image"], cfg["proposer"]["api_host"]
+    network, forwarder = _egress_names(tag)
+    image, api = cfg["proposer"]["container_image"], _api_host(cfg)
     code = (CONTAINER_DIR / "egress_forwarder.js").read_text(encoding="utf-8")
 
     def ok(args: list[str]) -> str:
@@ -484,6 +489,7 @@ def _egress(cfg: dict, tag: str, docker: Docker) -> Iterator[tuple[str, str]]:
             raise EgressError(f"docker {args[0]} {args[1]} failed: {res.stderr.strip()}")
         return res.stdout.strip()
 
+    _remove(docker, [forwarder], network)  # what a crashed host may have left under these names
     try:
         ok(["network", "create", "--internal", network])
         ok(["run", "-d", "--rm", "--name", forwarder, "--network", "bridge", "--user", f"{os.getuid()}:{os.getgid()}",
@@ -494,8 +500,31 @@ def _egress(cfg: dict, tag: str, docker: Docker) -> Iterator[tuple[str, str]]:
             raise EgressError("the forwarder has no address on the internal network")
         yield network, ip
     finally:
-        docker(["rm", "-f", forwarder], 30)
-        docker(["network", "rm", network], 30)
+        _remove(docker, [forwarder], network)
+
+
+def cleanup(ws: Workspace, docker: Docker | None = None) -> None:
+    """Remove the session's container, its egress forwarder and its network by name. Run after every container
+    session, and by the loop when it resumes `propose` or `repair` after a crash (02 EA-14: killed by name)."""
+    network, forwarder = _egress_names(f"{ws.run_id}-{ws.cid}")
+    _remove(docker or run_docker, [container_name(ws), forwarder], network)
+
+
+def _egress_names(tag: str) -> tuple[str, str]:
+    return f"decorum-net-{tag}", f"decorum-egress-{tag}"
+
+
+def _remove(docker: Docker, containers: list[str], network: str) -> None:
+    for name in containers:
+        docker(["rm", "-f", name], 30)
+    docker(["network", "rm", network], 30)
+
+
+def _api_host(cfg: dict) -> str:
+    host = cfg["proposer"]["api_host"]
+    if not isinstance(host, str) or not HOST_NAME.fullmatch(host):
+        raise ValueError(f"proposer.api_host is not a host name: {host!r}")
+    return host
 
 
 @contextmanager

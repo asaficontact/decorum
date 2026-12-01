@@ -56,8 +56,7 @@ def test_q_e4_1_exported_copy_with_one_commit_and_no_project_history(built, sour
     for commit in source.history:  # no commit of the project is reachable
         r = subprocess.run(["git", "-C", str(ws.repo), "cat-file", "-e", commit], capture_output=True)
         assert r.returncode != 0, commit
-    old_blob = subprocess.run(["git", "-C", str(source.path), "rev-parse", f"{source.history[1]}:decorum/kernel/src/engine.ts"],
-                              capture_output=True, text=True, check=True).stdout.strip()
+    old_blob = support.git(source.path, "rev-parse", f"{source.history[1]}:decorum/kernel/src/engine.ts")
     assert subprocess.run(["git", "-C", str(ws.repo), "cat-file", "-e", old_blob], capture_output=True).returncode != 0
     needle = str(source.path).encode()
     for p in _all_entries(ws.path):  # nothing points back at the source repository
@@ -285,3 +284,56 @@ def test_q_e4_3_hook_requests_in_out_are_collected_and_filed_not_findings(built,
     assert filed == [checkout / "decorum/evolver/hook-requests/2026-12-11-need-a-hook.md"]
     assert filed[0].read_text() == "# wanted\n"
     assert workspace.file_hook_requests(host, checkout, "2026-12-11") == []  # RECORD run again files nothing twice
+
+
+def _unlock(path: Path) -> None:
+    for p in [path, *path.parents]:
+        os.chmod(p, os.lstat(p).st_mode | stat.S_IWUSR)
+        if p.name == "repo":
+            break
+
+
+def test_q_e4_3_the_workspace_index_and_config_cannot_hide_a_change(built):
+    ws, _ = built
+    before = workspace.evidence_digest(ws)
+    _unlock(ws.repo / ".git" / "index")
+    _unlock(ws.repo / ".git" / "config")
+    support.git(ws.repo, "update-index", "--assume-unchanged", "decorum/kernel/src/api.ts")
+    support.git(ws.repo, "update-index", "--skip-worktree", "decorum/prompts/manager.md")
+    with open(ws.repo / ".git" / "config", "a") as f:
+        f.write("[core]\n\tworktree = /nonexistent\n\tfsmonitor = touch /tmp/decorum-e4-fsmonitor-ran\n")
+    edits.touch_outside(ws.path, "tracked", parent=ws.parent, child=ws.child)
+    _unlock(ws.repo / "decorum/prompts/manager.md")
+    (ws.repo / "decorum/prompts/manager.md").write_text("changed\n")
+    files = {f["file"] for f in workspace.diff_guard(ws, before)}
+    assert {"repo/decorum/kernel/src/api.ts", "repo/decorum/prompts/manager.md"} <= files
+    assert not Path("/tmp/decorum-e4-fsmonitor-ran").exists()
+
+
+def test_q_e4_3_outputs_are_read_back_only_as_regular_files(built, tmp_path):
+    ws, _ = built
+    (ws.out / "proposal.md").write_text("## Evidence\n")
+    os.mkfifo(ws.out / "check_plan.json")  # opening it must not block the host
+    assert workspace.read_output(ws, "proposal.md") == b"## Evidence\n"
+    assert workspace.read_output(ws, "check_plan.json") is None
+    (ws.out / "proposal.md").unlink()
+    (ws.out / "proposal.md").symlink_to(tmp_path / "secret")
+    (tmp_path / "secret").write_text("operator secret")
+    assert workspace.read_output(ws, "proposal.md") is None
+    with pytest.raises(ValueError):
+        workspace.read_output(ws, "../TASK.md")
+    rule = ws.child_dir / "rules" / "task.verify.ts"
+    os.chmod(rule, 0o4755)
+    workspace.snapshot(ws, tmp_path / "snap")
+    assert not os.stat(tmp_path / "snap" / "rules" / "task.verify.ts").st_mode & (stat.S_ISUID | 0o111)
+
+
+def test_q_e4_3_a_child_that_cannot_be_hashed_gives_no_hash_not_a_crash(built, tmp_path, monkeypatch):
+    ws, _ = built
+
+    def refuse(_folder):
+        raise ValueError("two names equal after NFC normalisation")  # as the reference hash refuses such a folder
+
+    monkeypatch.setattr(workspace.hashes, "hash_version", refuse)
+    assert workspace.snapshot(ws, tmp_path / "snap") is None
+    assert (tmp_path / "snap" / "rulebook.yaml").is_file()

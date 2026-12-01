@@ -73,8 +73,9 @@ def test_q_e4_2_only_the_allow_list_with_synthetic_home_and_tmpdir(ws, tmp_path,
         assert (env["HOME"], env["TMPDIR"], env["DECORUM_NODE_MODULES"]) == ("/work/home", "/work/tmp",
                                                                              "/deps/node_modules")
         assert str(tmp_path) not in "".join(env.values())
-    on_host = env["CLAUDE_CONFIG_DIR"] if level == "host_user" else env["CLAUDE_CONFIG_DIR"].replace("/work", str(ws.path), 1)
-    config_dir = Path(on_host)
+    config_dir = Path(env["CLAUDE_CONFIG_DIR"])
+    if level != "host_user":
+        config_dir = ws.path / config_dir.relative_to("/work")
     assert config_dir == ws.home / ".claude" and config_dir.is_dir() and not any(config_dir.iterdir())
 
 
@@ -150,11 +151,15 @@ def test_q_e4_4_container_timeout_kills_the_container_by_name(ws, tmp_path, key,
     result = proposer.run(ws, support.config(timeout_sec=3), launch(tmp_path, level="container"))
     assert result.timed_out and result.isolation_level == "container"
     calls = [json.loads(line) for line in (docker_state / "calls.jsonl").read_text().splitlines()]
-    verbs = [c["argv"][0] if c["argv"][0] != "network" else " ".join(c["argv"][:2]) for c in calls]
-    assert verbs == ["network create", "run", "network connect", "inspect", "run", "kill", "rm", "network rm", "rm"]
-    name = f"decorum-proposer-t1-c002"
-    assert calls[5]["argv"] == ["kill", name] and calls[8]["argv"] == ["rm", "-f", name]
-    session = calls[4]
+    argvs = [c["argv"] for c in calls]
+    at = next(i for i, a in enumerate(argvs) if a[0] == "run" and "--env-file" in a)
+    name, net = "decorum-proposer-t1-c002", "decorum-net-t1-c002"
+    assert ["network", "create", "--internal", net] in argvs[:at]
+    assert argvs[at + 1] == ["kill", name]  # the timeout stops the container by name
+    after = argvs[at + 2:]
+    assert ["rm", "-f", name] in after and ["rm", "-f", "decorum-egress-t1-c002"] in after
+    assert after[-1] == ["network", "rm", net]
+    session = calls[at]
     assert session["env_names"] == sorted(ALLOW_LIST) and session["env_file_mode"] == "0o600"
     env_file = Path(session["argv"][session["argv"].index("--env-file") + 1])
     assert not env_file.exists() and not env_file.parent.exists()  # the key does not stay on disk

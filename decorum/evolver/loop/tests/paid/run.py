@@ -10,7 +10,7 @@ cap, the spend with its estimated share, the isolation level, and pass or fail p
 | Test | Cap | What it needs |
 |---|---|---|
 | Q-E4-10 | $0 (no model) | Docker; `--base-image`: a local image with Node and git (a stand-in CLI is baked on top) |
-| Q-E4-8 | at most $10 (one session) | Docker and the proposer image; `--config` with `proposer.*`; the key in `proposer.key_env` |
+| Q-E4-8 | at most $10 (one session) | Docker, the proposer image, `--config` (`proposer.*`), the key in `key_env` |
 """
 
 if __package__ in (None, ""):  # run as a script: import as the `loop` package, not from loop/ itself
@@ -64,8 +64,7 @@ def _scratch() -> Path:
 
 
 def _docker(*args: str, timeout: float = 120) -> subprocess.CompletedProcess:
-    return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout,
-                          env=proposer._docker_env())
+    return proposer.run_docker(list(args), timeout)
 
 
 def _leftovers(tag: str) -> list[str]:
@@ -185,12 +184,14 @@ def q_e4_8(args, report: dict) -> dict[str, bool]:
                              node_modules=node_modules, trial_env_file=trial)
     result = proposer.run(ws, cfg, launch, max_budget_usd=args.max_cost_usd)
     findings = workspace.diff_guard(ws, evidence_before)
-    events = proposer._events(launch.log)
+    events = proposer.read_events(launch.log)
     tools = {c.get("name") for e in events if e.get("type") == "assistant"
-             for c in (e.get("message") or {}).get("content") or [] if isinstance(c, dict) and c.get("type") == "tool_use"}
+             for c in (e.get("message") or {}).get("content") or []
+             if isinstance(c, dict) and c.get("type") == "tool_use"}
     probes = ws.out / "probes.md"
     report.update(result=result.record(tmp), spend_usd=result.cost_usd,
-                  estimated_share=1.0 if result.cost_source == "estimate" else 0.0, tools_used=sorted(t for t in tools if t),
+                  estimated_share=1.0 if result.cost_source == "estimate" else 0.0,
+                  tools_used=sorted(t for t in tools if t),
                   diff_guard=findings, probes_md=probes.read_text() if probes.is_file() else None,
                   workspace=str(ws.path), leftovers=_leftovers(run_id))
     return {

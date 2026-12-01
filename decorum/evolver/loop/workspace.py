@@ -9,8 +9,8 @@ Where the loop calls this module (02 section 4):
 
 - `propose`: `Sources.from_run(cfg, state, main_checkout)`; `create(...)` (EA-47 steps 1 to 7, with
   `link_evidence = level != "host_user"` from `proposer.probe_isolation`); `evidence_digest(ws)` written to
-  `host/<cNNN>/proposer/evidence-digest.json`; after the session: `diff_guard`, `snapshot`, `workspace_diff`,
-  `collect_hook_requests`.
+  `host/<cNNN>/proposer/evidence-digest.json`; after the session: `diff_guard`, `snapshot`, `read_output` (the
+  only way the host reads `out/proposal.md` and `out/check_plan.json`), `workspace_diff`, `collect_hook_requests`.
 - `repair`: the same after-session calls.
 - `record`: `file_hook_requests` (EA-44), then `remove` unless `workspace.keep`.
 """
@@ -27,9 +27,10 @@ import stat
 import subprocess
 import tarfile
 import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterable, Sequence
+from typing import Callable, Iterable, Iterator, Sequence
 
 from loop import hashes
 
@@ -52,6 +53,8 @@ VERSION_NAME = re.compile(r"v[0-9]{3}-[a-z0-9-]+")  # contracts/layouts.md secti
 CANDIDATE_ID = re.compile(r"c[0-9]{3}")
 RUN_ID = re.compile(r"[a-z0-9][a-z0-9-]*")  # run.slug pattern (02 section 5.1); also a Docker name part
 HOOK_REQUEST = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.md")
+DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+OUTPUTS = ("proposal.md", "check_plan.json")  # read back from out/ (EA-45 step 3)
 CLI_CONFIG_DIR = ".claude"  # the CLI's configuration folder under the synthetic HOME (EA-32 a)
 
 # The identity of the workspace's one commit. No operator configuration is read (`_git`).
@@ -250,12 +253,12 @@ def remove_path(path: Path) -> None:
 
 
 def changed_paths(ws: Workspace) -> list[str]:
-    """Paths under `repo/` that differ from the baseline commit: modified, added, deleted, untracked and git-ignored
-    (`git ls-files --others` without the standard excludes lists ignored files too)."""
-    tracked = _git(ws.repo, "diff", "--name-only", "--no-renames", "--no-ext-diff", "--no-textconv", "-z",
-                   ws.baseline_commit, "--")
-    others = _git(ws.repo, "ls-files", "--others", "-z")
-    return sorted({p for p in (tracked + others).split("\0") if p})
+    """Paths under `repo/` that differ from the baseline commit: modified, added, deleted, untracked and git-ignored.
+    The working tree is compared through the host's own scratch index (`_staged`), so neither the workspace's index
+    (assume-unchanged or skip-worktree marks) nor its ignore rules can hide a change."""
+    with _staged(ws) as env:
+        out = _ws_git(ws, "diff", "--cached", "--name-only", "--no-renames", "-z", ws.baseline_commit, env=env)
+    return sorted(p for p in out.split("\0") if p)
 
 
 def evidence_digest(ws: Workspace) -> dict:
@@ -272,7 +275,8 @@ def evidence_digest(ws: Workspace) -> dict:
                           "size": st.st_size, "mtime_ns": st.st_mtime_ns})
     files.sort(key=lambda f: f["path"])
     canonical = json.dumps(files, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return {"schema_version": 1, "files": files, "sha256": hashlib.sha256(canonical.encode("utf-8")).hexdigest()}
+    digest = hashlib.sha256(canonical.encode("utf-8", errors="surrogateescape")).hexdigest()
+    return {"schema_version": 1, "files": files, "sha256": digest}
 
 
 def diff_guard(ws: Workspace, evidence_before: dict) -> list[dict]:
@@ -285,7 +289,12 @@ def diff_guard(ws: Workspace, evidence_before: dict) -> list[dict]:
         findings.append(_finding("outside_child", f"the baseline commit {ws.baseline_commit} no longer exists"))
     else:
         prefix = f"{VERSIONS}/{ws.child}/"
-        for p in changed_paths(ws):
+        try:
+            changed = changed_paths(ws)
+        except WorkspaceError as e:
+            findings.append(_finding("outside_child", f"the workspace repository cannot be compared: {e}"))
+            changed = []
+        for p in changed:
             if not p.startswith(prefix):
                 findings.append(_finding("outside_child", "changed outside the child folder", file=f"repo/{p}"))
     if _version_hash_or_none(ws.parent_dir) != ws.parent_sha256:
@@ -306,10 +315,14 @@ def diff_guard(ws: Workspace, evidence_before: dict) -> list[dict]:
     return findings
 
 
-def snapshot(ws: Workspace, dest: Path) -> str:
+def snapshot(ws: Workspace, dest: Path) -> str | None:
     """Copy the child folder to `dest` (a new folder the archive provides; this module never writes inside
-    `candidates/`) and return its `hash version`. Only folders and regular files are copied; a link or special
-    file is left behind (`diff_guard` reports it), so nothing outside the workspace is ever read through one."""
+    `candidates/`) and return its `hash version`, or None when the copy cannot be hashed (a file name that is not
+    UTF-8, or two names equal after NFC normalisation: stage 0 rejects such a version). Only folders and regular
+    files are copied, with default modes; a link or special file is left behind (`diff_guard` reports it), so
+    nothing outside the workspace is ever read through one."""
+    if not _is_real_dir(ws.child_dir):
+        raise WorkspaceError(f"the child folder is not a folder: {ws.child_dir}")
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=False)
     for dirpath, dirnames, filenames in os.walk(ws.child_dir):
@@ -318,25 +331,39 @@ def snapshot(ws: Workspace, dest: Path) -> str:
         for name in dirnames:
             (dest / rel / name).mkdir()
         for name in filenames:
-            src = Path(dirpath) / name
-            if stat.S_ISREG(os.lstat(src).st_mode):
-                _copy_regular(src, dest / rel / name)
-    return hashes.hash_version(dest)
+            _copy_regular(Path(dirpath) / name, dest / rel / name)
+    return _version_hash_or_none(dest)
+
+
+def read_output(ws: Workspace, name: str) -> bytes | None:
+    """The bytes of `out/proposal.md` or `out/check_plan.json` (EA-45 step 3), or None when it is missing or not a
+    regular file. Never follows a link and never blocks on a pipe the session left behind."""
+    if name not in OUTPUTS:
+        raise ValueError(f"not a proposer output: {name}")
+    return _read_regular(ws.out / name) if _is_real_dir(ws.out) else None
 
 
 def workspace_diff(ws: Workspace) -> str:
     """`workspace.diff` (04 section 15): `repo/` against the baseline commit, with new files. The host stages the
     working tree in its own scratch index and object folder, so nothing inside the (read-only) workspace repository
     is written."""
+    with _staged(ws) as env:
+        return _ws_git(ws, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--binary", ws.baseline_commit,
+                       env=env)
+
+
+@contextmanager
+def _staged(ws: Workspace) -> Iterator[dict]:
+    """The working tree of `repo/` staged, ignored files included, in a scratch index and object folder of the
+    host's own, over the baseline tree. Nothing inside the (read-only) workspace repository is written."""
     with tempfile.TemporaryDirectory(prefix="decorum-diff-") as scratch:
         env = {"GIT_INDEX_FILE": os.path.join(scratch, "index"),
                "GIT_OBJECT_DIRECTORY": os.path.join(scratch, "objects"),
                "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(ws.repo / ".git" / "objects")}
         os.mkdir(env["GIT_OBJECT_DIRECTORY"])
-        _git(ws.repo, "read-tree", ws.baseline_commit, env=env)
-        _git(ws.repo, "add", "--all", "--force", ".", env=env)
-        return _git(ws.repo, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--binary", ws.baseline_commit,
-                    env=env)
+        _ws_git(ws, "read-tree", ws.baseline_commit, env=env)
+        _ws_git(ws, "add", "--all", "--force", ".", env=env)
+        yield env
 
 
 def collect_hook_requests(ws: Workspace, dest: Path) -> list[Path]:
@@ -347,10 +374,11 @@ def collect_hook_requests(ws: Workspace, dest: Path) -> list[Path]:
     if not (_is_real_dir(ws.out) and _is_real_dir(src)):
         return copied
     for entry in sorted(os.scandir(src), key=lambda e: e.name):
-        if HOOK_REQUEST.fullmatch(entry.name) and entry.is_file(follow_symlinks=False):
+        body = _read_regular(Path(entry.path)) if HOOK_REQUEST.fullmatch(entry.name) else None
+        if body is not None:
             Path(dest).mkdir(parents=True, exist_ok=True)
             target = Path(dest) / entry.name
-            _copy_regular(Path(entry.path), target)
+            target.write_bytes(body)
             copied.append(target)
     return copied
 
@@ -358,6 +386,7 @@ def collect_hook_requests(ws: Workspace, dest: Path) -> list[Path]:
 def file_hook_requests(collected: Path, main_checkout: Path, date: str) -> list[Path]:
     """At RECORD: file each collected request as `decorum/evolver/hook-requests/<date>-<slug>.md` in the main
     checkout (EA-44). Running it again files nothing twice; a different file with the same name gets `-2`, `-3`."""
+    _check_name(DATE, date, "date")
     target_dir = Path(main_checkout) / "decorum" / "evolver" / "hook-requests"
     filed: list[Path] = []
     for src in sorted(Path(collected).glob("*.md")):
@@ -404,14 +433,23 @@ def _git(cwd: Path, *args: str, env: dict | None = None) -> str:
     proc = subprocess.run(["git", *_GIT_HARDENING, "-C", str(cwd), *args], capture_output=True,
                           env=_git_env(env), check=False)
     if proc.returncode != 0:
-        raise WorkspaceError(f"git {args[0]} failed in {cwd}: {proc.stderr.decode(errors='replace').strip()}")
+        what = next((a for a in args if not a.startswith("-")), "")
+        raise WorkspaceError(f"git {what} failed in {cwd}: {proc.stderr.decode(errors='replace').strip()}")
     return proc.stdout.decode("utf-8", errors="surrogateescape")
 
 
+def _ws_git(ws: Workspace, *args: str, env: dict | None = None) -> str:
+    """Git on the workspace repository, with its folder and work tree named explicitly (a `core.worktree` or a
+    `.git` file planted by a session cannot redirect it)."""
+    return _git(ws.repo, f"--git-dir={ws.repo / '.git'}", f"--work-tree={ws.repo}", *args, env=env)
+
+
 def _commit_exists(ws: Workspace) -> bool:
-    proc = subprocess.run(["git", *_GIT_HARDENING, "-C", str(ws.repo), "cat-file", "-e",
-                           f"{ws.baseline_commit}^{{commit}}"], capture_output=True, env=_git_env())
-    return proc.returncode == 0
+    try:
+        _ws_git(ws, "cat-file", "-e", f"{ws.baseline_commit}^{{commit}}")
+    except WorkspaceError:
+        return False
+    return True
 
 
 def _export(main: Path, commit: str, paths: Sequence[str], dest: Path) -> None:
@@ -440,7 +478,7 @@ def _copy_kernel_lock(main: Path, lock_commit: str, repo: Path) -> None:
     if lock.get("commit") != lock_commit:
         raise WorkspaceError(f"{KERNEL_LOCK} records commit {lock.get('commit')}, the run's lock commit is "
                              f"{lock_commit}: the kernel was relocked")
-    _copy_regular(src, repo / KERNEL_LOCK)
+    _copy_file(src, repo / KERNEL_LOCK)
 
 
 def _copy_tree(src: Path, dst: Path, *, link: bool = False) -> None:
@@ -468,15 +506,43 @@ def _place_file(src: Path, dst: Path, *, link: bool) -> None:
             return
         except OSError:
             pass  # another file system, or links not allowed: a real copy
-    _copy_regular(src, dst)
+    _copy_file(src, dst)
 
 
-def _copy_regular(src: Path, dst: Path) -> None:
-    """Copy one regular file's bytes without following a link at `src`."""
-    fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW)
+def _copy_file(src: Path, dst: Path) -> None:
+    if not _copy_regular(src, dst):
+        raise WorkspaceError(f"not a regular file: {src}")
+
+
+def _open_regular(src: Path) -> int | None:
+    """A read descriptor of `src` if it is a regular file, else None: no link is followed and opening a pipe does
+    not block."""
+    try:
+        fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        return None
+    return fd
+
+
+def _read_regular(src: Path) -> bytes | None:
+    fd = _open_regular(src)
+    if fd is None:
+        return None
+    with os.fdopen(fd, "rb") as f:
+        return f.read()
+
+
+def _copy_regular(src: Path, dst: Path) -> bool:
+    """Copy one regular file's bytes to a new file with default modes. False (nothing copied) for anything else."""
+    fd = _open_regular(src)
+    if fd is None:
+        return False
     with os.fdopen(fd, "rb") as f, open(dst, "xb") as g:
         shutil.copyfileobj(f, g)
-    shutil.copystat(src, dst, follow_symlinks=False)
+    return True
 
 
 def _refuse_host_paths(folder: Path, prefixes: Iterable[Path]) -> None:
@@ -497,7 +563,7 @@ def _make_read_only(root: Path, keep: Iterable[Path]) -> None:
         dirnames[:] = [n for n in dirnames if os.path.join(dirpath, n) not in keep]
         for name in filenames:
             _clear_write(os.path.join(dirpath, name))
-    for dirpath, dirnames, _ in os.walk(root, topdown=False):
+    for dirpath, _, _ in os.walk(root, topdown=False):
         if not any(dirpath == k or dirpath.startswith(k + os.sep) for k in keep):
             _clear_write(dirpath)
 
@@ -529,7 +595,7 @@ def _non_regular(folder: Path) -> list[str]:
 def _version_hash_or_none(folder: Path) -> str | None:
     try:
         return hashes.hash_version(folder)
-    except Exception:  # noqa: BLE001 - a missing, linked or unreadable parent copy counts as changed
+    except Exception:  # noqa: BLE001 - the reference hash raises its own HashError (and OSError) on such a folder
         return None
 
 

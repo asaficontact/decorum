@@ -124,9 +124,9 @@ def test_q_e4_9_egress_forwarder_setup_and_teardown():
     docker = FakeDocker(probe=ALLOWED)
     proposer.probe_isolation(support.config(), "t1", docker)
     verbs = [" ".join(c[:2]) if c[0] == "network" else c[0] for c in docker.calls]
-    assert verbs == ["version", "image", "network create", "run", "network connect", "inspect", "run", "rm",
-                     "network rm"]
-    create, forwarder, probe = docker.calls[2], docker.calls[3], docker.calls[6]
+    assert verbs == ["version", "image", "rm", "network rm", "network create", "run", "network connect", "inspect",
+                     "run", "rm", "network rm"]  # names a crashed host left are removed first
+    create, forwarder, probe = docker.calls[4], docker.calls[5], docker.calls[8]
     assert create == ["network", "create", "--internal", "decorum-net-t1-probe"]
     assert _flag(forwarder, "--network") == "bridge" and forwarder[-1] == "api.anthropic.com"
     assert forwarder[forwarder.index("-e") + 1] == (proposer.CONTAINER_DIR / "egress_forwarder.js").read_text()
