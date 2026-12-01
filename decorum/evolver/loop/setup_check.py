@@ -397,6 +397,12 @@ def render_dry_run_task(tree: Path, cfg: dict) -> str:
             .replace("{child_version}", DRY_RUN_CHILD).replace("{parent_version}", DRY_RUN_PARENT))
 
 
+def printed_setup_sections() -> dict:
+    """The sections of `loop/configs/setup.yaml` that 02 section 5.1 prints for the setup run."""
+    printed = yaml.safe_load(SETUP_CONFIG.read_text(encoding="utf-8")) if SETUP_CONFIG.is_file() else {}
+    return {k: printed.get(k) for k in SETUP_SECTIONS}
+
+
 def comparison_rulebooks(tree: Path) -> list[str]:
     return [n for n in COMPARISON_RULEBOOKS if (tree / "decorum" / "versions" / n).is_dir()]
 

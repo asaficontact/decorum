@@ -1540,6 +1540,8 @@ def cmd_init(args: argparse.Namespace) -> int:
     problems = validate_config(cfg)
     if problems:
         raise Exit(ENV, f"{config_path}: " + "; ".join(problems))
+    if refusal := order_gate.setup_init_refusal(run_dir.name, cfg):  # a setup run only as runs/setup (05 section 5)
+        raise Exit(ENV, refusal)
     lock_path = tree / "decorum" / "evolver" / "kernel.lock"
     if not lock_path.exists():
         raise Exit(ENV, f"{lock_path} is missing: a run needs a locked kernel (EA-39)")

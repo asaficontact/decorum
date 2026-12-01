@@ -96,21 +96,27 @@ def preregistration(tree: Path, *, sig1: dict | None = None, sig2: dict | None =
     return path
 
 
+RECORDED_AT = "2026-11-20T00:00:00Z"  # the passes `record` writes; the signatures below are dated after them
+
+
 def sig1(tree: Path, **over) -> dict:
-    return {"signed_by": "Test Owner", "date": "2026-12-03", "splits_sha256": write_splits_lock(tree),
+    return {"signed_by": "Test Owner", "date": "2026-11-21", "splits_sha256": write_splits_lock(tree),
             "kernel_sha256": kernel_hash(tree), **over}
 
 
 def sig2(tree: Path, **over) -> dict:
-    return {**sig1(tree), "date": "2026-12-05", "setup_check_passed": "2026-12-04", **over}
+    return {**sig1(tree), "date": "2026-11-23", "setup_check_passed": "2026-11-22", **over}
 
 
-def record(tree: Path, part: str, passed: bool = True, backend: str = "fake") -> None:
-    """A setup-check record in `runs/setup/host/setup-check.json`, as `setup-check --part <part>` writes it."""
+def record(tree: Path, part: str, passed: bool = True, backend: str = "fake", at: str = RECORDED_AT,
+           kernel_sha256: str | None = None, **extra) -> None:
+    """A setup-check record in `runs/setup/host/setup-check.json`, as `setup-check --part <part>` writes it (at the
+    kernel of the tree's present `kernel.lock` unless `kernel_sha256` is given)."""
     run_dir = tree / "decorum" / "evolver" / "runs" / order_gate.SETUP_RUN
     (run_dir / "host").mkdir(parents=True, exist_ok=True)
-    setup_check.record_part(run_dir, part, {"passed": passed, "at": "2026-12-04T00:00:00Z", "backend": backend,
-                                            "proposer_kind": "fake", "checks": []})
+    setup_check.record_part(run_dir, part, {"passed": passed, "at": at, "backend": backend, "proposer_kind": "fake",
+                                            "kernel_sha256": kernel_sha256 or kernel_hash(tree), "checks": [],
+                                            **extra})
 
 
 def setup_config(root: Path, **sections) -> dict:
