@@ -204,7 +204,7 @@ def q_e4_10_gate(args, report: dict) -> dict[str, bool]:
     cfg = {"proposer": {"cli": "codex", "container_image": args.base_image, "api_host": "api.openai.com"}}
     env = {"PATH": proposer.CONTAINER_PATH, "HOME": "/work/home", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
            "TERM": "dumb", "TMPDIR": "/work/tmp", "DECORUM_NODE_MODULES": "/deps/node_modules",
-           "OPENAI_API_KEY": STANDIN_KEY, "CODEX_HOME": "/work/home/.codex"}
+           "CODEX_API_KEY": STANDIN_KEY, "CODEX_HOME": "/work/home/.codex"}
     env_file = tmp / "gate.env"
     env_file.write_text("".join(f"{k}={v}\n" for k, v in env.items()))
     gate = " ".join(workspace.workspace_gate_argv(ws))

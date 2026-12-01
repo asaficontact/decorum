@@ -22,7 +22,7 @@ KEY = "sk-openai-proposer-test"
 SID = "019b0000-0000-7000-8000-00000000c0de"
 PRICE = {"input": 4.0, "output": 15.0, "cache_read": 0.2, "cache_write": 10.0}
 ALLOWANCE = 4.0 * proposer.IN_FLIGHT_SEC / 60  # one request in flight at max_usd_per_min 4.00
-CODEX_NAMES = {"PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR", "DECORUM_NODE_MODULES", "OPENAI_API_KEY",
+CODEX_NAMES = {"PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR", "DECORUM_NODE_MODULES", "CODEX_API_KEY",
                "CODEX_HOME"}
 
 
@@ -114,7 +114,7 @@ def test_codex_environment_is_the_allow_list_with_an_empty_codex_home(ws, tmp_pa
     monkeypatch.setenv("OPENAI_API_KEY", KEY)
     monkeypatch.setenv("OPERATOR_VAR", "operator")
     env = proposer.build_env(codex_config(), ws, launch(tmp_path))
-    assert set(env) == CODEX_NAMES and env["OPENAI_API_KEY"] == KEY
+    assert set(env) == CODEX_NAMES and env["CODEX_API_KEY"] == KEY and "OPENAI_API_KEY" not in env
     assert Path(env["CODEX_HOME"]) == ws.home / ".codex" and not any((ws.home / ".codex").iterdir())
 
 
@@ -122,7 +122,7 @@ def test_the_proposer_key_is_read_by_name_from_the_trial_env_file(ws, tmp_path, 
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     trial = f"MOONSHOT_API_KEY=sk-moon\nOPENAI_API_KEY={KEY}\n"
     env = proposer.build_env(codex_config(), ws, launch(tmp_path, trial=trial))
-    assert env["OPENAI_API_KEY"] == KEY and "MOONSHOT_API_KEY" not in env
+    assert env["CODEX_API_KEY"] == KEY and "MOONSHOT_API_KEY" not in env
 
 
 def test_an_openai_proposer_key_beside_moonshot_trial_keys_passes(ws, tmp_path, monkeypatch):
@@ -180,6 +180,9 @@ def test_codex_session_and_repair_resume_the_id_codex_chose(ws, tmp_path, monkey
     assert calls[0]["argv"][:1] == ["exec"] and calls[1]["argv"][:2] == ["exec", "resume"]
     assert calls[1]["argv"][-3:] == ["--", SID, proposer.REPAIR_PROMPT]
     assert set(calls[0]["env"]) - {"__CF_USER_TEXT_ENCODING"} <= CODEX_NAMES
+    # codex-cli 0.170.0 with no auth.json reads its key from CODEX_API_KEY only (the stand-in fails like it with 401
+    # "Missing bearer" otherwise); the host's OPENAI_API_KEY never reaches the session under its own name.
+    assert all("CODEX_API_KEY" in c["env"] and "OPENAI_API_KEY" not in c["env"] for c in calls)
     assert second.session_id == SID and (ws.out / "check-result.json").read_text() == "[]\n"
     assert "export default" in (ws.child_dir / "rules" / "task.verify.ts").read_text()
 

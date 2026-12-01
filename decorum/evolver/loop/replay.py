@@ -53,6 +53,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import yaml
@@ -517,6 +518,23 @@ def _json(path: Path):
         return None
 
 
+def metered_line(cfg: dict, result: dict, run_dir: Path, ws_path: Path | None) -> str:
+    """What the session's own records show it spent (its log and, for Codex, its rollouts), beside the charge: a
+    charge of `estimate` can be the fallback floor of an unclean end, not money known to be spent."""
+    try:
+        metered = proposer_lib.metered_usd(SimpleNamespace(home=ws_path / "home"), cfg, run_dir / result["log"]) \
+            if ws_path else 0.0
+    except OSError:
+        metered = 0.0
+    if result.get("cost_source") != "estimate":
+        return f"- metered usage ${metered:.4f}"
+    if metered <= 0:
+        return (f"- **no usage metered; charged the estimate** (${result['cost_usd']}: the fallback floor of a "
+                "session that did not finish cleanly, not money known to be spent)")
+    return (f"- metered usage ${metered:.4f}; **charged the estimate** (${result['cost_usd']}: at least the fallback "
+            "for a session that did not finish cleanly)")
+
+
 def write_report(ctx: evolve.Ctx, args, trials: list[Trial], notes: list[str], stopped: str | None,
                  started: datetime, ended: datetime) -> Path:
     run_dir, archive, cfg = ctx.run_dir, ctx.archive, ctx.config
@@ -570,6 +588,7 @@ def write_report(ctx: evolve.Ctx, args, trials: list[Trial], notes: list[str], s
               f"- duration {result['duration_sec']} s; cost ${result['cost_usd']} ({result['cost_source']})"
               + ("  (fake/stub: no money spent)" if args.proposer in ("fake", "stub-container") else ""),
               f"- session log: `{run_dir / result['log']}`"]
+        L.append(metered_line(cfg, result, run_dir, ws_path))
     else:
         L.append("- no session result (see Outcome)")
     L += ["- ledger, proposer buckets: " + (", ".join(f"{e['id']} ${e['usd']} ({e['source']})" for e in session_cost)

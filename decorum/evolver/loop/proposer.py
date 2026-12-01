@@ -64,7 +64,10 @@ class CliProfile:
 
 
 CLIS = {"claude": CliProfile("claude", "ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR", ".claude", "result"),
-        "codex": CliProfile("codex", "OPENAI_API_KEY", "CODEX_HOME", ".codex", "turn.completed")}
+        "codex": CliProfile("codex", "CODEX_API_KEY", "CODEX_HOME", ".codex", "turn.completed")}
+# `codex exec` 0.170.0 with an empty CODEX_HOME (no auth.json) authenticates from CODEX_API_KEY only; it sends no
+# key at all when given OPENAI_API_KEY (401 "Missing bearer or basic authentication in header", seen 1 December
+# 2026). The host still reads the key from `proposer.key_env` (OPENAI_API_KEY); only the session's name differs.
 # Codex flags (0.170.0): one machine-readable event per line; no user configuration, no execpolicy rules; no web
 # search, no MCP server, no approval prompt (`-c` overrides, the same on the first session and on the repair turn).
 CODEX_COMMON = ("--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",

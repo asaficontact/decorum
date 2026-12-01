@@ -13,6 +13,11 @@ argv = sys.argv[1:]
 resumed = argv[:2] == ["exec", "resume"]
 with open("out/calls.jsonl", "a") as f:
     f.write(json.dumps({"argv": argv, "env": sorted(os.environ)}) + "\n")
+if not os.environ.get("CODEX_API_KEY"):  # as codex-cli 0.170.0 with no auth.json: OPENAI_API_KEY is not read
+    print(json.dumps({"type": "thread.started", "thread_id": SESSION}), flush=True)
+    print(json.dumps({"type": "turn.failed", "error": {"message": "unexpected status 401 Unauthorized: Missing "
+                                                                 "bearer or basic authentication in header"}}), flush=True)
+    sys.exit(1)
 print(json.dumps({"type": "thread.started", "thread_id": SESSION}), flush=True)
 print(json.dumps({"type": "turn.started"}), flush=True)
 rule = next(Path("repo/decorum/versions").glob("v002-*")) / "rules" / "task.verify.ts"
