@@ -25,12 +25,10 @@ from pathlib import Path
 from typing import NamedTuple
 
 from loop import dataset_file
-from loop.atomic import write_text_atomic as _write_atomic
+from loop.atomic import fsync_dir, fsync_file, write_text_atomic as _write_atomic
 from loop.render_session import clip, split_lines
 
 log = logging.getLogger(__name__)
-
-CHECKOUT = Path(__file__).resolve().parents[3]
 
 STAGE_LETTERS = {"noise": "n", "canary": "c", "full": "f", "confirm": "k", "sentinel": "s", "fresh": "r"}
 SENTINEL_KINDS = ("treatment", "always")
@@ -47,6 +45,10 @@ CLIP_SHORT = 300  # notification text, note text, task goal in the plan table (a
 TRIAL_MD_BUDGET = 50_000
 TIMELINE_HEAD = TIMELINE_TAIL = 100
 CANDIDATES_TABLE_ROWS = 30  # EP-33
+# EP-33: the failure digest and the candidates table go into one prompt and together stay under 12 KB. The two are
+# built apart (one by `failure_digest`, one by `candidates_table`), so each has its own share of the budget.
+FAILURE_DIGEST_BYTES = 7_000
+CANDIDATES_TABLE_BYTES = 4_999
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -136,39 +138,14 @@ def end_label(attempt: Mapping) -> str:
 # --------------------------------------------------------------------------------------------------------------------
 # The EVOLVE dataset and task text (contracts/layouts.md sections 6 and 7; EP-13)
 
-@dataclass(frozen=True)
-class Dataset:
-    """A dataset file of `layouts.md` section 6 (schema_version 1 only)."""
-
-    slug: str
-    benchmark: str
-    tasks: tuple[str, ...]
-    hash: str
-    task_meta: Mapping[str, Mapping]
-
-    @property
-    def ref(self) -> str:
-        return f"{self.slug}@{self.hash}"
-
-    def instruction(self, task: str) -> str:
-        """The instruction text exactly as the manager receives it (layouts.md section 7)."""
-        return dataset_file.task_text(self.benchmark, task)
-
-
-def load_dataset(path: Path) -> Dataset:
-    """A dataset file read through `dataset_file.load`, the Evolver's one dataset reader."""
-    data = dataset_file.load(path)
-    return Dataset(data.slug, data.benchmark, data.tasks, data.hash, data.task_meta)
-
-
-def write_task_md(task: str, task_dir: Path, dataset: Dataset) -> Path:
+def write_task_md(task: str, task_dir: Path, dataset: dataset_file.Dataset) -> Path:
     """`tasks/<task>/task.md`: id, repository and instruction text only, byte-identical in every candidate (EP-13)."""
     if task not in dataset.tasks:
         raise ValueError(f"{task} is not a task of the EVOLVE dataset {dataset.ref}; it gets no evidence (EP-13)")
     path = task_dir / "task.md"
     if not path.is_file():
         repo = dataset.task_meta[task]["repo"]
-        _write_atomic(path, f"# {task}\n\nrepository: {repo}\n\n{dataset.instruction(task)}")
+        _write_atomic(path, f"# {task}\n\nrepository: {repo}\n\n{dataset_file.task_text(dataset.benchmark, task)}")
     return path
 
 
@@ -178,7 +155,7 @@ def write_task_md(task: str, task_dir: Path, dataset: Dataset) -> Path:
 
 def host_paths(run_dir: Path, workspace_root: Path) -> tuple[Path, ...]:
     """The host paths scrubbed to `<host>`: the main checkout, the run folder, the workspace root, the home folder."""
-    return (CHECKOUT, Path(run_dir), Path(workspace_root), Path.home())
+    return (dataset_file.TREE, Path(run_dir), Path(workspace_root), Path.home())
 
 
 def _spellings(path: Path) -> set[str]:
@@ -197,8 +174,11 @@ def scrub_paths(text: str, prefixes: Mapping[str, str]) -> str:
     return re.sub(f"(?:{alternatives})(?![A-Za-z0-9])", lambda m: prefixes[m.group(0)], text)
 
 
-def _scrub_prefixes(trial_folder: Path, hosts: Iterable[Path]) -> dict[str, str]:
-    prefixes = {s: "<host>" for h in hosts for s in _spellings(h)}
+def _scrub_prefixes(trial_dir: Path, hosts: Iterable[Path]) -> dict[str, str]:
+    """The trial folder (`trial_dir/../..`) becomes `<trial>`; its job folder (one level up, where the job's other
+    trial folders and records sit) and the host paths become `<host>`. The longest prefix wins."""
+    trial_folder = trial_dir.parents[1]
+    prefixes = {s: "<host>" for h in (*hosts, trial_folder.parent) for s in _spellings(h)}
     prefixes.update({s: "<trial>" for s in _spellings(trial_folder)})
     return prefixes
 
@@ -212,9 +192,9 @@ class Call:
     """What an attempt needs besides its `results.json` trial entry: the `evaluate.sh` call it came from, and the run.
 
     `out` is the call's `--out` folder relative to the run folder; `attempt_index` and `job` are the `attempt` and
-    `job` of the trial's `attempts[]` entry; the two hashes are `results.json`'s. `fallback_cost_usd` is
-    `eval.fallback_trial_cost_usd`, or None on the `faux` and `fake` backends (EA-24). `host_paths` are scrubbed to
-    `<host>` (see `host_paths`). `for_candidate` is the child whose round caused a sentinel or drift re-run.
+    `job` of the trial's `attempts[]` entry; the two hashes and `backend` are `results.json`'s; `fallback_cost_usd`
+    is `eval.fallback_trial_cost_usd` (EA-24). `host_paths` are scrubbed to `<host>` (see `host_paths`).
+    `for_candidate` is the child whose round caused a sentinel or drift re-run.
     """
 
     out: str
@@ -222,20 +202,28 @@ class Call:
     job: str
     version_sha256: str
     kernel_sha256: str
-    dataset: Dataset
+    dataset: dataset_file.Dataset
     host_paths: tuple[Path, ...]
-    fallback_cost_usd: float | None
+    backend: str
+    fallback_cost_usd: float
     for_candidate: str | None = None
 
 
-def trial_cost(trial: Mapping, fallback_cost_usd: float | None) -> tuple[float, str]:
-    """EA-24: `(cost_usd, cost_source)` of a trial entry; null or 0 is charged the fallback where one applies.
-    A fallback is positive, so an estimate is never 0 (EA-25)."""
-    if fallback_cost_usd is not None and not fallback_cost_usd > 0:
-        raise ValueError(f"the fallback trial cost must be positive, not {fallback_cost_usd}")
-    if fallback_cost_usd is not None and not trial["cost_usd"]:
-        return fallback_cost_usd, "estimate"
-    return trial["cost_usd"] or 0.0, "results"
+def trial_cost(trial: Mapping, backend_label: str, fallback_usd: float) -> tuple[float, str]:
+    """EA-24, the one rule for a trial's cost (attempt.json and the ledger both use it): `(usd, source)`.
+
+    `backend_label` is `results.json` `backend` (`local`, `prime` or `faux`). A cost that is null or 0 on a backend
+    other than `faux` is charged `fallback_usd` (`eval.fallback_trial_cost_usd`, which must be above 0, so an
+    estimate is never 0, EA-25); a `faux` trial's recorded cost (0 unless the rewards file gives one) is taken as
+    it is."""
+    if not fallback_usd > 0:
+        raise ValueError(f"the fallback trial cost must be positive, not {fallback_usd}")
+    usd = trial.get("cost_usd")
+    if backend_label == "faux":
+        return float(usd or 0.0), "results"
+    if usd is None or usd <= 0:
+        return float(fallback_usd), "estimate"
+    return float(usd), "results"
 
 
 def attempt_record(trial: Mapping, candidate: str, stage: str, n: int, call: Call,
@@ -247,7 +235,7 @@ def attempt_record(trial: Mapping, candidate: str, stage: str, n: int, call: Cal
     if (stage == "sentinel") != (sentinel_kind in SENTINEL_KINDS):
         raise ValueError(f"sentinel_kind {sentinel_kind!r} does not fit stage {stage!r}")
     infra = trial["validity"] == "infra_invalid"
-    cost, cost_source = trial_cost(trial, call.fallback_cost_usd)
+    cost, cost_source = trial_cost(trial, call.backend, call.fallback_cost_usd)
     return {
         "schema_version": 1, "candidate": candidate, "task": trial["task"], "attempt": n, "stage": stage,
         "for_candidate": call.for_candidate, "sentinel_kind": sentinel_kind,
@@ -261,11 +249,17 @@ def attempt_record(trial: Mapping, candidate: str, stage: str, n: int, call: Cal
     }
 
 
-def _read_trace_file(path: Path, prefixes: Mapping[str, str], errors: str = "surrogateescape") -> str | None:
+def _warn(warnings: list[str], message: str) -> None:
+    log.warning(message)
+    warnings.append(message)
+
+
+def _read_trace_file(path: Path, prefixes: Mapping[str, str], warnings: list[str],
+                     errors: str = "surrogateescape") -> str | None:
     """A regular file of the trial, scrubbed; None when absent. A symbolic link is never followed (EP-14). With
     `errors="strict"`, a file that is not UTF-8 raises `UnicodeDecodeError`."""
     if path.is_symlink():
-        log.warning("not copied, a symbolic link: %s", path)
+        _warn(warnings, f"not copied, a symbolic link: {path}")
         return None
     if not path.is_file():
         return None
@@ -337,10 +331,10 @@ class _Trace:
     unreadable: list[str]
 
 
-def _read_trace(trial_dir: Path, prefixes: Mapping[str, str]) -> _Trace:
+def _read_trace(trial_dir: Path, prefixes: Mapping[str, str], warnings: list[str]) -> _Trace:
     """`summary.json`, `forum.jsonl` and the one `.jsonl` of each `sessions/<agent>/` (TR-6), by a fixed list."""
     try:
-        summary_text = _read_trace_file(trial_dir / "summary.json", prefixes, errors="strict")
+        summary_text = _read_trace_file(trial_dir / "summary.json", prefixes, warnings, errors="strict")
         summary = load_summary(summary_text) if summary_text is not None else None
     except ValueError:  # UnicodeDecodeError and JSONDecodeError
         summary_text, summary = "", None
@@ -348,37 +342,48 @@ def _read_trace(trial_dir: Path, prefixes: Mapping[str, str]) -> _Trace:
         raise TraceSchemaError(f"summary.json is not trace schema 2 (EP-17): {trial_dir}")
     unreadable = []
     if summary_text is not None and not _summary_fits(summary):
-        log.warning("summary.json is not a schema 2 summary the loop can read; not copied: %s", trial_dir)
+        _warn(warnings, f"summary.json is not a schema 2 summary the loop can read; not copied: {trial_dir}")
         summary_text, summary, unreadable = None, None, ["summary.json"]
-    forum = _read_trace_file(trial_dir / "forum.jsonl", prefixes)
+    forum = _read_trace_file(trial_dir / "forum.jsonl", prefixes, warnings)
     sessions: dict[str, str] = {}
     root = trial_dir / "sessions"
     for agent in _listdir(root) if _real_dir(root) else []:
         folder = root / agent
         files = [f for f in _listdir(folder) if f.endswith(".jsonl")] if _real_dir(folder) else []
-        text = _read_trace_file(folder / files[0], prefixes) if len(files) == 1 else None
+        text = _read_trace_file(folder / files[0], prefixes, warnings) if len(files) == 1 else None
         if not AGENT_NAME.fullmatch(agent) or text is None:
-            log.warning("contract breach (TR-6, EP-15): sessions/%s/ is not an agent folder with exactly one .jsonl "
-                        "file; the attempt is written without that session: %s", agent, trial_dir)
+            _warn(warnings, f"contract breach (TR-6, EP-15): sessions/{agent}/ is not an agent folder with exactly "
+                            f"one .jsonl file; the attempt is written without that session: {trial_dir}")
             continue
         sessions[agent] = text
     return _Trace(summary_text, summary, forum, sessions, unreadable)
 
 
 def _write_bytes(path: Path, text: str) -> None:
+    """A file of a new attempt folder, flushed to disk (EA-10): the folder is renamed into place only after all."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(text.encode("utf-8", errors="surrogateescape"))
+    with open(path, "wb") as f:
+        f.write(text.encode("utf-8", errors="surrogateescape"))
+        fsync_file(f)
+
+
+class Written(NamedTuple):
+    """A new attempt folder and the warnings met while writing it (for `evolve.log`)."""
+
+    folder: Path
+    warnings: list[str]
 
 
 def write_attempt(trial: Mapping, dest: Path, stage: str, n: int, *, call: Call,
-                  sentinel_kind: str | None = None) -> Path:
+                  sentinel_kind: str | None = None) -> Written:
     """Write `<dest>/tasks/<task>/attempt-<n>/` for one `results.json` trial entry, and `task.md` if missing.
 
     `dest` is the candidate folder `candidates/<cNNN>` (for a sentinel or drift re-run attempt: the parent's).
     `trial["trial_dir"]` must be absolute. Copies only `summary.json`, `forum.jsonl` and each agent's one session
     file (as `sessions/<agent>.jsonl`), scrubbed (EP-43); writes `attempt.json` and `trial.md`. The folder is built
-    as `attempt-<n>.tmp/` and renamed when complete; a finished folder is never rewritten (EP-16). Idempotency on
-    `attempt.json` `source` is the caller's (`archive.add_attempts`, EA-14). Returns the attempt folder.
+    as `attempt-<n>.tmp/`, every file and the folder flushed to disk, and renamed when complete (EA-10); a
+    finished folder is never rewritten (EP-16). Idempotency on `attempt.json` `source` is the caller's
+    (`archive.add_attempts`, EA-14). Returns the attempt folder and the warnings, which are also logged.
     """
     task = trial["task"]
     if task not in call.dataset.tasks:
@@ -391,8 +396,9 @@ def write_attempt(trial: Mapping, dest: Path, stage: str, n: int, *, call: Call,
     if final.exists():
         raise FileExistsError(f"{final} is finished and is never rewritten (EP-16)")
     record = attempt_record(trial, dest.name, stage, n, call, sentinel_kind)
-    trace = _read_trace(trial_dir, _scrub_prefixes(trial_dir.parent.parent, call.host_paths))
-    trial_md = _trial_md(record, trace, trial_dir)  # a schema 1 trace raises here, before anything is written
+    warnings: list[str] = []
+    trace = _read_trace(trial_dir, _scrub_prefixes(trial_dir, call.host_paths), warnings)
+    trial_md = _trial_md(record, trace, trial_dir, warnings)  # a schema 1 trace raises here: nothing is written
     write_task_md(task, task_dir, call.dataset)
     tmp = task_dir / f"attempt-{n}.tmp"
     if tmp.exists():
@@ -404,16 +410,20 @@ def write_attempt(trial: Mapping, dest: Path, stage: str, n: int, *, call: Call,
                 _write_bytes(tmp / name, text)
         for agent, text in trace.sessions.items():
             _write_bytes(tmp / "sessions" / f"{agent}.jsonl", text)
-        (tmp / "attempt.json").write_text(_json_text(record), encoding="utf-8")
-        (tmp / "trial.md").write_text(trial_md, encoding="utf-8")
+        _write_bytes(tmp / "attempt.json", _json_text(record))
+        _write_bytes(tmp / "trial.md", trial_md)
+        if trace.sessions:
+            fsync_dir(tmp / "sessions")
+        fsync_dir(tmp)
         os.replace(tmp, final)
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
-    return final
+    fsync_dir(task_dir)
+    return Written(final, warnings)
 
 
-def _trial_md(record: Mapping, trace: _Trace, trial_dir: Path) -> str:
+def _trial_md(record: Mapping, trace: _Trace, trial_dir: Path, warnings: list[str]) -> str:
     """`trial.md` of a new attempt. A trace that is missing, unreadable or does not render gets the short form, so
     one bad trace never blocks collection (EA-19); a trace that names another schema is an error (EP-17)."""
     absent = [n for n, t in (("summary.json", trace.summary_text), ("forum.jsonl", trace.forum))
@@ -427,8 +437,8 @@ def _trial_md(record: Mapping, trace: _Trace, trial_dir: Path) -> str:
     except TraceSchemaError:
         raise
     except (ValueError, KeyError, TypeError, IndexError, AttributeError) as e:
-        log.warning("the trace does not render (%s: %s); trial.md has the short form: %s", type(e).__name__, e,
-                    trial_dir)
+        _warn(warnings, f"the trace does not render ({type(e).__name__}: {e}); trial.md has the short form: "
+                        f"{trial_dir}")
         return render_untraced(record, "The trace does not render (see summary.json and forum.jsonl)")
 
 
@@ -1044,15 +1054,23 @@ def failure_digest(run_dir: Path, parent_id: str, classes: Mapping[str, str]) ->
     for a in attempts:
         ends_c[end_label(a.data)][{True: "passed", False: "failed", None: "unscored"}[a.data["pass"]]] += 1
     rows_c = [[r, c["passed"], c["failed"], c["unscored"]] for r, c in sorted(ends_c.items())]
-    return "\n".join([
-        f"Attempts of {parent_id}: {len(attempts)}, of which {len(traced)} traced. Means are per traced attempt.", "",
-        "A. Per task", "",
-        *_table(["task", "class", "attempts", "passed", "stalls", "reopens", "refusals", "deferrals", "unclosed",
-                 "rule_errors", "top_refusal", "cost_usd", "end_reasons"], rows_a), "",
-        "B. Rule decisions", "",
-        *_table(["rule", "hook", "effect", "total", "in_failed", "in_passed", "tasks"], rows_b), "",
-        "C. End reasons", "",
-        *_table(["end_reason", "passed", "failed", "unscored"], rows_c)]) + "\n"
+
+    def render(shown_b: int) -> str:
+        cut = len(rows_b) - shown_b
+        return "\n".join([
+            f"Attempts of {parent_id}: {len(attempts)}, of which {len(traced)} traced. Means are per traced attempt.",
+            "", "A. Per task", "",
+            *_table(["task", "class", "attempts", "passed", "stalls", "reopens", "refusals", "deferrals", "unclosed",
+                     "rule_errors", "top_refusal", "cost_usd", "end_reasons"], rows_a), "",
+            "B. Rule decisions", "",
+            *_table(["rule", "hook", "effect", "total", "in_failed", "in_passed", "tasks"], rows_b[:shown_b]),
+            *([f"({cut} rule decisions with the smallest totals not shown: size budget)"] if cut else []), "",
+            "C. End reasons", "",
+            *_table(["end_reason", "passed", "failed", "unscored"], rows_c)]) + "\n"
+
+    # EP-33: table B gives up its smallest rows first; tables A and C are never cut.
+    return next((text for n in range(len(rows_b), -1, -1)
+                 if len((text := render(n)).encode()) <= FAILURE_DIGEST_BYTES), render(0))
 
 
 def _expected(plan: Mapping | None) -> str:
@@ -1072,7 +1090,9 @@ def _changed(version_dir: Path) -> str:
 def candidates_table(run_dir: Path, parent_id: str, scores: Mapping[str, Score]) -> str:
     """One row per finished candidate, in id order, the 30 newest kept; the parent's row is marked (04 section 7.4).
     `scores` holds the SC-2 score of every flagged version (`c000` included), as `select.score` computes it; the
-    others show their stage 2 total, counted from their attempts as in `tasks/index.md`."""
+    others show their stage 2 total, counted from their attempts as in `tasks/index.md`. Size budget (EP-33): when
+    the table is over `CANDIDATES_TABLE_BYTES`, `fixes` and `lost` become counts, then the oldest rows are dropped,
+    and the table says so."""
     rows = []
     for cid in _candidate_ids(run_dir):
         cdir = run_dir / "candidates" / cid
@@ -1087,13 +1107,25 @@ def candidates_table(run_dir: Path, parent_id: str, scores: Mapping[str, Score])
             score = f"total {'-' if total is None else total}"
         rows.append([cid + (" <- parent" if cid == parent_id else ""), meta["version_name"], meta.get("parent") or "-",
                      meta.get("outcome") or "-", _expected(_plan(cdir)), score,
-                     _names(decision.get("fixes")), _names(decision.get("lost")), _changed(cdir / "version")])
-    left_out = max(len(rows) - CANDIDATES_TABLE_ROWS, 0)
+                     list(decision.get("fixes") or []), list(decision.get("lost") or []), _changed(cdir / "version")])
     header = ["id", "version", "parent", "outcome", "expected", "score or total", "fixes", "lost", "changed"]
-    lines = _table(header, rows[left_out:])
-    if left_out:
-        lines.append(f"({left_out} older candidates not shown)")
-    return "\n".join(lines) + "\n"
+
+    def render(keep: int, counted: bool) -> str:
+        def ids(items: list[str]) -> str:
+            return (f"{len(items)} task{'s' * (len(items) != 1)}" if items else "-") if counted else _names(items)
+
+        shown = rows[len(rows) - keep:] if keep else []
+        lines = _table(header, [[*r[:6], ids(r[6]), ids(r[7]), r[8]] for r in shown])
+        if counted:
+            lines.append("(fixes and lost as counts: size budget; the task ids are in each decision.json)")
+        if len(rows) > keep:
+            lines.append(f"({len(rows) - keep} older candidates not shown)")
+        return "\n".join(lines) + "\n"
+
+    newest = min(len(rows), CANDIDATES_TABLE_ROWS)
+    tries = [(newest, False), *((keep, True) for keep in range(newest, -1, -1))]
+    return next((text for keep, counted in tries
+                 if len((text := render(keep, counted)).encode()) <= CANDIDATES_TABLE_BYTES), render(0, True))
 
 
 # --------------------------------------------------------------------------------------------------------------------
