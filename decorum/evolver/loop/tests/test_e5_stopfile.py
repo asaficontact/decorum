@@ -109,27 +109,67 @@ def test_r_e_2_the_cost_cap_stops_a_local_job_by_its_stop_file_and_resume_runs_t
     assert not (out / "jobs" / "attempt-1-resume-1" / "STOP").exists()
 
 
-def test_r_e_2_a_launcher_that_ignores_the_stop_file_is_ended_as_before(tree, tmp_path):
-    """A launcher before phase1-m3: the trial it starts after STOP is noticed and the job is ended, so the cap holds."""
+def old_launcher(tree: Path, tmp_path: Path, tasks: list[str], seconds: str, *extra: str):
+    """A call on a launcher before phase1-m3 (it ignores STOP and fills a free slot at once), concurrency 2."""
+    return evaluate_sh(evaluate_in(tree), copy_version(tmp_path), FIXTURE_20, "--backend", "local",
+                       "--allow-unlocked", "--no-manifest-write", "--out", tmp_path / "out", "--tasks", ",".join(tasks),
+                       "--concurrency", "2", *extra,
+                       env=pier_env(tmp_path, STUB_TRIAL_SEC="60", STUB_TASK_SEC=seconds, STUB_IGNORE_STOP="1"))
+
+
+def test_r_e_2_an_old_launcher_never_loses_a_trial_running_at_the_cap(tree, tmp_path):
+    """Concurrency 2, every task started: T1 (running at the cap) and the late T3 both finish and are collected."""
     out = tmp_path / "out"
-    # Concurrency 1: T1 starts as T0 ends (before the caller saw the cap), so it is waited for; T2 starts as T1
-    # ends, 4 s later, well after STOP: the launcher ignores the file and the job is ended.
-    p = evaluate_sh(evaluate_in(tree), copy_version(tmp_path), FIXTURE_20, "--backend", "local", "--allow-unlocked",
-                    "--no-manifest-write", "--out", out, "--tasks", f"{T0},{T1},{T2}", "--concurrency", "1",
-                    "--max-cost-usd", "0.01",
-                    env=pier_env(tmp_path, STUB_TRIAL_SEC="60", STUB_TASK_SEC=f"{T0}:0.3,{T1}:4",
-                                 STUB_IGNORE_STOP="1"))
+    # T0 ends at 0.3 s and reaches the cap; T2 fills its slot at once (before the caller saw the cap); T2 ends at
+    # 4.8 s and T3 fills its slot, well after STOP: the launcher ignores the file. T1, running at the cap, ends at 8 s.
+    p = old_launcher(tree, tmp_path, [T0, T1, T2, T3], f"{T0}:0.3,{T1}:8,{T2}:4.5,{T3}:3", "--max-cost-usd", "0.01")
     assert p.returncode == 3, p.stderr
     assert "does not honour the stop file" in p.stderr
     ev = events(tmp_path)
-    assert [e for e in ev if e.startswith("start ")] == [f"start {T0}", f"start {T1}", f"start {T2}"]
-    assert "signal SIGTERM" in ev and f"end {T2}" not in ev  # ended, as before 7.5
+    assert {e for e in ev if e.startswith("end ")} == {f"end {t}" for t in (T0, T1, T2, T3)}  # nothing was killed
+    assert not [e for e in ev if e.startswith("signal ")] and ev[-1] == "exit 0"  # the launcher ended by itself
     assert all_gone(tmp_path / "pids") and not (out / "launcher.json").exists()
     r = load(out / "results.json")
     validate_results(r)
     assert (r["stopped"], r["complete"]) == ("max_cost", False)
-    assert outcomes(r) == [(T0, "passed"), (T1, "passed")]
-    assert (out / "jobs" / "attempt-1" / "STOP").is_file()
+    assert sorted(outcomes(r)) == sorted((t, "passed") for t in (T0, T1, T2, T3))
+    assert [t["cost_usd"] for t in r["attempts"][0]["trials"]] == [TRIAL_COST] * 4
+    p = evaluate_sh(evaluate_in(tree), copy_version(tmp_path / "again"), FIXTURE_20, "--backend", "local",
+                    "--allow-unlocked", "--no-manifest-write", "--out", out, "--tasks", f"{T0},{T1},{T2},{T3}",
+                    "--concurrency", "2", "--resume", env=pier_env(tmp_path, STUB_TRIAL_SEC="0.2"))
+    assert p.returncode == 0, p.stderr
+    assert len(stub_calls(tmp_path)) == 1  # nothing left to run: no trial is paid for twice
+    assert load(out / "results.json")["complete"] is True
+
+
+def test_r_e_2_an_old_launcher_with_tasks_left_is_ended_once_the_trials_running_at_the_cap_finish(tree, tmp_path):
+    """Concurrency 2, tasks not started: the job is ended only after T1 (running at the cap) finished, as before 7.5.
+
+    The trials the launcher started after STOP (T3, T4) are ended with it (their cost unrecorded): letting them run
+    would let the launcher start the remaining tasks too. --resume runs the tasks with no finished trial.
+    """
+    out = tmp_path / "out"
+    tasks = list(dataset_file.load(FIXTURE_20).tasks[:6])
+    p = old_launcher(tree, tmp_path, tasks, f"{T0}:0.3,{T1}:8,{T2}:4.5", "--max-cost-usd", "0.01")
+    assert p.returncode == 3, p.stderr
+    assert "does not honour the stop file" in p.stderr and "never start" in p.stderr
+    ev = events(tmp_path)
+    assert ev.index(f"end {T1}") < ev.index("signal SIGTERM")  # T1 ran to its end before the job was ended
+    assert f"start {tasks[5]}" not in ev and f"end {T3}" not in ev
+    assert all_gone(tmp_path / "pids") and not (out / "launcher.json").exists()
+    r = load(out / "results.json")
+    validate_results(r)
+    assert (r["stopped"], r["complete"]) == ("max_cost", False)
+    assert outcomes(r) == [(T0, "passed"), (T2, "passed"), (T1, "passed")]  # in the order they finished
+    assert [t["cost_usd"] for t in r["attempts"][0]["trials"]] == [TRIAL_COST] * 3
+    p = evaluate_sh(evaluate_in(tree), copy_version(tmp_path / "again"), FIXTURE_20, "--backend", "local",
+                    "--allow-unlocked", "--no-manifest-write", "--out", out, "--tasks", ",".join(tasks),
+                    "--concurrency", "2", "--resume", env=pier_env(tmp_path, STUB_TRIAL_SEC="0.2"))
+    assert p.returncode == 0, p.stderr
+    last = stub_calls(tmp_path)[-1]["settings"]
+    assert (last["JOB_NAME"], last["TASK_IDS"]) == ("attempt-1-resume-1", ",".join(tasks[3:]))
+    r = load(out / "results.json")
+    assert r["complete"] is True and sorted(t for t, _ in outcomes(r)) == sorted(tasks)
 
 
 def test_r_e_2_a_launcher_that_does_not_end_after_the_stop_is_ended_after_the_grace_period(tmp_path, monkeypatch):
@@ -180,9 +220,9 @@ def test_r_e_2_max_cost_0_still_launches_nothing(tree, tmp_path):
 
 def test_r_e_2_the_stop_file_is_made_only_in_a_job_folder_that_exists(tmp_path):
     log = collect.Log()
-    assert collect.CostStop.create(tmp_path / "no-such-job", log, set()) is None
+    assert collect.CostStop.create(tmp_path / "no-such-job", [], log, set()) is None
     assert not (tmp_path / "no-such-job").exists()
     (tmp_path / "job").mkdir()
-    stop = collect.CostStop.create(tmp_path / "job", log, set())
+    stop = collect.CostStop.create(tmp_path / "job", [], log, set())
     assert stop is not None and (tmp_path / "job" / "STOP").is_file()
     assert (tmp_path / "job" / "STOP").stat().st_size == 0

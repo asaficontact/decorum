@@ -175,14 +175,19 @@ once the full gate has passed on its own copy. What follows tells you what is me
 
 Before R-E-2 a launcher job had no way to be told "start nothing new", so on the cost cap `evaluate.sh` ended the
 job's process group once the trials running at the cap had finished, killing any trial the launcher had started
-since, with its cost unrecorded. From `phase1-m3` (W3.9) `run_baseline.sh` honours the stop file: on the cap
-`evaluate.sh` creates `<job>/STOP` (it polls the job folder every second), lets every running trial finish, and
+since, with its cost unrecorded. Once phase 1's W3.9 lands, `run_baseline.sh` honours the stop file: on the
+cap `evaluate.sh` creates `<job>/STOP` (it polls the job folder every second), lets every running trial finish, and
 the launcher ends by itself with exit 3, which is expected. Nothing is killed and every trial that ran is in
 `results.json` with its cost.
 
-A launcher that does not honour the file (one before `phase1-m3`) is still stopped: a trial folder that appears
-more than 2 seconds after `STOP` was created shows that the launcher started a trial after the cap, and the job is
-ended at once, as before; a launcher that has not ended 60 seconds after the last trial it was running finished is
-ended too. `--backend prime` keeps the old behaviour until `run_prime.py` supports the stop file (deferred), and so
+A launcher that does not honour the file (one before W3.9) is noticed: a trial folder that appears more than 2
+seconds after `STOP` was created shows that the launcher started a trial after the cap. The call then drains as
+before: every trial that was running at the cap runs to its end and is collected with its cost. After that it
+ends the job only if a task of the job has not started yet, so that task never starts. The trials started after
+the cap are ended with it, their cost unrecorded, and a `--resume` runs them again. If every task has already
+started, nothing more can start and nothing is ended. A launcher that has not ended 60 seconds after the last
+trial it was running finished is ended too.
+
+`--backend prime` keeps the old behaviour until `run_prime.py` supports the stop file (deferred), and so
 keeps its limitation: a trial started after the cap is ended with its cost unrecorded (a `--resume` runs it
 again). `--abort-after-invalid` and a stop signal end the job at once on every backend.

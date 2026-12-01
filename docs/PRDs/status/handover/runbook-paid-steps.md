@@ -29,10 +29,15 @@ line, plus `eval.concurrency_total` of about 10). Wall clock on one local host (
 
 Local runs keep the host busy for days: run one paid window at a time (EA-28) and nothing heavy beside it.
 
-**Known gap while on `local` (request R-E-2 to phase 1, accepted, not yet landed):** `run_baseline.sh` has no way to
-stop starting new trials. When a call reaches its `--max-cost-usd`, trials already started are killed and their cost
-may be missing from the ledger. A cap can therefore be passed by up to about `concurrency x` the cost of one trial
-(about $7.50 at concurrency 5) before R-E-2 lands. Watch `evolve.py status` and the spend line of each call.
+**Known gap while on `local` until `run_baseline.sh` honours the stop file (R-E-2, `cli.md` 7.5, phase 1 W3.9):**
+on `--max-cost-usd`, `evaluate.sh` creates `<job>/STOP`. A launcher that honours it starts nothing more and every
+running trial finishes with its cost recorded. Today's `run_baseline.sh` ignores it and fills each free slot at
+once. `evaluate.sh` notices this and drains as before: every trial that was running at the cap runs to its end
+and is collected with its cost. Then, only if some task of the job has not started yet, it ends the job. The
+trials the launcher started after the cap are ended with it and their cost is not recorded; a `--resume` runs them
+again. When every task has already started, nothing is ended. A cap can therefore be passed by up to about
+`concurrency x` the cost of one trial (about $7.50 at concurrency 5), part of it unrecorded. Watch
+`evolve.py status` and the spend line of each call.
 
 ## Order and caps
 
