@@ -73,10 +73,16 @@ def write_evidence(archive: Archive, *cids: str) -> None:
 
 def proposer_inputs(archive: Archive, cid: str) -> dict:
     """The failure digest of the parent and the candidates table (04 sections 7.3, 7.4; EP-28, EP-32, EP-33), the
-    parent's classes as in its `tasks/index.md`, every flagged version's SC-2 score."""
+    parent's classes as in its `tasks/index.md`, every flagged version's SC-2 score; and the focus set of EP-32:
+    `recent_ids`, the three most recent finished candidates other than the parent (newest first; `TASK.md`'s
+    `{recent_ids}`), and `focus`, the parent followed by them."""
     parent = archive.get(cid)["parent"]
-    scores = {m["id"]: version_score(archive, m["id"]) for m in archive.all() if m["id"] != cid}
-    return {"failure_digest": digest.failure_digest(archive.run_dir, parent, version_classes(archive, parent)),
+    metas = archive.all()
+    recent = [m["id"] for m in sorted(metas, key=lambda m: m["id"], reverse=True)
+              if m["status"] != "in_progress" and m["id"] not in (cid, parent)][:3]
+    scores = {m["id"]: version_score(archive, m["id"]) for m in metas if m["id"] != cid}
+    return {"recent_ids": recent, "focus": [parent, *recent],
+            "failure_digest": digest.failure_digest(archive.run_dir, parent, version_classes(archive, parent)),
             "candidates_table": digest.candidates_table(archive.run_dir, parent,
                                                         {c: s for c, s in scores.items() if s is not None})}
 
@@ -221,7 +227,9 @@ class GateDecisions:
                 "s_snapshot": selection.snapshot(version_classes(self.archive, chosen.parent))}
 
     def stage0(self, cid: str, inputs) -> dict:
-        """G0.1 to G0.9 on one try (`inputs` is `evolve.Stage0Context`)."""
+        """G0.1 to G0.9 on one try (`inputs` is `evolve.Stage0Context`). The diff guard's own records
+        (`inputs.guard`, E4's `workspace.diff_guard`: G0.2 and G0.4 findings that the changed paths alone do not
+        show) join the gate's findings in G0 order, with the same repair and rejection rule."""
         meta = self.archive.get(cid)
         result = gates.stage0(gates.Stage0Inputs(
             try_number=inputs.try_number, child_name=inputs.child_name, proposal=inputs.proposal, plan=inputs.plan,
@@ -232,8 +240,15 @@ class GateDecisions:
             corpus=self.corpus(), classes=self.s_classes(cid), evolve_tasks=tasks_of(self.archive),
             parent_traces=self.parent_traces(meta["parent"]), hook_effects=self.hook_effects(),
             limits=gates.Limits(**self.cfg["limits"])))
-        return {"findings": [_finding(f) for f in result.findings], "size": result.size, "repair": result.repair,
-                "outcome": result.outcome}
+        findings, repair, outcome = result.findings, result.repair, result.outcome
+        guard = [gates.Finding(r["step"], r["code"], r["message"], file=r.get("file"), line=r.get("line"),
+                               key=r.get("key")) for r in getattr(inputs, "guard", ())]
+        if guard and outcome != "rejected:no_change":  # G0.3 ends the try at once (no repair, nothing else)
+            findings = gates._first_in_g0_order([*findings, *guard])
+            rejected = inputs.try_number >= 2
+            repair, outcome = not rejected, f"rejected:{findings[0].code}" if rejected else None
+        return {"findings": [_finding(f) for f in findings], "size": result.size, "repair": repair,
+                "outcome": outcome}
 
     def canary_plan(self, cid: str) -> dict:
         """PRES-1 and G1.1: `meta.canary` without `form` and `activation`."""

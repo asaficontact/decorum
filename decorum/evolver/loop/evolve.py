@@ -18,8 +18,11 @@ Exit codes (EA-9): 0 stopped normally; 1 crash; 2 usage or environment; 3 stoppe
 
 The decisions of a round are taken behind a narrow seam, `Decisions` (below), answered by `select.py` and
 `gates.py` through `loop/decisions.py`. The proposer is the other seam (`Proposer`). Both, and the backend, are
-made in `_make_context`. Until E4 and E5 the run uses `backend: fake` with `proposer.kind: fake` only: the real
-`evaluate.sh` backend arrives in E5, the real proposer in E4.
+made in `_make_context`: `backend: fake` is `loop/fake/backend.py`; `local`, `prime` and `faux` run the tree's
+`evaluate.sh` (`backend.EvaluateShBackend`, 06 WE5.7). `proposer.kind: fake` is `loop/fake/proposer.py`;
+`claude_code` is E4's `proposer.py` session (`ClaudeCodeProposer`). Either proposer works in a real exported
+workspace built by E4's `workspace.py` (EA-47). `check.sh` and `new_version.sh` stay faked behind their frozen
+contracts until `phase1-m6a` (`loop.fake.backend.FakeCommands`).
 """
 
 if __package__ in (None, ""):  # run as a script: import as the `loop` package, not from loop/ itself
@@ -31,7 +34,7 @@ if __package__ in (None, ""):  # run as a script: import as the `loop` package, 
     sys.path.insert(0, str(_here.parent))
 
 import argparse
-import difflib
+import dataclasses
 import fcntl
 import hashlib
 import json
@@ -49,10 +52,11 @@ from typing import Protocol
 
 import yaml
 
-from loop import dataset_file, decisions, digest, finalists, hashes, promote
+from loop import dataset_file, decisions, digest, finalists, hashes, promote, workspace
+from loop import proposer as proposer_lib
 from loop.archive import (ROUND_BUCKETS, Archive, call_number, money, read_json, trial_cost, utc_now,
                           write_json_atomic, write_text_atomic)
-from loop.backend import Backend, CheckResult, EvalRequest, EvalResult, git_head
+from loop.backend import Backend, CheckResult, EvalRequest, EvalResult, EvaluateShBackend, git_head
 
 EVOLVER = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = EVOLVER / "loop" / "config.yaml"
@@ -67,7 +71,8 @@ CONFIG_KEYS = {
     "datasets": ("evolve",),
     "eval": ("concurrency_full", "concurrency_sentinel", "concurrency_small", "concurrency_total", "retry_infra",
              "abort_after_invalid", "trial_margin_sec", "fallback_trial_cost_usd", "lock_path"),
-    "proposer": ("kind", "fallback_cost_usd", "isolation_level", "isolation_accepted"),
+    "proposer": ("kind", "fallback_cost_usd", "isolation_level", "isolation_accepted", "timeout_sec"),
+    "limits": ("rule_files", "rulebook_keys", "changed_lines"),
     "gates": ("sentinels_treatment", "sentinels_always"),
     "budget": ("run_usd", "rounds_usd", "stage_caps_usd"),
     "stop": ("max_full_passes", "max_rounds"),
@@ -76,7 +81,9 @@ CONFIG_KEYS = {
 }
 MAIN_RUN_KEYS = {"datasets": ("validation", "test"), "finalists": ("top_k", "validation_passes"),
                  "test": ("attempts", "arms", "optional_arms")}
+REAL_PROPOSER_KEYS = ("model", "key_env", "repair_timeout_sec", "prices", "container_image", "api_host")
 ISOLATION_LEVELS = ("container", "container_open_net", "host_user")
+PREREGISTRATION = Path("docs") / "PRDs" / "phase-2-evolver" / "preregistration.md"  # 05 section 18, in the tree
 RUN_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 
 
@@ -141,7 +148,9 @@ class Stage0Context:
     """What one stage 0 try has to look at (the fields of E2's `gates.Stage0Inputs` that only the host knows).
     `proposal` and `plan` are the bytes of `proposal.md` and `check_plan.json` (None when absent);
     `changed_paths` is the workspace's change set under `repo/`, relative to it, tracked and untracked (None
-    when its baseline is gone); `gate` is the host's full `check.sh` run (EA-54)."""
+    when its baseline is gone); `gate` is the host's full `check.sh` run (EA-54); `guard` holds the records of
+    `workspace.diff_guard` that `changed_paths` does not already say (links and special files, `.git` names, a
+    changed parent copy, a tree too large to walk: G0.2; entries a version folder does not hold: G0.4)."""
 
     try_number: int
     child_name: str
@@ -153,18 +162,63 @@ class Stage0Context:
     parent_sha256: str
     child_sha256: str
     gate: CheckResult
+    guard: tuple = ()
 
 
 class Proposer(Protocol):
-    """The proposer session (02 section 9.2; E4's `proposer.py`). A session returns the fields of `result-N.json`
-    (02 section 5.11) except `log`; `cost_usd` is None when no cost could be parsed (the host charges the
-    fallback, EA-23)."""
+    """The proposer session (02 section 9.2; E4's `proposer.py`), on a workspace built by `workspace.create`. A
+    session returns the fields of `result-N.json` (02 section 5.11) except `log`; `cost_usd` is None when no cost
+    could be parsed (the host charges the fallback, EA-23) or, with `launch_failed`, when the log holds none (no
+    spend entry, EA-32 h). `context` is what the fake needs besides `TASK.md`; `launch.log` is the session log,
+    which exists from the session's start."""
 
-    def run(self, ws: Path, context: dict, log: Path) -> dict: ...
+    def run(self, ws: workspace.Workspace, context: dict, launch: proposer_lib.Launch) -> dict: ...
 
-    def repair(self, ws: Path, context: dict, log: Path, session_id: str, check_result: Path) -> dict: ...
+    def repair(self, ws: workspace.Workspace, context: dict, launch: proposer_lib.Launch, session_id: str,
+               check_result: Path) -> dict: ...
 
     def parse_cost(self, log: Path) -> tuple[float, str] | None: ...
+
+    def measure_isolation(self, run_id: str) -> str: ...
+
+    def link_evidence(self, level: str) -> bool: ...
+
+    def cleanup(self, ws: workspace.Workspace) -> bool: ...
+
+
+class ClaudeCodeProposer:
+    """`proposer.kind: claude_code`: E4's session (`proposer.py`) behind the `Proposer` seam. The level is
+    measured by `probe_isolation` before each paid state (EA-48); the evidence is hard-linked only for a container
+    session, which mounts it read-only (EA-47 step 6); a lost session's container is removed by name (EA-14)."""
+
+    def __init__(self, cfg: dict):
+        self.cfg = cfg
+
+    def measure_isolation(self, run_id: str) -> str:
+        return proposer_lib.probe_isolation(self.cfg, run_id)
+
+    def link_evidence(self, level: str) -> bool:
+        return level != "host_user"
+
+    def cleanup(self, ws: workspace.Workspace) -> bool:
+        return proposer_lib.cleanup(ws)
+
+    def run(self, ws: workspace.Workspace, context: dict, launch: proposer_lib.Launch) -> dict:
+        return _session_fields(proposer_lib.run(ws, self.cfg, launch))
+
+    def repair(self, ws: workspace.Workspace, context: dict, launch: proposer_lib.Launch, session_id: str,
+               check_result: Path) -> dict:
+        return _session_fields(proposer_lib.repair(ws, self.cfg, launch, session_id, check_result))
+
+    def parse_cost(self, log: Path) -> tuple[float, str] | None:
+        """A session the host lost did not finish: the fallback is a floor (EA-23)."""
+        return proposer_lib.parse_cost(log, self.cfg)
+
+
+def _session_fields(result: proposer_lib.ProposerResult) -> dict:
+    fields = dataclasses.asdict(result)
+    fields.pop("log")
+    return fields
 
 
 class Log:
@@ -341,10 +395,11 @@ def _check_kernel(ctx: Ctx) -> None:
         raise Exit(ENV, "the kernel hash differs from the run's or from kernel.lock: a relock voids the run (EA-13)")
 
 
-def _check_paid(ctx: Ctx, cid: str) -> None:
+def _check_paid(ctx: Ctx, cid: str) -> str:
     """EA-13, before a paid state (or a noise call): the kernel, the archived versions the state runs, no `STOP`
-    file, no hold that blocks it (EA-46). A `STOP` file found here pauses before the paid call and leaves the
-    round or the noise run resumable; only between rounds is it a stop (EA-27)."""
+    file, no hold that blocks it (EA-46), and the isolation level (EA-48). A `STOP` file found here pauses before
+    the paid call and leaves the round or the noise run resumable; only between rounds is it a stop (EA-27).
+    Returns the measured isolation level (the level a session of this state runs at)."""
     _check_kernel(ctx)
     meta = ctx.archive.get(cid)
     for owner in filter(None, (cid, meta["parent"])):
@@ -357,6 +412,25 @@ def _check_paid(ctx: Ctx, cid: str) -> None:
     hold = ctx.state()["hold"]
     if hold is not None and hold["reason"] == "model_changed":
         raise Exit(HOLD, f"paused by the hold model_changed ({hold['detail']}); clear it with release-hold")
+    return _isolation(ctx, cid)
+
+
+def _preregistration(tree: Path) -> str:
+    path = tree / PREREGISTRATION
+    return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+
+def _isolation(ctx: Ctx, cid: str | None) -> str:
+    """EA-48, 06 WE4.7, 07 Q-E4-9: measure the level (`probe_isolation`; with a fake proposer the configured
+    level, 02 section 6.5) and refuse it (exit 2, before anything is spent) unless it is `container` or the owner's
+    written acceptance covers it (`proposer.isolation_accepted` and the line `isolation_level_accepted: <level>` in
+    `preregistration.md`). Rounds on `fake` and `faux` labels are never refused."""
+    level = ctx.proposer.measure_isolation(ctx.run_dir.name)
+    reason = proposer_lib.isolation_refusal(level, ctx.config, ctx.backend.label, _preregistration(ctx.tree))
+    if reason:
+        ctx.log.event("isolation_refused", level="error", candidate=cid, isolation_level=level, reason=reason)
+        raise Exit(ENV, f"refused before any paid call: {reason} (EA-48)")
+    return level
 
 
 def _startup(ctx: Ctx) -> None:
@@ -477,9 +551,9 @@ def _launch(ctx: Ctx, cid: str, requests: list[EvalRequest]) -> list[EvalResult]
 
 def _after_call(ctx: Ctx, cid: str, result: EvalResult) -> None:
     """Log the call (EA-36) and act on its fingerprint (EA-46): the first returned model ids become
-    `state.models_baseline`; a later change sets the hold `model_changed`. Returned ids that are a subset of the
-    baseline are no change for the hold (a short canary whose members never spoke returns only the manager's id),
-    though the fingerprint line keeps `backend.models_changed`'s stricter flag for the audit."""
+    `state.models_baseline`; a later change sets the hold `model_changed`. The fingerprint's `model_changed` is
+    `backend.models_changed`, the run's one rule: ids within the baseline and within what the call requested are no
+    change (a short canary whose members never spoke returns only the manager's id); a new id is."""
     fp = result.fingerprint
     seconds = (datetime.fromisoformat(result.ended_at) - datetime.fromisoformat(result.started_at)).total_seconds()
     ctx.log.event("call", candidate=cid, state=ctx.archive.get(cid)["stage"],
@@ -489,7 +563,7 @@ def _after_call(ctx: Ctx, cid: str, result: EvalResult) -> None:
     baseline = ctx.state()["models_baseline"]
     if not baseline and fp["models_returned"]:
         ctx.archive.update_state(models_baseline=fp["models_returned"])
-    elif fp["model_changed"] and not set(fp["models_returned"]) <= set(baseline):
+    elif fp["model_changed"]:
         set_hold(ctx, "model_changed", f"{fp['out']} returned {fp['models_returned']}, baseline {baseline}")
 
 
@@ -615,103 +689,95 @@ def _void_budget(ctx: Ctx, cid: str, stage: str) -> str:
 
 
 # -------------------------------------------------------------------------------------------- workspace
-def _workspace(ctx: Ctx, cid: str) -> Path:
-    """EA-7: `<workspace.root>/<run-id>/<cNNN>/`."""
-    return Path(ctx.config["workspace"]["root"]).expanduser() / ctx.run_dir.name / cid
+def _sources(ctx: Ctx) -> workspace.Sources:
+    """What every workspace of the run is assembled from (EA-43, EA-47): the main checkout (the run's tree) and the
+    commits `init` recorded. The run id is the run folder's name (EA-7)."""
+    st = ctx.state()
+    return workspace.Sources(main_checkout=ctx.tree, lock_commit=st["lock_commit"], guides_commit=st["guides_commit"],
+                             root=Path(ctx.config["workspace"]["root"]).expanduser(), run_id=ctx.run_dir.name)
 
 
-def _build_workspace(ctx: Ctx, cid: str) -> Path | None:
-    """E1's stand-in for E4's `workspace.create` (EA-47): the parent (and `v000-base`) under
-    `repo/decorum/versions/`, the child made by `new_version.sh`, `out/`, `tmp/`, `home/` and `evidence/` with
-    `history.md`. None when `new_version.sh` fails."""
+def _workspace(ctx: Ctx, cid: str) -> workspace.Workspace:
+    """The handle of a candidate's workspace `<workspace.root>/<run-id>/<cNNN>/` (EA-7), rebuilt from `meta.json`
+    (`version_name`, `parent_version_name`, `parent_sha256`, `proposer.baseline_commit`)."""
     meta = ctx.archive.get(cid)
-    ws = _workspace(ctx, cid)
-    shutil.rmtree(ws, ignore_errors=True)
-    versions = ws / "repo" / "decorum" / "versions"
-    versions.mkdir(parents=True)
-    shutil.copytree(ctx.archive.version_dir(meta["parent"]), versions / meta["parent_version_name"])
-    if meta["parent"] != "c000":
-        shutil.copytree(ctx.archive.version_dir("c000"), versions / ctx.archive.get("c000")["version_name"])
-    for folder in ("out", "tmp", "home", "evidence"):
-        (ws / folder).mkdir()
-    if (ctx.run_dir / "history.md").exists():
-        shutil.copy2(ctx.run_dir / "history.md", ws / "evidence" / "history.md")
-    if ctx.backend.new_version(meta["parent_version_name"], meta["version_name"], versions, ws / "repo") != 0:
-        return None
-    write_json_atomic(_baseline_path(ctx, cid), _tree_digest(ws / "repo"))
+    return workspace.Workspace(path=workspace.workspace_path(_sources(ctx), cid), run_id=ctx.run_dir.name, cid=cid,
+                               child=meta["version_name"], parent=meta["parent_version_name"],
+                               baseline_commit=(meta["proposer"] or {}).get("baseline_commit") or "",
+                               parent_sha256=meta["parent_sha256"])
+
+
+def _build_workspace(ctx: Ctx, cid: str, task_text: str, *, link_evidence: bool) -> workspace.Workspace:
+    """EA-47 steps 1 to 7 (`workspace.create`): the lock commit's and the guides commit's exports, the parent and
+    `v000-base`, the child made by `new_version.sh` (the backend's, faked until `phase1-m6a`), the one-commit
+    repository, the evidence of every finished candidate, `TASK.md`. Then `evidence-digest.json` (02 section 5.12).
+    Raises `workspace.WorkspaceError` (the caller records `void:workspace_failed`)."""
+    meta = ctx.archive.get(cid)
+
+    def new_version(parent: str, name: str, dest: Path, cwd: Path) -> None:
+        if ctx.backend.new_version(parent, name, dest, cwd) != 0:
+            raise workspace.WorkspaceError(f"new_version.sh {parent} {name} failed")
+
+    finished = [ctx.archive.candidates_dir / m["id"] for m in ctx.archive.all()
+                if m["status"] != "in_progress" and m["id"] != cid]
+    ws = workspace.create(_sources(ctx), cid, parent_name=meta["parent_version_name"],
+                          parent_dir=ctx.archive.version_dir(meta["parent"]), base_dir=ctx.archive.version_dir("c000"),
+                          child_name=meta["version_name"], history=ctx.run_dir / "history.md", finished=finished,
+                          task_text=task_text, link_evidence=link_evidence, new_version=new_version)
+    write_json_atomic(_proposer_dir(ctx, cid) / "evidence-digest.json", workspace.evidence_digest(ws))
     return ws
 
 
-def _baseline_path(ctx: Ctx, cid: str) -> Path:
-    """The workspace's baseline before the session: E1's stand-in for E4's one-commit repository (EA-47 step 5,
-    `meta.proposer.baseline_commit`), a map of every file under `repo/` to its SHA-256."""
-    return _proposer_dir(ctx, cid) / "workspace-baseline.json"
-
-
-def _tree_digest(root: Path) -> dict[str, str]:
-    return {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
-            for p in sorted(root.rglob("*")) if p.is_file()}
-
-
-def _changed_paths(ctx: Ctx, cid: str, ws: Path) -> list[str] | None:
-    """Paths under `repo/` added, changed or deleted since the baseline (EA-32 e), or None without one."""
-    if not _baseline_path(ctx, cid).exists():
-        return None
-    before, after = read_json(_baseline_path(ctx, cid)), _tree_digest(ws / "repo")
-    return sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p))
-
-
-def _ensure_workspace(ctx: Ctx, cid: str) -> Path:
-    """The workspace of a candidate that is past `propose`; rebuilt with the archived child after a crash."""
+def _ensure_workspace(ctx: Ctx, cid: str) -> workspace.Workspace:
+    """The workspace of a candidate that is past `propose` (for its repair turn); rebuilt after a crash took it
+    (crash table: build it again, EA-47, and copy `version/` back into the child). The rebuilt workspace has its
+    own baseline commit, recorded in `meta.proposer`; its evidence is copied, never linked."""
     ws = _workspace(ctx, cid)
-    if ws.is_dir():
+    if ws.path.is_dir() and ws.baseline_commit:
         return ws
-    if _build_workspace(ctx, cid) is None:
-        raise Exit(ENV, f"{cid}: new_version.sh failed while rebuilding the workspace")
-    child = ws / "repo" / "decorum" / "versions" / ctx.archive.get(cid)["version_name"]
-    shutil.rmtree(child)
-    shutil.copytree(ctx.archive.version_dir(cid), child)
+    task = _proposer_dir(ctx, cid) / "TASK.md"
+    text = task.read_text(encoding="utf-8") if task.is_file() else _task_text(ctx, cid)
+    try:
+        ws = _build_workspace(ctx, cid, text, link_evidence=False)
+    except workspace.WorkspaceError as e:
+        raise Exit(ENV, f"{cid}: the workspace could not be built again: {e}") from e
+    for entry in ws.child_dir.iterdir():
+        workspace.remove_path(entry)
+    for item in ctx.archive.version_dir(cid).iterdir():
+        if item.is_dir():
+            shutil.copytree(item, ws.child_dir / item.name, copy_function=shutil.copyfile)
+        else:
+            shutil.copyfile(item, ws.child_dir / item.name)
+    write_json_atomic(_proposer_dir(ctx, cid) / "evidence-digest.json", workspace.evidence_digest(ws))
+    ctx.archive.update(cid, proposer={**(ctx.archive.get(cid)["proposer"] or {}), "baseline_commit": ws.baseline_commit})
+    ctx.log.event("workspace_rebuilt", level="warning", candidate=cid, state=ctx.archive.get(cid)["stage"])
     return ws
 
 
 def _context(ctx: Ctx, cid: str) -> dict:
-    """What a proposer session is told (the Proposer seam; E4 renders `TASK.md` from it): the round, the versions,
-    the parent's never-passed tasks, and the failure digest and candidates table of 04 sections 7.3 and 7.4,
-    computed at PROPOSE (the digest is also saved as `host/<id>/proposer/failure-digest.md`)."""
+    """What a fake proposer session is told besides `TASK.md`: the round, the versions, the treatment tasks (the
+    first two of the parent's never-passed tasks) and their repositories. The real session reads `TASK.md` only."""
     meta = ctx.archive.get(cid)
     treatment = meta["s_snapshot"]["never"][:2] or ctx.dataset["tasks"][:2]
-    inputs = decisions.proposer_inputs(ctx.archive, cid)
-    write_text_atomic(_proposer_dir(ctx, cid) / "failure-digest.md", inputs["failure_digest"])
     return {"candidate": cid, "round": meta["round"], "parent": meta["parent_version_name"],
             "child": meta["version_name"], "treatment": treatment,
-            "repos": {t: m["repo"] for t, m in ctx.dataset["task_meta"].items()}, **inputs}
+            "repos": {t: m["repo"] for t, m in ctx.dataset["task_meta"].items()}}
 
 
-def _snapshot(ctx: Ctx, cid: str, ws: Path) -> None:
-    """Copy the child from the workspace to `candidates/<id>/version/` and record its hash (EA-45 step 2)."""
+def _task_text(ctx: Ctx, cid: str) -> str:
+    """`TASK.md` (04 section 11, `proposer.render_task`): the failure digest and candidates table of 04 sections
+    7.3 and 7.4, computed at PROPOSE (also saved as `host/<id>/proposer/failure-digest.md`), the parent's
+    never-passed tasks and the focus set (EP-32, `decisions.proposer_inputs`).
+    A copy is kept as `host/<id>/proposer/TASK.md`."""
     meta = ctx.archive.get(cid)
-    dest = ctx.archive.version_dir(cid)
-    tmp, old = dest.with_name(".version.tmp"), dest.with_name(".version.old")
-    shutil.rmtree(tmp, ignore_errors=True)
-    shutil.rmtree(old, ignore_errors=True)
-    shutil.copytree(ws / "repo" / "decorum" / "versions" / meta["version_name"], tmp)
-    if dest.exists():
-        dest.replace(old)
-    tmp.replace(dest)
-    shutil.rmtree(old, ignore_errors=True)
-    ctx.archive.update(cid, version_sha256=hashes.hash_version(dest))
-
-
-def _version_diff(old: Path, new: Path) -> str:
-    """The unified diff of two version folders, new files included (`workspace.diff` until E4's git diff)."""
-    names = sorted({p.relative_to(old) for p in old.rglob("*") if p.is_file()}
-                   | {p.relative_to(new) for p in new.rglob("*") if p.is_file()})
-    chunks = []
-    for name in names:
-        before, after = ((d / name).read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
-                         if (d / name).is_file() else [] for d in (old, new))
-        chunks.extend(difflib.unified_diff(before, after, f"a/{name}", f"b/{name}"))
-    return "".join(chunks)
+    inputs = decisions.proposer_inputs(ctx.archive, cid)
+    write_text_atomic(_proposer_dir(ctx, cid) / "failure-digest.md", inputs["failure_digest"])
+    text = proposer_lib.render_task(ctx.config, parent_id=meta["parent"], parent_version=meta["parent_version_name"],
+                                    child_version=meta["version_name"], never_tasks=meta["s_snapshot"]["never"],
+                                    recent_ids=inputs["recent_ids"], candidates_table=inputs["candidates_table"],
+                                    failure_digest=inputs["failure_digest"])
+    write_text_atomic(_proposer_dir(ctx, cid) / "TASK.md", text)
+    return text
 
 
 def _proposer_dir(ctx: Ctx, cid: str) -> Path:
@@ -719,45 +785,116 @@ def _proposer_dir(ctx: Ctx, cid: str) -> Path:
 
 
 def _charge_session(ctx: Ctx, cid: str, turn: int, cost: tuple[float, str] | None) -> tuple[float, str]:
-    """EA-23: a session's cost from the CLI or tokens, else `proposer.fallback_cost_usd`, logged as a warning."""
+    """EA-23: a session's cost as `proposer.py` read it (the largest figure its log shows, never lowered by the
+    session), else `proposer.fallback_cost_usd`, logged as a warning. Raise-only: a session already charged more
+    (a turn charged before a crash and read again on resume) keeps its larger entry."""
     bucket = "proposer" if turn == 1 else "repair"
     if cost is None:
         cost = (ctx.config["proposer"]["fallback_cost_usd"], "estimate")
         ctx.log.event("cost_estimated", level="warning", candidate=cid, state="propose" if turn == 1 else "repair",
                       usd=cost[0], reason="the session log holds no cost: charged proposer.fallback_cost_usd")
+    entry_id = _entry_id(cid, bucket, 1)
+    earlier = next((e for e in ctx.archive.spend()["entries"] if e["id"] == entry_id), None)
+    if earlier is not None and earlier["usd"] >= cost[0]:
+        return earlier["usd"], earlier["source"]
     usd, source = cost
-    ctx.archive.charge({"id": _entry_id(cid, bucket, 1), "bucket": bucket, "candidate": cid, "usd": usd,
+    ctx.archive.charge({"id": entry_id, "bucket": bucket, "candidate": cid, "usd": usd,
                         "source": source, "trials": 0, "estimated_trials": 0,
                         "ref": _rel(ctx, _proposer_dir(ctx, cid) / f"session-{turn}.jsonl")})
-    ctx.log.event("charge", candidate=cid, entry=_entry_id(cid, bucket, 1), usd=money(usd), source=source)
+    ctx.log.event("charge", candidate=cid, entry=entry_id, usd=money(usd), source=source)
     return usd, source
 
 
-def _finish_session(ctx: Ctx, cid: str, turn: int, ws: Path, result: dict) -> None:
-    """The writes of `propose` and `repair` in the fixed order of EA-45, `result-N.json` last."""
+def _guard(ctx: Ctx, cid: str, ws: workspace.Workspace) -> list[dict]:
+    """EA-32 e: `workspace.diff_guard` against the evidence digest taken before the session."""
+    before = read_json(_proposer_dir(ctx, cid) / "evidence-digest.json")
+    return workspace.diff_guard(ws, before)
+
+
+def _after_session(ctx: Ctx, cid: str, turn: int, ws: workspace.Workspace, result: dict) -> str:
+    """After a session (or a repair turn the host lost): the diff guard first. Changed evidence voids the round
+    (`void:evidence_modified`, charged; the run stops for the operator, exit 2). Otherwise the writes of EA-45."""
+    guard = _guard(ctx, cid, ws)
+    if any(f["code"] == "evidence_modified" for f in guard):
+        _charge_session(ctx, cid, turn, _session_cost(result))
+        ctx.log.event("evidence_modified", level="error", candidate=cid, state="propose" if turn == 1 else "repair",
+                      files=[f["file"] for f in guard if f["code"] == "evidence_modified"][:20])
+        return _end(ctx, cid, ("evidence_modified", "propose" if turn == 1 else "repair"))
+    _finish_session(ctx, cid, turn, ws, result, guard)
+    return "stage0"
+
+
+def _session_cost(result: dict) -> tuple[float, str] | None:
+    return (result["cost_usd"], result["cost_source"]) if (result["cost_usd"] or 0) > 0 else None
+
+
+# G0.2 records the gate derives itself from `changed_paths` (stage 0 gets both): not repeated from the guard.
+_GUARD_FROM_CHANGED_PATHS = ("changed outside the child folder", "the baseline commit ")
+
+
+def _finish_session(ctx: Ctx, cid: str, turn: int, ws: workspace.Workspace, result: dict,
+                    guard: list[dict]) -> None:
+    """The writes of `propose` and `repair` in the fixed order of EA-45, `result-N.json` last. Everything is read
+    from the workspace through `workspace.py` (never following a link the session left): the snapshot, the two
+    outputs, `workspace.diff`, the hook requests. The guard's findings and the changed paths go to
+    `host/<id>/proposer/diff-guard-N.json` for stage 0 (G0.2, G0.4), so a rebuilt workspace loses none."""
     meta = ctx.archive.get(cid)
-    parsed = (result["cost_usd"], result["cost_source"]) if (result["cost_usd"] or 0) > 0 else None
-    usd, source = _charge_session(ctx, cid, turn, parsed)  # 1
-    _snapshot(ctx, cid, ws)  # 2
-    for name in ("proposal.md", "check_plan.json"):  # 3
-        if (ws / "out" / name).is_file():
-            write_text_atomic(ctx.archive.candidates_dir / cid / name,
-                              (ws / "out" / name).read_text(encoding="utf-8", errors="replace"))
-    parent_copy = ws / "repo" / "decorum" / "versions" / meta["parent_version_name"]  # 4
-    write_text_atomic(_proposer_dir(ctx, cid) / "workspace.diff",
-                      _version_diff(parent_copy, ctx.archive.version_dir(cid)))
+    pdir = _proposer_dir(ctx, cid)
+    usd, source = _charge_session(ctx, cid, turn, _session_cost(result))  # 1
+    dest = ctx.archive.version_dir(cid)  # 2
+    try:
+        version_sha256 = workspace.snapshot(ws, dest)
+    except workspace.WorkspaceError as e:
+        version_sha256 = None
+        guard = guard + [{"step": "G0.4", "status": "fail", "code": "forbidden_file", "file": f"repo/{workspace.VERSIONS}"
+                          f"/{ws.child}", "line": None, "key": None, "seconds": 0,
+                          "message": f"the child folder cannot be archived: {e}".replace(str(ws.path), "<host>")}]
+        workspace.remove_path(dest)
+        dest.mkdir(parents=True)
+    if version_sha256 is None and not any(f["code"] == "forbidden_file" and f["step"] == "G0.4" for f in guard):
+        guard = guard + [{"step": "G0.4", "status": "fail", "code": "forbidden_file", "line": None, "key": None,
+                          "file": f"repo/{workspace.VERSIONS}/{ws.child}", "seconds": 0,
+                          "message": "the child cannot be archived: too many or too large files, an unreadable "
+                                     "folder, or names that cannot be hashed"}]
+    ctx.archive.update(cid, version_sha256=version_sha256)
+    for name in workspace.OUTPUTS:  # 3
+        data = workspace.read_output(ws, name)
+        if data is None:
+            (ctx.archive.candidates_dir / cid / name).unlink(missing_ok=True)
+        else:
+            write_text_atomic(ctx.archive.candidates_dir / cid / name, data.decode("utf-8", errors="replace"))
+    write_text_atomic(pdir / "workspace.diff", workspace.workspace_diff(ws))  # 4
+    try:
+        changed = workspace.changed_paths(ws) if workspace._commit_exists(ws) else None
+    except workspace.TreeError:
+        changed = []  # the guard reported it
+    write_json_atomic(pdir / f"diff-guard-{turn}.json", {
+        "changed_paths": changed,
+        "findings": [f for f in guard if not str(f["message"]).startswith(_GUARD_FROM_CHANGED_PATHS)]})
+    shutil.rmtree(pdir / "hook-requests", ignore_errors=True)
+    workspace.collect_hook_requests(ws, pdir / "hook-requests")
     previous = meta["proposer"] or {}
-    proposer = {"model": result["model"], "session_id": previous.get("session_id", result["session_id"]),
+    proposer = {"model": result["model"], "session_id": previous.get("session_id") or result["session_id"],
                 "timed_out": bool(previous.get("timed_out")) or result["timed_out"], "repaired": turn == 2,
-                "duration_sec": previous.get("duration_sec", 0) + result["duration_sec"], "baseline_commit": None}
+                "duration_sec": (previous.get("duration_sec") or 0) + result["duration_sec"],
+                "baseline_commit": ws.baseline_commit}
     ctx.archive.update(cid, proposer=proposer, isolation_level=result["isolation_level"])  # 5
     ctx.backend.fault_point(f"{'propose' if turn == 1 else 'repair'}:before_marker")
-    write_json_atomic(_proposer_dir(ctx, cid) / f"result-{turn}.json", {  # 6, the marker
+    write_json_atomic(pdir / f"result-{turn}.json", {  # 6, the marker
         "schema_version": 1, "session_id": result["session_id"], "model": result["model"],
         "started_at": result["started_at"], "ended_at": result["ended_at"], "duration_sec": result["duration_sec"],
         "exit_code": result["exit_code"], "timed_out": result["timed_out"], "launch_failed": result["launch_failed"],
         "isolation_level": result["isolation_level"], "cost_usd": money(usd), "cost_source": source,
-        "log": _rel(ctx, _proposer_dir(ctx, cid) / f"session-{turn}.jsonl")})
+        "log": _rel(ctx, pdir / f"session-{turn}.jsonl")})
+
+
+def _cleanup(ctx: Ctx, cid: str) -> None:
+    """Crash table (`propose`, `repair`): a session the host lost may still run; its container is removed by name
+    (EA-14, `proposer.cleanup`). When it cannot be shown to be gone the operator is told."""
+    if not ctx.proposer.cleanup(_workspace(ctx, cid)):
+        ctx.log.event("session_cleanup_failed", level="error", candidate=cid, state=ctx.archive.get(cid)["stage"],
+                      reason="the session's container could not be shown to be gone; remove it by hand")
+        ctx.log.say(f"{cid}: the lost session's container could not be shown to be gone; remove it by hand")
 
 
 # ------------------------------------------------------------------------------------------------ states
@@ -766,32 +903,39 @@ def _st_select(ctx: Ctx, cid: str) -> str:
 
 
 def _st_propose(ctx: Ctx, cid: str) -> str:
-    """The session writes its log first; so a log without `result-1.json` is a session the host lost (crash
-    table: `void:interrupted`, charged as EA-23 says), while a pause before the session left no log and simply
-    re-enters `propose`."""
+    """The session writes its log from its start; so a log without `result-1.json` is a session the host lost
+    (crash table: its container removed by name, `void:interrupted`, charged as EA-23 says), while a pause before
+    the session left no log and simply re-enters `propose`. Before the session: the checks of a paid state, which
+    measure the isolation level and refuse it when EA-48 says so (exit 2), the workspace (EA-47) with `TASK.md`
+    and the evidence digest. After it: the diff guard, then the writes of EA-45."""
     log = _proposer_dir(ctx, cid) / "session-1.jsonl"
     if (_proposer_dir(ctx, cid) / "result-1.json").exists():
         return "stage0"
     if log.exists():
+        _cleanup(ctx, cid)
         _charge_session(ctx, cid, 1, ctx.proposer.parse_cost(log))
         return _end(ctx, cid, ("interrupted", "propose"))
-    _check_paid(ctx, cid)
+    level = _check_paid(ctx, cid)
     if admit(ctx, "proposer", 0) is None:
         return _void_budget(ctx, cid, "propose")
-    ws = _build_workspace(ctx, cid)
-    if ws is None:
+    context = _context(ctx, cid)
+    try:
+        ws = _build_workspace(ctx, cid, _task_text(ctx, cid), link_evidence=ctx.proposer.link_evidence(level))
+    except workspace.WorkspaceError as e:
+        ctx.log.event("workspace_failed", level="error", candidate=cid, state="propose", reason=str(e))
         return _end(ctx, cid, ("workspace_failed", "propose"))
-    result = _run_turn(ctx, cid, 1, lambda: ctx.proposer.run(ws, _context(ctx, cid), log))
+    ctx.archive.update(cid, proposer={"model": None, "session_id": None, "timed_out": False, "repaired": False,
+                                      "duration_sec": 0, "baseline_commit": ws.baseline_commit})
+    result = _run_turn(ctx, cid, 1, level, lambda launch: ctx.proposer.run(ws, context, launch))
     if result["launch_failed"]:
         return _end(ctx, cid, ("proposer_failed", "propose"))
-    _finish_session(ctx, cid, 1, ws, result)
-    return "stage0"
+    return _after_session(ctx, cid, 1, ws, result)
 
 
 def _st_stage0(ctx: Ctx, cid: str) -> str:
     """G0.1 to G0.9. The host runs the full gate on its own copy of the child, with the parent beside it (EA-54),
-    and hands the try to the `stage0` decision. Free and deterministic, so a resumed `stage0` runs its try
-    again."""
+    and hands the try to the `stage0` decision with the diff guard's record of the turn (G0.2, G0.4). Free and
+    deterministic, so a resumed `stage0` runs its try again; it needs no workspace."""
     meta = ctx.archive.get(cid)
     try_n = 2 if (_proposer_dir(ctx, cid) / "result-2.json").exists() else 1
     host_try = ctx.archive.host_dir / cid / "stage0" / f"try-{try_n}"
@@ -805,14 +949,14 @@ def _st_stage0(ctx: Ctx, cid: str) -> str:
             break
     else:
         raise Exit(ENV, f"{cid}: check.sh exited 2 twice")
-    ws = _ensure_workspace(ctx, cid)
+    guard = read_json(_proposer_dir(ctx, cid) / f"diff-guard-{try_n}.json")
     candidate = ctx.archive.candidates_dir / cid
     result = ctx.decisions.stage0(cid, Stage0Context(
         try_number=try_n, child_name=meta["version_name"], proposal=_read_bytes(candidate / "proposal.md"),
-        plan=_read_bytes(candidate / "check_plan.json"), changed_paths=_changed_paths(ctx, cid, ws),
+        plan=_read_bytes(candidate / "check_plan.json"), changed_paths=guard["changed_paths"],
         parent_dir=ctx.archive.version_dir(meta["parent"]), child_dir=ctx.archive.version_dir(cid),
         parent_sha256=ctx.archive.get(meta["parent"])["version_sha256"], child_sha256=meta["version_sha256"],
-        gate=check))
+        gate=check, guard=tuple(guard["findings"])))
     findings = result["findings"]
     records = check.records + [{"step": f["id"], "status": "fail", "code": f["code"], "message": f["message"],
                                 "file": f.get("file"), "line": f.get("line"), "key": f.get("key"), "seconds": 0}
@@ -833,15 +977,18 @@ def _read_bytes(path: Path) -> bytes | None:
 
 
 def _st_repair(ctx: Ctx, cid: str) -> str:
-    """The repair turn (EP-35). As in `propose`, its log is written first: a log without `result-2.json` is a
-    turn the host lost (crash table: it counts as used; charge, snapshot what is on disk, run try 2); a pause
-    before the turn left no log and re-enters `repair`."""
+    """The repair turn (EP-35): the same session resumed with `stage0/check-result.json` (written to
+    `out/check-result.json` by the proposer module, never through a link). As in `propose`, its log exists from its
+    start: a log without `result-2.json` is a turn the host lost (crash table: it counts as used; its container is
+    removed, it is charged, what is on disk is snapshot, try 2 runs); a pause before the turn left no log and
+    re-enters `repair`."""
     meta = ctx.archive.get(cid)
     log = _proposer_dir(ctx, cid) / "session-2.jsonl"
     if (_proposer_dir(ctx, cid) / "result-2.json").exists():
         return "stage0"
     ws = _ensure_workspace(ctx, cid)
     if log.exists():
+        _cleanup(ctx, cid)
         now = utc_now()
         cost = ctx.proposer.parse_cost(log)
         result = {"session_id": meta["proposer"]["session_id"], "model": meta["proposer"]["model"],
@@ -849,30 +996,42 @@ def _st_repair(ctx: Ctx, cid: str) -> str:
                   "launch_failed": False, "isolation_level": meta["isolation_level"],
                   "cost_usd": cost[0] if cost else None, "cost_source": cost[1] if cost else None}
     else:
-        _check_paid(ctx, cid)
+        level = _check_paid(ctx, cid)
         if admit(ctx, "repair", 0) is None:
             return _void_budget(ctx, cid, "repair")
-        check_result = ws / "out" / "check-result.json"
-        shutil.copy2(ctx.archive.candidates_dir / cid / "stage0" / "check-result.json", check_result)
-        result = _run_turn(ctx, cid, 2, lambda: ctx.proposer.repair(ws, _context(ctx, cid), log,
-                                                                   meta["proposer"]["session_id"], check_result))
+        check_result = ctx.archive.candidates_dir / cid / "stage0" / "check-result.json"
+        context = _context(ctx, cid)
+        result = _run_turn(ctx, cid, 2, level, lambda launch: ctx.proposer.repair(
+            ws, context, launch, meta["proposer"]["session_id"], check_result))
         if result["launch_failed"]:
             return _end(ctx, cid, ("proposer_failed", "repair"))
-    _finish_session(ctx, cid, 2, ws, result)
-    return "stage0"
+    return _after_session(ctx, cid, 2, ws, result)
 
 
-def _run_turn(ctx: Ctx, cid: str, turn: int, launch) -> dict:
-    """Run one proposer turn after writing its (empty) log, the mark that the session started. A launch failure
-    (EA-32 h) is charged only when its log holds a cost; otherwise nothing was spent and nothing is recorded."""
+def _trial_env_file(ctx: Ctx) -> Path:
+    """The trial environment file of the main checkout (EA-32 b): `$ENV_FILE`, else `base_forum/.env`."""
+    return Path(os.environ.get("ENV_FILE") or ctx.tree / "base_forum" / ".env")
+
+
+def _run_turn(ctx: Ctx, cid: str, turn: int, level: str, launch_fn) -> dict:
+    """Run one proposer turn at the measured isolation level (EA-48). A session refused before it starts (a
+    missing key, a key collision, EA-32 b) exits 2. A launch failure (EA-32 h) is charged only when its log holds
+    a cost (the session's own reading); otherwise nothing was spent and nothing is recorded."""
     log = _proposer_dir(ctx, cid) / f"session-{turn}.jsonl"
-    write_text_atomic(log, "")
-    result = launch()
+    log.parent.mkdir(parents=True, exist_ok=True)
+    launch = proposer_lib.Launch(level=level, log=log, phase=ctx.state()["phase"],
+                                 node_modules=ctx.tree / "decorum" / "kernel" / "node_modules",
+                                 trial_env_file=_trial_env_file(ctx))
+    try:
+        result = launch_fn(launch)
+    except (proposer_lib.EnvironmentRefused, proposer_lib.SessionRefused) as e:
+        raise Exit(ENV, f"{cid}: the proposer session was refused before it started: {e}") from e
     state = "propose" if turn == 1 else "repair"
     ctx.log.event("session", candidate=cid, state=state, log=_rel(ctx, log), exit_code=result["exit_code"],
-                  timed_out=result["timed_out"], launch_failed=result["launch_failed"])
-    if result["launch_failed"] and (cost := ctx.proposer.parse_cost(log)) is not None:
-        _charge_session(ctx, cid, turn, cost)
+                  timed_out=result["timed_out"], launch_failed=result["launch_failed"],
+                  isolation_level=result["isolation_level"])
+    if result["launch_failed"] and result["cost_usd"] is not None:
+        _charge_session(ctx, cid, turn, (result["cost_usd"], result["cost_source"]))
     return result
 
 
@@ -1050,15 +1209,24 @@ def _retry_fresh_passes(ctx: Ctx) -> None:
 
 
 def _st_record(ctx: Ctx, cid: str) -> str:
-    """Set the status from the decision, rebuild the evidence, remove the workspace. Nothing is promoted
-    (02 section 10); filing hook requests (EA-44) arrives with E4."""
-    outcome = ctx.archive.decision(cid)["outcome"]
-    for leftover in (ctx.archive.candidates_dir / cid).glob(".version.*"):  # a snapshot cut short by a crash
-        shutil.rmtree(leftover)
+    """Set the status from the decision, rebuild the evidence, file the hook requests the sessions left (EA-44:
+    `decorum/evolver/hook-requests/<date>-<slug>.md` in the main checkout, committed with the next `promote`; a
+    repeat files nothing twice), remove the workspace (`workspace.remove`). Nothing is promoted (02 section 10)."""
+    decision = ctx.archive.decision(cid)
+    outcome = decision["outcome"]
+    folder = ctx.archive.candidates_dir / cid
+    for leftover in [*folder.glob(".version.*"), *folder.glob("version.partial")]:  # a snapshot cut short
+        workspace.remove_path(leftover)
     ctx.archive.update(cid, status=outcome.split(":")[0], outcome=outcome, costs=_costs(ctx, cid))
     decisions.write_evidence(ctx.archive, cid, ctx.archive.get(cid)["parent"])
+    collected = _proposer_dir(ctx, cid) / "hook-requests"
+    if collected.is_dir():
+        filed = workspace.file_hook_requests(collected, ctx.tree, decision["decided_at"][:10])
+        if filed:
+            ctx.log.event("hook_requests_filed", candidate=cid, state="record",
+                          files=[str(p.relative_to(ctx.tree)) for p in filed])
     if not ctx.config["workspace"]["keep"]:
-        shutil.rmtree(_workspace(ctx, cid), ignore_errors=True)
+        workspace.remove(_workspace(ctx, cid))
     ctx.backend.fault_point("record:before_marker")
     return "done"
 
@@ -1121,8 +1289,12 @@ def run_rounds(ctx: Ctx, limit: int | None) -> int:
         current = ctx.state()["current"]
         if current:
             run_candidate(ctx, current)
-            if ctx.archive.decision(current)["outcome"] == "void:workspace_failed":
-                raise Exit(ENV, f"{current}: new_version.sh failed (void:workspace_failed)")
+            outcome = ctx.archive.decision(current)["outcome"]
+            if outcome == "void:workspace_failed":
+                raise Exit(ENV, f"{current}: the workspace could not be built (void:workspace_failed)")
+            if outcome == "void:evidence_modified":  # EA-32 e: the run stops for the operator
+                raise Exit(ENV, f"{current}: the session changed the evidence (void:evidence_modified); "
+                                f"look at host/{current}/proposer/ before going on")
         st = ctx.state()
         if st["stop"]:
             return _stop_exit(st["stop"]["reason"])
@@ -1209,6 +1381,10 @@ def validate_config(cfg: object) -> list[str]:
         problems.append("run.kind must be main or setup, run.tier full or pilot")
     if cfg["proposer"]["isolation_level"] not in ISOLATION_LEVELS:
         problems.append(f"proposer.isolation_level must be one of {ISOLATION_LEVELS}")
+    if cfg["proposer"]["kind"] not in ("claude_code", "fake"):
+        problems.append("proposer.kind must be claude_code or fake")
+    elif cfg["proposer"]["kind"] == "claude_code":
+        problems += [f"missing proposer.{k}" for k in REAL_PROPOSER_KEYS if k not in cfg["proposer"]]
     problems += [f"missing budget.stage_caps_usd.{k}" for k in STAGE_CAPS if k not in cfg["budget"]["stage_caps_usd"]]
     if cfg["eval"]["fallback_trial_cost_usd"] <= 0 or cfg["proposer"]["fallback_cost_usd"] <= 0:
         problems.append("the fallback costs must be above 0 (EA-23, EA-24)")
@@ -1226,36 +1402,43 @@ def load_dataset(tree: Path, name: str) -> dict:
             "task_meta": dict(data.task_meta)}
 
 
-def _require_fakes(cfg: dict) -> None:
-    if cfg["backend"] != "fake" or cfg["proposer"]["kind"] != "fake":
-        raise Exit(ENV, "this milestone runs backend: fake with proposer.kind: fake only (evaluate.sh arrives in "
-                        "E5, the real proposer in E4)")
-
-
 def _make_context(run_dir: Path, archive: Archive) -> Ctx:
-    """The run's backend, proposer and decisions. Until E4 and E5 only the fakes exist, so `loop.fake` is imported
-    here and only here (02 section 3). The scenario file is named by `DECORUM_FAKE_SCENARIO`; its SHA-256 is
-    logged, so a resume on a changed scenario is visible. The decisions are always the real gates
+    """The run's backend, proposer and decisions (02 section 3). `loop.fake` is imported here and only here. A
+    scenario file (`DECORUM_FAKE_SCENARIO`) is required with `backend: fake` or `proposer.kind: fake`, and read when
+    set with another backend (its `check` and `new_version` knobs drive the fakes of those two commands); its
+    SHA-256 is logged, so a resume on a changed scenario is visible. The decisions are always the real gates
     (`decisions.GateDecisions`)."""
     cfg, st = archive.config(), archive.state()
-    _require_fakes(cfg)
-    from loop.fake.backend import FakeBackend
+    tree = _tree(run_dir)
+    from loop.fake.backend import FakeBackend, FakeCommands
     from loop.fake.proposer import FakeProposer
     from loop.fake.scenario import SCENARIO_ENV, Scenario
 
     log = Log(archive)
-    try:
-        scenario = Scenario.from_env()
-    except LookupError as e:
-        raise Exit(ENV, str(e)) from e
-    log.event("scenario", path=os.environ[SCENARIO_ENV], sha256=_sha256(Path(os.environ[SCENARIO_ENV])))
-    backend = FakeBackend(scenario, run_dir, kernel_sha256=st["kernel_sha256"], harness_commit=st["harness_commit"],
-                          retry_infra=cfg["eval"]["retry_infra"], concurrency_total=cfg["eval"]["concurrency_total"],
-                          lock_path=cfg["eval"]["lock_path"])
-    return Ctx(run_dir=run_dir, tree=_tree(run_dir), archive=archive, config=cfg,
-               dataset=load_dataset(_tree(run_dir), cfg["datasets"]["evolve"]), backend=backend,
-               proposer=FakeProposer(scenario, cfg["proposer"]["isolation_level"]),
-               decisions=decisions.GateDecisions(archive, _tree(run_dir)), log=log)
+    scenario = None
+    if cfg["backend"] == "fake" or cfg["proposer"]["kind"] == "fake" or os.environ.get(SCENARIO_ENV):
+        try:
+            scenario = Scenario.from_env()
+        except LookupError as e:
+            raise Exit(ENV, str(e)) from e
+        log.event("scenario", path=os.environ[SCENARIO_ENV], sha256=_sha256(Path(os.environ[SCENARIO_ENV])))
+    common = {"kernel_sha256": st["kernel_sha256"], "harness_commit": st["harness_commit"],
+              "retry_infra": cfg["eval"]["retry_infra"], "concurrency_total": cfg["eval"]["concurrency_total"],
+              "lock_path": cfg["eval"]["lock_path"]}
+    if cfg["backend"] == "fake":
+        backend = FakeBackend(scenario, run_dir, **common)
+    else:
+        backend = EvaluateShBackend(run_dir, label=cfg["backend"], evaluate_sh=tree / "decorum" / "evolver" / "evaluate.sh",
+                                    trial_margin_sec=cfg["eval"]["trial_margin_sec"],
+                                    commands=FakeCommands(scenario, st["kernel_sha256"]),
+                                    on_wait=lambda message: log.event("lock_wait", message=message), **common)
+    if cfg["proposer"]["kind"] == "fake":
+        proposer = FakeProposer(scenario, cfg["proposer"]["isolation_level"])
+    else:
+        proposer = ClaudeCodeProposer(cfg)
+    return Ctx(run_dir=run_dir, tree=tree, archive=archive, config=cfg,
+               dataset=load_dataset(tree, cfg["datasets"]["evolve"]), backend=backend, proposer=proposer,
+               decisions=decisions.GateDecisions(archive, tree), log=log)
 
 
 def _existing_archive(arg: str) -> Archive:
@@ -1307,7 +1490,6 @@ def cmd_init(args: argparse.Namespace) -> int:
     problems = validate_config(cfg)
     if problems:
         raise Exit(ENV, f"{config_path}: " + "; ".join(problems))
-    _require_fakes(cfg)
     lock_path = tree / "decorum" / "evolver" / "kernel.lock"
     if not lock_path.exists():
         raise Exit(ENV, f"{lock_path} is missing: a run needs a locked kernel (EA-39)")
@@ -1344,6 +1526,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         _create_run(run_dir, raw, cfg, lock, dataset, commit, base, reserved_final_usd(cfg, *sizes))
         archive = Archive(run_dir)
         ctx = _make_context(run_dir, archive)
+        archive.update_state(isolation_level=_isolation(ctx, None))  # EA-48: the level measured at init
         spec = CallSpec("noise", 1, "c000", None, ev["concurrency_full"], ev["abort_after_invalid"])
         if ctx.backend.dry_run(_request(ctx, "c000", spec, cfg["budget"]["stage_caps_usd"]["full"])) != 0:
             raise Exit(ENV, "the evaluate.sh --dry-run pre-flight failed (EA-53)")

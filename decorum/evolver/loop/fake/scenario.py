@@ -33,7 +33,8 @@ check: {exit: 0, findings: []} # the fake gate; findings: [{step, message, file,
 new_version: {exit: 0}
 dry_run: {exit: 0}
 kill_host_at: <point>          # the host kills itself (SIGKILL) at this fault point
-proposer: {patch: good, knobs: [], cost_usd: 4.0, model: fake-proposer}
+proposer: {patch: good, knobs: [], cost_usd: 4.0, model: fake-proposer,
+           hook_requests: {<slug>.md: <text>}}   # optional: written to out/hook-requests/ (EA-44)
 rounds:                        # per round, the proposer's knobs over `proposer`; the last entry repeats
   - {proposer: {patch: good, knobs: [no_change]}}
 ```

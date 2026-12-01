@@ -62,7 +62,8 @@ class FakeBackend(Backend):
                          evaluate_sh=EVOLVER / "evaluate.sh")
         self.scenario = scenario
         self.memory = memory
-        self.check_calls: list[dict] = []  # the fake gate records each call, `--workspace` included (02 6.5)
+        self.commands = FakeCommands(scenario, kernel_sha256)
+        self.check_calls = self.commands.check_calls  # the fake gate records each call, `--workspace` included
         self._stored: dict[Path, dict] = {}  # memory mode: out -> results
         self._summaries: dict[Path, dict] = {}  # memory mode: out -> {(attempt, task): summary}
         self._runs: dict[Path, int] = {}  # memory mode: out -> runs started
@@ -374,6 +375,28 @@ class FakeBackend(Backend):
         return int(self.scenario.command("dry_run").get("exit", 0))
 
     def check(self, version_dir: Path, out_dir: Path, env: dict, workspace: bool = False) -> CheckResult:
+        return self.commands.check(version_dir, out_dir, env, workspace)
+
+    def new_version(self, parent: str, name: str, dest: Path, cwd: Path) -> int:
+        return self.commands.new_version(parent, name, dest, cwd)
+
+    def fault_point(self, name: str) -> None:
+        if name == self.scenario.kill_host_at:
+            os.kill(os.getpid(), signal.SIGKILL)
+
+
+class FakeCommands:
+    """`check.sh` and `new_version.sh` behind their frozen contracts (`cli.md` sections 2 and 3) until
+    `phase1-m6a` (06 E4, WE7.1): the scenario's `check` and `new_version` knobs. `FakeBackend` uses them, and so
+    does `EvaluateShBackend` on `evaluate.sh` (`backend: faux`) until the real scripts exist; with no scenario every
+    gate passes and every child is made."""
+
+    def __init__(self, scenario: Scenario | None, kernel_sha256: str):
+        self.scenario = scenario or Scenario()
+        self.kernel_sha256 = kernel_sha256
+        self.check_calls: list[dict] = []
+
+    def check(self, version_dir: Path, out_dir: Path, env: dict, workspace: bool = False) -> CheckResult:
         """The fake gate: `check: {exit, findings}` of the scenario, written as `check-result.json` records."""
         knobs = self.scenario.command("check")
         exit_code = int(knobs.get("exit", 0))
@@ -393,8 +416,8 @@ class FakeBackend(Backend):
         return CheckResult(exit_code, False, records if exit_code != 2 else [])
 
     def new_version(self, parent: str, name: str, dest: Path, cwd: Path) -> int:
-        """`new_version.sh` behind its contract (`cli.md` section 2): copy the parent, set the manifest fields,
-        rename into place; exit 2 leaves nothing behind."""
+        """`new_version.sh` behind its contract (`cli.md` section 2): copy the parent (regular files and folders,
+        default modes), set the manifest fields, rename into place; exit 2 leaves nothing behind."""
         exit_code = int(self.scenario.command("new_version").get("exit", 0))
         if exit_code != 0:
             return exit_code
@@ -403,7 +426,9 @@ class FakeBackend(Backend):
             return 2
         tmp = dest / f".{name}.tmp"
         shutil.rmtree(tmp, ignore_errors=True)
-        shutil.copytree(parent_dir, tmp)
+        shutil.copytree(parent_dir, tmp, copy_function=shutil.copyfile)  # the child is writable, whatever the parent
+        for folder, _, _ in os.walk(tmp):
+            os.chmod(folder, 0o755)
         manifest = read_json(tmp / "manifest.json")
         manifest.update(name=name, parent=read_json(parent_dir / "manifest.json")["name"],
                         parent_sha256=hashes.hash_version(parent_dir), changes=[], scores=[], created_at=utc_now(),
@@ -411,10 +436,6 @@ class FakeBackend(Backend):
         write_json_atomic(tmp / "manifest.json", manifest)
         os.replace(tmp, dest / name)
         return 0
-
-    def fault_point(self, name: str) -> None:
-        if name == self.scenario.kill_host_at:
-            os.kill(os.getpid(), signal.SIGKILL)
 
 
 def _rule_mode(req: EvalRequest) -> tuple[str, dict]:

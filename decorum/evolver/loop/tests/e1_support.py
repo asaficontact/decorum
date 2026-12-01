@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -72,29 +73,65 @@ BASE_SCENARIO = {
 }
 
 
-def make_tree(root: Path) -> Path:
-    """A git checkout with the files a run reads (see the module docstring)."""
+E4_FIXTURES = LOOP_FIXTURES / "e4"
+
+
+def make_tree(root: Path, *, faux: bool = False) -> Path:
+    """A git checkout with the files a run reads (see the module docstring), and what a workspace exports from it
+    (02 EA-47): at the lock commit `decorum/kernel`, `decorum/prompts`, `decorum/evolver/contracts` and the stand-in
+    `check.sh` and `new_version.sh` (`fixtures/e4`); at the next commit (HEAD, `guides_commit` at `init`) the
+    guides, the references and `kernel.lock`, whose `commit` is the lock commit.
+
+    `faux`: the tree also holds this branch's `evaluate.sh` and `collect.py` (with the three loop modules they
+    import) and a copy of the real contracts, so `evaluate.sh --backend faux` runs here and records `hash kernel`
+    of this tree, the value of the stand-in `kernel.lock` (`contracts/cli.md` section 6.1)."""
     tree = root / "tree"
     decorum = tree / "decorum"
+    evolver = decorum / "evolver"
     (decorum / "kernel" / "src").mkdir(parents=True)
     (decorum / "kernel" / "src" / "main.ts").write_text("// stand-in kernel\n")
     (decorum / "kernel" / "package.json").write_text("{}\n")
     (decorum / "kernel" / "package-lock.json").write_text("{}\n")
     (decorum / "prompts").mkdir()
     (decorum / "prompts" / "manager.md").write_text("stand-in prompt\n")
-    lock = json.loads((FIXTURES / "kernel.lock").read_text())
-    lock["kernel_sha256"] = hashes.hash_kernel(decorum)
-    (decorum / "evolver").mkdir()
-    (decorum / "evolver" / "kernel.lock").write_text(json.dumps(lock, indent=2) + "\n")
-    splits = decorum / "evolver" / "splits"
+    evolver.mkdir()
+    if faux:
+        shutil.copytree(EVOLVER / "contracts", evolver / "contracts",
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        (evolver / "loop").mkdir()
+        for f in ("evaluate.sh", "collect.py"):
+            shutil.copy2(EVOLVER / f, evolver / f)
+        for f in ("__init__.py", "hashes.py", "dataset_file.py"):
+            shutil.copy2(EVOLVER / "loop" / f, evolver / "loop" / f)
+    else:
+        (evolver / "contracts").mkdir()
+        (evolver / "contracts" / "cli.md").write_text("# CLI contracts (stand-in of the loop tests)\n")
+    for script in ("check.sh", "new_version.sh"):
+        shutil.copy2(E4_FIXTURES / script, evolver / script)
+    splits = evolver / "splits"
     splits.mkdir()
     for name in ("evolve-20", "validation-20", "test-30"):
         shutil.copy(LOOP_FIXTURES / "datasets" / "fixture-20.json", splits / f"{name}.json")
     shutil.copytree(FIXTURES / "v000-base", decorum / "versions" / "v000-base")
     env = {**os.environ, **GIT_ENV}
     subprocess.run(["git", "init", "-q", "-b", "main", str(tree)], check=True, env=env)
-    subprocess.run(["git", *GIT_ID, "-C", str(tree), "add", "-A"], check=True, env=env)
-    subprocess.run(["git", *GIT_ID, "-C", str(tree), "commit", "-q", "-m", "tree"], check=True, env=env)
+
+    def commit(message: str) -> str:
+        subprocess.run(["git", *GIT_ID, "-C", str(tree), "add", "-A"], check=True, env=env)
+        subprocess.run(["git", *GIT_ID, "-C", str(tree), "commit", "-q", "-m", message], check=True, env=env)
+        return subprocess.run(["git", "-C", str(tree), "rev-parse", "HEAD"], check=True, env=env, capture_output=True,
+                              text=True).stdout.strip()
+
+    lock_commit = commit("kernel and locked evolver files")
+    (evolver / "guides").mkdir()
+    (evolver / "guides" / "README.md").write_text("# Guides (stand-in of the loop tests)\n")
+    (evolver / "reference").mkdir()
+    (evolver / "reference" / "hooks.md").write_text("# Hooks (stand-in)\n")
+    lock = json.loads((FIXTURES / "kernel.lock").read_text())
+    lock["kernel_sha256"] = hashes.hash_kernel(decorum)
+    lock["commit"] = lock_commit
+    (evolver / "kernel.lock").write_text(json.dumps(lock, indent=2) + "\n")
+    commit("guides and kernel.lock")
     return tree
 
 
@@ -128,9 +165,9 @@ class Env:
     is also set for in-process calls (`evolve`); without it only subprocess calls (`evolve_proc`) see it."""
 
     def __init__(self, root: Path, monkeypatch=None, cfg: dict | None = None, scen: dict | None = None,
-                 run: str = "r1"):
+                 run: str = "r1", faux: bool = False):
         self.root = root
-        self.tree = root / "tree" if (root / "tree").exists() else make_tree(root)
+        self.tree = root / "tree" if (root / "tree").exists() else make_tree(root, faux=faux)
         self.config_path = write_yaml(root / "config" / f"{run}.yaml", cfg or config(root))
         self.scenario_path = write_yaml(root / "scenarios" / f"{run}.yaml", scen or scenario())
         self.run_dir = self.tree / "decorum" / "evolver" / "runs" / run
@@ -199,12 +236,14 @@ def ready(root: Path, monkeypatch, cfg: dict | None = None, scen: dict | None = 
 
 def snapshot(run_dir: Path) -> dict[str, str]:
     """Every file of a run outside `host/` (raw call output, logs and fingerprints, which differ in how often a
-    call was made), timestamps normalised: what a killed and resumed run must reproduce byte for byte."""
+    call was made), timestamps and the workspace's baseline commit id normalised: what a killed and resumed run must reproduce byte for byte."""
     files = {}
     for path in sorted(run_dir.rglob("*")):
         rel = path.relative_to(run_dir)
         if path.is_file() and rel.parts[0] != "host" and rel.name != ".lock":
-            files[str(rel)] = normalise_timestamps(path.read_text(errors="replace"))
+            text = normalise_timestamps(path.read_text(errors="replace"))
+            # the workspace's one commit carries the time it was made (EA-47 step 5)
+            files[str(rel)] = re.sub(r'"baseline_commit": "[0-9a-f]{40}"', '"baseline_commit": "<commit>"', text)
     return files
 
 

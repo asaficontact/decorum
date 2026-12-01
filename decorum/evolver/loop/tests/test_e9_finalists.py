@@ -517,8 +517,9 @@ def test_a_model_change_during_the_test_holds_without_stopping_the_window(tmp_pa
 
 
 def test_model_change_rule_judges_each_mode_by_what_it_requested(tmp_path):
-    """EA-46, 05 section 14: returned ids must lie within the baseline and equal what the call requested; a
-    `single` arm returns only the manager's model and is no change, per call and per pass alike."""
+    """EA-46, 05 section 14, the run's one rule: returned ids within the baseline and within what the call
+    requested are no change (a `single` arm returns only the manager's model; a forum call whose member never
+    answered returns only the manager's); a new id is a change, per call and per pass alike."""
     from types import SimpleNamespace
     from loop.backend import models_changed
     base = ["p/manager", "p/member"]
@@ -528,10 +529,11 @@ def test_model_change_rule_judges_each_mode_by_what_it_requested(tmp_path):
     assert not models_changed(["p/manager"], base, single, "single")
     assert models_changed(["p/member"], base, single, "single")  # the single arm answered with the wrong model
     assert models_changed(["p/manager", "p/other"], base, forum, "forum")
-    assert models_changed(["p/manager"], base, forum, "forum")  # a forum call whose member never answered
+    assert not models_changed(["p/manager"], base, forum, "forum")  # a forum call whose member never answered
     assert not models_changed([], base, forum, "forum") and not models_changed(["x"], [], forum, "forum")
     assert not models_changed(["p/manager"], base, None, "single")  # requested ids in another form: subset only
-    assert models_changed(["p/manager"], base, None, "forum")
+    assert not models_changed(["p/manager"], base, None, "forum")
+    assert models_changed(["p/other"], base, None, "forum")  # a new id
     # per pass, from the trials' session files, by the same rule
     run_dir = tmp_path / "run"
     plan = {"arms": [{"name": "single", "out": "finalists/test/single", "mode": "single"}]}
