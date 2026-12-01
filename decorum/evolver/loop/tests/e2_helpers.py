@@ -82,15 +82,16 @@ def canary() -> gates.Trials:
 
 
 def inputs(full_trials: gates.Trials, *, parent_extra: list[dict] | None = None, confirm: gates.Trials | None = None,
-           confirm_retry: gates.Trials | None = None, plan: dict | None = None, **kw) -> gates.DecisionInputs:
+           confirm_retry: gates.Trials | None = None, plan: dict | None = None,
+           canary_trials: gates.Trials | None = None) -> gates.DecisionInputs:
     """`DecisionInputs` of candidate `c004` of parent `c000`; `parent_extra` replaces the default sentinels."""
     parent = base_noise() + (sentinels() if parent_extra is None else parent_extra)
     plan = plan or PLAN
     picks = [a["task"] for a in parent if a["stage"] == "sentinel" and a["sentinel_kind"] == "always"]
     sentinel = gates.sentinel_record(parent, "c004", plan["treatment_tasks"], picks)
     return gates.DecisionInputs(id="c004", parent="c000", tasks=TASKS, parent_attempts=parent, ancestor_attempts=[],
-                                plan=plan, canary=canary(), full=full_trials, sentinel=sentinel, confirm=confirm,
-                                confirm_retry=confirm_retry, **kw)
+                                plan=plan, canary=canary_trials or canary(), full=full_trials, sentinel=sentinel,
+                                confirm=confirm, confirm_retry=confirm_retry)
 
 
 # ------------------------------------------------------------------------- the leak corpus of the fixture tasks
