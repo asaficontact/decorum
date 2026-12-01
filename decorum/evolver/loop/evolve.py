@@ -662,11 +662,18 @@ def _charge_trials(ctx: Ctx, cid: str, req: EvalRequest, trials: list[dict], lab
 
 def _collect(ctx: Ctx, owner: str, result: EvalResult, stage: str, *, for_candidate: str | None = None,
              sentinel_kinds: dict[str, str] | None = None) -> None:
-    """Store a call's trials as attempts of `owner` (EA-19); results that are unusable are never collected."""
+    """Store a call's trials as attempts of `owner` (EA-19); results that are unusable are never collected. Each
+    warning of `digest.write_attempt` (a contract breach of EP-15, a link, an unreadable summary) goes to
+    `evolve.log` (EP-15)."""
     if result.results is None or result.problem is not None:
         return
-    ctx.archive.add_attempts(owner, result.results, stage, ctx.dataset["ref"], out=_rel(ctx, result.request.out),
-                             for_candidate=for_candidate, sentinel_kinds=sentinel_kinds)
+    out = _rel(ctx, result.request.out)
+
+    def warn(message: str) -> None:
+        ctx.log.event("attempt_warning", level="warning", candidate=owner, state=stage, out=out, message=message)
+
+    ctx.archive.add_attempts(owner, result.results, stage, ctx.dataset["ref"], out=out,
+                             for_candidate=for_candidate, sentinel_kinds=sentinel_kinds, on_warning=warn)
 
 
 # ------------------------------------------------------------------------------------- candidate files

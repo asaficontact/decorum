@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from pathlib import Path
 
 from e1_support import GIT_ENV, config, ready, scenario
 from e2_loop_support import ALWAYS, NEVER, scen, sentinel_picks, template
@@ -132,3 +133,24 @@ def test_promote_refuses_a_parent_whose_hash_differs(tmp_path, monkeypatch, caps
     assert "parent_sha256" in capsys.readouterr().err
     assert not (env.tree / "decorum/versions/v001-r1").exists()
     assert env.meta("c001")["promotion"]["state"] == "none"
+
+
+def test_attempt_warnings_reach_evolve_log(tmp_path, monkeypatch):
+    """EP-15 (E3 review F2): a warning of `digest.write_attempt` (here a session folder with two `.jsonl` files, a
+    contract breach of TR-6) is logged to `evolve.log` at the collecting call site, with the owner, stage and out."""
+    from loop.fake.backend import FakeBackend
+    write = FakeBackend._write_trial
+
+    def breach(self, out, job, trial, summary, attempt=1):
+        write(self, out, job, trial, summary, attempt)
+        sessions = Path(trial["trial_dir"]) / "sessions" / "manager"
+        if out.name == "canary-1" and sessions.is_dir():
+            (sessions / "extra.jsonl").write_text("{}\n")
+
+    monkeypatch.setattr(FakeBackend, "_write_trial", breach)
+    env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 1}))
+    env.evolve("run")
+    warnings = [e for e in env.log() if e["event"] == "attempt_warning"]
+    assert warnings and all(e["level"] == "warning" and e["state"] == "canary" and e["candidate"] == "c001"
+                            and e["out"] == "host/c001/eval/canary-1" for e in warnings)
+    assert any("EP-15" in e["message"] for e in warnings)
