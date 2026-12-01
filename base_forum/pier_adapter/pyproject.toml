@@ -3,7 +3,8 @@ name = "decorum-pier"
 version = "0.1.0"
 description = "Pier agents for the Decorum base forum (DeepSWE and other Harbor-format tasks)"
 requires-python = ">=3.12"
-dependencies = ["datacurve-pier>=0.3.1"]
+# pinned: launch.py (the stop file) hooks private methods of this exact version
+dependencies = ["datacurve-pier==0.3.1"]
 
 [project.optional-dependencies]
 prime = ["prime-sandboxes==0.5.1"]

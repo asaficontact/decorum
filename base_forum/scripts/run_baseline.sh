@@ -12,7 +12,7 @@
 #   DATASET=collaborators-10 MODE=vote base_forum/scripts/run_baseline.sh   # a named dataset (tasks/datasets/)
 #   DATASET=path/to/set.json TASK_IDS=id1,id2 base_forum/scripts/run_baseline.sh   # two tasks of a dataset file
 #   N_TASKS=1 base_forum/scripts/run_baseline.sh                # just the first task, to check the setup
-#   DRY_RUN=1 base_forum/scripts/run_baseline.sh                # check, print the pier command and stop (no Docker,
+#   DRY_RUN=1 base_forum/scripts/run_baseline.sh                # check, print the Pier command and stop (no Docker,
 #                                                               # no Pier, no clone, no env file needed)
 #   FAUX=smoke N_TASKS=1 base_forum/scripts/run_baseline.sh     # scripted agents, no key, no cost: checks Docker + Pier
 #
@@ -58,13 +58,18 @@
 #                                      the job is written to exactly $JOBS_DIR/$JOB_NAME, which must not exist yet;
 #                                      the launcher prints it as the line "job: <absolute path>"
 #
+# Stop file (cli.md section 7.5): Pier is started through the adapter's entry point base_forum/pier_adapter/pier-launch
+# (the arguments of `pier run`; Pier pinned to datacurve-pier 0.3.1). While $JOBS_DIR/$JOB_NAME/STOP exists no
+# further trial starts (a start after the first CONCURRENCY waits 10 s after the last trial end, then checks); trials
+# already running finish. At the end the launcher prints "stopped: <n> task(s) not started: <ids>" and exits 3.
+#
 # The job's config.json (Pier's) gains the member `decorum` (B-6, contracts/layouts.md section 9.3): the version, its
 # folder, both content hashes, the mode, rule mode, overrides, dataset, tasks and the run environment. It is built
 # before Pier starts (a real launch needs node on PATH, or DECORUM_NODE, for the kernel's `main.ts hash`) and added to
 # config.json when Pier exits.
 #
 # The launcher contract (settings, messages, exit codes) is decorum/evolver/contracts/cli.md section 7: this script
-# exits 2 on its own checks, otherwise with Pier's exit code.
+# exits 2 on its own checks, 3 when the stop file kept a task from starting, otherwise with Pier's exit code.
 # Time: each task's own agent time limit ([agent] timeout_sec in its task.toml) is enforced by Pier; the runtime is told
 # to stop 120 s before the shortest one, so it always writes its summary and hands over its work before Pier stops it.
 # Commits: DeepSWE grades the committed diff, so the authority commits. SWE-bench Pro grades the working tree, so
@@ -84,6 +89,8 @@ fi
 [ "${BACKEND:-local}" = local ] || { echo 'BACKEND must be local or prime' >&2; exit 2; }
 
 die() { echo "run_baseline: $*" >&2; exit 2; }
+# Pier's entry point with the stop file (cli.md 7.5): `pier run`'s arguments, Pier's own Python.
+PIER_LAUNCH="$BASE/pier_adapter/pier-launch"
 
 # RULEBOOK was replaced by VERSION in phase 1 M3 (cli.md section 7.2): a rulebook is never silently dropped.
 [ -z "${RULEBOOK:-}" ] || die "RULEBOOK is no longer read: set VERSION to a version name under decorum/versions/ or the path of a version folder (RULEBOOK '$RULEBOOK')"
@@ -201,7 +208,9 @@ if [ "$BENCHMARK" = deepswe ]; then TASK_ROOT="$DEEPSWE_DIR/tasks"; else TASK_RO
 
 # A dry run stops before anything that needs Pier, Docker, the network or the env file (cli.md section 7.2).
 if [ -z "${DRY_RUN:-}" ]; then
-  command -v pier >/dev/null || die "pier is not installed: uv tool install datacurve-pier --with-editable \"$BASE/pier_adapter\""
+  command -v pier >/dev/null || die "pier is not installed: uv tool install datacurve-pier==0.3.1 --with-editable \"$BASE/pier_adapter\""
+  # the stop file hooks Pier's private trial queue: the installed Pier must be the pinned one (exit 2 otherwise)
+  "$PIER_LAUNCH" --check || die "the Pier entry point cannot start this Pier (above)"
   command -v docker >/dev/null && docker info >/dev/null 2>&1 || die "Docker is not running"
   if [ -z "${FAUX:-}" ]; then
     [ -f "$ENV_FILE" ] || die "no env file at $ENV_FILE: create it with MOONSHOT_API_KEY=... (see base_forum/README.md)"
@@ -264,7 +273,7 @@ WALL_CLOCK_SEC=$((limit - MARGIN_SEC))
 # The task images are linux/amd64; on Apple silicon Docker runs them under emulation.
 export DOCKER_DEFAULT_PLATFORM="${DOCKER_DEFAULT_PLATFORM:-linux/amd64}"
 
-cmd=(pier run -p "$TASK_ROOT" "${include[@]}"
+cmd=("$PIER_LAUNCH" run -p "$TASK_ROOT" "${include[@]}"
   --agent-import-path "$AGENT" -m "$AUTHORITY_MODEL"
   --ak "version=$VERSION_KWARG" --ak "authority_thinking=$AUTHORITY_THINKING"
   --ak "commit=$COMMIT" --ak "wall_clock_sec=$WALL_CLOCK_SEC"
@@ -333,10 +342,19 @@ trap 'add_record; cleanup' EXIT
 
 mkdir -p "$JOBS_DIR"
 echo "watch it live: python3 $BASE/viewer/forum_view.py --open --jobs $JOBS_DIR   (or in a terminal: python3 $BASE/scripts/watch.py $JOB_DIR)"
+# the entry point appends here each task the stop file kept from starting
+stop_report="$(mktemp "${TMPDIR:-/tmp}/decorum-stopped.XXXXXX")"
+tmp_files+=("$stop_report")
 rc=0
-"${cmd[@]}" || rc=$?
+DECORUM_STOP_REPORT="$stop_report" "${cmd[@]}" || rc=$?
 add_record
 [ "$rc" -eq 0 ] || echo "run_baseline: pier exited with $rc; the summary below says which tasks have no result"
+not_started=()
+for id in "${ids[@]}"; do if grep -qxF -- "$id" "$stop_report"; then not_started+=("$id"); fi; done
+if [ "${#not_started[@]}" -gt 0 ]; then
+  echo "stopped: ${#not_started[@]} task(s) not started: $(IFS=,; echo "${not_started[*]}")"
+  rc=3
+fi
 echo
 # a task list given as TASKS carries its own reference columns; a dataset's list has none, so the benchmark's are used
 python3 "$BASE/scripts/summarize.py" "$JOB_DIR" --reference "$([ -n "$DATASET_REF" ] && echo "$REFERENCE" || echo "$TASKS")" || true

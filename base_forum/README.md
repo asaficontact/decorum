@@ -191,7 +191,7 @@ Node is only needed to run the runtime's own tests.
 
 ```bash
 git clone https://github.com/asaficontact/decorum && cd decorum   # or git pull on the merged main
-uv tool install datacurve-pier --with-editable ./base_forum/pier_adapter
+uv tool install datacurve-pier==0.3.1 --with-editable ./base_forum/pier_adapter   # pinned: see pier_adapter/pier-launch
 printf 'MOONSHOT_API_KEY=%s\n' "<your key>" > base_forum/.env       # gitignored
 
 FAUX=smoke N_TASKS=1 base_forum/scripts/run_baseline.sh   # scripted agents, no key, no cost: checks Docker + Pier
