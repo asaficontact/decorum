@@ -11,5 +11,6 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "../versions/**/*.ts"]
+  "include": ["src/**/*.ts", "test/**/*.ts", "../versions/**/*.ts"],
+  "exclude": ["test/golden/v000-base-frozen"]
 }

@@ -193,3 +193,18 @@ collection the runtime suite now makes (`--import ./test/coverage-preload.ts`; t
 |---|---|---|---|---|
 | runtime | 563 | 0 | 0 | +2: `test/coverage-trials.test.ts` (a member's claim deferred by `fx.task_assign` under `request.timeout_sec 30`; the manager's tool errors under `team.max 0` and `workspace: isolated`) |
 | coverage | 1 | 0 | 0 | new suite |
+
+## After M6a (branch `phase1/m6a-final`, from `phase1/m4` `dcaffe2`; kernel lock at `d575ac0`)
+
+| Suite | Passed | Failed | Skipped | Change |
+|---|---|---|---|---|
+| runtime | 571 | 0 | 0 | +8 since the coverage gap (M4 review fixes and the gate's kernel tests); +1 here: `corpus.test.ts` (`record --keep-valid` keeps a current corpus, rejects a stale one) |
+| coverage | 1 | 0 | 0 | |
+| typecheck | 1 | 0 | 0 | `tsconfig.json` excludes `test/golden/v000-base-frozen` (its rule files' relative imports resolve only from `decorum/versions/`) |
+| adapter | 41 | 0 | 0 | |
+| scripts | 209 | 0 | 0 | |
+| viewer-py | 127 | 0 | 0 | |
+| viewer-node | 19 | 0 | 0 | |
+| contracts | 26 | 0 | 0 | |
+| evolver | 14 | 0 | 0 | |
+| gate | 163 | 0 | 0 | +9: `test_gate_real_root.py` (Q-M6-1, Q-M6-4, Q-M6-6 on the real `v000-base`; the lock's regeneration and `--relock-versions`) |

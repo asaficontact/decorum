@@ -1,6 +1,6 @@
 # Phase 1 status
 
-Updated 2026-12-01 (evening). Tags pushed: `phase1-m0`, `phase1-m1`, `phase1-m3` (all merged to `main`). M4 tagged `phase1-m4` (Evolver E6 can start). M6a finishing (gate on real v000-base, kernel lock).
+Updated 2026-12-01 (evening). Tags pushed: `phase1-m0`, `phase1-m1`, `phase1-m3` (all merged to `main`). M4 tagged `phase1-m4` (Evolver E6 can start). `phase1-m6a` tagged: kernel locked (E7 and the noise run may start under 05 section 0's conditions).
 
 ## Milestones
 | Milestone | State | Tag |
@@ -10,6 +10,7 @@ Updated 2026-12-01 (evening). Tags pushed: `phase1-m0`, `phase1-m1`, `phase1-m3`
 | M1 | **done 2026-12-01** (evaluators: coverage GO; quality NO-GO → fixed → re-review GO). Kernel in `decorum/kernel`, hook bus (7 hooks raised), `node:vm` rule sandbox (synchronous rules, R-16f), registry, `testing.ts`, `v000-base0` rule files, lint + mutation tests, Docker faux smoke passed. Note for M6a: rule `*.test.ts` run natively (unsandboxed) under `node --test`, so the gate's rule_tests step must run in a contained environment | `phase1-m1` |
 | M3 | **done 2026-12-01**: version folders (`--version-dir`, manifest, `hash kernel|version|tree`), B-2 upload layout, launcher `VERSION`, job `config.json` `decorum` member, `kernel_exit.json`, viewer versions, retry refuses pre-phase-1 jobs. Prime parts deferred (P1-N1). Docker faux smoke passed on the new layout | `phase1-m3` |
 | M4 | **done 2026-12-01**: Forum v2 — base-1 (`v000-base`, 19 rules), all 20 hooks raised, plan and tasks, member lifecycle, requests/defer, routing and notifications, trace schema 2, rule modes (`enforce`, `describe_only`), templates, K-7, shell-edit detection, rename to manager/member; contract PR #30 (fixtures, hook-status). Review NO-GO → fixed (wake limit, model-API validity, spawn failure, crash paths) → re-review GO. Real runs: Docker faux smoke valid; paid ansible-smoke reward 1; partial base-1 hard-20 pass 8/9 valid (provider balance ran out) | `phase1-m4` |
+| M6a | **done 2026-12-01**: `new_version.sh`, `lock_kernel.sh`, `generate.sh` stub (cut 2), `check.sh` all steps (rule tests contained: own process group, scrubbed env, macOS sandbox-exec / Linux unshare), corpus (E-8, 470+ pairs), draft guides + hand-written references with the Evolver team's text (Q-M6-8 docs test). **Kernel locked**: `decorum/evolver/kernel.lock` kernel_sha256 `209b4dcf…`, lock commit `d575ac0`. Gate on real `v000-base` exits 0 (checkout and `--workspace` export). No kernel/prompt/contract/gate-script commit may land until the Evolver's test ends | `phase1-m6a` |
 
 `test_all.sh` is green on `main` in a clean worktree (no `base_forum/.env` needed).
 
