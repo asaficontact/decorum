@@ -301,13 +301,15 @@ eval: { concurrency_full: 4, concurrency_sentinel: 1, concurrency_small: 3,   # 
         concurrency_total: 5,                   # cap on the sum over all calls of one window (EA-52); about 10 on prime
         retry_infra: 1, abort_after_invalid: 3, trial_margin_sec: 600,
         fallback_trial_cost_usd: 1.50, lock_path: ~/.decorum/evaluate.lock }
-proposer: { kind: claude_code,                  # claude_code | fake
-            model: <model id>, key_env: DECORUM_PROPOSER_API_KEY, timeout_sec: 2700, repair_timeout_sec: 900,
-            prices: {},                         # model id -> {input, output, cache_read, cache_write} USD per million tokens
+proposer: { kind: claude_code,                  # claude_code (a real CLI session) | fake
+            cli: codex,                         # claude | codex: the coding-agent CLI (owner decision O-6)
+            model: gpt-6.2-sol, key_env: OPENAI_API_KEY, timeout_sec: 2700, repair_timeout_sec: 900,
+            prices: { gpt-6.2-sol: { input: 4.00, output: 15.00, cache_read: 0.20, cache_write: 5.00 } },
+                                                # model id -> USD per million tokens (OpenAI's long-context rates)
             fallback_cost_usd: 10.00,
             isolation_level: container,         # the level this run requires: container | container_open_net | host_user
             isolation_accepted: false,          # true only with the owner's written acceptance in preregistration.md
-            container_image: <image>, api_host: <model API host> }            # EA-48
+            container_image: <image>, api_host: api.openai.com }              # EA-48
 limits: { rule_files: 2, rulebook_keys: 3, changed_lines: 150 }
 gates: { sentinels_treatment: 2, sentinels_always: 3,        # 5 parent trials per round (SENT-2, SENT-3)
          drift_flips: 2, drift_rate_min: 0.80, drift_rate_trials: 9,          # drift trigger (G2.6)
@@ -336,7 +338,7 @@ stage0: { gate_timeout_sec: 1800 }
 | `datasets.*` | The three splits (`05` section 2), each a dataset file (sync row 14). `archive.add_attempts` accepts only `datasets.evolve`; results of `validation` and `test` are read and written by `finalists.py` only. The one other reader of all three is `leak.py`, which loads their task text on the host for the leak scan of G0.7 and never returns held-out text (D8) |
 | `backend` | Passed to `evaluate.sh --backend`, except `fake`, which selects `fake/backend.py`. `prime` is real: it launches through `scripts/run_prime.py` (R24) |
 | `eval.*` | Flags for `evaluate.sh` (section 6), the total concurrency cap (EA-52) and the fallback cost of a trial that reports none (EA-24). Every reserve of section 7 is a number of planned trials times `eval.fallback_trial_cost_usd` (D1) |
-| `proposer.*` | Section 9 and EA-23. `isolation_level`, `isolation_accepted`, `container_image` and `api_host` are EA-48 |
+| `proposer.*` | Section 9 and EA-23. `isolation_level`, `isolation_accepted`, `container_image` and `api_host` are EA-48. `cli` (added by owner decision O-6, 1 December 2026) chooses the coding-agent CLI: `claude` (Claude Code) or `codex` (the Codex CLI, `codex exec`); the run uses `codex` with `gpt-6.2-sol`. `prices` holds OpenAI's long-context rates of `gpt-6.2-sol` (input above 272K tokens; short context is $2.00, $10.00, $0.10, $2.50), an upper bound for every request |
 | `limits.*` | Size limits of G0.5 |
 | `gates.*` | Constants of `03`; changing one after `init` is refused |
 | `budget.*`, `stop.*` | Section 7. `budget.run_usd` is the hard cap at `init`; the cap in force is `state.run_cap_usd`, which only `evolve.py raise-cap` changes. There is no fixed-dollar round reserve (D1) |
@@ -643,7 +645,7 @@ is the last file its state writes (EA-45).
 
 | Field | Type | Meaning |
 |---|---|---|
-| `session_id` | string | Chosen by the host and passed to the CLI (EP-39) |
+| `session_id` | string | Chosen by the host and passed to the CLI (Claude Code), or chosen by the CLI and read from its first event (Codex, `thread.started`) (EP-39) |
 | `model` | string | `proposer.model` |
 | `started_at`, `ended_at`, `duration_sec` | | |
 | `exit_code` | integer or null | Null when the process group was killed |
@@ -1113,7 +1115,19 @@ docker run --rm --name decorum-proposer-<run-id>-<cNNN> --network <egress-limite
               <flags that ignore the operator's settings, CLAUDE.md, skills, plugins, hooks and MCP servers>
 repair turn: the same container command, with --resume <uuid> and the prompt
              "Stage 0 failed. Read out/check-result.json, fix, finish."
+
+with proposer.cli: codex, the command after the image is (codex-cli 0.170.0):
+       codex exec --json --skip-git-repo-check --ignore-user-config --ignore-rules
+              -c approval_policy="never" -c web_search="disabled" -c mcp_servers={} -m <proposer.model>
+              --dangerously-bypass-approvals-and-sandbox -- "<fixed sentence + TASK.md>"
+repair turn: codex exec resume <the same flags> -- <session id> "<repair prompt>"
 ```
+
+For Codex the container is the sandbox at level `container` (`--dangerously-bypass-approvals-and-sandbox` is Codex's
+flag for externally sandboxed environments); below it Codex's own `workspace-write` sandbox runs without network.
+Codex has no spending cap of its own: the time limit bounds a session, and a per-run key with a provider-side spend
+limit is the owner's cap. Its stream reports token usage per turn (`turn.completed`) and no cost, so its charge is
+`tokens` or `estimate` (EA-23), with the session's model priced from `proposer.prices`.
 
 Flag spellings are confirmed against the installed CLI and Docker version in E4; the behaviour below is what is
 required.
@@ -1150,7 +1164,7 @@ required.
   | # | Requirement | Mechanism |
   |---|---|---|
   | a | The environment is built from an allow-list: `PATH`, `HOME`, `LANG`, `LC_ALL`, `TERM`, `TMPDIR`, `DECORUM_NODE_MODULES`, the proposer key (from `proposer.key_env`, passed under the name the CLI expects), and the CLI's configuration directory set to an empty folder under the synthetic `HOME` | `proposer.build_env`; `os.environ` is never passed; the container gets only the allow-list file |
-  | b | No trial-model key is present. The host exits 2 before the session if the proposer key equals any value in the trial environment file, or if any variable named in that file is in the built environment | `build_env` |
+  | b | No trial-model key is present. The trial-model keys are the key variables of the trial models' providers, as phase 1's launcher reads them (`AUTHORITY_MODEL`, `WORKER_MODEL`, launcher defaults when unset; `moonshotai` is `MOONSHOT_API_KEY`, `openrouter` `OPENROUTER_API_KEY`, `kimi-coding` `KIMI_API_KEY`, any other provider `<PROVIDER>_API_KEY`). The host exits 2 before the session if the proposer key equals the value of a trial-model key (in the trial environment file or the host environment), or if a trial-model key variable is in the built environment. Other values of the file do not count (amended by owner decision O-6: the file also holds the proposer's own `OPENAI_API_KEY`). The host reads the proposer key by the name `proposer.key_env` from its environment, else from the trial environment file; the file itself is never passed on | `build_env` |
   | c | No web access: the web tools are not available, and a shell command that opens a connection to any host but the model API endpoint fails | Tool lists; the container's egress allow-list (level `container`), or the CLI's shell sandbox (weaker levels). Test: `curl https://example.com` from the session's shell must fail |
   | d | Writes succeed only under `repo/decorum/versions/<child>/`, `out/` (hook requests go to `out/hook-requests/`, EA-44), `tmp/` and `home/` | Read-only mount of the workspace with read-write mounts for those four folders; read-only file modes; the diff guard (e) |
   | e | Post-run diff guard: `changed_paths` (the diff of the working tree against `meta.proposer.baseline_commit`, tracked and untracked) lists nothing under `repo/` outside `decorum/versions/<child>/`; the baseline commit still exists; the parent copy's hash is unchanged; the evidence digest (section 5.12: path, size, modification time of every file under `evidence/`) is unchanged | `workspace.diff_guard`. Outside change or missing baseline: finding `outside_child` (G0.2). Evidence changed: `void:evidence_modified`, and the run stops for the operator |
