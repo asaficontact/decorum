@@ -312,6 +312,7 @@ def tasks_of_job(job: Path) -> tuple[str | None, list[str]]:
 SETUP_MODES = ("forum", "single", "vote", "peer-review")
 THINKING = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
 MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]*(/[A-Za-z0-9._:+-]+)+", re.ASCII)
+VERSION_NAME_RE = re.compile(r"v[0-9]{3}-[a-z0-9-]+|c-[a-z0-9-]+", re.ASCII)  # E-5, contracts/layouts.md 1.2
 
 
 def check_setup(team: object, run: object) -> tuple[dict, dict]:
@@ -353,6 +354,13 @@ def check_setup(team: object, run: object) -> tuple[dict, dict]:
     if not isinstance(budget, (int, float)) or isinstance(budget, bool) or not 1 <= budget <= 1000:
         raise DatasetError("budget must be from 1 to 1000 dollars")
     r["budget"] = budget
+    # optional (phase 1 W3.6): the version folder the setup runs, a name under decorum/versions/ (E-5 pattern). It is
+    # not checked against the folders here: a setup outlives a version (v000-base0 goes in M4); the New-run sheet
+    # falls back to the default version when the named one is not listed.
+    if run.get("version") is not None:
+        if not isinstance(run["version"], str) or not VERSION_NAME_RE.fullmatch(run["version"]):
+            raise DatasetError("version must be a version name (v000-name or c-name)")
+        r["version"] = run["version"]
     return t, r
 
 

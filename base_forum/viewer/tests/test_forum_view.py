@@ -1378,6 +1378,69 @@ def test_a_run_started_from_the_page_writes_its_tasks_and_hands_run_baseline_its
     assert run["task_ids"] == start_body()["tasks"]
 
 
+def test_the_new_run_sheet_lists_the_version_folders(jobs: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """W3.6, Q-M3-8: the catalog lists decorum/versions/* (folders named like a version) with the default."""
+    d = fv.Store([jobs]).catalog()
+    assert "v000-base0" in [v["name"] for v in d["versions"]] and d["default_version"] == "v000-base0"
+    base0 = next(v for v in d["versions"] if v["name"] == "v000-base0")
+    assert base0["parent"] is None and base0["summary"]
+    vs = tmp_path / "versions"
+    for name in ("v001-b", "v000-a", "c-hand", "notes", ".hidden"):
+        (vs / name).mkdir(parents=True)
+    (vs / "v001-b" / "manifest.json").write_text(json.dumps({"summary": "B", "parent": "v000-a"}))
+    (vs / "v002-file").write_text("not a folder")
+    monkeypatch.setattr(fv, "VERSIONS_DIR", vs)
+    d = fv.Store([jobs]).catalog()
+    assert d["versions"] == [
+        {"name": "c-hand", "summary": "", "parent": None},
+        {"name": "v000-a", "summary": "", "parent": None},
+        {"name": "v001-b", "summary": "B", "parent": "v000-a"},
+    ]
+    assert d["default_version"] == "c-hand", "without v000-base0 the first listed version is the default"
+
+
+def test_start_sends_version_to_run_baseline_and_lists_the_run_with_it(
+    jobs: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """W3.6, Q-M3-8: start() hands run_baseline.sh VERSION (cli.md 7.2), the default when none is posted, never RULEBOOK;
+    the starting run shows the version instead of the hard-coded base-0."""
+    store, calls = starter(jobs, monkeypatch)
+    r = store.start(start_body(version="v000-base0"))
+    env = calls[0][0]
+    assert env["VERSION"] == "v000-base0" and "RULEBOOK" not in env
+    [run] = store.runs()
+    assert run["job"] == r["job"] and run["version"] == "v000-base0" and run["rulebook"] is None
+    store.start(start_body(name="no version posted"))
+    assert calls[1][0]["VERSION"] == fv.DEFAULT_VERSION == "v000-base0"
+    for bad in ("v999-missing", "../v000-base0", 3, ""):
+        with pytest.raises(ValueError, match="version must be one of decorum/versions/"):
+            store.start(start_body(version=bad, name="bad"))
+    assert len(calls) == 2
+    assert "VERSION" in fv.RUN_SETTINGS and "RULEBOOK" in fv.RUN_SETTINGS, "neither is inherited from the server's environment"
+
+
+def test_the_run_list_shows_the_version_and_a_pre_phase_1_run_its_rulebook(jobs: Path) -> None:
+    """W3.6: the version comes from the job config's decorum member (B-6), else the adapter kwarg, else a trial's
+    schema 2 summary; a pre-phase-1 job has no version key and keeps its rulebook."""
+    pro = "/x/.swebench-pro/pier-tasks"
+    make_job(jobs, "legacy", pro, ["instance_a__a-1"])
+    make_job(jobs, "by-kwarg", pro, ["instance_a__a-1"], kwargs={"version": "v001-kw"})
+    cfg_job = make_job(jobs, "by-config", pro, ["instance_a__a-1"], kwargs={"version": "v001-kw"})
+    cfg = json.loads((cfg_job / "config.json").read_text())
+    (cfg_job / "config.json").write_text(json.dumps({**cfg, "decorum": {"version": "v002-config"}}))
+    make_job(jobs, "by-summary", pro, ["instance_a__a-1"])
+    t = make_trial(jobs, "by-summary", "instance_a__a-1")
+    finish(t, 1.0)
+    summary = t / "agent" / "decorum" / "summary.json"
+    summary.write_text(json.dumps({**json.loads(summary.read_text()), "schema_version": 2, "version": {"name": "v003-trace", "parent": None, "sha256": "0" * 64}}))
+    runs = {r["job"]: r for r in fv.Store([jobs]).runs()}
+    assert "version" not in runs["legacy"] and runs["legacy"]["rulebook"] == "base-0"
+    assert runs["by-kwarg"]["version"] == "v001-kw"
+    assert runs["by-config"]["version"] == "v002-config"
+    assert runs["by-summary"]["version"] == "v003-trace"
+    assert runs["by-summary"]["trials"][0]["version"] == "v003-trace"
+
+
 def test_a_single_agent_run_sends_no_worker_settings(
     jobs: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

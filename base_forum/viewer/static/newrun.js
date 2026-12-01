@@ -180,14 +180,20 @@ let CAT_START = true;
 let CAT_SAVE = false; // saving datasets and setups (off when the page is served beyond this computer)
 let SETUPS = [];
 let BACKENDS = {};
+let VERSIONS = []; // /api/catalog's version folders (decorum/versions/*), each { name, summary, parent }
+let DEFAULT_VERSION = null;
 const ST = {
   benchKey: "swebenchpro", sameRuns: [], scripted: false, busy: false,
   mode: "random", n: 10, seed: 7, order: "first", paste: "", picked: new Set(), sameRun: 0, dataset: "",
   filters: { repo: "", language: "", band: "", category: "", hard51: false, q: "" },
   mix: "match", custom: { easy: 3, medium: 3, hard: 2, "very hard": 2 }, spread: true,
   team: { mode: "forum", authority: "moonshotai/kimi-k3", athink: "max", worker: "moonshotai/kimi-k2.7-code", wthink: "high", min: 3, max: 6, live: 4, n: 5 },
-  run: { name: "", backend: "local", concurrency: 3, retries: 0, budget: 10 },
+  run: { name: "", backend: "local", concurrency: 3, retries: 0, budget: 10, version: "" },
 };
+// A version that is not (or no longer) under decorum/versions/ falls back to the default one.
+function knownVersion() {
+  if (!VERSIONS.some((v) => v.name === ST.run.version)) ST.run.version = DEFAULT_VERSION || "";
+}
 const bench = () => CAT[ST.benchKey];
 const selection = () => pickTasks(bench(), ST);
 const plural = (n, w) => `${n} ${n === 1 ? w : w.endsWith("y") ? `${w.slice(0, -1)}ies` : `${w}s`}`;
@@ -651,6 +657,7 @@ function setupsRow() {
     c.addEventListener("click", () => {
       ST.team = { ...ST.team, ...s.team };
       ST.run = { ...ST.run, ...s.run };
+      knownVersion();
       toast(`Loaded the setup “${s.name}”.`);
       render();
     });
@@ -663,7 +670,7 @@ function setupsRow() {
     const got = await askName({ title: "Save this team as a setup", text: "The team, its models and thinking, the workers, and the run's spend cap, tasks at once and retries, under a name, in base_forum/tasks/setups/.", placeholder: "e.g. K2.7 peer review" });
     if (!got) return;
     try {
-      const res = await postJSON("api/setups", { name: got.name, description: got.description, team: ST.team, run: { backend: ST.run.backend, concurrency: ST.run.concurrency, budget: ST.run.budget, retries: ST.run.retries } });
+      const res = await postJSON("api/setups", { name: got.name, description: got.description, team: ST.team, run: { backend: ST.run.backend, concurrency: ST.run.concurrency, budget: ST.run.budget, retries: ST.run.retries, ...(ST.run.version ? { version: ST.run.version } : {}) } });
       await reloadCatalog();
       toast(`Saved the setup “${res.name}”.`);
       render();
@@ -693,6 +700,11 @@ function runControls() {
     w.append(el("p", "f-hint", !p.configured ? "Prime is not configured. Add PRIME_API_KEY to base_forum/.env." : !p.installed ? "Install the Prime runtime first; see README." : "Prime credentials are configured. Tasks run in cloud sandboxes. Keep the coordinator running; closing this page is fine."));
     if (ST.benchKey !== "swebenchpro") w.append(el("p", "bad", "Prime currently supports SWE-bench Pro V2. Select that benchmark or use This computer."));
   }
+  if (VERSIONS.length) {
+    const v = VERSIONS.find((x) => x.name === ST.run.version);
+    w.append(field("Version", select_(VERSIONS.map((x) => [x.name, x.name]), ST.run.version, (val) => { ST.run.version = val; render(); }, "Version"),
+      (v && v.summary) || "The rulebook, rules, playbook and role cards the agents run under (decorum/versions/)"));
+  }
   w.append(field("Name", name, "Optional; you can rename it later"),
     field("Tasks at once", stepper(ST.run.concurrency, 1, cloud ? 30 : 12, (v) => { ST.run.concurrency = v; refresh(); }, "Tasks at once"), cloud ? "Up to 30 task sandboxes; model API limits still apply" : "Docker needs disk for each"),
     field("Spend cap per task", stepper(ST.run.budget, 1, 100, (v) => { ST.run.budget = v; refresh(); }, "Dollars per task"), "dollars; the rulebook stops a task at this"),
@@ -719,6 +731,7 @@ function summary(full) {
   w.append(el("div", "sh-title", ST.run.name || "New run"));
   w.append(line("§ Benchmark", `${b.name} ${b.version}`));
   w.append(line("§ Runs on", ST.run.backend === "prime" ? "Prime Intellect" : "This computer"));
+  if (ST.run.version) w.append(line("§ Version", ST.run.version));
   const ds = ST.mode === "dataset" ? (b.datasets || []).find((x) => x.slug === ST.dataset) : null;
   w.append(line("§ Tasks", ds ? `${plural(s.n, "task")}, the dataset “${ds.name}”` : `${plural(s.n, "task")}, ${MODES.find((m) => m[0] === ST.mode)[1].toLowerCase()}${ST.mode === "random" ? `, seed ${ST.seed}` : ""}`));
   const bar = el("div", "sh-bar");
@@ -779,14 +792,15 @@ function request(sel) {
     authority_model: t.authority, authority_thinking: t.athink, worker_model: t.worker, worker_thinking: t.wthink,
     min_workers: t.min, max_workers: t.max, max_live_workers: t.mode === "vote" || t.mode === "peer-review" ? Math.min(t.live, t.n) : t.live, workers: t.n,
     ...(ST.mode === "dataset" && ST.dataset ? { dataset: ST.dataset } : {}),
+    ...(ST.run.version ? { version: ST.run.version } : {}),
     concurrency: ST.run.concurrency, retries: ST.run.retries, budget_usd: ST.run.budget, name: ST.run.name.trim(),
   };
 }
 function commandText(sel) {
   const r = request(sel);
   const lines = r.dataset
-    ? [`# the dataset ${r.dataset} (base_forum/tasks/datasets/${r.dataset}.json) sets the tasks and the benchmark:`, `BACKEND=${r.backend} DATASET=${r.dataset} MODE=${r.mode} \\`, `AUTHORITY_MODEL=${r.authority_model} AUTHORITY_THINKING=${r.authority_thinking} \\`]
-    : [`# the ${plural(sel.length, "task")} are written to base_forum/tasks/runs/<run>.tsv, then:`, `BACKEND=${r.backend} BENCHMARK=${r.benchmark} MODE=${r.mode} TASKS=base_forum/tasks/runs/<run>.tsv \\`, `AUTHORITY_MODEL=${r.authority_model} AUTHORITY_THINKING=${r.authority_thinking} \\`];
+    ? [`# the dataset ${r.dataset} (base_forum/tasks/datasets/${r.dataset}.json) sets the tasks and the benchmark:`, `BACKEND=${r.backend} DATASET=${r.dataset} MODE=${r.mode}${r.version ? ` VERSION=${r.version}` : ""} \\`, `AUTHORITY_MODEL=${r.authority_model} AUTHORITY_THINKING=${r.authority_thinking} \\`]
+    : [`# the ${plural(sel.length, "task")} are written to base_forum/tasks/runs/<run>.tsv, then:`, `BACKEND=${r.backend} BENCHMARK=${r.benchmark} MODE=${r.mode}${r.version ? ` VERSION=${r.version}` : ""} TASKS=base_forum/tasks/runs/<run>.tsv \\`, `AUTHORITY_MODEL=${r.authority_model} AUTHORITY_THINKING=${r.authority_thinking} \\`];
   if (r.mode === "forum") lines.push(`WORKER_MODEL=${r.worker_model} WORKER_THINKING=${r.worker_thinking} MIN_WORKERS=${r.min_workers} MAX_WORKERS=${r.max_workers} MAX_LIVE_WORKERS=${r.max_live_workers} \\`);
   if (r.mode === "vote" || r.mode === "peer-review") lines.push(`WORKER_MODEL=${r.worker_model} WORKER_THINKING=${r.worker_thinking} WORKERS=${r.workers} MAX_LIVE_WORKERS=${r.max_live_workers} \\`);
   lines.push(`CONCURRENCY=${r.concurrency} RETRIES=${r.retries} BUDGET_USD=${r.budget_usd}${r.scripted ? " FAUX=smoke" : ""} \\`, "base_forum/scripts/run_baseline.sh");
@@ -872,6 +886,9 @@ async function reloadCatalog() {
   CAT_SAVE = !!d.save;
   SETUPS = d.setups || [];
   BACKENDS = d.backends || {};
+  VERSIONS = d.versions || [];
+  DEFAULT_VERSION = d.default_version || null;
+  knownVersion();
   if (!CAT[ST.benchKey]) ST.benchKey = Object.keys(CAT)[0];
 }
 async function show() {

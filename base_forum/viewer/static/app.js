@@ -188,7 +188,7 @@ function renderRail() {
     card.append(head);
     const meta = el("div", "run-meta");
     const st = el("span", `st ${r.status === "running" ? "running" : r.status === "stopped" ? "stopped" : "finished"}`, r.status === "running" ? "running" : r.status === "stopped" ? "stopped" : "finished");
-    meta.append(st, el("span", "", [r.name ? defaultLabel(r) : r.job, r.cost_usd ? money(r.cost_usd) : ""].filter(Boolean).join(" · ")));
+    meta.append(st, el("span", "", [r.name ? defaultLabel(r) : r.job, r.version || "", r.cost_usd ? money(r.cost_usd) : ""].filter(Boolean).join(" · ")));
     card.append(meta, runBar(r, false), el("div", "run-counts", runCounts(r)));
     if (open) {
       const list = el("div", "run-trials");
@@ -312,7 +312,8 @@ function renderRunOverview() {
     fact(EVOMAS_MODES.includes(r.mode) ? "Aggregator" : "Authority", r.authority_model);
     fact(r.mode === "peer-review" ? "Per stage" : "Workers", r.mode === "single" ? null : `${EVOMAS_MODES.includes(r.mode) && r.workers ? `${r.workers} × ` : ""}${r.worker_model || ""}` || null);
   }
-  if (!EVOMAS_MODES.includes(r.mode)) fact("Rulebook", r.rulebook); // a vote or a peer review has no rulebook
+  if (r.version) fact("Version", r.version); // from M3; a run from before it shows its rulebook
+  else if (!EVOMAS_MODES.includes(r.mode)) fact("Rulebook", r.rulebook); // a vote or a peer review has no rulebook
   if (r.dataset) fact("Dataset", `${r.dataset.name}${r.dataset.changed ? " (since changed)" : ""}`);
   // the run's tasks as a named dataset: compare the runs on it, or save them as one
   const BENCH_KEY = { "SWE-bench Pro": "swebenchpro", DeepSWE: "deepswe" };
@@ -599,7 +600,8 @@ function renderHead() {
   const worker = S.agents.find((a) => a.role === "worker");
   fact(EVOMAS_MODES.includes(t.mode) ? "Aggregator" : "Authority", t.models?.authority || auth?.model);
   fact("Workers", t.models?.worker || worker?.model);
-  if (!EVOMAS_MODES.includes(t.mode)) fact("Rulebook", t.rulebook);
+  if (t.version) fact("Version", t.version);
+  else if (!EVOMAS_MODES.includes(t.mode)) fact("Rulebook", t.rulebook);
   if (t.evomas) fact("Final patch", t.evomas.recovered ? `the aggregator's, recovered after the run (${t.evomas.recovered}) and regraded` : t.evomas.applied ? (t.evomas.same_as ? `${t.evomas.same_as}'s, applied` : "the aggregator's own, applied") : "none applied");
   if (t.end_reason && !["authority_done", "vote_done", "peer_review_done"].includes(t.end_reason)) fact("Ended by", t.end_reason.replace("budget.", "budget: ").replaceAll("_", " "));
   const note = $("t-note");

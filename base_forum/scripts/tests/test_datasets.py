@@ -78,3 +78,18 @@ def test_cloud_setup_remembers_backend_and_allows_cloud_concurrency(tmp_path):
         D.check_setup(team,{"backend":"prime","concurrency":10,"budget":10,"retries":1})
     with pytest.raises(D.DatasetError,match="concurrency"):
         D.check_setup(team,{"backend":"local","concurrency":30,"budget":10,"retries":0})
+
+
+def test_a_setup_may_name_a_version_and_one_without_it_still_loads(tmp_path: Path) -> None:
+    """W3.6: saved setups gain an optional version (a version name, E-5); setups saved before it load unchanged."""
+    team = {"mode": "forum", "authority": "moonshotai/kimi-k3", "worker": "moonshotai/kimi-k2.7-code", "athink": "max", "wthink": "high", "min": 3, "max": 6, "live": 4, "n": 5}
+    run = {"concurrency": 2, "budget": 10, "retries": 0}
+    s = D.save_setup("Base0 forum", team, {**run, "version": "v000-base0"}, d=tmp_path)
+    assert s["run"]["version"] == "v000-base0"
+    old = D.save_setup("Old forum", team, run, d=tmp_path)
+    assert "version" not in old["run"]
+    assert {x["name"]: x["run"].get("version") for x in D.load_setups(tmp_path)} == {"Base0 forum": "v000-base0", "Old forum": None}
+    assert D.check_setup(team, {**run, "version": None})[1] == run
+    for bad in ("base-0", "v0-x", "V000-base", "../v000-base", 3):
+        with pytest.raises(D.DatasetError, match="version must be a version name"):
+            D.check_setup(team, {**run, "version": bad})

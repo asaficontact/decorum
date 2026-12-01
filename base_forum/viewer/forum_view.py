@@ -50,6 +50,11 @@ RUN_LISTS = (
     HERE.parent / "tasks" / "runs"
 )  # the task list of each run started from the page
 RUN_BASELINE = SCRIPTS / "run_baseline.sh"
+# The version folders the New-run sheet offers (02-architecture.md 5; contracts/layouts.md 1): every folder under
+# decorum/versions/ named like a version (E-5). The default is the launcher's (cli.md 7.2): v000-base0 until M4.
+VERSIONS_DIR = HERE.parent.parent / "decorum" / "versions"
+DEFAULT_VERSION = "v000-base0"
+VERSION_NAME_RE = re.compile(r"v[0-9]{3}-[a-z0-9-]+|c-[a-z0-9-]+", re.ASCII)
 THINKING = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
 # provider/model or provider/vendor/model, ASCII only and matched whole (no trailing newline slips through)
 MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]*(/[A-Za-z0-9._:+-]+)+", re.ASCII)
@@ -63,6 +68,7 @@ RUN_SETTINGS = (
     "TASKS",
     "N_TASKS",
     "RULEBOOK",
+    "VERSION",
     "AUTHORITY_MODEL",
     "WORKER_MODEL",
     "AUTHORITY_THINKING",
@@ -107,6 +113,26 @@ def _read_json(p: Path) -> dict | None:
         return json.loads(p.read_text())
     except (OSError, json.JSONDecodeError):
         return None
+
+
+def list_versions(d: Path | None = None) -> list[dict]:
+    """The version folders under decorum/versions/, by name, with the summary and parent of each manifest.json
+    (none before the manifest exists)."""
+    d = d or VERSIONS_DIR
+    out = []
+    for p in sorted(d.iterdir()) if d.is_dir() else []:
+        if not p.is_dir() or not VERSION_NAME_RE.fullmatch(p.name):
+            continue
+        m = _read_json(p / "manifest.json") or {}
+        out.append({"name": p.name, "summary": m.get("summary") if isinstance(m.get("summary"), str) else "",
+                    "parent": m.get("parent") if isinstance(m.get("parent"), str) else None})
+    return out
+
+
+def _version_name(summary: dict | None) -> str | None:
+    """The version a trial ran (summary.json schema 2 `version.name`); None for a schema 1 summary."""
+    v = (summary or {}).get("version")
+    return v.get("name") if isinstance(v, dict) and isinstance(v.get("name"), str) else None
 
 
 def _short(v: object, n: int) -> str:
@@ -397,6 +423,8 @@ class TrialState:
             "end_reason": (summary or {}).get("end_reason"),
             "mode": (summary or {}).get("mode"),
             "rulebook": ((summary or {}).get("rulebook") or {}).get("name"),
+            # schema 2 trials name their version; schema 1 trials have none and keep the legacy shape
+            **({"version": _version_name(summary)} if _version_name(summary) else {}),
             "models": (summary or {}).get("models"),
             "evomas": _evomas_brief(summary, self.path if graded_by == "regrade" else None),
             "threads": sum(1 for e in self.events if e.get("kind") == "thread_opened"),
@@ -748,8 +776,12 @@ class Store:
                     if d["benchmark"] == key
                 ],
             }
+        versions = list_versions()
+        names = [v["name"] for v in versions]
         return {
             "benchmarks": out,
+            "versions": versions,
+            "default_version": DEFAULT_VERSION if DEFAULT_VERSION in names else (names[0] if names else None),
             "setups": datasets.load_setups() if datasets else [],
             "start": self.start_enabled,
             "save": self.start_enabled and datasets is not None,
@@ -897,6 +929,13 @@ class Store:
                 )
             if dataset["benchmark"] != key or tasks != list(dict.fromkeys(dataset["tasks"])):
                 raise ValueError(f"the tasks are not those of dataset {dataset['name']!r}")
+        # the version folder the run uses (cli.md 7.2 `version`): a name listed under decorum/versions/
+        known_versions = [v["name"] for v in list_versions()]
+        version = body.get("version")
+        if version is None:
+            version = DEFAULT_VERSION
+        if not isinstance(version, str) or version not in known_versions:
+            raise ValueError(f"version must be one of decorum/versions/: {', '.join(known_versions) or '(none)'}; got {version!r}")
         scripted = body.get("scripted") is True
         models = {
             "authority_model": body.get("authority_model"),
@@ -962,6 +1001,7 @@ class Store:
                 "BENCHMARK": key,
                 **({"DATASET": dataset["slug"]} if dataset else {"TASKS": str(tsv)}),
                 "MODE": mode,
+                "VERSION": version,
                 "JOB_NAME": job,
                 "JOBS_DIR": str(root),
                 "AUTHORITY_MODEL": models["authority_model"],
@@ -1007,6 +1047,7 @@ class Store:
                 "authority_model": models["authority_model"],
                 "worker_model": models["worker_model"],
                 "workers": workers if evomas else None,
+                "version": version,
                 "dataset": {"ref": datasets.ref_of(dataset), "slug": dataset["slug"], "name": dataset["name"]} if dataset else None,
                 "scripted": scripted,
                 "at": datetime.now(UTC).isoformat(),
@@ -1059,7 +1100,8 @@ class Store:
                     "name": s["name"],
                     "benchmark": bench_word.get(s["benchmark"], s["benchmark"]),
                     "mode": s["mode"],
-                    "rulebook": "base-0",
+                    "rulebook": None,
+                    "version": s.get("version"),
                     "authority_model": s["authority_model"],
                     "worker_model": s["worker_model"],
                     "workers": s.get("workers"),
@@ -1485,6 +1527,11 @@ class Store:
                     status = "stopped"
                 if retry and retry["in_progress"]:
                     status = "running"
+                # from M3 (B-6, layouts.md 9.3): the job's decorum.version, else the adapter kwarg, else a trial's
+                # summary. A pre-phase-1 job has none: the key is left out and the run shows its rulebook.
+                dec = cfg.get("decorum") if isinstance(cfg.get("decorum"), dict) else {}
+                version = next((v for v in (dec.get("version"), kw.get("version"), *(t.get("version") for t in trials))
+                                if isinstance(v, str) and v), None)
                 runs.append(
                     {
                         "job": job.name,
@@ -1494,6 +1541,7 @@ class Store:
                         "mode": _mode_of(import_path),
                         "rulebook": cfg.get("rulebook_name") or kw.get("rulebook")
                         or (trials[0]["rulebook"] if trials else None),
+                        **({"version": version} if version else {}),
                         "authority_model": agent.get("model_name"),
                         "worker_model": kw.get("worker_model"),
                         "workers": kw.get("workers") if _mode_of(import_path) in ("vote", "peer-review") else None,
