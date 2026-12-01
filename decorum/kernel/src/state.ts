@@ -210,9 +210,12 @@ export interface StateSource {
 	readonly assignments: readonly { readonly worker: string; readonly persona: string; readonly status: string; readonly assignedAt: string }[];
 	/** Agent name to agent, the manager included. */
 	readonly agents: ReadonlyMap<string, StateAgent>;
-	/** The last non-allow decisions, oldest first. */
+	/** The last non-allow decisions, oldest first. `seq` is the trace seq of the decision's row in forum.jsonl. */
 	readonly decisions: readonly DecisionView[];
-	/** Agent name to its tool calls, oldest first. */
+	/**
+	 * Agent name to its tool calls, oldest first. `seq` is the seq of the call's `tool.call` hook event (the hook
+	 * bus's counter), a different space from the trace seq of `decisions`: compare seqs only within one list.
+	 */
 	readonly toolCalls: ReadonlyMap<string, readonly ToolCallRecord[]>;
 }
 

@@ -19,7 +19,7 @@ import { FORUM_LOG_FILE, MANAGER_WAKES_MAX, SUMMARY_FILE, VERSION, WORK_DIR_DEFA
 import { route, wait } from "./delivery.ts";
 import { Forum } from "./forum.ts";
 import type { RaisedHook, HookFields, Outcome, RecordAt } from "./hooks.ts";
-import { forumHookHost, HookBus, loadRules } from "./hooks.ts";
+import { forumHookHost, HookBus, loadRules, versionDir } from "./hooks.ts";
 import { startWallTimer, stop, stopAll } from "./limits.ts";
 import { authorityLoop } from "./manager_loop.ts";
 import type { AgentReport, ApplyResult, LayerSpec, Topology } from "./modes/evomas.ts";
@@ -159,6 +159,8 @@ export class ForumRuntime implements ForumHost {
 	readonly rulebookView: RulebookView;
 	/** Forum mode: the rules of the version folder, loaded at trial start (hooks.ts). Null in the other modes (K-6). */
 	readonly hooks: HookBus | null;
+	/** Forum mode: the version folder the rules were loaded from (logged to runtime.log at trial start). */
+	readonly versionDir: string | null;
 	/** Forum mode: each agent's tool calls the `tool.call` hook allowed, oldest first (S-10b). */
 	readonly toolCalls = new Map<string, ToolCallRecord[]>();
 	/** Tool calls recorded and still running, by pi's tool call id. */
@@ -204,7 +206,8 @@ export class ForumRuntime implements ForumHost {
 		this.rulebook = { ...opts.rulebook, budget: { ...opts.rulebook.budget, wall_clock_sec: wall } };
 		this.rulebookView = legacyRulebookView(this.rulebook);
 		// Trial start: the rules load before anything is written; a broken rule file is a configuration error (exit 2, R-16).
-		this.hooks = opts.mode === "forum" ? new HookBus(loadRules(), forumHookHost(this)) : null;
+		this.versionDir = opts.mode === "forum" ? versionDir() : null;
+		this.hooks = this.versionDir !== null ? new HookBus(loadRules(this.versionDir), forumHookHost(this)) : null;
 		this.scheduler = scheduler;
 		this.startedAtMs = now();
 		mkdirSync(opts.outDir, { recursive: true });
@@ -223,6 +226,8 @@ export class ForumRuntime implements ForumHost {
 		log(this,
 			`decorum ${VERSION}: mode=${this.o.mode} rulebook=${this.rulebook.name} ${evomas ? "aggregator" : "authority"}=${modelId(this.o.authorityModel)} worker=${this.o.mode === "single" ? "-" : modelId(this.o.workerModel)}${evomas ? ` agents_per_layer=${this.o.agentsPerLayer} reserve=${this.o.aggregatorReserve}` : ""} repo=${this.o.repo}`,
 		);
+		// runtime.log only: forum.jsonl and summary.json (which the goldens compare) do not name the folder.
+		if (this.hooks !== null) log(this, `version: ${this.versionDir} (${this.hooks.rules.length} rules: ${this.hooks.rules.map((r) => r.info.key).join(", ")})`);
 		let endReason = "authority_done";
 		try {
 			if (evomas) {
