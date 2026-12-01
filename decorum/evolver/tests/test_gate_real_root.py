@@ -177,3 +177,20 @@ def test_lock_with_regeneration_keeps_current_goldens_and_rewrites_a_stale_corpu
     real_tree.commit("the re-recorded corpus")
     r = real_tree.lock_kernel(overrides=regenerate)
     assert r.returncode == 0, r.stderr
+
+
+def test_lock_with_relock_versions_updates_the_manifests_and_their_gate_runs_pass(real_tree: Tree):
+    """E-7 --relock-versions: every manifest gets the new lock's kernel_sha256 and the gate passes on each version
+    while the new kernel.lock is still uncommitted (so the run uses --workspace); once lock and manifests are
+    committed the full gate passes."""
+    v = real_tree.child("v001-stale", parent="v000-base")
+    real_tree.edit_manifest(v, kernel_sha256="0" * 64)
+    real_tree.commit("a version with a stale kernel hash")
+    r = real_tree.lock_kernel("--relock-versions")
+    assert r.returncode == 0, r.stderr
+    assert r.stderr.count("gate: ") == 2, r.stderr
+    sha = real_tree.lock()["kernel_sha256"]
+    for name in ("v000-base", "v001-stale"):
+        assert real_tree.manifest(name)["kernel_sha256"] == sha
+    real_tree.commit("the lock and the manifests")
+    passes(real_tree.check(real_tree.version("v001-stale")))

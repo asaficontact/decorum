@@ -26,6 +26,10 @@
 #      kernel_sha256 (`hash kernel`), commit (HEAD), locked_at (now, UTC), paths (`hash tree` of each locked path).
 #   6. With --relock-versions: sets kernel_sha256 of every manifest under decorum/versions/ to the new lock's value
 #      and re-runs check.sh on each version folder; exit 1 if a gate run fails (the lock is written either way).
+#      The new kernel.lock is not committed yet, so a full gate run would fail its `outside_change` record on it (and
+#      skip every dynamic step); the gate runs with `--workspace --out <scratch>`, which records `outside_change` as a
+#      skip and runs every other step (hashes against the new lock, frozen content, static checks, rule tests,
+#      default check, base equivalence, smoke). Commit kernel.lock and the manifests, then the full gate passes.
 #
 # Exit: 0 the lock was written (and, with --relock-versions, every gate run passed); 1 refused (kernel tests failed,
 # a hash-locked path is not clean, a regeneration step failed or is not available, a gate run failed); 2 usage or
@@ -197,6 +201,8 @@ say "wrote decorum/evolver/kernel.lock (kernel $KERNEL_SHA, commit $COMMIT)"
 # ---- 6. --relock-versions ----
 [ "$RELOCK_VERSIONS" -eq 1 ] || exit 0
 FAILED=0
+GATE_OUT="$(mktemp -d "${TMPDIR:-/tmp}/lock-kernel-gate.XXXXXX")" || env_error "cannot create a scratch folder under \$TMPDIR"
+trap 'rm -rf "$GATE_OUT"' EXIT
 for dir in "$ROOT"/decorum/versions/*/; do
   dir="${dir%/}"
   [ -f "$dir/manifest.json" ] || continue
@@ -208,7 +214,8 @@ for dir in "$ROOT"/decorum/versions/*/; do
     writeFileSync(file + ".tmp", JSON.stringify(m, null, 2) + "\n");
     renameSync(file + ".tmp", file);
   ' "$dir/manifest.json" "$KERNEL_SHA" || { say "updating $dir/manifest.json failed"; FAILED=1; continue; }
-  say "gate: $(basename "$dir")"
-  bash "$ROOT/decorum/evolver/check.sh" "$dir" >&2 || { say "the gate failed on $(basename "$dir")"; FAILED=1; }
+  say "gate: $(basename "$dir") (--workspace: the new kernel.lock is not committed yet)"
+  bash "$ROOT/decorum/evolver/check.sh" "$dir" --workspace --out "$GATE_OUT/$(basename "$dir")" >&2 \
+    || { say "the gate failed on $(basename "$dir")"; FAILED=1; }
 done
 exit "$FAILED"
