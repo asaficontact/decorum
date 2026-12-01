@@ -254,3 +254,40 @@ message in its context, including forum lines such as `[K1] closed by m1: ...`),
   a difference `changes` does not name.
 - **Throwing on an unusual event.** `event.task` can be null, `state.task(id)` can return null, a member may not
   exist yet. One throw makes the trial invalid; test the edge cases.
+
+## Value changes that trip a built-in test
+
+Some tests of the built-in rules build their state from the version's own `rulebook.yaml` (the default of
+`makeState`) and assert a base value in their scope test. Your child copies those tests, so these value changes
+alone fail gate step 7 (`rule_tests`), although no rule file changed (checked 2026-12-01; every other single value
+change of the base passes; `general.<key>` and `work.<key>` mean the key under that thread type):
+
+| Value change | Failing test (its scope test asserts) | Passes the gate instead |
+|---|---|---|
+| `forum.task.close: evidence` or `manager` | `task.close.test.ts` (a close with no thread, and one in a `general` thread, gets `self`) | `work.task.close` (the tasks of work threads only); pinning `general` does not help |
+| `general.task.close: evidence` or `manager` | the same | `work.task.close` |
+| `forum.thread.read: participants` | `thread.read.test.ts` (a `general` thread reads `all`) | the same plus `general.thread.read: all` (example below) |
+| `general.thread.read: participants` | the same | `work.thread.read: participants`; or remove `general` and set it under `work`, as `c-star` does |
+| `general.thread.create`: any value but `open`, even `manager` | `thread.create.test.ts` (`general` inherits the forum value) | change `forum.thread.create` and leave `general` unset; or set it under `work` |
+| `work.thread.tools: no_edit` | `thread.tools.test.ts` (a `work` thread gets `inherit`) | put it under `general` or a new thread type; renaming `work` does not help |
+
+When no way round gives the behaviour you want, update the assertion in your copy of the test and add
+`{ component: "rule", key: "<key>" }` to `changes`: a changed test file is a rule change (without the entry step 4
+fails with `unlisted_change`). Step 9 still passes, because the rule's `.ts` file is the parent's.
+
+The worked example: a member should read only the threads it is in, everywhere except the general thread.
+
+```sh
+decorum/evolver/new_version.sh v000-base v002-values
+node -e 'const fs = require("fs"), f = process.argv[1]; fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace(/^  thread\.read: all /m, "  thread.read: participants "))' decorum/versions/v002-values/rulebook.yaml
+node -e 'const fs = require("fs"), f = process.argv[1], m = JSON.parse(fs.readFileSync(f, "utf8")); m.summary = "The base rulebook with thread.read: participants outside the general thread."; m.changes = [{ component: "rulebook", key: "thread.read", what: "forum.thread.read: participants; general.thread.read: all.", why: "Members read only the threads they are in; the general thread stays open to all." }]; fs.writeFileSync(f, JSON.stringify(m, null, 2) + "\n")' decorum/versions/v002-values/manifest.json
+decorum/evolver/check.sh decorum/versions/v002-values --workspace --out ../out/check-values > ../out/values.txt || test $? -eq 1
+grep "FAIL rule_tests: rules/thread.read.test.ts" ../out/values.txt   # the general thread must read "all"
+```
+
+Pin the value the test expects under `general`, then the gate exits 0:
+
+```sh
+node -e 'const fs = require("fs"), f = process.argv[1]; fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace(/^    thread\.max_members: null  # .*$/m, (l) => l + "\n    thread.read: all"))' decorum/versions/v002-values/rulebook.yaml
+decorum/evolver/check.sh decorum/versions/v002-values --workspace --out ../out/check-values
+```
