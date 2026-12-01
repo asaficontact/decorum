@@ -49,6 +49,15 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
   Phase 1 answered R-E-1 to R-E-5 (accepted, R-E-3 deferred with Prime); R-E-2 comes as a `contract/launcher-stop`
   PR for the Evolver lead's approval.
 
+- 2026-12-01: contract PR #21 (phase 1; `cli.md` 7.2 dry-run scope for R-E-1, new 7.5 stop file `<job>/STOP` for
+  R-E-2) reviewed and approved with `APPROVED (Evolver lead)`. Follow-up for the Evolver: `collect.py` creates
+  `<job>/STOP` on `--max-cost-usd` for `--backend local` instead of ending the job, polls at least every 5 s,
+  treats the launcher's exit 3 as expected; tested with the stub launcher before `phase1-m3`.
+- 2026-12-01: the E4 author found that its own work-in-progress descendant tracker counted processes with an
+  unknown parent as part of the session, so the host could SIGKILL unrelated processes of the operator; this very
+  likely contributed to the machine crash of 2026-11-30. Fixed in `df3b944` (tracked parent and start time only;
+  the host, its ancestors and pid 1 never killed); a third review is checking every kill path.
+
 ## Decisions made where the docs are silent
 
 1. Import convention for the loop package (above). Recorded in `loop/__init__.py`.
