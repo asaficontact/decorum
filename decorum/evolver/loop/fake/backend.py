@@ -221,6 +221,8 @@ class FakeBackend(Backend):
         `results.json` (a kill between a trial's end and the rewrite), so no finished trial runs again."""
         if self.memory:
             return
+        for partial in (out / "jobs").glob("*/.*.tmp"):  # a trial folder cut short by the kill
+            shutil.rmtree(partial)
         known = {trial["task"] for trial in entry["trials"]}
         for record in sorted((out / "jobs").glob(f"*/*/{FINISHED}")):
             trial = read_json(record)

@@ -263,7 +263,8 @@ def test_q_e1_7_subprocess_mode_names_bucket_and_candidate(tmp_path):
     """Finding 17 (Q-E1-7): the fake's subprocess mode takes the call's bucket and candidate from its out
     folder `host/<candidate>/eval/<bucket>-<n>`."""
     args = argparse.Namespace(version=str(FIXTURES / "v900-fixture"),
-                              dataset=str(LOOP_FIXTURES / "datasets/fixture-2.json"), concurrency=1, max_cost_usd=8.0, abort_after_invalid=None, attempts=1, resume=False)
+                              dataset=str(LOOP_FIXTURES / "datasets/fixture-2.json"), concurrency=1,
+                              max_cost_usd=8.0, abort_after_invalid=None, attempts=1, resume=False)
     req = fake_backend.cli_request(args, tmp_path / "host" / "c004" / "eval" / "parent_rerun-1", None)
     assert (req.bucket, req.candidate) == ("parent_rerun", "c004")
 
@@ -286,3 +287,22 @@ def test_q_e1_10_scenario_hash_is_logged(tmp_path, monkeypatch):
     assert env.evolve("run") == 0
     logged = [e["sha256"] for e in env.log() if e["event"] == "scenario"]
     assert logged[:2] == [first, first] and logged[2] != first and len(logged) == 3
+
+
+def test_q_e1_4_crash_leftovers_are_removed(tmp_path, monkeypatch):
+    """Fuzz follow-up (Q-E1-4, Q-E3-1): a snapshot cut short in a voided candidate leaves no `.version.tmp` in
+    candidates/, and a resumed call removes the partial trial folders of the killed job."""
+    env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 1}))
+    killed = env.evolve_proc("run", scen=scenario(kill_host_at="propose:before_marker"))
+    assert killed.returncode == -9
+    (env.run_dir / "candidates/c001/.version.tmp").mkdir()
+    assert env.evolve("run") == 0 and env.decision("c001")["outcome"] == "void:interrupted"
+    assert not list((env.run_dir / "candidates/c001").glob(".*"))
+
+    env = Env(tmp_path, monkeypatch, run="partial")
+    assert env.evolve("init") == 0
+    killed = env.evolve_proc("noise", scen=scenario(kill_host_at="trial:host/c000/eval/noise-1:3"))
+    assert killed.returncode == -9
+    partial = env.run_dir / "host/c000/eval/noise-1/jobs/attempt-1/.cut-short.tmp"
+    partial.mkdir()
+    assert env.evolve("noise") == 0 and not partial.exists()

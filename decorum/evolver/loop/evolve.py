@@ -1015,6 +1015,8 @@ def _st_record(ctx: Ctx, cid: str) -> str:
     """Set the status from the decision, rebuild the evidence, remove the workspace. Nothing is promoted
     (02 section 10); filing hook requests (EA-44) arrives with E4."""
     outcome = ctx.archive.decision(cid)["outcome"]
+    for leftover in (ctx.archive.candidates_dir / cid).glob(".version.*"):  # a snapshot cut short by a crash
+        shutil.rmtree(leftover)
     ctx.archive.update(cid, status=outcome.split(":")[0], outcome=outcome, costs=_costs(ctx, cid))
     ctx.archive.write_history()
     if not ctx.config["workspace"]["keep"]:
