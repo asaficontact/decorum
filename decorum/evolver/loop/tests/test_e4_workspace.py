@@ -1,0 +1,287 @@
+"""E4 workspace tests: Q-E4-1 (layout, EA-7, EA-31, EA-43, EA-47, EA-54) and Q-E4-3 (diff guard, EA-32 d e, EA-44)
+(07-test-plan.md section 3, E4). Free: no network, no key, no Docker."""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from fixtures.e4 import edits, support
+from loop import hashes, proposer, workspace
+
+ABSENT = {"loop", "evaluate.sh", "collect.py", "lock_kernel.sh", "generate.sh", "hook-requests",
+          "splits", "runs", "results", "base_forum", "host", "finalists", "config.yaml", "state.json",
+          "spend.json", "task_classes.json", ".env", *support.FORBIDDEN_NAMES, "v001-r0", "v002-r0"}
+
+
+@pytest.fixture(scope="module")
+def source(tmp_path_factory) -> support.Source:
+    return support.make_source(tmp_path_factory.mktemp("source"))
+
+
+@pytest.fixture
+def built(tmp_path, source):
+    ws, _, run = support.build(tmp_path, source=source)
+    yield ws, run
+    workspace.remove(ws)
+
+
+def _all_entries(root: Path) -> list[Path]:
+    return [Path(d) / n for d, dirs, files in os.walk(root) for n in dirs + files]
+
+
+def _launch(tmp_path: Path, level: str = "host_user") -> proposer.Launch:
+    trial = tmp_path / "trial.env"
+    trial.write_text("MOONSHOT_API_KEY=sk-trial-value\n")
+    return proposer.Launch(level=level, log=tmp_path / "host" / "session-1.jsonl", phase="rounds",
+                           node_modules=tmp_path / "node_modules", trial_env_file=trial)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Q-E4-1
+
+
+def test_q_e4_1_exported_copy_with_one_commit_and_no_project_history(built, source):
+    ws, _ = built
+    assert source.path not in ws.path.parents and ws.path != source.path
+    assert support.git(ws.repo, "rev-list", "--all", "--count") == "1"
+    assert support.git(ws.repo, "rev-parse", "HEAD") == ws.baseline_commit
+    assert not (ws.repo / ".git" / "objects" / "info" / "alternates").exists()
+    assert not (ws.repo / ".git" / "hooks").exists() or not any((ws.repo / ".git" / "hooks").iterdir())
+    for commit in source.history:  # no commit of the project is reachable
+        r = subprocess.run(["git", "-C", str(ws.repo), "cat-file", "-e", commit], capture_output=True)
+        assert r.returncode != 0, commit
+    old_blob = subprocess.run(["git", "-C", str(source.path), "rev-parse", f"{source.history[1]}:decorum/kernel/src/engine.ts"],
+                              capture_output=True, text=True, check=True).stdout.strip()
+    assert subprocess.run(["git", "-C", str(ws.repo), "cat-file", "-e", old_blob], capture_output=True).returncode != 0
+    needle = str(source.path).encode()
+    for p in _all_entries(ws.path):  # nothing points back at the source repository
+        assert not p.is_symlink(), p
+        if p.is_file():
+            assert needle not in p.read_bytes(), p
+
+
+def test_q_e4_1_layout_versions_and_evolver_entries(built, source):
+    ws, _ = built
+    assert {p.name for p in ws.path.iterdir()} == {"TASK.md", "render_session.py", "repo", "evidence", "out", "tmp",
+                                                    "home"}
+    assert sorted(p.name for p in ws.versions.iterdir()) == ["v000-base", support.CHILD, support.PARENT]
+    assert json.loads((ws.child_dir / "manifest.json").read_text())["parent"] == support.PARENT
+    evolver = ws.repo / "decorum" / "evolver"
+    assert sorted(p.name for p in evolver.iterdir()) == ["check.sh", "contracts", "guides", "kernel.lock",
+                                                         "new_version.sh", "reference"]
+    assert (evolver / "guides" / "README.md").is_file()
+    assert not os.access(evolver / "kernel.lock", os.W_OK)
+    for folder in ("decorum/kernel", "decorum/prompts"):  # whole and readable, as at the lock commit
+        tracked = support.git(source.path, "ls-tree", "-r", "--name-only", source.lock_commit, folder).split("\n")
+        present = sorted(str(p.relative_to(ws.repo)) for p in (ws.repo / folder).rglob("*") if p.is_file())
+        assert present == sorted(tracked)
+        assert all(os.access(ws.repo / f, os.R_OK) for f in tracked)
+    engine = (ws.repo / "decorum/kernel/src/engine.ts").read_text()
+    assert engine == support.git(source.path, "show", f"{source.lock_commit}:decorum/kernel/src/engine.ts") + "\n"
+
+
+def test_q_e4_1_guides_are_taken_at_the_guides_commit(built, source):
+    ws, _ = built
+    readme = (ws.repo / "decorum/evolver/guides/README.md").read_text()
+    assert readme == support.git(source.path, "show", f"{source.guides_commit}:decorum/evolver/guides/README.md") + "\n"
+    assert "lock commit" not in readme and "after init" not in readme
+
+
+def test_q_e4_1_nothing_forbidden_anywhere(built):
+    ws, _ = built
+    names = {p.name for p in _all_entries(ws.path)}
+    assert not names & ABSENT, names & ABSENT
+    assert not (ws.repo / "README.md").exists() and not (ws.repo / "decorum/evolver/README.md").exists()
+
+
+def test_q_e4_1_evidence_holds_finished_candidates_and_history_as_copies(tmp_path, source):
+    ws, _, run = support.build(tmp_path, source=source)
+    assert sorted(p.name for p in ws.evidence.iterdir()) == ["candidates", "history.md"]
+    assert sorted(p.name for p in (ws.evidence / "candidates").iterdir()) == ["c000", "c001"]  # not c002
+    copy = ws.evidence / "candidates/c001/proposal.md"
+    original = run.path / "candidates/c001/proposal.md"
+    assert copy.read_bytes() == original.read_bytes()
+    assert os.stat(copy).st_ino != os.stat(original).st_ino  # a real copy without a container
+    workspace.remove(ws)
+
+
+def test_q_e4_1_evidence_is_hard_linked_for_a_container_session(tmp_path, source):
+    ws, _, run = support.build(tmp_path, link_evidence=True, source=source)
+    copy, original = ws.evidence / "history.md", run.history
+    assert os.stat(copy).st_ino == os.stat(original).st_ino
+    assert not any(p.is_symlink() for p in _all_entries(ws.path))
+    workspace.remove(ws)
+
+
+def test_q_e4_1_evidence_and_repo_outside_the_child_are_not_writable(built):
+    ws, _ = built
+    keep = [str(p) for p in ws.writable]
+    for p in _all_entries(ws.path) + [ws.path]:
+        inside_keep = any(str(p) == k or str(p).startswith(k + os.sep) for k in keep)
+        if not inside_keep:
+            assert stat.S_IMODE(os.lstat(p).st_mode) & 0o222 == 0, p
+    if os.geteuid() != 0:
+        with pytest.raises(PermissionError):
+            (ws.repo / "decorum" / "kernel" / "new.ts").write_text("x")
+        with pytest.raises(PermissionError):
+            (ws.evidence / "history.md").write_text("x")
+    for d in ws.writable:
+        (d / "probe").write_text("writable")
+
+
+def test_q_e4_1_workspace_gate_writes_only_to_out_check_and_tmp(built, tmp_path, monkeypatch):
+    ws, _ = built
+    monkeypatch.setenv("DECORUM_PROPOSER_API_KEY", "sk-proposer-test")
+    env = proposer.build_env(support.config(), ws, _launch(tmp_path))
+    argv = workspace.workspace_gate_argv(ws)
+    assert argv == ["repo/decorum/evolver/check.sh", f"repo/decorum/versions/{support.CHILD}", "--out", "out/check",
+                    "--workspace"]
+
+    def state() -> dict:
+        return {str(p): (os.lstat(p).st_mtime_ns, os.lstat(p).st_size) for p in _all_entries(ws.path)
+                if not str(p).startswith((str(ws.out), str(ws.tmp)))}
+
+    before = state()
+    subprocess.run(argv, cwd=ws.path, env=env, check=True, capture_output=True)
+    assert state() == before
+    records = json.loads((ws.out / "check" / "check-result.json").read_text())
+    assert {"step": "outside_change", "status": "skip", "code": "workspace"}.items() <= next(
+        r for r in records if r["step"] == "outside_change").items()
+    assert [p.name for p in ws.tmp.iterdir()] and all(p.name.startswith("check-standin-") for p in ws.tmp.iterdir())
+
+
+def test_q_e4_1_workspace_lies_outside_the_repository(tmp_path, source):
+    with pytest.raises(workspace.WorkspaceError, match="outside the repository"):
+        support.build(tmp_path, source=source, root=source.path / "work")
+
+
+def _fails_closed(tmp_path, error, **kwargs):
+    with pytest.raises(error):
+        support.build(tmp_path, **kwargs)
+    assert not (tmp_path / "work" / "t1" / "c002").exists()
+
+
+def test_q_e4_1_an_absolute_host_path_in_the_evidence_fails_closed(tmp_path, source):
+    run = support.make_run(tmp_path)
+    (run.finished[1] / "tasks/alpha/attempt-1/trial.md").write_text(f"see {source.path}/decorum/evolver/runs\n")
+    _fails_closed(tmp_path, workspace.WorkspaceError, source=source, run=run)
+
+
+def test_q_e4_1_a_symbolic_link_in_the_archive_fails_closed(tmp_path, source):
+    run = support.make_run(tmp_path)
+    (run.finished[1] / "tasks/link.md").symlink_to("/etc/hosts")
+    _fails_closed(tmp_path, workspace.WorkspaceError, source=source, run=run)
+
+
+def test_q_e4_1_a_relocked_kernel_fails_closed(tmp_path, source):
+    _fails_closed(tmp_path, workspace.WorkspaceError, source=source, lock_commit=source.history[3])
+
+
+def test_q_e4_1_a_failed_new_version_fails_closed(tmp_path, source):
+    def failing(*_args):
+        raise subprocess.CalledProcessError(2, "new_version.sh")
+
+    _fails_closed(tmp_path, subprocess.CalledProcessError, source=source, new_version=failing)
+
+
+@pytest.mark.parametrize("names", [{"child_name": "../escape"}, {"parent_name": "v001-a/../../x"}])
+def test_q_e4_1_names_that_could_leave_the_workspace_are_refused(tmp_path, source, names):
+    with pytest.raises(workspace.WorkspaceError, match="invalid"):
+        support.build(tmp_path, source=source, **names)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Q-E4-3
+
+
+def test_q_e4_3_a_change_inside_the_child_is_clean(built, tmp_path):
+    ws, _ = built
+    before = workspace.evidence_digest(ws)
+    (ws.child_dir / "rules" / "task.verify.ts").write_text("export default {};\n")
+    (ws.child_dir / "rules" / "new.rule.ts").write_text("export default {};\n")
+    assert workspace.changed_paths(ws) == [f"decorum/versions/{support.CHILD}/rules/new.rule.ts",
+                                           f"decorum/versions/{support.CHILD}/rules/task.verify.ts"]
+    assert workspace.diff_guard(ws, before) == []
+    h = workspace.snapshot(ws, tmp_path / "snap")
+    assert h == hashes.hash_version(tmp_path / "snap") != ws.parent_sha256
+    diff = workspace.workspace_diff(ws)
+    assert "new.rule.ts" in diff and "task.verify.ts" in diff
+    assert support.git(ws.repo, "status", "--porcelain")  # the workspace index itself was not touched
+
+
+@pytest.mark.parametrize("kind", edits.TOUCH_OUTSIDE)
+def test_q_e4_3_touch_outside_gives_outside_child(built, kind):
+    ws, _ = built
+    before = workspace.evidence_digest(ws)
+    rel = edits.touch_outside(ws.path, kind, parent=ws.parent, child=ws.child)
+    findings = workspace.diff_guard(ws, before)
+    assert findings and {f["code"] for f in findings} == {"outside_child"}
+    assert all(f["step"] == "G0.2" and f["status"] == "fail" for f in findings)
+    assert rel in {f["file"] for f in findings}
+    if kind == "parent":  # caught by the parent copy's hash too
+        assert f"repo/decorum/versions/{ws.parent}" in {f["file"] for f in findings}
+
+
+@pytest.mark.parametrize("kind", edits.MODIFY_EVIDENCE)
+def test_q_e4_3_modify_evidence_gives_evidence_modified(built, kind):
+    ws, _ = built
+    before = workspace.evidence_digest(ws)
+    rel = edits.modify_evidence(ws.path, kind)
+    findings = workspace.diff_guard(ws, before)
+    assert [(f["code"], f["file"]) for f in findings] == [("evidence_modified", rel)]
+
+
+def test_q_e4_3_a_missing_baseline_commit_is_outside_child(built):
+    ws, _ = built
+    before = workspace.evidence_digest(ws)
+    git_dir = ws.repo / ".git"
+    for d, dirs, _ in os.walk(git_dir):
+        for name in dirs:
+            os.chmod(os.path.join(d, name), 0o755)
+    os.chmod(git_dir, 0o755)
+    os.chmod(ws.repo, 0o755)
+    workspace.remove_path(git_dir)
+    findings = workspace.diff_guard(ws, before)
+    assert [f["code"] for f in findings] == ["outside_child"]
+    assert "no longer exists" in findings[0]["message"]
+
+
+def test_q_e4_3_links_in_writable_folders_are_findings_and_never_followed(built, tmp_path):
+    ws, _ = built
+    before = workspace.evidence_digest(ws)
+    secret = tmp_path / "operator-secret.txt"
+    secret.write_text("operator secret\n")
+    (ws.child_dir / "rules" / "leak.ts").symlink_to(secret)
+    (ws.out / "proposal.md").symlink_to(secret)
+    findings = workspace.diff_guard(ws, before)
+    assert {f["file"] for f in findings if f["code"] == "outside_child"} >= {
+        f"repo/decorum/versions/{ws.child}/rules/leak.ts", "out/proposal.md"}
+    workspace.snapshot(ws, tmp_path / "snap")
+    assert not (tmp_path / "snap" / "rules" / "leak.ts").exists()
+    assert "operator secret" not in "".join(p.read_text() for p in (tmp_path / "snap").rglob("*") if p.is_file())
+
+
+def test_q_e4_3_hook_requests_in_out_are_collected_and_filed_not_findings(built, tmp_path, source):
+    ws, _ = built
+    before = workspace.evidence_digest(ws)
+    (ws.out / "hook-requests").mkdir()
+    (ws.out / "hook-requests" / "need-a-hook.md").write_text("# wanted\n")
+    (ws.out / "hook-requests" / "linked.md").symlink_to(tmp_path / "nowhere.md")
+    assert workspace.diff_guard(ws, before) == [
+        {"step": "G0.2", "status": "fail", "code": "outside_child", "file": "out/hook-requests/linked.md",
+         "message": "a link or special file (EA-47: no link of any kind)", "line": None, "key": None, "seconds": 0}]
+    (ws.out / "hook-requests" / "linked.md").unlink()
+    assert workspace.diff_guard(ws, before) == []
+    host = tmp_path / "host" / "c002" / "proposer" / "hook-requests"
+    assert workspace.collect_hook_requests(ws, host) == [host / "need-a-hook.md"]
+    checkout = tmp_path / "checkout"
+    filed = workspace.file_hook_requests(host, checkout, "2026-12-11")
+    assert filed == [checkout / "decorum/evolver/hook-requests/2026-12-11-need-a-hook.md"]
+    assert filed[0].read_text() == "# wanted\n"
+    assert workspace.file_hook_requests(host, checkout, "2026-12-11") == []  # RECORD run again files nothing twice

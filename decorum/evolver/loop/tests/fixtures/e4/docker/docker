@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""Stand-in `docker` client for the free container tests (07 Q-E4-4, Q-E4-9): it starts nothing.
+
+It appends each call to $DOCKER_CONFIG/calls.jsonl (for `run --env-file`, the variable names and the file's mode
+instead of its content). A foreground `run` prints a first event and, when $DOCKER_CONFIG/hang exists, records its
+pid and sleeps; `kill` kills that pid. `inspect` prints an address, `run -d` an id.
+"""
+import json
+import os
+import signal
+import sys
+import time
+from pathlib import Path
+
+state = Path(os.environ["DOCKER_CONFIG"])
+args = sys.argv[1:]
+rec = {"argv": args}
+if args[:1] == ["run"] and "--env-file" in args:
+    env_file = Path(args[args.index("--env-file") + 1])
+    rec["env_names"] = sorted(line.split("=", 1)[0] for line in env_file.read_text().splitlines() if line)
+    rec["env_file_mode"] = oct(env_file.stat().st_mode & 0o777)
+with open(state / "calls.jsonl", "a") as f:
+    f.write(json.dumps(rec) + "\n")
+command = args[0] if args else ""
+if command == "inspect":
+    print("172.30.0.2")
+elif command == "run" and "-d" in args:
+    print("0123456789ab")
+elif command == "run":
+    print(json.dumps({"type": "system", "subtype": "init"}), flush=True)
+    if (state / "hang").exists():
+        (state / "run.pid").write_text(str(os.getpid()))
+        time.sleep(300)
+    print(json.dumps({"type": "result", "subtype": "success", "total_cost_usd": 0.5}), flush=True)
+elif command == "kill" and (state / "run.pid").exists():
+    try:
+        os.kill(int((state / "run.pid").read_text()), signal.SIGKILL)
+    except ProcessLookupError:
+        pass
