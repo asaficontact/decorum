@@ -113,12 +113,20 @@ decorum/evolver/runs/<run-id>/
     fingerprints.jsonl           one line per evaluate.sh call, written by backend.py (section 5.16)
     c000/eval/noise-<n>/         the --out folder of noise call n (EA-49)
     <cNNN>/proposer/             TASK.md  failure-digest.md  session-1.jsonl  session-2.jsonl
-                                 evidence-digest.json  workspace.diff
+                                 evidence-digest.json  workspace.diff  diff-guard-1.json  diff-guard-2.json
                                  hook-requests/ (copied from the workspace's out/hook-requests/)
                                  result-1.json  result-2.json  (each written last, EA-45)
     <cNNN>/stage0/try-1/ try-2/  the host's own copy of the version as tried (<version_name>/, with the
-                                 parent's folder beside it) and the raw output of the full check.sh (EA-54)
-    <cNNN>/eval/<stage>-<n>/     the --out folder of one evaluate.sh call (results.json, stdout.log)
+                                 parent's folder beside it), the raw output of the full check.sh (EA-54) and
+                                 tmp/, the gate's TMPDIR (kept as the gate leaves it)
+    <cNNN>/eval/<stage>-<n>/     the --out folder of one evaluate.sh call (results.json, stdout.log) and its
+                                 job folders jobs/<job>/ with the raw trial folders (EA-5)
+    <cNNN>/decision-inputs.json  how many attempts of each lineage member and task `decide` read (EA-8)
+    rule-activity.md             the noise run's rule-activity table (06 WE3.6), for the hand-over to phase 1
+    <cNNN>/proposer/workspace-baseline.json   the stand-in for E4's baseline commit (EA-47 step 5): a hash of
+                                 every file under the workspace's repo/ before the session; written until the
+                                 E4 workspace is integrated
+  .lock                          the run lock (EA-30), held while a command runs
   finalists/                     exists only after the last round (05; section 6.6)
     plan.json  validation.json   the frozen plan and the validation scores (sections 5.14, 5.15)
     validation/<cNNN>/           the --out folder of one finalist's validation call
@@ -126,12 +134,20 @@ decorum/evolver/runs/<run-id>/
     analysis/                    tables and figures written by `evolve.py report` (05 section 16)
 ```
 
+- A candidate's `version/` is written by PROPOSE's snapshot (EA-45). A void candidate whose round ended before
+  it (`void:interrupted` in select or propose, `proposer_failed`, `workspace_failed`, `evidence_modified`, or
+  `budget` before the session) has none, nor has a candidate still in `select` or `propose`; the layout check
+  (`digest.check_layout`) accepts that and nothing else.
 - **EA-4** `c000` is the base version: `candidates/c000/version/` is a copy of `decorum/versions/v000-base/` and
   its attempts are the noise-run passes. It has no `proposal.md`, `check_plan.json` or `stage0/`.
-- **EA-5** Raw trial folders stay in the job folders that `evaluate.sh` reports as `trial_dir`. They hold verifier
-  output and are never copied or linked into `runs/`. `digest.py` copies only `summary.json`, `forum.jsonl` and
-  the one `.jsonl` of each `sessions/<agent>/` folder (TR-6) into an attempt folder, and scrubs absolute host
-  paths from them as it copies (`04` EP-43).
+- **EA-5** Raw trial folders stay in the job folders of the call that ran them, `<out>/jobs/<job>/` as `cli.md`
+  fixes it, so for a call of the loop under `host/<cNNN>/eval/<stage>-<n>/jobs/`; `evaluate.sh` reports each as
+  `trial_dir`. They hold verifier output and rewards, and none of that is ever copied or linked into what the
+  proposer or the evidence reader sees: `candidates/`, `history.md`, `tasks/index.md`, `task_classes.json` or any
+  workspace. `host/` is never copied into a workspace (section 2.2, EA-47). `digest.py` copies only
+  `summary.json`, `forum.jsonl` and the one `.jsonl` of each `sessions/<agent>/` folder (TR-6) into an attempt
+  folder, and scrubs absolute host paths from them as it copies (`04` EP-43); `archive.add_attempts` reads a trial
+  only when its `trial_dir` lies inside the call's `<out>/jobs/`.
 - **EA-6** Sentinel trials (on treatment tasks and on always-passed tasks alike) and a drift re-run are attempts
   of the parent. They are stored in the parent's `tasks/` folder; their `--out` folder is under the child's
   `host/` folder.
@@ -149,11 +165,12 @@ decorum/evolver/runs/<run-id>/
 | `backend.py` | Run `evaluate.sh`, `check.sh`, `new_version.sh`; hold the host lock; read `results.json`; append one line to `host/fingerprints.jsonl` per `evaluate.sh` call (section 5.16) | `Backend.evaluate(req: EvalRequest) -> EvalResult`; `Backend.evaluate_pair(a, b) -> tuple[EvalResult, EvalResult]`; `Backend.dry_run(req) -> int`; `Backend.check(version_dir, out_dir, env, workspace=False) -> CheckResult`; `Backend.new_version(parent, name, dest, cwd) -> None`; `fingerprint(req, result) -> dict`; `host_lock(path)` (context manager) | Raise on a non-zero exit (it returns it); decide outcomes; read anything under a trial folder except through `trial_dir` |
 | `workspace.py` | Build and remove a proposer workspace as an exported copy (EA-47); copy the evidence; diff guard; snapshot the child; collect hook requests | `create(ctx, child, parent) -> Workspace`; `copy_evidence(ws, finished) -> None`; `changed_paths(ws) -> list[str]`; `diff_guard(ws) -> list[Finding]`; `evidence_digest(ws) -> str`; `snapshot(ws, dest) -> str` (returns the version hash); `collect_hook_requests(ws, dest) -> list[Path]`; `remove(ws)` | Export any project git history; put a version other than the parent and the child under `repo/`; copy `host/`, `splits/`, `finalists/`, `config.yaml`, `state.json`, `spend.json` or `task_classes.json`; make a link that leaves the workspace; write inside `candidates/` |
 | `proposer.py` | Launch the session and the repair turn in a container; scrub the environment; record the isolation level; parse cost | `build_env(cfg, ws) -> dict`; `build_command(cfg, ws, resume=None) -> list[str]`; `container_command(cfg, ws, inner) -> list[str]`; `probe_isolation(cfg) -> str`; `run(ws, cfg) -> ProposerResult`; `repair(ws, cfg, session_id, check_result) -> ProposerResult`; `parse_cost(log_path, cfg) -> tuple[float, str]` | Pass `os.environ` through; mount anything but the workspace and the dependency folder; return a cost of 0; leave a container or child process alive after a timeout |
-| `gates.py` | Pure functions for stage 0 to stage 3 | `stage0(ws, parent, plan, cfg) -> GateResult`; `validate_check_plan(plan, classes, child_dir, parent_summaries) -> list[Finding]`; `leak_scan(added, corpus) -> list[Finding]`; `activation(summary, expected) -> int`; `signature(summary, expected) -> bool`; `canary_gate(results, summaries, plan) -> GateResult`; `drift(sentinels, history, cfg) -> str \| None`; `pair(full, classes) -> Pairing`; `decide(inputs: DecisionInputs) -> Decision` | Read the clock, the network or a random source; write files; call `backend` |
-| `select.py` | Task classes, scores, parent choice, seeded picks | `classes(attempts, ancestor_attempts) -> dict[str, str]`; `score(attempts) -> Fraction`; `select_parent(metas, attempts_by_id) -> Selection`; `pick_preservation(always, seed, child) -> str`; `sentinel_order(tasks, seed) -> list[str]`; `pick_sentinels(order, always, treatment, cursor, n_always) -> tuple[list[str], list[str], int]` | Use `random` without the given seed; read files |
+| `gates.py` | Pure functions for stage 0 to stage 3 | `stage0(inputs: Stage0Inputs) -> Stage0Result` (findings in G0 order, `size`, `form`, `repair`, `outcome`); `check_result(gate_records, findings) -> list[dict]`; `validate_check_plan(plan, *, classes, evolve_tasks, parent_files, child_files, parent_traces, hook_effects) -> list[Finding]`; `leak_scan(parent_files, child_files, corpus) -> list[Finding]`; `activation(summary, expected) -> int`; `signature(summary, expected) -> bool`; `canary_gate(trials, plan) -> CanaryResult`; `full_pass_outcome(full, treatment, *, abort_after_invalid) -> str \| None`; `sentinel_record(parent_attempts, candidate, treatment, always, *, call_broken, drift_flips, drift_rate_trials, drift_rate_min) -> dict`; `drift(flips, trials, passes, *, drift_flips, drift_rate_trials, drift_rate_min) -> str \| None`; `pair(full, classes, plan) -> Pairing`; `stage2_conditions(pairing, mean) -> tuple[str \| None, dict]`; `confirm_record(pairing, failed) -> dict`; `retry_tasks(first, tasks) -> list[str]`; `decide(inputs: DecisionInputs) -> dict` | Read the clock, the network or a random source; read or write files; call `backend` |
+| `select.py` | Task classes, scores, parent choice, seeded picks | `classes(attempts, ancestor_attempts, tasks) -> dict[str, str]`; `score(attempts, tasks) -> Fraction`; `provisional(attempts, tasks) -> bool`; `parent_mean(attempts, scored_tasks) -> Fraction`; `select_parent(metas, attempts_by_id, tasks) -> Selection`; `pick_preservation(always, seed, child, rates, treatment) -> tuple[str, bool]`; `sentinel_order(tasks, seed) -> list[str]`; `pick_sentinels(order, always, treatment, cursor, n_always) -> tuple[list[str], list[str], int]` | Use `random` without the given seed; read files |
 | `digest.py` | Turn trial folders into evidence | `write_attempt(trial, dest, stage, n) -> None`; `scrub_paths(text, prefixes) -> str` (`04` EP-43); `render_trial(attempt, forum_jsonl, summary, sessions) -> str` (`attempt` is the `attempt.json` content, `sessions` the copied session files by agent name); `write_task_md(task, dest)`; `write_index(id)`; `write_history(run_dir)`; `write_task_classes(run_dir)`; `failure_digest(parent_id) -> str`; `candidates_table(run_dir) -> str` (`04` sections 7.3, 7.4) | Include verifier output, rewards beyond pass/fail, any non-EVOLVE task, or an absolute host path |
 | `finalists.py` | Validation and test runs, bootstrap, tables (see `05`; section 6.6) | `pick_finalists(...)`; `run_validation(...)`; `delta_rules(winner_dir, base_dir) -> list[str]`; `write_plan(...)`; `run_test(...)`; `analyse(...)` | Run while `state.phase` is `rounds`; write under `candidates/`; start a second test |
-| `leak.py` | The leak audit used by `gates.leak_scan` (G0.7). It loads, on the host, the task text of all three splits (EVOLVE, VALIDATION, TEST) through the dataset text field of `contracts/layouts.md` (D8) | `load_corpus(datasets) -> Corpus`; `audit(added_lines, corpus) -> list[Finding]` | Print, log or return held-out task ids or text; be importable from a workspace |
+| `leak.py` | The leak audit used by `gates.leak_scan` (G0.7). It loads, on the host, the task text of all three splits (EVOLVE, VALIDATION, TEST) through the dataset text field of `contracts/layouts.md` (D8) | `load_corpus(datasets, *, span, allow) -> Corpus`; `audit(hunks, corpus) -> list[Leak]` | Print, log or return held-out task ids or text; be importable from a workspace |
+| `version_dir.py` | Read a version folder into memory for stage 0, so that `gates.py` touches no file | `read_version(dir) -> dict[str, bytes]` | Write anything |
 | `make_splits.py` | One-off tool that builds the three splits (`05` section 2) | `main(argv) -> int` | Read any agent result; be copied into a workspace |
 | `render_session.py` | Standard-library script, copied to the workspace root, that renders part of a session file (`04` section 8) | command line only | Read anything but the file it is given; write outside `out/` |
 | `hook_effects.json` | Data: the effects each of the 20 hooks accepts (H-1 to H-20), read by CP-5. Generated from `contracts/hook-effects.json` (sync row 9) | none | Differ from `contracts/hook-effects.json` (a test compares them) |
@@ -161,7 +178,9 @@ decorum/evolver/runs/<run-id>/
 
 - **EA-8** `gates.py` and `select.py` are pure: same inputs, same outputs. `evolve.py readjudicate <cNNN>` rebuilds
   `DecisionInputs` from disk, calls `decide`, and prints any difference from the stored `decision.json`. It never
-  rewrites it.
+  rewrites it. Later rounds add attempts to the parent and its ancestors, so `decide` records, before
+  `decision.json`, the highest attempt number per lineage member and task it read
+  (`host/<cNNN>/decision-inputs.json`), and `readjudicate` reads no further.
 - **EA-9** `evolve.py` commands. Every command takes `--run <id>` (D12): `init --run <id> [--config f]`, `noise`,
   `run [--rounds n]`, `status`, `readjudicate <cNNN>`, `promote <cNNN>`, `setup-check [--part a|b1|b2|c]`,
   `finalists`, `test`, `report`, `raise-cap --usd X --reason "..."`, `release-hold --reason "..."`.
@@ -231,7 +250,7 @@ Rules:
 
   | State | Order of writes |
   |---|---|
-  | `propose`, `repair` | 1 the spend entry; 2 the snapshot `candidates/<id>/version/` and `meta.version_sha256`; 3 `proposal.md` and `check_plan.json`; 4 `workspace.diff` and `hook-requests/`; 5 `meta.proposer` and `meta.isolation_level`; 6 `result-N.json`, last, as the stage marker |
+  | `propose`, `repair` | 1 the spend entry; 2 the snapshot `candidates/<id>/version/` and `meta.version_sha256`; 3 `proposal.md` and `check_plan.json`; 4 `workspace.diff`, `diff-guard-N.json` (the diff guard's records and the changed paths, read by stage 0 try N so a rebuilt workspace loses no finding) and `hook-requests/`; 5 `meta.proposer` and `meta.isolation_level`; 6 `result-N.json`, last, as the stage marker |
   | `full` | Before either call starts, ONE atomic write of `state.json` that carries `full_start { candidate, sentinel_treatment[], sentinel_always[] }`, the advanced `sentinel_cursor` and the incremented `full_passes_started`. On resume, a `full_start` that names the current candidate is reused: nothing is picked or counted twice |
   | `confirm` | `meta.confirm { tasks[], skipped }` is written before the call (with `skipped: true` and no call when ACC-1 to ACC-3 do not all hold); a retry call writes `meta.confirm.retry_tasks` before it starts |
   | any state that collects | 1 the spend entry (final value); 2 the attempt folders; 3 the `meta.json` block of the state; 4 `tasks/index.md` and `history.md`; 5 `meta.stage` advanced |
@@ -242,7 +261,7 @@ Rules:
 | `noise` (all passes complete, no `task_classes.json`) | Write it and run the health checks |
 | `select` before `meta.json` | The folder exists with no meta: write `meta.json` with `void:interrupted`; start a new round |
 | `propose` (no `result-1.json`) | The session cannot be trusted or resumed: `void:interrupted`. Charge the cost found in `session-1.jsonl`, else the fallback (EA-23). The container, if still alive, is killed by name |
-| `stage0` | Free and deterministic: run the try again. If the workspace is gone, build it again (EA-47) and copy `version/` back |
+| `stage0` | Free and deterministic: run the try again (it needs no workspace: the diff guard's record is `diff-guard-N.json`). If the repair turn finds the workspace gone, it is built again (EA-47) and `version/` copied back; its `home/` is new, so the CLI's `--resume` cannot find the session: the turn runs without its history or fails to launch (`void:proposer_failed`), and the host warns |
 | `repair` (no `result-2.json`) | The repair turn counts as used. Charge as above; snapshot what is on disk; run stage 0 try 2 |
 | `full` before the calls | `state.full_start` decides: absent or for another candidate, pick and write it; present, reuse it |
 | `canary`, `full`, `parent_rerun`, `confirm`, `fresh` | Call `evaluate.sh` again with the same arguments plus `--resume`; in `full`, each of the two calls separately; in `confirm`, the task list is read from `meta.confirm`, never recomputed. Then collect |
@@ -257,7 +276,7 @@ Rules:
 
   | `reason` | Set when | Blocks |
   |---|---|---|
-  | `model_changed` | A line of `host/fingerprints.jsonl` has `model_changed: true`: the model ids the provider returned for a call differ from `state.models_baseline` (set by the first paid call of the run) | Every paid state from the next one on (the candidate stays `in_progress`), the next noise call, `finalists`. During `test` it does not stop the window; the fact is reported per attempt (`05` section 14) |
+  | `model_changed` | A line of `host/fingerprints.jsonl` has `model_changed: true`: the provider returned for a call a model id outside `state.models_baseline` (set by the first paid call of the run) or outside what the call requested (section 5.16; a requested model that never answered is no change) | Every paid state from the next one on (the candidate stays `in_progress`), the next noise call, `finalists`. During `test` it does not stop the window; the fact is reported per attempt (`05` section 14) |
   | `noise_health` | A health check of `05` XP-13 fails after the noise run, or a noise call stops with `too_many_invalid` | `run` (the rounds do not start), `finalists` |
   | `sentinel_drift` | The drift trigger of `03` G2.6 fires | Nothing in the round in progress: the parent re-run (G2.7) and the round run to RECORD. Then the next SELECT, and `finalists` |
 
@@ -282,14 +301,17 @@ eval: { concurrency_full: 4, concurrency_sentinel: 1, concurrency_small: 3,   # 
         concurrency_total: 5,                   # cap on the sum over all calls of one window (EA-52); about 10 on prime
         retry_infra: 1, abort_after_invalid: 3, trial_margin_sec: 600,
         fallback_trial_cost_usd: 1.50, lock_path: ~/.decorum/evaluate.lock }
-proposer: { kind: claude_code,                  # claude_code | fake
-            model: <model id>, key_env: DECORUM_PROPOSER_API_KEY, timeout_sec: 2700, repair_timeout_sec: 900,
-            prices: {},                         # model id -> {input, output, cache_read, cache_write} USD per million tokens
-            fallback_cost_usd: 10.00,
+proposer: { kind: claude_code,                  # claude_code (a real CLI session) | fake
+            cli: codex,                         # claude | codex: the coding-agent CLI (owner decision O-6)
+            model: gpt-6.2-sol, key_env: OPENAI_API_KEY, timeout_sec: 2700, repair_timeout_sec: 900,
+            prices: { gpt-6.2-sol: { input: 4.00, output: 15.00, cache_read: 0.20, cache_write: 10.00 } },
+                                                # model id -> USD per million tokens (long-context, standard tier)
+            fallback_cost_usd: 10.00,           # also each session's cost cap (the live cost guard, EA-23)
+            max_usd_per_min: 10.00,             # the time bound of a session whose usage cannot be read (EA-23)
             isolation_level: container,         # the level this run requires: container | container_open_net | host_user
             isolation_accepted: false,          # true only with the owner's written acceptance in preregistration.md
-            container_image: <image>, api_host: <model API host> }            # EA-48
-limits: { rule_files: 2, rulebook_keys: 3, changed_lines: 150 }
+            container_image: <image>, api_host: api.openai.com }              # EA-48
+limits: { rule_files: 3, rulebook_keys: 5, changed_lines: 400 }
 gates: { sentinels_treatment: 2, sentinels_always: 3,        # 5 parent trials per round (SENT-2, SENT-3)
          drift_flips: 2, drift_rate_min: 0.80, drift_rate_trials: 9,          # drift trigger (G2.6)
          stall_children: 2, stall_window_tasks: 1.0, min_attempts_for_class: 2,
@@ -317,7 +339,7 @@ stage0: { gate_timeout_sec: 1800 }
 | `datasets.*` | The three splits (`05` section 2), each a dataset file (sync row 14). `archive.add_attempts` accepts only `datasets.evolve`; results of `validation` and `test` are read and written by `finalists.py` only. The one other reader of all three is `leak.py`, which loads their task text on the host for the leak scan of G0.7 and never returns held-out text (D8) |
 | `backend` | Passed to `evaluate.sh --backend`, except `fake`, which selects `fake/backend.py`. `prime` is real: it launches through `scripts/run_prime.py` (R24) |
 | `eval.*` | Flags for `evaluate.sh` (section 6), the total concurrency cap (EA-52) and the fallback cost of a trial that reports none (EA-24). Every reserve of section 7 is a number of planned trials times `eval.fallback_trial_cost_usd` (D1) |
-| `proposer.*` | Section 9 and EA-23. `isolation_level`, `isolation_accepted`, `container_image` and `api_host` are EA-48 |
+| `proposer.*` | Section 9 and EA-23. `isolation_level`, `isolation_accepted`, `container_image` and `api_host` are EA-48. `cli` (added by owner decision O-6, 1 December 2026) chooses the coding-agent CLI: `claude` (Claude Code) or `codex` (the Codex CLI, `codex exec`); the run uses `codex` with `gpt-6.2-sol`. `prices` holds OpenAI's long-context standard-tier rates of `gpt-6.2-sol` (input above 272K tokens; the 12-hour cache write; short context is $2.00, $10.00, $0.10, $2.50 and $5.00), an upper bound for every request; the Fast tier ($8, $30) is switched off in the CLI. `max_usd_per_min` (added with O-6) is the most a session can plausibly spend in a minute, the time bound of EA-23 |
 | `limits.*` | Size limits of G0.5 |
 | `gates.*` | Constants of `03`; changing one after `init` is refused |
 | `budget.*`, `stop.*` | Section 7. `budget.run_usd` is the hard cap at `init`; the cap in force is `state.run_cap_usd`, which only `evolve.py raise-cap` changes. There is no fixed-dollar round reserve (D1) |
@@ -383,7 +405,7 @@ and R25).
 | `models_baseline` | list of strings | The distinct model ids the provider returned in the first paid call of the run (EA-46) |
 | `run_cap_usd` | number | The hard cap in force: `budget.run_usd` at `init`, later only raised by `evolve.py raise-cap` |
 | `cap_raises` | list of `{ at, from_usd, to_usd, reason }` | One entry per `raise-cap` |
-| `stop` | null or `{ reason, at }` | `budget`, `max_full_passes`, `max_rounds`, `stop_file`, `no_never_tasks`, `proposer_unavailable` |
+| `stop` | null or `{ reason, at }` | `budget`, `max_full_passes`, `max_rounds`, `stop_file`, `no_never_tasks` (SEL-6), `proposer_unavailable`, `noise_remedy` (the remedy of `05` XP-13: the noise run found fewer than 2 never-passed or fewer than 5 always-passed tasks, so no round starts and the base is the result) |
 
 ```json
 { "schema_version": 1, "run_id": "r1", "phase": "rounds", "kernel_sha256": "ab12...", "lock_commit": "9f3c...",
@@ -538,7 +560,8 @@ A removal plan: `"expected": { "rule": "manager.edits", "hook": "tool.call", "ef
 
 Buckets: `noise`, `proposer`, `repair`, `canary`, `full`, `sentinel`, `parent_rerun`, `confirm`, `fresh`,
 `validation`, `test`. `source` is `cli`, `tokens`, `results` or `estimate`. Entry ids are
-`<candidate>:<bucket>:<n>` (for example `c004:full:1`; the noise calls are `c000:noise:1` to `c000:noise:5`).
+`<candidate>:<bucket>:<n>` (for example `c004:full:1`; the noise calls are `c000:noise:1` to `c000:noise:5`). A VALIDATION call is `<finalist>:validation:1`; a TEST arm has no candidate id, so its entry uses the
+arm name in the `candidate` field (`winner:test:1`, `c-hand:test:1`).
 
 ```json
 { "schema_version": 1, "caps": { "run_usd": 1400, "rounds_usd": 530 }, "reserved_final_usd": 720.0,
@@ -623,7 +646,7 @@ is the last file its state writes (EA-45).
 
 | Field | Type | Meaning |
 |---|---|---|
-| `session_id` | string | Chosen by the host and passed to the CLI (EP-39) |
+| `session_id` | string | Chosen by the host and passed to the CLI (Claude Code), or chosen by the CLI and read from its first event (Codex, `thread.started`) (EP-39) |
 | `model` | string | `proposer.model` |
 | `started_at`, `ended_at`, `duration_sec` | | |
 | `exit_code` | integer or null | Null when the process group was killed |
@@ -655,7 +678,7 @@ hashes are copied into `preregistration.md`.
 
 | Field | Meaning |
 |---|---|
-| `dataset_revision`, `seed_string`, `script_commit`, `created_at` | What built the splits. The draw orders repositories by SHA-256 of the fixed `seed_string` and the repository name; the string is recorded in `preregistration.md` (D12, P10) |
+| `dataset_revision`, `seed_string`, `script_commit`, `created_at` | What built the splits. The draw follows `05` XP-4: whole repository assignments, then tasks, are ordered by SHA-256 of the fixed `seed_string` and the candidate; the string is recorded in `preregistration.md` (D12, P10) |
 | `repositories { <repo>: { split, language, tasks } }` | The repository assignment; `tasks` is a count |
 | `splits { evolve, validation, test: { name, hash, tasks } }` | Dataset slug in `name` (the split file's stem, not the human name), the 12-character content hash, task count; the ref is `<name>@<hash>` (`contracts/layouts.md` section 6.2) |
 | `exclusions[]` | `{ what, from, reason, count }`, one per row of XP-3 |
@@ -702,7 +725,7 @@ Calls on `faux` and `fake` write a line too, so the tests can drive it.
 | `out`, `bucket`, `candidate` | The call (out folder relative to the run folder), its spend bucket, the candidate or arm |
 | `backend`, `started_at`, `ended_at` | |
 | `models_requested`, `thinking_levels`, `models_returned[]` | The model ids and thinking levels asked for (from `results.json`, sync row 14), and the distinct ids the provider returned in the session files |
-| `model_changed` | True when `models_returned` differs from `state.models_baseline`; it sets `state.hold` with reason `model_changed` (EA-46) |
+| `model_changed` | True when `models_returned` holds an id it should not: one outside `state.models_baseline`, or (when the call's requested ids are in the baseline's form) one outside the requested ids. Returned ids within both are no change, also when a requested model never answered. It sets `state.hold` with reason `model_changed` (EA-46). `backend.models_changed` is the one rule; the hold and the per-pass report of `05` section 14 use it too |
 | `harness_commit`, `kernel_sha256` | |
 
 ---
@@ -806,7 +829,7 @@ file, `decorum/evolver/splits/<datasets.evolve>` (a dataset argument is always a
   | 3 | `stopped: "too_many_invalid"` | Collect what finished; the gate decides (G2.4). In a noise call: collect, do not start the next pass, set the hold `noise_health` and exit 4. In `fresh`: the fresh pass is pending (EA-51) |
   | 3 | `stopped: "max_cost"` | Collect; `void:budget`; stop the run (exit 3). In a noise call: collect and stop the run with `stop.reason: budget` (no candidate is void). In `fresh`: collect; the version stays flagged and is scored on what it has; the run stops with `stop.reason: budget` (EA-51) |
   | 2 | any | Stop the run with exit 2; the candidate stays `in_progress` for a later resume. In a noise call the pass stays incomplete and is resumed |
-  | 1 or timeout | any | One `--resume` call. If that also fails: the call is **infra-broken** (the gate maps it to a void outcome). An infra-broken noise call stops `noise` with exit 1 and is resumed by the next `evolve.py noise`; an infra-broken fresh call makes the fresh pass pending (EA-51) |
+  | 1 or timeout | any | One `--resume` call. The resume is counted by exits, persisted in `host/<cNNN>/eval/<stage>-<n>.exits.json`: it is used up only when a run exits with a failure, so a host kill during a run re-issues the same run and a killed and restarted state reaches the decision of an uninterrupted one. If that also fails: the call is **infra-broken** (the gate maps it to a void outcome). An infra-broken noise call stops `noise` with exit 1 and is resumed by the next `evolve.py noise`; an infra-broken fresh call makes the fresh pass pending (EA-51) |
 
   A `results.json` that is missing, fails the schema, or names a different version or kernel hash is handled as
   exit 1. A `results.json` with `unlocked: true` is never collected: it stops the run with exit 2 (EA-39).
@@ -945,11 +968,13 @@ the pilot 1 x 20 trials, $30, cap $39); a main test arm is 3 x 30 trials ($135, 
   `state.run_cap_usd` minus the ledger total. When the phase becomes `finalists` the VALIDATION share is
   released to the validation calls, and when it becomes `test` the rest is released.
   `evolve.py raise-cap --usd X --reason "..."` raises `state.run_cap_usd` and is logged in `state.cap_raises`
-  and `evolve.log`; it is the only way the cap changes, and a setup run refuses it.
+  and `evolve.log`; it is the only way the cap changes, and a setup run refuses it. A raise cannot be undone, so
+  it refuses a cap above 10 x `budget.run_usd` (a larger cap needs a new run).
 - **EA-51 Fresh pass pending (D4).** `state.fresh_pending` lists flagged versions whose fresh pass did not
   complete. A fresh call that is infra-broken or stops with `too_many_invalid` sets `meta.fresh.state` to
-  `pending` and adds the id; the round goes on to RECORD. Before the next SELECT the host retries each pending
-  fresh pass once (the same call with `--resume`). A complete retry sets `done`; a second failure sets `failed`,
+  `pending` and adds the id; the round goes on to RECORD. Before the next SELECT, and before the run stops for
+  any reason other than `budget` or the operator's `STOP` file (so the finalists are not scored provisionally
+  for want of a retry), the host retries each pending fresh pass once (the same call with `--resume`). A complete retry sets `done`; a second failure sets `failed`,
   removes the id, and the pass is not tried again. A fresh pass that is not admitted, or that stops with exit 3
   `max_cost`, leaves the version flagged and pending, scored on what it has (`03` SC-2), and stops the run with
   `stop.reason: budget`; its retry is still available if the cap is raised. A pending or failed fresh pass
@@ -960,6 +985,23 @@ the pilot 1 x 20 trials, $30, cap $39); a main test arm is 3 x 30 trials ($135, 
      missing from the table makes this step fail; it is never priced at 0.
   3. `estimate`: `proposer.fallback_cost_usd`. Used when both steps fail, including a timed-out or interrupted
      session with no usable log. Logged at level `warning`.
+
+  Amended with owner decision O-6 (1 December 2026), raise-only: the charge is the largest of every `result`'s
+  `total_cost_usd` and the priced usage (Claude Code: each message at its largest usage; Codex: its turns and, live,
+  the cumulative `token_count` records of its rollouts under `$CODEX_HOME/sessions/`, whose reading never falls); a
+  model missing from the table is priced at the table's highest prices and makes the fallback a floor. A session
+  that did not finish cleanly (a timeout, a kill, the cost cap, a crash, a void; any output line holding an event
+  that is not a clean line of its own) is charged at least the fallback and its reading plus one request in flight
+  (10 seconds of `proposer.max_usd_per_min`); when its usage cannot be read (a garbled line, or for Codex a rollout
+  that is missing, shrinks, holds a garbled line or shows no usage after 2 minutes) also at least the elapsed minutes
+  times `proposer.max_usd_per_min`. While the session runs, the host's live cost guard computes the same reading
+  every half second and ends the session at its cap (`proposer.fallback_cost_usd`; a paid test's own cap) exactly as
+  at a timeout, recorded `timed_out`. `max_usd_per_min` = 10.00 is derived from the long-context prices and a
+  plausible maximum throughput of one sequential agent (sub-agents are disabled): at most 6 requests a minute (each
+  takes 10 s or more with a long context), each with at most 100,000 uncached input tokens ($0.40), all of them also
+  written to the cache at the 12-hour rate ($1.00), 300,000 cached ($0.06) and 8,000 output and reasoning tokens
+  ($0.12): $1.58 a request, $9.48 a minute, rounded up. The hard
+  backstop is a per-run provider key with a provider-side spend limit, a precondition of paid rounds.
 - **EA-24 Trial cost.** A trial's cost is `cost_usd` from `results.json`. If it is null or 0 on a backend other
   than `faux` and `fake`, the trial is charged `eval.fallback_trial_cost_usd` with `cost_source: estimate`, and
   the spend entry counts it in `estimated_trials`.
@@ -1091,7 +1133,25 @@ docker run --rm --name decorum-proposer-<run-id>-<cNNN> --network <egress-limite
               <flags that ignore the operator's settings, CLAUDE.md, skills, plugins, hooks and MCP servers>
 repair turn: the same container command, with --resume <uuid> and the prompt
              "Stage 0 failed. Read out/check-result.json, fix, finish."
+
+with proposer.cli: codex, the command after the image is (codex-cli 0.170.0):
+       codex exec --json --skip-git-repo-check --ignore-user-config --ignore-rules
+              -c approval_policy="never" -c web_search="disabled" -c mcp_servers={} -m <proposer.model>
+              --disable multi_agent --disable multi_agent_v2 --disable hooks --disable memories
+              --disable fast_mode --disable ultrafast_mode <and the image, app, plugin, browser tools>
+              --dangerously-bypass-approvals-and-sandbox -- "<fixed sentence + TASK.md>"
+repair turn: codex exec resume <the same flags> -- <session id> "<repair prompt>", with a fresh $CODEX_HOME that
+             holds only a copy of the first session's sessions/ folder
 ```
+
+For Codex the container is the sandbox at level `container` (`--dangerously-bypass-approvals-and-sandbox` is Codex's
+flag for externally sandboxed environments); below it Codex's own `workspace-write` sandbox runs without network
+and without `/tmp` (`exclude_slash_tmp`).
+Codex has no spending cap of its own: the host's live cost guard (EA-23) ends a session at its cap, the time limit
+bounds it, and a per-run key with a provider-side spend limit is the owner's hard backstop. Its stream reports token
+usage once, at the end of its one turn (`turn.completed`), and no cost; the per-request usage is in its rollouts, so
+its charge is `tokens` or `estimate` (EA-23), with the session's model priced from `proposer.prices`. A Codex session
+that reports no valid `thread.started` cannot be resumed: the candidate is void (`void:proposer_failed`).
 
 Flag spellings are confirmed against the installed CLI and Docker version in E4; the behaviour below is what is
 required.
@@ -1107,7 +1167,9 @@ required.
   - Network: the container's network allows egress only to the model API endpoint (`proposer.api_host`, port
     443). If that allow-list cannot be built on the host, the fallback is: no WebFetch or WebSearch tool, and
     shell network access denied by the CLI's sandbox setting.
-  - Before each session `proposer.probe_isolation` measures the level and the host records it in
+  - Before each session, and before every other paid state and at `init`, `proposer.probe_isolation` measures
+    the level (with `proposer.kind: fake`, the configured level, section 6.5), `isolation_refusal` applies the rule
+    below (exit 2), and the host records it in
     `meta.isolation_level` and `result-N.json` (and, at `init`, in `state.isolation_level`):
 
     | `isolation_level` | Meaning |
@@ -1125,8 +1187,8 @@ required.
 
   | # | Requirement | Mechanism |
   |---|---|---|
-  | a | The environment is built from an allow-list: `PATH`, `HOME`, `LANG`, `LC_ALL`, `TERM`, `TMPDIR`, `DECORUM_NODE_MODULES`, the proposer key (from `proposer.key_env`, passed under the name the CLI expects), and the CLI's configuration directory set to an empty folder under the synthetic `HOME` | `proposer.build_env`; `os.environ` is never passed; the container gets only the allow-list file |
-  | b | No trial-model key is present. The host exits 2 before the session if the proposer key equals any value in the trial environment file, or if any variable named in that file is in the built environment | `build_env` |
+  | a | The environment is built from an allow-list: `PATH`, `HOME`, `LANG`, `LC_ALL`, `TERM`, `TMPDIR`, `DECORUM_NODE_MODULES`, the proposer key (from `proposer.key_env`, passed under the name the CLI expects: `ANTHROPIC_API_KEY` for Claude Code, `CODEX_API_KEY` for `codex exec`, which with no `auth.json` ignores `OPENAI_API_KEY`), and the CLI's configuration directory set to an empty folder under the synthetic `HOME` | `proposer.build_env`; `os.environ` is never passed; the container gets only the allow-list file |
+  | b | No trial-model key is present. The trial-model keys are the key variables of the trial models' providers, as phase 1's launcher reads them (`AUTHORITY_MODEL`, `WORKER_MODEL`, launcher defaults when unset; `moonshotai` is `MOONSHOT_API_KEY`, `openrouter` `OPENROUTER_API_KEY`, `kimi-coding` `KIMI_API_KEY`, any other provider `<PROVIDER>_API_KEY`). The host exits 2 before the session if the proposer key equals the value of a trial-model key (in the trial environment file or the host environment), or if a trial-model key variable is in the built environment. Other values of the file do not count (amended by owner decision O-6: the file also holds the proposer's own `OPENAI_API_KEY`). The host reads the proposer key by the name `proposer.key_env` from its environment, else from the trial environment file; the file itself is never passed on | `build_env` |
   | c | No web access: the web tools are not available, and a shell command that opens a connection to any host but the model API endpoint fails | Tool lists; the container's egress allow-list (level `container`), or the CLI's shell sandbox (weaker levels). Test: `curl https://example.com` from the session's shell must fail |
   | d | Writes succeed only under `repo/decorum/versions/<child>/`, `out/` (hook requests go to `out/hook-requests/`, EA-44), `tmp/` and `home/` | Read-only mount of the workspace with read-write mounts for those four folders; read-only file modes; the diff guard (e) |
   | e | Post-run diff guard: `changed_paths` (the diff of the working tree against `meta.proposer.baseline_commit`, tracked and untracked) lists nothing under `repo/` outside `decorum/versions/<child>/`; the baseline commit still exists; the parent copy's hash is unchanged; the evidence digest (section 5.12: path, size, modification time of every file under `evidence/`) is unchanged | `workspace.diff_guard`. Outside change or missing baseline: finding `outside_child` (G0.2). Evidence changed: `void:evidence_modified`, and the run stops for the operator |

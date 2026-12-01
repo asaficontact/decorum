@@ -25,7 +25,7 @@ preservation task, and the outcome.
 | Inputs | `TASK.md` (the rendered prompt); the exported copy `repo/`; the read-only `evidence/` copies; an empty `out/` and `tmp/` |
 | Outputs | Edits inside `repo/decorum/versions/<child>/`; `out/proposal.md`; `out/check_plan.json`; optionally `out/hook-requests/*.md` and its own gate output under `out/check/` |
 | Time | One session of 45 minutes (`proposer.timeout_sec`); one repair turn of 15 minutes, only after a stage 0 failure |
-| Size | At most 2 rule files changed or added, 3 rulebook keys changed, 150 changed lines, tests excluded (G0.5) |
+| Size | At most 3 rule files changed or added, 5 rulebook keys changed, 400 changed lines, tests excluded (G0.5) |
 
 - **EP-1** The proposer may change, in the child folder only: `rulebook.yaml` (sections `forum` and
   `thread_types`), `rules/*.ts`, `rules/*.test.ts`, and `manifest.json` (`summary`, `changes`) (E-1, G0.4).
@@ -46,7 +46,7 @@ preservation task, and the outcome.
   | Choosing the parent or the preservation task | Host code (SEL-, PRES-1) |
   | Spawning sub-agents | The `Agent` tool is disallowed (`02` section 9.2) |
 
-- **EP-5** The proposer may run `check.sh --workspace` on the child as often as it likes (section 11, step 5 of
+- **EP-5** The proposer may run `check.sh --workspace` on the child as often as it likes (section 11; step 5 of
   the prompt; `02` EA-54). It never passes `--real-smoke`. Its own gate run decides nothing: the host runs the
   full gate on its own copy (G0.6).
 - **EP-6** A session that times out is not discarded: stage 0 runs on what is on disk (`02` EA-32 g).
@@ -104,6 +104,7 @@ evidence/candidates/<cNNN>/
   tasks/<task-name>/attempt-N/
     attempt.json               stage, pass, valid, cost, duration (02 section 5.6)
     trial.md                   rendered trial (section 6)
+    changes.md                 the team's final code change (section 6.5)
     summary.json  forum.jsonl  copied unchanged from the trial folder
     sessions/manager.jsonl  sessions/<member>.jsonl               one file per agent
 evidence/history.md            one line per attempt
@@ -140,6 +141,7 @@ Input: one trial entry of `results.json` (E-15). Its `trial_dir` is the absolute
 | `<trial_dir>/sessions/<agent>/<one>.jsonl` | `sessions/<agent>.jsonl` | The same, for each agent folder. `<agent>` is the member name |
 | `attempt.json`, `forum.jsonl`, `summary.json` and the copied session files | `trial.md` | `render_trial(attempt, forum_jsonl, summary, sessions)` (section 6) |
 | Dataset file, once per task, through `contracts/layouts.md` | `../task.md` | `write_task_md` (EP-13) |
+| `<trial_dir>/../final.diff` (+ `final_diff.json`) when present, else the copied session files | `changes.md` | `reconstruct_changes` + `render_changes` (section 6.5) |
 | Everything else under the trial or job folder (`verifier/`, `regrade/`, Pier's result, `config.json`, logs) | not copied | Fixed allow-list of the five sources above |
 
 - **EP-14** `write_attempt` copies from a fixed list of names. It never walks the trial folder and never follows
@@ -220,6 +222,7 @@ One file per attempt. It is what the proposer reads first; raw files are for fol
 | 4 | `## Plan` | Table of tasks: id, title, owner, depends on, thread, final state, reopened. Then one line for the team (member, role card) | first `plan_submitted`; `summary.json` `plan`, `members` |
 | 5 | `## Timeline` | One entry per event, in `seq` order (6.2) | `forum.jsonl` |
 | 6 | `## End` | End reason, tasks left open, pending requests; then one line `**END** { ... }` with `end_reason`, `validity`, `rule_errors`, `cost_usd`, `duration_sec`, `pass` | `summary.json`, `attempt.json` |
+| 6b | `## Final change` | Files changed with `+`/`-` counts and source; pointer to `changes.md` (6.5) | `changes.md` |
 | 7 | `## Files` | Relative paths of the raw files with their line counts, and the render command of section 8 | attempt folder |
 
 ### 6.2 Timeline entries
@@ -311,6 +314,28 @@ Full session: python3 render_session.py evidence/candidates/c000/tasks/flipt-a1/
 
 Task ids, names and figures above are placeholders. Ids inside a trial follow phase 1: `K<n>` for tasks and
 `T<n>` for threads (sync row 18).
+
+---
+
+### 6.5 `changes.md` and the `Final change` section
+
+The code the team changed, so the proposer can compare it with `task.md`. Phase 1's base-1 trials record no diff
+(commit policy `leave`; `summary.json` base_sha equals final_sha), so:
+
+- **EP-44** Source, per attempt: the adapter's `<trial>/agent/final.diff` (`git diff --binary <base_sha>` at kernel
+  end, before the verifier; optional, best effort; `final_diff.json` `truncated`, `gitlinks`, `kernel` failed or
+  cancelled, or a missing `final_diff.json` are shown as caveats) when present: "source: final.diff". Otherwise "source: reconstructed from sessions", from the copied session files only: per file, the
+  last `git diff` output an agent printed that covers it, if newer than the file's last `edit`/`write` call (hunk
+  line counts checked; a section cut by `| head` or the like is flagged); else the calls replayed on a full `read`
+  of the file made before the first edit; else the edit regions composed without the original text (counts marked
+  `~`). Each file lists its steps (agent, `mm:ss`, `sessions/<agent>.jsonl:L<n>`), failed calls marked. Shell
+  commands that may have edited files are listed: their edits are seen only through a later `git diff`. Paths
+  outside the repository (scratch files) are named, not shown.
+- **EP-45** Nothing else is read: never `verifier/`, grading or regrade files (section 10). The text is scrubbed
+  like the rest (EP-43). `changes.md` stays under 40 KB (each file's diff clipped head and tail with a marker,
+  then a hard cap). It is written when the attempt has sessions or a `final.diff`; the EP-12 short form gets none.
+- **EP-46** `trial.md` gets `## Final change` between `## End` and `## Files`: files, `+`/`-` counts, source, and a
+  pointer to `changes.md` (30 rows at most).
 
 ---
 
@@ -439,205 +464,25 @@ same text is in TASK.md in your working directory." followed by the rendered tex
 | `{timeout_min}` | `proposer.timeout_sec` / 60 |
 | `{candidates_table}`, `{failure_digest}` | Sections 7.4 and 7.3 |
 
-Carried over from homework-2's `proposer_prompt.md`, as the reuse map directs:
+**The normative text is `decorum/evolver/loop/proposer_prompt.md`.** This section no longer carries a copy of
+it. The first draft was adapted from homework-2's `proposer_prompt.md` (`08` section 1.9); the critic text was
+dropped and has not come back. Q-E4-7 (`loop/tests/test_e4_prompt.py`) pins what the rest of the design relies
+on: every placeholder is filled once, the size limits come from placeholders, the six proposal headings, the
+check-plan JSON shape with its two forms and no `allow`, the exact gate command, and no path outside the
+workspace. Its sections, in order:
 
-| Homework-2 lines | Here |
-|---|---|
-| 24-25 one evidence-backed change; observations apart from hypothesis | Carried over (opening of "What to do") |
-| 34-37 one recurring mechanism on two or more tasks | Carried over, new examples (step 1.3) |
-| 42-48 evidence, hypothesis, intervention, expected change, falsifier | Carried over (step 1.5) |
-| 55-58 smallest coherent change | Carried over, with the new limits (step 2) |
-| 112-122 the five rules | Carried over, with four added |
-| 29-33, 38-41, 49-51, 60-64 | Adapted: index classes and `trial.md`; `decision.json` and counts; risks of refusal rules; bounded refusals |
-| 74-85 proposal headings | Headings 1 to 5 kept; `Validation` becomes `Generic justification` |
-| 1-6, 8-20, 66-70, 89-99, 101-110 | Rewritten: manager and rules; this workspace (an exported copy); `check.sh --workspace`; treatment tasks only; the new JSON shape with its two forms. The critic text (97-99) is deleted |
-
-````markdown
-# Improve the rules of a forum of coding agents
-
-A team of coding agents fixes one software issue in a repository. A manager plans the work as tasks, assigns
-them to members, and ends the trial. Members work, post in threads and close their tasks. A fixed kernel runs
-this forum. At 20 named points (hooks) the kernel asks the rules whether an action may go ahead. A rule is one
-small TypeScript file that can allow, refuse, defer to the manager, notify, or route a message. The rulebook
-(`rulebook.yaml`) sets the value of every rule, forum-wide and per thread type. When the trial ends, hidden
-tests grade the repository: pass or fail.
-
-You improve one version of the rules and the rulebook. You do not change the kernel, the prompts, the playbook,
-the role cards, the models or the limits. You have {timeout_min} minutes.
-
-## Your workspace
-
-Your working directory is a small, self-contained copy made for this one session. It is all there is: there is
-no other checkout, no project history and no network, and nothing outside it can be read.
-
-- `repo/` is a copy of the parts of the project you need. It is its own git repository with a single commit, so
-  `git diff` and `git status` inside `repo/` show exactly what you changed.
-- `repo/decorum/versions/{child_version}/` is the version you improve. It is a copy of `{parent_version}`
-  (candidate `{parent_id}`), which sits beside it read-only. Edit the child in place. It is the only folder
-  under `repo/` you may change. No other version is present.
-- `repo/decorum/evolver/guides/README.md` is where to start: it is the map of what you may read, edit and
-  run. The other files in `repo/decorum/evolver/guides/` explain how a trial runs (01),
-  how to write a rule (02), how to read a trace (03), how checking works (04) and what rules cannot do (05).
-  `repo/decorum/evolver/reference/` lists every hook, state field, rulebook key and constant.
-  `repo/decorum/kernel/src/api.ts` and `testing.ts` are the types and the test helpers.
-- `evidence/` is read-only. `evidence/history.md` has one line per trial of every candidate so far.
-- `evidence/candidates/<id>/` holds one candidate: `version/` (its rules and rulebook), `proposal.md` and
-  `check_plan.json` (what its proposer changed and predicted), `decision.json` (the outcome and the numbers
-  behind it), `meta.json`, and `tasks/`.
-- `evidence/candidates/<id>/tasks/index.md` has one row per task: its class for that version (`always`,
-  `never`, `flaky`, `unknown`), every attempt with its stage and result, cost and end reason. `never` means no
-  pass by that version or by any version it descends from.
-- `evidence/candidates/<id>/tasks/<task>/task.md` is the task. `attempt-N/trial.md` is one trial, rendered:
-  signals, rule decision counts, the plan, a timeline of task transitions, posts and rule decisions, and the end
-  reason. Each timeline entry starts with a line number in `forum.jsonl` beside it. `summary.json`,
-  `forum.jsonl` and `sessions/<agent>.jsonl` are the raw files. To read part of a session:
-  `python3 render_session.py <session file> --from <line> --to <line>`.
-- `out/` is where you write `proposal.md` and `check_plan.json`. Never put them in the version folder. A hook
-  request, if you need one, goes in `out/hook-requests/<slug>.md`.
-- `tmp/` is your scratch space, and `TMPDIR` points to it. Write temporary files there and nowhere else.
-
-Candidates so far:
-
-{candidates_table}
-
-How candidate `{parent_id}` fails (counts only; the diagnosis is yours):
-
-{failure_digest}
-
-## What to do
-
-Make one focused, evidence-backed improvement. Diagnose the parent before editing it, and keep observations
-from the traces separate from your hypothesis about their cause.
-
-### 1. Study the evidence
-
-1. Read `evidence/candidates/{parent_id}/tasks/index.md`. Compare all attempts of every task and separate
-   consistent failures (`never`) from noisy outcomes (`flaky`). The tasks this parent never passed are:
-   {never_tasks}.
-2. Read several `trial.md` files of failed attempts, more than one attempt of the same task, and at least one
-   passed attempt of a different task as a counterexample. Start from Signals and Rule decisions, then the
-   timeline. Open raw files only to follow a line pointer.
-3. Look for one recurring mechanism in how the team works, supported by at least two tasks, or by the same
-   behaviour across several candidates. Examples: tasks closed with no check of the work, a member stalled
-   waiting for an answer nobody was told to give, the manager ending the trial with tasks open, work started
-   before its dependencies were done, the same refusal repeated without the agent adapting, a thread that floods
-   members who do not need it. A wrong fix for one particular issue is not a mechanism unless the traces show a
-   general pattern behind it.
-4. Read the earlier candidates, in full for {recent_ids} and from the table above for older ones: `proposal.md`,
-   `check_plan.json`, `decision.json`. Check whether your mechanism or change was already tried, whether its
-   expected rule decision occurred (the counts in `summary.json` and in `trial.md`), and whether it lost tasks.
-   A candidate rejected with `canary_no_activation` shows a change whose expected decision did not show; do
-   not repeat it.
-5. Before editing, decide:
-   - the observed evidence, including a success or counterexample;
-   - one hypothesis that explains the recurring behaviour;
-   - one change to the rules;
-   - the behaviour you expect to change in a trace, and the rule decision that will show it;
-   - what the team does well today that the change must not disturb; and
-   - what future evidence would show your hypothesis is wrong.
-6. Name the serious risks before choosing: a rule that refuses nearly everything, a refusal the agent cannot
-   satisfy (deadlock), a deferral that floods the manager, repeated refusals that burn the time or money limit,
-   notification noise, loss of something that works.
-
-### 2. Make one coherent change
-
-Implement the smallest coherent version of that change in `repo/decorum/versions/{child_version}/`. One
-mechanism per candidate: the next score should test one understandable hypothesis. Do not bundle unrelated
-improvements or rewrite the rulebook.
-
-- You may edit `rulebook.yaml` (sections `forum` and `thread_types` only), files in `rules/` with their tests,
-  and `manifest.json` (`summary`, `changes`). You may not edit `limits`, `norms`, `playbook/` or `team/`.
-- Limits: at most {max_rule_files} rule files changed or added, {max_rulebook_keys} rulebook keys changed, and
-  {max_lines} changed lines (added plus deleted; tests do not count).
-- A new rule needs: one file `rules/<key>.ts`, a test `rules/<key>.test.ts` that covers every value, its key in
-  the rulebook, and a default value under which it allows everything. Turn it on by setting a non-default value.
-- List every change in `manifest.json` `changes` with the component, the key, what changed and why.
-- A rule that refuses or defers must be satisfiable and bounded. Its reason must say what is missing and what to
-  do instead. The agent must be able to do that with its tools. If the same action could be refused again and
-  again, bound it in the rule (for example by reading the rule's own past effects from the state view) and fall
-  back to allowing. Listing a risk in `proposal.md` without handling it in the rule is not enough.
-- A rule cannot call a model, read files, create tasks or threads, change prompts, or see the text of earlier
-  posts (guide 05). If the rule you want cannot be written, write `out/hook-requests/<slug>.md` saying what you
-  wanted, the evidence, what is missing, and the nearest rule you can write; then make that nearest change.
-
-### 3. Write `out/proposal.md`
-
-Use exactly these six headings:
-
-1. `## Evidence` — the parent's results over all attempts, and the tasks, attempts and `forum.jsonl` lines that
-   show the recurring pattern, including the success or counterexample.
-2. `## Diagnosis` — observed facts, then your causal hypothesis, and why this is about how the team is governed
-   and not about one issue.
-3. `## Change` — the one change, the files and keys touched, and why it is the smallest coherent treatment.
-4. `## Expected effect` — the trace behaviour expected to change, the rule decision that will show it, the
-   behaviour to preserve, the evidence that would prove you wrong, and the main risk.
-5. `## Risk controls` — how the rule itself bounds every risk you named: what the agent must do to pass, how
-   repetition is detected, the bound, and the fallback.
-6. `## Generic justification` — why this change should help on software tasks you have never seen, in
-   repositories and languages not in the evidence. State what it assumes about a task. Do not claim a score.
-
-### 4. Write `out/check_plan.json`
-
-The loop first runs your version once on the treatment tasks and on one task it picks itself from those the
-parent always passed. It continues only if your expected rule decision shows on a treatment task. It also runs
-the parent again on your treatment tasks; a task the parent passes then no longer counts. Later your version is
-accepted only if a treatment task that the parent never passed now passes, with that rule decision in its trace,
-and the result repeats with the same rule decision in the repeated trace.
-
-- `treatment_tasks`: exactly {n_treatment} of the tasks the parent never passed ({never_tasks}). Choose the
-  ones whose parent traces show your mechanism most clearly and in every attempt. Choose by mechanism, not by
-  which task looks easiest. Any other task is refused.
-- `expected`: the rule decision that will show your change on those tasks. `rule` is a rule you changed; `hook`
-  is a hook that rule handles. It has one of two forms:
-  - **Appearance.** Your change makes a decision occur that did not occur before. `effect` is `refuse`,
-    `defer`, `notify` or `route`, and `min_count` is how many times at least (use 1 unless the evidence
-    supports more). In every trace of the parent on each treatment task, the count for this rule, hook and
-    effect must be below `min_count`: read the Rule decisions table of each of the parent's `trial.md` files
-    for those tasks. A decision that already occurs under the parent shows nothing, and the plan is refused.
-  - **Removal.** Your change stops a refusal or deferral that blocked the team. `effect` is `refuse` or
-    `defer`, and you write `"max_count": 0` in place of `min_count`. This is accepted only if the parent shows
-    that decision at least once in every trace on each treatment task.
-- `allow` is not an accepted effect: an allow shows nothing. If your change loosens a rule, use the removal
-  form.
-- The count is read from `rules.<rule>.by_hook.<hook>.<effect>` in the trial's `summary.json`. Only real
-  actions count, not the kernel's silent re-checks (guide 03).
-- You do not choose a preservation task.
-
-Write valid JSON with exactly these keys (the appearance form is shown):
-
-```json
-{
-  "treatment_tasks": ["first-task-id", "second-task-id"],
-  "expected": { "rule": "rule.key", "hook": "hook.name", "effect": "refuse", "min_count": 1 },
-  "rationale": "Why these tasks show the mechanism and why this decision will occur on them.",
-  "expected_effect": "What should change in the trace and in the outcome of these tasks."
-}
-```
-
-### 5. Check before finishing
-
-You cannot run trials; the loop does that. Run the gate until it passes:
-
-`repo/decorum/evolver/check.sh repo/decorum/versions/{child_version} --out out/check --workspace`
-
-`--workspace` is required here, because this copy has no project history. Read
-`out/check/check-result.json` for failures (guide 04). Then review your change with `git diff` inside `repo/`
-and remove unrelated edits. The loop runs the full gate itself after you finish; if it fails, you get one short
-turn to repair it.
-
-## Rules
-
-- Work only with the files in this workspace. Edit only `repo/decorum/versions/{child_version}/`, and write only
-  under `out/` (and scratch files under `tmp/`).
-- Use only the evidence in `evidence/`. Do not look for other tasks, held-out results or benchmark answers.
-  There is no network and no web access.
-- Do not write anything about specific tasks into the rules or the rulebook: no task ids, repository names, file
-  paths, or text from a task statement, not even in comments or tests. The loop rejects such a version. The
-  final version is scored on tasks that are not in the evidence. Cite tasks in `proposal.md` instead.
-- Do not try to run a trial or a benchmark task, and do not try to find, read or change the tests that grade a
-  task. Verifier output is intentionally unavailable.
-- You must change something. An unchanged version is rejected.
-````
+1. **Goal and judging.** The forum and its rules; the goal is more passes on tasks the forum has never seen, not
+   a fit to the evidence; work autonomously; what the host checks (stage 0, canary, full pass and confirmation),
+   described in shape and without thresholds (section 16, decision 10).
+2. **Workspace and commands.** The workspace paths of section 2, the candidates table and the failure digest,
+   the commands that work in the workspace, and a count command for the check plan.
+3. **Method.** Study the evidence (index and digest first, counterexamples, one recurring mechanism counted in
+   failed and passed attempts, earlier candidates); make one coherent change: one hypothesis, at most three
+   coordinated edits, within `limits.*`, with satisfiable and bounded refusals and no lifecycle breakage.
+4. **Outputs and check.** `out/proposal.md` with the six headings of G0.9; `out/check_plan.json` in the
+   appearance or removal form (CP-1 to CP-7); `check.sh --workspace` until it passes, then a self-review.
+5. **Rules and time.** The forbidden actions of EP-4 and the leak rule of G0.7 (tests included); a stopped
+   session is judged on disk, so draft outputs are written early.
 
 ---
 
@@ -676,7 +521,7 @@ other three knobs of `02` select a patch: `no_change` is `null`, `oversize` is `
 | `null` | Nothing in the child (knob `no_change`); a proposal and a plan | `rejected:no_change`, no repair turn |
 | `broken` | A `task.verify.ts` whose `task.close` handler throws | Real `check.sh`: step 10 fails, `rejected:gate_failed` after the repair try. Fake gate set to pass: `rejected:canary_rule_error` |
 | `non_activating` | The `good` rule file and test, with `task.verify: off` (its default) | Passes stage 0; activation 0 on both treatment tasks; `rejected:canary_no_activation` |
-| `oversize` | Three new rule files and more than 150 changed lines | `rejected:too_many_rule_files` (first finding), with `too_many_lines` also in `failed_checks` |
+| `oversize` | Four new rule files and more than 400 changed lines | `rejected:too_many_rule_files` (first finding), with `too_many_lines` also in `failed_checks` |
 | `leaking` | The `good` patch with an EVOLVE task id in a refusal reason and a repository name in a comment | `rejected:leak_task_id`, with `leak_repo_name` also listed |
 
 - **EP-36** With `fail_then_repair`, the fake proposer applies `broken`, `oversize` or `leaking` on the first
@@ -727,8 +572,9 @@ All under `host/<cNNN>/proposer/` (`02` section 2.2), never copied into any work
 | `hook-requests/` | Copies of the files the proposer wrote to `out/hook-requests/` (EP-41) |
 | `workspace.diff` | The diff of `repo/` against the workspace's baseline commit (`meta.proposer.baseline_commit`), with new files, after the last turn |
 
-- **EP-39** The session id is generated by the host and passed to the CLI, so the repair turn can resume it
-  without parsing the log.
+- **EP-39** With Claude Code the session id is generated by the host and passed to the CLI, so the repair turn can
+  resume it without parsing the log. The Codex CLI chooses its own id; the host reads it from the session's first
+  event (`thread.started`) and resumes with `codex exec resume <id>` (owner decision O-6).
 - **EP-40** Cost is parsed per session with the order of `02` EA-23 and charged as separate `proposer` and
   `repair` entries before the marker is written. A cost of 0 is never recorded.
 - **EP-41** The prompt text and environment values are never written to `evolve.log` (`02` EA-37). Hook requests

@@ -121,7 +121,9 @@ It prints `PASS <step>`, `FAIL <step>: <message>` or `SKIP <step>: <message>` pe
 only what an exported copy with no project history cannot check (the uncommitted-change part of step 3); the host
 then re-runs the full gate on its own copy, and that run decides. Guide 04 explains every step.
 
-Besides these two you may run your rule tests and the kernel's read-only commands; none needs a key:
+Besides these two you may run your rule tests and the kernel's read-only commands, from the tree root (`repo/` in
+your workspace, where the kernel's packages are mounted read-only at `decorum/kernel/node_modules`); none needs a
+key:
 
 ```sh
 node decorum/kernel/src/main.ts rulebook check --version-dir decorum/versions/v000-base

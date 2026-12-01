@@ -23,12 +23,22 @@ EVOLVER = REPO_ROOT / "decorum" / "evolver"
 CONTRACTS = EVOLVER / "contracts"
 FIXTURES = CONTRACTS / "fixtures"
 LOOP_FIXTURES = Path(__file__).resolve().parent / "fixtures"
+PHASE1_JOBS = Path(os.environ.get("DECORUM_PHASE1_JOBS", "/Users/tawab/Projects/decorum-phase1-jobs"))
+PHASE1_SUMMARY = Path(os.environ.get("DECORUM_PHASE1_SUMMARY",
+                                     "/Users/tawab/Projects/decorum-phase1-notes/base1-hard20-results.md"))
+
+# The import root of the loop package (`from loop import archive`); see loop/__init__.py. Never loop/ itself.
+import sys  # noqa: E402
+
+if str(EVOLVER) not in sys.path:
+    sys.path.insert(0, str(EVOLVER))
 
 # Environment variables that would let a free test reach a paid model. Their presence is a failure.
 TRIAL_MODEL_KEYS = (
     "MOONSHOT_API_KEY",
     "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY",
+    "CODEX_API_KEY",
     "OPENROUTER_API_KEY",
     "GEMINI_API_KEY",
     "PRIME_API_KEY",
@@ -41,8 +51,34 @@ def pytest_configure(config: pytest.Config) -> None:
         ("needs_m4", "needs tag phase1-m4; deselected by test_all.sh until the tag is an ancestor of HEAD"),
         ("needs_m6a", "needs tag phase1-m6a; deselected by test_all.sh until the tag is an ancestor of HEAD"),
         ("sim_full", "the full simulation and MDE; run by hand (07-test-plan.md section 2)"),
+        ("needs_prime", "needs phase 1 Prime launcher support (notice P1-N1); deselected unless DECORUM_PRIME_SUPPORT=1"),
+        ("needs_phase1_jobs", "reads phase 1's base-1 job folders (loop/replay.py defaults); deselected when absent"),
     ):
         config.addinivalue_line("markers", f"{name}: {text}")
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Deselect (never skip) `needs_prime` tests until phase 1's Prime launcher support lands.
+
+    Phase 1 notice P1-N1 (2026-12-01, docs/PRDs/status/phase1.md): the `run_prime.py` obligations of
+    `contracts/cli.md` section 7 arrive after one evolution run works locally, not at `phase1-m3`. Set
+    DECORUM_PRIME_SUPPORT=1 once that support is merged; test_all.sh needs no change.
+    """
+    if not (PHASE1_JOBS.is_dir() and PHASE1_SUMMARY.is_file()):  # try-proposer.sh's input data, on the owner's host
+        _deselect(config, items, "needs_phase1_jobs")
+    if os.environ.get("DECORUM_PRIME_SUPPORT") == "1":
+        return
+    held = [item for item in items if item.get_closest_marker("needs_prime")]
+    if held:
+        config.hook.pytest_deselected(items=held)
+        items[:] = [item for item in items if not item.get_closest_marker("needs_prime")]
+
+
+def _deselect(config: pytest.Config, items: list[pytest.Item], marker: str) -> None:
+    held = [item for item in items if item.get_closest_marker(marker)]
+    if held:
+        config.hook.pytest_deselected(items=held)
+        items[:] = [item for item in items if not item.get_closest_marker(marker)]
 
 
 @pytest.fixture(autouse=True)
@@ -112,3 +148,25 @@ def normalise_timestamps(text: str) -> str:
 @pytest.fixture
 def normalise() -> object:
     return normalise_timestamps
+
+
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    """Workspaces are read-only outside their four writable folders (02 EA-47 step 7), so a run a test leaves behind
+    (a hold, a failure, a kill) would leave folders pytest cannot delete. At the end of the session every
+    `workspaces/` folder under the base temporary folder is removed through `workspace.remove_path`."""
+    factory = getattr(session.config, "_tmp_path_factory", None)
+    try:
+        base = factory.getbasetemp() if factory is not None else None
+    except (OSError, ValueError):
+        base = None
+    if base is None or not base.is_dir():
+        return
+    from loop import workspace
+
+    for top, dirs, _ in os.walk(base):
+        for name in [d for d in dirs if d == "workspaces"]:
+            dirs.remove(name)
+            try:
+                workspace.remove_path(Path(top) / name)
+            except (OSError, workspace.WorkspaceError):
+                pass
