@@ -1,0 +1,13 @@
+# Q-E1-3 (07): three rounds on the fake backend and the fake proposer, outcomes scripted as flagged, rejected and
+# void. The base never passes the first two tasks of the fixture-20 dataset and always passes the others.
+seed: 7
+label: faux
+versions:
+  v000-base:
+    tasks:
+      instance_fixture__alpha-1111111111111111111111111111111111111111-v0000000000000000000000000000000000000000: {rewards: [0, 0, 0, 0, 0]}
+      instance_fixture__beta-2222222222222222222222222222222222222222-v0000000000000000000000000000000000000000: {rewards: [0, 0, 0, 0, 0]}
+rounds:
+  - {outcome: flagged}
+  - {canary: "rejected:canary_no_activation"}
+  - {full: "void:treatment_unscored"}
