@@ -455,7 +455,18 @@ VERSION=v000-base AUTHORITY_MODEL=openai/gpt-6-luna WORKER_MODEL=openai/gpt-6-lu
   DATASET=base_forum/tasks/datasets/swe-pro-hard-mix-20-14vh-4h-2m.json CONCURRENCY=20 \
   base_forum/.venv-prime/bin/python base_forum/scripts/run_prime.py
 base_forum/.venv-prime/bin/python base_forum/scripts/run_prime.py --resume base_forum/jobs/<job>
+base_forum/.venv-prime/bin/python base_forum/scripts/run_prime.py --regrade base_forum/jobs/<job>/<trial> ...
 ```
+
+`--regrade` grades finished trials again from their saved `model.patch`, in a fresh verifier sandbox with no keys,
+without a new solution attempt; it writes `<trial>/regrade/` (`reward.json`, which readers take over the original,
+the verifier logs, `regrade.json`) and never changes the trial's `result.json` or `verifier/`. With `DRY_RUN=1` it
+lists what it would grade. The verifier applies the patch with `git apply --binary`; a new file of the patch that the
+clean environment has already made itself (Redis's `appendonlydir/` under `/app`, for example) is excluded and named
+in `prime.json` and `result.json` as `verifier_apply.excluded`. Images are imported up to `PRIME_IMAGE_BUILDS` (default
+10) at once, a build that ends `FAILED` is imported once more, and the image cache is one file per user,
+`~/.cache/decorum/prime-images.json` (`PRIME_IMAGE_CACHE`), shared by every `JOBS_DIR`; an older
+`.prime-images.json` beside `JOBS_DIR` is read in once.
 
 The task folders are read from `SWEPRO_DIR` (default `base_forum/.swebench-pro`; a git worktree can point it at the
 main checkout's clone). `BACKEND=prime base_forum/scripts/run_baseline.sh` starts the same runner. Before it makes

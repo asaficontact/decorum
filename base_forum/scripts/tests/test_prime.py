@@ -43,7 +43,9 @@ def plan(tmp_path, n=1, concurrency=3, **extra):
     listing.write_text("task\n" + "\n".join(p.name for p in sorted(root.iterdir())))
     env = {"PRIME_API_KEY": "secret-prime-key", "SWEPRO_DIR": str(root.parents[1]),
            "TASKS": str(listing), "JOBS_DIR": str(tmp_path / "jobs"), "FAUX": "smoke",
-           "JOB_NAME": "prime-test", "CONCURRENCY": str(concurrency), "MIN_WORKERS": "4", "MAX_WORKERS": "4", **extra}
+           "JOB_NAME": "prime-test", "CONCURRENCY": str(concurrency), "MIN_WORKERS": "4", "MAX_WORKERS": "4",
+           # never the developer's own ~/.cache/decorum/prime-images.json
+           "PRIME_IMAGE_CACHE": str(tmp_path / "user-cache/prime-images.json"), **extra}
     env = {k: v for k, v in env.items() if v is not None}
     return rp.create_plan(env), env
 
@@ -489,7 +491,7 @@ def test_image_import_waits_for_vm_build_completion(tmp_path, monkeypatch):
     images = Images()
     image = asyncio.run(rp.Coordinator(job, FakePrime(), images, env, poll=0).image("ghcr.io/org/task:tag"))
     assert image == "prime/account/ready:v1" and images.polls == 3
-    assert all(entry["ready"] for entry in rp.read_json(job.parent / ".prime-images.json").values())
+    assert all(entry["ready"] for entry in rp.read_json(Path(env["PRIME_IMAGE_CACHE"])).values())
 
 
 def test_prime_shell_dispatch_never_requires_local_docker(tmp_path):
@@ -1347,3 +1349,275 @@ def test_the_preflight_error_never_echoes_a_key(tmp_path, monkeypatch):
     with pytest.raises(ValueError) as err:
         asyncio.run(rp.preflight({"PRIME_API_KEY": "sk-secret-123", "HF_TOKEN": "tok-9"}))
     assert "sk-secret-123" not in str(err.value) and "tok-9" not in str(err.value) and "[redacted]" in str(err.value)
+
+
+# ---------------------------------------------------------------------------------------------------- live-pass fixes
+
+
+def git_repo(path):
+    import subprocess
+    path.mkdir()
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(path), *args]).decode().strip()
+    git("init", "-q"); git("config", "user.email", "t@example.test"); git("config", "user.name", "t")
+    return git
+
+
+class LocalGit:
+    """execute_command against a local repository standing in for /app, as the patch-export test does."""
+    def __init__(self, repo, patch):
+        self.repo, self.patch, self.commands = repo, patch, []
+
+    async def execute_command(self, sandbox, command, **kw):
+        import subprocess
+        self.commands.append(command)
+        command = command.replace("cd /app", "cd " + shlex.quote(str(self.repo))).replace("/tmp/decorum-model.patch", str(self.patch))
+        r = subprocess.run(["bash", "-c", command], capture_output=True, text=True)
+        return CommandResponse(stdout=r.stdout, stderr=r.stderr, exit_code=r.returncode)
+
+
+def agent_patch(tmp_path):
+    """A base repository, and the patch of an agent that changed old.txt, added new.txt, and ran tests that left
+    Redis files in the checkout (one in a folder with a space)."""
+    import subprocess
+    work = tmp_path / "work"
+    git = git_repo(work)
+    (work / "old.txt").write_text("old\n")
+    git("add", "-A"); git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    (work / "old.txt").write_text("fixed\n")
+    (work / "new.txt").write_text("solution\n")
+    for rel in ("appendonlydir/appendonly.aof.1.incr.aof", "redis data/dump [1].rdb"):
+        (work / rel).parent.mkdir(parents=True, exist_ok=True)
+        (work / rel).write_bytes(b"agent-time redis bytes\n")
+    patch = tmp_path / "model.patch"
+    env = {**os.environ, "GIT_INDEX_FILE": str(tmp_path / "index")}
+    subprocess.run(["bash", "-c", f"git read-tree {base} && git add -A && git diff --cached --binary {base} > {shlex.quote(str(patch))}"],
+                   cwd=work, env=env, check=True)
+    clean = tmp_path / "clean"
+    subprocess.run(["git", "clone", "-q", str(work), str(clean)], check=True)
+    subprocess.run(["git", "-C", str(clean), "checkout", "-q", base], check=True)
+    return clean, patch
+
+
+def test_verifier_apply_excludes_new_files_the_clean_environment_already_made(tmp_path):
+    clean, patch = agent_patch(tmp_path)
+    for rel in ("appendonlydir/appendonly.aof.1.incr.aof", "redis data/dump [1].rdb"):  # the verifier's own Redis
+        (clean / rel).parent.mkdir(parents=True, exist_ok=True)
+        (clean / rel).write_bytes(b"verifier-time redis bytes\n")
+    job, env = plan(tmp_path)
+    client = LocalGit(clean, patch)
+    applied = asyncio.run(rp.Coordinator(job, client, None, env).apply_patch("sandbox", patch))
+    assert applied == {"excluded": ["appendonlydir/appendonly.aof.1.incr.aof", "redis data/dump [1].rdb"]}
+    assert (clean / "old.txt").read_text() == "fixed\n" and (clean / "new.txt").read_text() == "solution\n"
+    assert (clean / "redis data/dump [1].rdb").read_bytes() == b"verifier-time redis bytes\n"
+    assert "--check" in client.commands[0]
+
+
+def test_verifier_apply_without_conflict_applies_everything(tmp_path):
+    clean, patch = agent_patch(tmp_path)
+    job, env = plan(tmp_path)
+    applied = asyncio.run(rp.Coordinator(job, LocalGit(clean, patch), None, env).apply_patch("sandbox", patch))
+    assert applied == {"excluded": []} and (clean / "appendonlydir/appendonly.aof.1.incr.aof").exists()
+
+
+def test_any_other_apply_error_still_fails(tmp_path):
+    clean, patch = agent_patch(tmp_path)
+    (clean / "old.txt").write_text("something else\n")  # the patch's context no longer matches
+    (clean / "appendonlydir").mkdir()
+    (clean / "appendonlydir/appendonly.aof.1.incr.aof").write_bytes(b"x")
+    job, env = plan(tmp_path)
+    with pytest.raises(RuntimeError, match="old.txt"):
+        asyncio.run(rp.Coordinator(job, LocalGit(clean, patch), None, env).apply_patch("sandbox", patch))
+    assert not (clean / "new.txt").exists()
+
+
+def test_excluded_paths_are_recorded_in_prime_json_and_result_json(tmp_path):
+    job, env = plan(tmp_path)
+    client = FakePrime()
+    patch = (b"diff --git a/appendonlydir/a.aof b/appendonlydir/a.aof\nnew file mode 100644\nindex 0000000..1111111\n"
+             b"Binary files /dev/null and b/appendonlydir/a.aof differ\n")
+    original = client.execute_command
+    async def exec_(sandbox, command, **kw):
+        if "git diff --cached --binary" in command:
+            await original(sandbox, command, **kw)
+            client.files[sandbox]["/tmp/decorum-model.patch"] = patch
+            return CommandResponse(stdout="", stderr="", exit_code=0)
+        if "git apply --binary --check" in command:
+            client.commands.append(command)
+            return CommandResponse(stdout="", stderr="error: appendonlydir/a.aof: already exists in working directory\n", exit_code=1)
+        return await original(sandbox, command, **kw)
+    client.execute_command = exec_
+    run(job, env, client)
+    trial = visible_trials(job)[0]
+    assert any("git apply --binary --exclude=appendonlydir/a.aof /tmp/decorum-model.patch" in c for c in client.commands)
+    assert rp.read_json(trial / "prime.json")["verifier_apply"] == {"excluded": ["appendonlydir/a.aof"]}
+    result = rp.read_json(trial / "result.json")
+    assert result["verifier_apply"] == {"excluded": ["appendonlydir/a.aof"]} and result["verifier_result"]["rewards"]["reward"] == 1
+
+
+def failed_grading_trial(tmp_path):
+    job, env = plan(tmp_path)
+    client = FakePrime(empty=True)  # the verifier produced no usable results
+    run(job, env, client)
+    trial = visible_trials(job)[0]
+    assert rp.read_json(trial / "result.json")["verifier_result"] is None
+    return job, env, trial
+
+
+def test_regrade_grades_a_finished_trial_again_without_touching_its_record(tmp_path, monkeypatch, capsys):
+    job, env, trial = failed_grading_trial(tmp_path)
+    before = {p: p.read_bytes() for p in [trial / "result.json", *sorted((trial / "verifier").rglob("*"))] if p.is_file()}
+    client = FakePrime()
+    monkeypatch.setattr(rp, "prime_clients", fake_clients(client))
+    assert run_main(monkeypatch, {**env, "PRIME_API_KEY": "k"}, ["--regrade", str(trial)]) == 0
+    assert "regraded: " in capsys.readouterr().out
+    reward = rp.read_json(trial / "regrade/reward.json")
+    assert reward["reward"] == 1 and reward["graded_by"] == "prime-regrade" and reward["f2p_passed"] == 1
+    assert (trial / "regrade/verifier/output.json").exists() and rp.read_json(trial / "regrade/regrade.json")["reward"] == 1
+    assert {p: p.read_bytes() for p in before} == before, "the original result and verifier logs are never modified"
+    (request,) = client.requests
+    assert request.secrets == {} and len(client.background) == 1 and "bash /tests/test.sh" in client.background[0][1]
+    assert client.uploads[0] == ("sb-1", "/tmp/decorum-model.patch") and client.deleted == ["sb-1"]
+    assert rp.read_json(trial / "regrade/prime.json")["sandboxes"]["verifier"]["deleted"]
+    # the Evolver's collector takes the regrade over the original
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(ROOT / "decorum/evolver"))
+    import collect
+    assert collect.reward_of(trial, print) == (1, "regrade")
+    with pytest.raises(ValueError, match="already regraded"):
+        rp.regrade_targets([trial])
+
+
+def test_regrade_dry_run_lists_without_any_prime_call(tmp_path, monkeypatch, capsys):
+    job, env, trial = failed_grading_trial(tmp_path)
+    def forbidden(*a, **k):
+        raise AssertionError("a dry run made a Prime call")
+    monkeypatch.setattr(rp, "prime_clients", forbidden)
+    assert run_main(monkeypatch, {"DRY_RUN": "1"}, ["--regrade", str(trial)]) == 0
+    line = json.loads(capsys.readouterr().out.strip().removeprefix("regrade: "))
+    assert line["trial"] == trial.name and line["original_reward"] is None and line["original_exception"] == "RuntimeError"
+    assert not (trial / "regrade").exists()
+
+
+def test_regrade_refuses_unfinished_or_patchless_trials(tmp_path):
+    job, env = plan(tmp_path, n=2)
+    first, second = start(job)
+    with pytest.raises(ValueError, match="has not finished"):
+        rp.regrade_targets([first])
+    rp.save(second / "result.json", {"verifier_result": None})
+    with pytest.raises(ValueError, match="no saved model.patch"):
+        rp.regrade_targets([second])
+
+
+def test_regrade_abort_deletes_its_sandbox(tmp_path, monkeypatch):
+    import signal
+    job, env, trial = failed_grading_trial(tmp_path)
+    client = FakePrime()
+    async def running(sandbox, bg):
+        os.kill(os.getpid(), signal.SIGTERM)
+        await asyncio.sleep(0)
+        return BackgroundJobStatus(job_id=bg.job_id, completed=False)
+    client.get_background_job = running
+    monkeypatch.setattr(rp, "prime_clients", fake_clients(client))
+    assert asyncio.run(rp.regrade_async(rp.regrade_targets([trial]), env, poll=0)) == rp.ABORT_EXIT
+    assert client.deleted == ["sb-1"] and not (trial / "regrade/reward.json").exists()
+    assert rp.read_json(trial / "regrade/prime.json")["sandboxes"]["verifier"]["deleted_by"] == "abort"
+
+
+def test_image_builds_default_to_ten_and_are_bounded(tmp_path):
+    job, env = plan(tmp_path)
+    assert rp.Coordinator(job, FakePrime(), None, env).builds._value == 10
+    assert rp.Coordinator(job, FakePrime(), None, {**env, "PRIME_IMAGE_BUILDS": "20"}).builds._value == 20
+    for bad in ("0", "31", "many"):
+        with pytest.raises(ValueError, match="PRIME_IMAGE_BUILDS"):
+            rp.Coordinator(job, FakePrime(), None, {**env, "PRIME_IMAGE_BUILDS": bad})
+
+
+def test_image_builds_run_ten_at_once(tmp_path, monkeypatch):
+    job, env = plan(tmp_path)
+    monkeypatch.setattr(rp, "pinned_source", lambda s: s)
+    class Images:
+        def __init__(self): self.active = self.peak = 0; self.full = asyncio.Event()
+        async def transfer_image(self, source, **kw):
+            return NS(full_image_path="prime/account/" + kw["image_name"] + ":v1", build_id=source)
+        async def get_build_status(self, build):
+            self.active += 1
+            self.peak = max(self.peak, self.active)
+            if self.active == 10:
+                self.full.set()
+            await asyncio.wait_for(self.full.wait(), 5)
+            self.active -= 1
+            return {"status": "COMPLETED"}
+    images = Images()
+    async def go():
+        c = rp.Coordinator(job, FakePrime(), images, env, poll=0)
+        await asyncio.gather(*(c.image(f"ghcr.io/org/task{i}:tag") for i in range(12)))
+    asyncio.run(go())
+    assert images.peak == 10
+
+
+def ready_images():
+    class Images:
+        def __init__(self): self.calls = []
+        async def transfer_image(self, source, **kw):
+            self.calls.append(source)
+            return NS(full_image_path="prime/account/" + kw["image_name"] + ":v1", build_id="b-" + str(len(self.calls)))
+        async def get_build_status(self, build):
+            return {"status": "COMPLETED"}
+    return Images()
+
+
+def test_the_image_cache_is_shared_across_jobs_dirs_and_reads_the_old_one(tmp_path, monkeypatch):
+    import hashlib
+    monkeypatch.setattr(rp, "pinned_source", lambda s: s)
+    job, env = plan(tmp_path)
+    images = ready_images()
+    asyncio.run(rp.Coordinator(job, FakePrime(), images, env, poll=0).image("ghcr.io/org/a:tag"))
+    # another JOBS_DIR (the Evolver's), the same user cache: no second import
+    other = tmp_path / "evolver-out/jobs/attempt-1"
+    other.mkdir(parents=True)
+    rp.save(other / "config.json", rp.read_json(job / "config.json"))
+    asyncio.run(rp.Coordinator(other, FakePrime(), images, env, poll=0).image("ghcr.io/org/a:tag"))
+    assert images.calls == ["ghcr.io/org/a:tag"]
+    assert (Path(env["PRIME_IMAGE_CACHE"]).parent / "prime-images.json.lock").exists()
+    # tonight's cache beside the old JOBS_DIR is reused once, and an image evicted later is not brought back
+    key = hashlib.sha256(b"secret-prime-key").hexdigest()[:16] + ":personal:ghcr.io/org/old:tag"
+    rp.save(other.parent / ".prime-images.json", {key: {"source": "ghcr.io/org/old:tag", "image": "prime/account/old:v1",
+                                                       "build_id": "b-old", "ready": True}})
+    c = rp.Coordinator(other, FakePrime(), images, env, poll=0)
+    assert asyncio.run(c.image("ghcr.io/org/old:tag")) == "prime/account/old:v1" and len(images.calls) == 1
+    shared = rp.read_json(Path(env["PRIME_IMAGE_CACHE"]))
+    assert key in shared
+    del shared[key]
+    rp.save(Path(env["PRIME_IMAGE_CACHE"]), shared)
+    assert key not in c.read_image_cache()
+    # by default one per-user file
+    env.pop("PRIME_IMAGE_CACHE")
+    assert rp.Coordinator(job, FakePrime(), None, env).image_cache == Path.home() / ".cache/decorum/prime-images.json"
+
+
+def test_a_failed_image_build_is_imported_once_more_and_recorded(tmp_path, monkeypatch):
+    monkeypatch.setattr(rp, "pinned_source", lambda s: s)
+    job, env = plan(tmp_path)
+    class Images:
+        def __init__(self, statuses): self.calls, self.statuses = [], statuses
+        async def transfer_image(self, source, **kw):
+            self.calls.append(source)
+            return NS(full_image_path="prime/account/x:v1", build_id=f"build-{len(self.calls)}")
+        async def get_build_status(self, build):
+            return self.statuses[build]
+    folder = tmp_path / "trial"
+    folder.mkdir()
+    images = Images({"build-1": {"status": "FAILED"}, "build-2": {"status": "COMPLETED"}})
+    state = {}
+    c = rp.Coordinator(job, FakePrime(), images, env, poll=0)
+    assert asyncio.run(c.image("ghcr.io/org/web:tag", trial=folder, state=state)) == "prime/account/x:v1"
+    assert len(images.calls) == 2
+    assert [(b["build_id"], b["status"], b["error_message"]) for b in state["image_builds"]] == \
+        [("build-1", "FAILED", None), ("build-2", "COMPLETED", None)]
+    images = Images({"build-1": {"status": "FAILED", "errorMessage": "layer pull failed"}, "build-2": {"status": "FAILED"}})
+    state = {}
+    with pytest.raises(RuntimeError, match="failed 2 times.*build-2 FAILED: no message"):
+        asyncio.run(rp.Coordinator(job, FakePrime(), images, env, poll=0).image("ghcr.io/org/other:tag", trial=folder, state=state))
+    assert state["image_builds"][0]["error_message"] == "layer pull failed" and len(images.calls) == 2
