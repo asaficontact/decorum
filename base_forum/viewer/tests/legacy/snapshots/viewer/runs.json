@@ -1,0 +1,737 @@
+{
+ "request": "/api/runs",
+ "status": 200,
+ "body": {
+  "now": "<now>",
+  "runs": [
+   {
+    "job": "faux-smoke-peer-review",
+    "backend": "local",
+    "name": null,
+    "benchmark": "",
+    "mode": "peer-review",
+    "rulebook": "base-0",
+    "authority_model": "moonshotai/kimi-k2.7-code",
+    "worker_model": "moonshotai/kimi-k2.7-code",
+    "workers": 2,
+    "dataset": {
+     "ref": "legacy-smoke@bcf08825cd17",
+     "slug": "legacy-smoke",
+     "name": "Legacy smoke",
+     "changed": false
+    },
+    "faux": true,
+    "started_at": "2026-12-01T00:17:47.915000+00:00",
+    "finished_at": "2026-12-01T00:17:48.386000+00:00",
+    "status": "finished",
+    "planned": 1,
+    "pending": 0,
+    "counts": {
+     "running": 0,
+     "passed": 1,
+     "not_passed": 0,
+     "ungraded": 0,
+     "failed": 0
+    },
+    "cost_usd": 0.0222,
+    "trials": [
+     {
+      "job": "faux-smoke-peer-review",
+      "backend": "local",
+      "phase": null,
+      "sandboxes": {},
+      "trial": "smoke-task__PeerRvA",
+      "task": "smoke-task",
+      "title": "Write the smoke files",
+      "description": "Each agent writes and commits its own smoke file.",
+      "language": "markdown",
+      "repository": "example/smoke",
+      "status": "finished",
+      "started_at": "2026-12-01T00:17:47.956Z",
+      "ended_at": "2026-12-01T00:17:48.386Z",
+      "duration_sec": 0.5,
+      "cost_usd": 0.0222,
+      "reward": 1.0,
+      "graded_by": "pier",
+      "tests": {},
+      "replay": false,
+      "end_reason": "peer_review_done",
+      "mode": "peer-review",
+      "rulebook": "base-0",
+      "models": {
+       "authority": "faux/authority",
+       "worker": "faux/worker",
+       "authority_thinking": "high",
+       "worker_thinking": "high"
+      },
+      "evomas": {
+       "topology": "peer-review",
+       "workers": 2,
+       "patches": 2,
+       "applied": true,
+       "same_as": "creator1",
+       "recovered": null
+      },
+      "threads": 4,
+      "posts": 5,
+      "workers": 6,
+      "epoch": 0,
+      "problem": null,
+      "superseded": false
+     }
+    ],
+    "earlier": [],
+    "retry": {
+     "tasks": [],
+     "in_progress": false,
+     "log": null,
+     "command": "python3 <BASE_FORUM>/scripts/retry_failed.py <FIXTURES>/pier-jobs/faux-smoke-peer-review"
+    },
+    "task_ids": [
+     "smoke-task"
+    ]
+   },
+   {
+    "job": "faux-smoke-vote",
+    "backend": "local",
+    "name": null,
+    "benchmark": "",
+    "mode": "vote",
+    "rulebook": "base-0",
+    "authority_model": "moonshotai/kimi-k2.7-code",
+    "worker_model": "moonshotai/kimi-k2.7-code",
+    "workers": 3,
+    "dataset": {
+     "ref": "legacy-smoke@bcf08825cd17",
+     "slug": "legacy-smoke",
+     "name": "Legacy smoke",
+     "changed": false
+    },
+    "faux": true,
+    "started_at": "2026-12-01T00:17:46.641000+00:00",
+    "finished_at": "2026-12-01T00:17:47.228000+00:00",
+    "status": "finished",
+    "planned": 1,
+    "pending": 0,
+    "counts": {
+     "running": 0,
+     "passed": 1,
+     "not_passed": 0,
+     "ungraded": 0,
+     "failed": 0
+    },
+    "cost_usd": 0.0166,
+    "trials": [
+     {
+      "job": "faux-smoke-vote",
+      "backend": "local",
+      "phase": null,
+      "sandboxes": {},
+      "trial": "smoke-task__V0teAAA",
+      "task": "smoke-task",
+      "title": "Write the smoke files",
+      "description": "Each agent writes and commits its own smoke file.",
+      "language": "markdown",
+      "repository": "example/smoke",
+      "status": "finished",
+      "started_at": "2026-12-01T00:17:46.678Z",
+      "ended_at": "2026-12-01T00:17:47.228Z",
+      "duration_sec": 0.6,
+      "cost_usd": 0.0166,
+      "reward": 1.0,
+      "graded_by": "pier",
+      "tests": {},
+      "replay": false,
+      "end_reason": "vote_done",
+      "mode": "vote",
+      "rulebook": "base-0",
+      "models": {
+       "authority": "faux/authority",
+       "worker": "faux/worker",
+       "authority_thinking": "high",
+       "worker_thinking": "high"
+      },
+      "evomas": {
+       "topology": "vote",
+       "workers": 3,
+       "patches": 3,
+       "applied": true,
+       "same_as": "worker1",
+       "recovered": null
+      },
+      "threads": 2,
+      "posts": 1,
+      "workers": 3,
+      "epoch": 0,
+      "problem": null,
+      "superseded": false
+     }
+    ],
+    "earlier": [],
+    "retry": {
+     "tasks": [],
+     "in_progress": false,
+     "log": null,
+     "command": "python3 <BASE_FORUM>/scripts/retry_failed.py <FIXTURES>/pier-jobs/faux-smoke-vote"
+    },
+    "task_ids": [
+     "smoke-task"
+    ]
+   },
+   {
+    "job": "faux-smoke-single",
+    "backend": "local",
+    "name": null,
+    "benchmark": "",
+    "mode": "single",
+    "rulebook": "base-0",
+    "authority_model": "moonshotai/kimi-k2.7-code",
+    "worker_model": null,
+    "workers": null,
+    "dataset": {
+     "ref": "legacy-smoke@bcf08825cd17",
+     "slug": "legacy-smoke",
+     "name": "Legacy smoke",
+     "changed": false
+    },
+    "faux": true,
+    "started_at": "2026-12-01T00:17:45.770000+00:00",
+    "finished_at": "2026-12-01T00:17:45.934000+00:00",
+    "status": "finished",
+    "planned": 1,
+    "pending": 0,
+    "counts": {
+     "running": 0,
+     "passed": 1,
+     "not_passed": 0,
+     "ungraded": 0,
+     "failed": 0
+    },
+    "cost_usd": 0.0047,
+    "trials": [
+     {
+      "job": "faux-smoke-single",
+      "backend": "local",
+      "phase": null,
+      "sandboxes": {},
+      "trial": "smoke-task__S1nglEA",
+      "task": "smoke-task",
+      "title": "Write the smoke files",
+      "description": "Each agent writes and commits its own smoke file.",
+      "language": "markdown",
+      "repository": "example/smoke",
+      "status": "finished",
+      "started_at": "2026-12-01T00:17:45.809Z",
+      "ended_at": "2026-12-01T00:17:45.934Z",
+      "duration_sec": 0.2,
+      "cost_usd": 0.0047,
+      "reward": 1.0,
+      "graded_by": "pier",
+      "tests": {},
+      "replay": false,
+      "end_reason": "authority_done",
+      "mode": "single",
+      "rulebook": "base-0",
+      "models": {
+       "authority": "faux/authority",
+       "worker": null,
+       "authority_thinking": "high",
+       "worker_thinking": null
+      },
+      "evomas": null,
+      "threads": 0,
+      "posts": 0,
+      "workers": 0,
+      "epoch": 0,
+      "problem": null,
+      "superseded": false
+     }
+    ],
+    "earlier": [],
+    "retry": {
+     "tasks": [],
+     "in_progress": false,
+     "log": null,
+     "command": "python3 <BASE_FORUM>/scripts/retry_failed.py <FIXTURES>/pier-jobs/faux-smoke-single"
+    },
+    "task_ids": [
+     "smoke-task"
+    ]
+   },
+   {
+    "job": "faux-smoke-forum",
+    "backend": "local",
+    "name": null,
+    "benchmark": "",
+    "mode": "forum",
+    "rulebook": "base-0",
+    "authority_model": "moonshotai/kimi-k2.7-code",
+    "worker_model": "moonshotai/kimi-k2.7-code",
+    "workers": null,
+    "dataset": {
+     "ref": "legacy-smoke@bcf08825cd17",
+     "slug": "legacy-smoke",
+     "name": "Legacy smoke",
+     "changed": false
+    },
+    "faux": true,
+    "started_at": "2026-12-01T00:17:44.898000+00:00",
+    "finished_at": "2026-12-01T00:17:45.083000+00:00",
+    "status": "finished",
+    "planned": 1,
+    "pending": 0,
+    "counts": {
+     "running": 0,
+     "passed": 1,
+     "not_passed": 0,
+     "ungraded": 0,
+     "failed": 0
+    },
+    "cost_usd": 0.0527,
+    "trials": [
+     {
+      "job": "faux-smoke-forum",
+      "backend": "local",
+      "phase": null,
+      "sandboxes": {},
+      "trial": "smoke-task__Fo7rumA",
+      "task": "smoke-task",
+      "title": "Write the smoke files",
+      "description": "Each agent writes and commits its own smoke file.",
+      "language": "markdown",
+      "repository": "example/smoke",
+      "status": "finished",
+      "started_at": "2026-12-01T00:17:44.938Z",
+      "ended_at": "2026-12-01T00:17:45.083Z",
+      "duration_sec": 0.2,
+      "cost_usd": 0.0527,
+      "reward": 1.0,
+      "graded_by": "pier",
+      "tests": {},
+      "replay": false,
+      "end_reason": "authority_done",
+      "mode": "forum",
+      "rulebook": "base-0",
+      "models": {
+       "authority": "faux/authority",
+       "worker": "faux/worker",
+       "authority_thinking": "high",
+       "worker_thinking": "high"
+      },
+      "evomas": null,
+      "threads": 1,
+      "posts": 3,
+      "workers": 3,
+      "epoch": 0,
+      "problem": null,
+      "superseded": false
+     }
+    ],
+    "earlier": [],
+    "retry": {
+     "tasks": [],
+     "in_progress": false,
+     "log": null,
+     "command": "python3 <BASE_FORUM>/scripts/retry_failed.py <FIXTURES>/pier-jobs/faux-smoke-forum"
+    },
+    "task_ids": [
+     "smoke-task"
+    ]
+   },
+   {
+    "job": "peer-review-difficult-20-20261030T145311Z",
+    "backend": "prime",
+    "name": null,
+    "benchmark": "SWE-bench Pro",
+    "mode": "peer-review",
+    "rulebook": "base-0",
+    "authority_model": "moonshotai/kimi-k2.7-code",
+    "worker_model": "moonshotai/kimi-k2.7-code",
+    "workers": "4",
+    "dataset": {
+     "ref": "swe-pro-hard-mix-20-14vh-4h-2m@8d02c6a1daca",
+     "slug": "swe-pro-hard-mix-20-14vh-4h-2m",
+     "name": "SWE Pro Hard Mix 20 (14VH-4H-2M)",
+     "changed": false
+    },
+    "faux": false,
+    "started_at": "2026-10-30T14:53:12.016760+00:00",
+    "finished_at": "2026-10-30T18:51:52.371951+00:00",
+    "status": "finished",
+    "planned": 1,
+    "pending": 0,
+    "counts": {
+     "running": 0,
+     "passed": 0,
+     "not_passed": 1,
+     "ungraded": 0,
+     "failed": 0
+    },
+    "cost_usd": 5.0336,
+    "trials": [
+     {
+      "job": "peer-review-difficult-20-20261030T145311Z",
+      "backend": "prime",
+      "phase": "failed",
+      "sandboxes": {
+       "agent": {
+        "id": "fj2xxzyn673ztyws2dtmk1kv",
+        "deleted": true,
+        "image": "prime/<redacted>/decorum-0ccd5c45b656a71003d528cb:v1"
+       }
+      },
+      "trial": "instance_NodeBB__NodeBB-f1a80d48cc45877fcbadf34c2345dd9__92f52cbe",
+      "task": "instance_NodeBB__NodeBB-f1a80d48cc45877fcbadf34c2345dd9709722c7f-v4fbcfae8b15e4ce5d132c408bca69ebb9cf146ed",
+      "title": null,
+      "description": null,
+      "language": null,
+      "repository": "NodeBB/NodeBB",
+      "status": "finished",
+      "started_at": "2026-10-30T15:30:49.691Z",
+      "ended_at": "2026-10-30T15:50:09.298Z",
+      "duration_sec": 1159.6,
+      "cost_usd": 5.0336,
+      "reward": 0.0,
+      "graded_by": "regrade",
+      "tests": {
+       "f2p_passed": 0,
+       "f2p_total": 16,
+       "p2p_passed": 0,
+       "p2p_total": 20
+      },
+      "replay": false,
+      "end_reason": "signal",
+      "mode": "peer-review",
+      "rulebook": "base-0",
+      "models": {
+       "authority": "moonshotai/kimi-k2.7-code",
+       "worker": "moonshotai/kimi-k2.7-code",
+       "authority_thinking": "medium",
+       "worker_thinking": "medium"
+      },
+      "evomas": {
+       "topology": "peer-review",
+       "workers": 4,
+       "patches": 4,
+       "applied": false,
+       "same_as": null,
+       "recovered": null
+      },
+      "threads": 1,
+      "posts": 0,
+      "workers": 4,
+      "epoch": 0,
+      "problem": "Agent did not complete: Creator3 ran a broad pkill command matching the shared orchestration process. The runtime received SIGTERM before review/revision/aggregation; no final solution was submitted.",
+      "superseded": false
+     }
+    ],
+    "earlier": [
+     {
+      "job": "peer-review-difficult-20-20261030T145311Z",
+      "backend": "prime",
+      "phase": "finished",
+      "sandboxes": {
+       "agent": {
+        "id": "chy5j8ptipv1klbajpffk6jd",
+        "deleted": true,
+        "image": "prime/<redacted>/decorum-0ccd5c45b656a71003d528cb:v1"
+       },
+       "verifier": {
+        "id": "dnskkqexqcuw3pxhyfa1o2dx",
+        "deleted": true,
+        "image": "prime/<redacted>/decorum-0ccd5c45b656a71003d528cb:v1"
+       }
+      },
+      "trial": "instance_NodeBB__NodeBB-f1a80d48cc45877fcbadf34c2345dd9__2f60e8b8",
+      "task": "instance_NodeBB__NodeBB-f1a80d48cc45877fcbadf34c2345dd9709722c7f-v4fbcfae8b15e4ce5d132c408bca69ebb9cf146ed",
+      "title": null,
+      "description": null,
+      "language": null,
+      "repository": "NodeBB/NodeBB",
+      "status": "finished",
+      "started_at": "2026-10-30T17:11:45.082Z",
+      "ended_at": "2026-10-30T17:24:03.336Z",
+      "duration_sec": 738.3,
+      "cost_usd": 3.2414,
+      "reward": 0.0,
+      "graded_by": "prime",
+      "tests": {
+       "f2p_passed": 0,
+       "f2p_total": 16,
+       "p2p_passed": 20,
+       "p2p_total": 20
+      },
+      "replay": false,
+      "end_reason": "signal",
+      "mode": "peer-review",
+      "rulebook": "base-0",
+      "models": {
+       "authority": "moonshotai/kimi-k2.7-code",
+       "worker": "moonshotai/kimi-k2.7-code",
+       "authority_thinking": "medium",
+       "worker_thinking": "medium"
+      },
+      "evomas": {
+       "topology": "peer-review",
+       "workers": 4,
+       "patches": 4,
+       "applied": false,
+       "same_as": null,
+       "recovered": null
+      },
+      "threads": 1,
+      "posts": 0,
+      "workers": 4,
+      "epoch": 0,
+      "problem": null,
+      "superseded": true,
+      "reason": "Non-scoring diagnostic recovery excluded after original agent-caused SIGTERM was identified",
+      "retried_at": "2026-10-30T17:29:41.223198+00:00"
+     }
+    ],
+    "retry": null,
+    "task_ids": [
+     "instance_NodeBB__NodeBB-f1a80d48cc45877fcbadf34c2345dd9709722c7f-v4fbcfae8b15e4ce5d132c408bca69ebb9cf146ed"
+    ]
+   },
+   {
+    "job": "majority-voting-difficult-20-20261030T120744Z",
+    "backend": "prime",
+    "name": null,
+    "benchmark": "SWE-bench Pro",
+    "mode": "vote",
+    "rulebook": "base-0",
+    "authority_model": "moonshotai/kimi-k2.7-code",
+    "worker_model": "moonshotai/kimi-k2.7-code",
+    "workers": "4",
+    "dataset": {
+     "ref": "swe-pro-hard-mix-20-14vh-4h-2m@8d02c6a1daca",
+     "slug": "swe-pro-hard-mix-20-14vh-4h-2m",
+     "name": "SWE Pro Hard Mix 20 (14VH-4H-2M)",
+     "changed": false
+    },
+    "faux": false,
+    "started_at": "2026-10-30T12:07:44.575099+00:00",
+    "finished_at": "2026-10-30T13:26:43.697156+00:00",
+    "status": "finished",
+    "planned": 1,
+    "pending": 0,
+    "counts": {
+     "running": 0,
+     "passed": 1,
+     "not_passed": 0,
+     "ungraded": 0,
+     "failed": 0
+    },
+    "cost_usd": 1.1251,
+    "trials": [
+     {
+      "job": "majority-voting-difficult-20-20261030T120744Z",
+      "backend": "prime",
+      "phase": "failed",
+      "sandboxes": {
+       "agent": {
+        "id": "t2aaep73geqp4328nsiw7l6j",
+        "deleted": true,
+        "image": "prime/<redacted>/decorum-d5c72c08da8a73885f180ae7:v1"
+       },
+       "verifier": {
+        "id": "pr99k1b0mdf3dd2hr1v0qoum",
+        "deleted": true,
+        "image": "prime/<redacted>/decorum-d5c72c08da8a73885f180ae7:v1"
+       }
+      },
+      "trial": "instance_NodeBB__NodeBB-00c70ce7b0541cfc94afe567921d766__fb40e75d",
+      "task": "instance_NodeBB__NodeBB-00c70ce7b0541cfc94afe567921d7668cdc8f4ac-vnan",
+      "title": null,
+      "description": null,
+      "language": null,
+      "repository": "NodeBB/NodeBB",
+      "status": "finished",
+      "started_at": "2026-10-30T12:09:53.855Z",
+      "ended_at": "2026-10-30T12:28:23.612Z",
+      "duration_sec": 1109.8,
+      "cost_usd": 1.1251,
+      "reward": 1.0,
+      "graded_by": "regrade",
+      "tests": {
+       "f2p_passed": 2,
+       "f2p_total": 2,
+       "p2p_passed": 0,
+       "p2p_total": 0
+      },
+      "replay": false,
+      "end_reason": "vote_no_patch",
+      "mode": "vote",
+      "rulebook": "base-0",
+      "models": {
+       "authority": "moonshotai/kimi-k2.7-code",
+       "worker": "moonshotai/kimi-k2.7-code",
+       "authority_thinking": "medium",
+       "worker_thinking": "medium"
+      },
+      "evomas": {
+       "topology": "vote",
+       "workers": 4,
+       "patches": 4,
+       "applied": false,
+       "same_as": null,
+       "recovered": "git apply --recount"
+      },
+      "threads": 2,
+      "posts": 1,
+      "workers": 4,
+      "epoch": 0,
+      "problem": "Original grading error, superseded by explicit regrade: RuntimeError: Remote command exited 1: /tmp/decorum-model.patch:18: trailing whitespace. *2 /tmp/decorum-model.patch:19: trailing whitespace. $6 /tmp/decorum-model.patch:20: trailing whitespace. SELECT /tmp/decorum-model.patch:21: trailing whitespace. $1 /tmp/decorum-model.patch:22: trailing w",
+      "superseded": false
+     }
+    ],
+    "earlier": [],
+    "retry": null,
+    "task_ids": [
+     "instance_NodeBB__NodeBB-00c70ce7b0541cfc94afe567921d7668cdc8f4ac-vnan"
+    ]
+   },
+   {
+    "job": "forum-difficult-20-20261030T053219Z",
+    "backend": "prime",
+    "name": null,
+    "benchmark": "SWE-bench Pro",
+    "mode": "forum",
+    "rulebook": "base-0",
+    "authority_model": "moonshotai/kimi-k2.7-code",
+    "worker_model": "moonshotai/kimi-k2.7-code",
+    "workers": null,
+    "dataset": {
+     "ref": "swe-pro-hard-mix-20-14vh-4h-2m@8d02c6a1daca",
+     "slug": "swe-pro-hard-mix-20-14vh-4h-2m",
+     "name": "SWE Pro Hard Mix 20 (14VH-4H-2M)",
+     "changed": false
+    },
+    "faux": false,
+    "started_at": "2026-10-30T05:32:20.033197+00:00",
+    "finished_at": "2026-10-30T06:55:06.928498+00:00",
+    "status": "finished",
+    "planned": 2,
+    "pending": 0,
+    "counts": {
+     "running": 0,
+     "passed": 1,
+     "not_passed": 0,
+     "ungraded": 0,
+     "failed": 1
+    },
+    "cost_usd": 1.6989,
+    "trials": [
+     {
+      "job": "forum-difficult-20-20261030T053219Z",
+      "backend": "prime",
+      "phase": "finished",
+      "sandboxes": {
+       "agent": {
+        "id": "mcs1nvp2cy3vei6cg2lrsh33",
+        "deleted": true,
+        "image": "prime/<redacted>/decorum-b61b80e814c816ce72e79564:v1"
+       },
+       "verifier": {
+        "id": "f7we3rogyzbd45r9nc6kjop2",
+        "deleted": true,
+        "image": "prime/<redacted>/decorum-b61b80e814c816ce72e79564:v1"
+       }
+      },
+      "trial": "instance_internetarchive__openlibrary-e8084193a895d8ee8__6d7df537",
+      "task": "instance_internetarchive__openlibrary-e8084193a895d8ee81200f49093389a3887479ce-ve8c8d62a2b60610a3c4631f5f23ed866bada9818",
+      "title": null,
+      "description": null,
+      "language": null,
+      "repository": "internetarchive/openlibrary",
+      "status": "finished",
+      "started_at": "2026-10-30T06:08:18.571Z",
+      "ended_at": "2026-10-30T06:14:41.548Z",
+      "duration_sec": 383,
+      "cost_usd": 0.3874,
+      "reward": 1.0,
+      "graded_by": "prime",
+      "tests": {
+       "f2p_passed": 1,
+       "f2p_total": 1,
+       "p2p_passed": 58,
+       "p2p_total": 58
+      },
+      "replay": false,
+      "end_reason": "authority_done",
+      "mode": "forum",
+      "rulebook": "base-0",
+      "models": {
+       "authority": "moonshotai/kimi-k2.7-code",
+       "worker": "moonshotai/kimi-k2.7-code",
+       "authority_thinking": "medium",
+       "worker_thinking": "medium"
+      },
+      "evomas": null,
+      "threads": 5,
+      "posts": 4,
+      "workers": 4,
+      "epoch": 0,
+      "problem": null,
+      "superseded": false
+     },
+     {
+      "job": "forum-difficult-20-20261030T053219Z",
+      "backend": "prime",
+      "phase": "failed",
+      "sandboxes": {
+       "agent": {
+        "id": "fay4rhm1ditt4c78qq4oie8r",
+        "deleted": true,
+        "image": "prime/<redacted>/decorum-870c0e64b57c34db8f0f47ed:v1"
+       },
+       "verifier": {
+        "id": "okt4izv3vexxkd3hwy790udt",
+        "deleted": true,
+        "image": "prime/<redacted>/decorum-870c0e64b57c34db8f0f47ed:v1"
+       }
+      },
+      "trial": "instance_NodeBB__NodeBB-445b70deda20201b7d9a68f7224da75__42f6e0a3",
+      "task": "instance_NodeBB__NodeBB-445b70deda20201b7d9a68f7224da751b3db728c-v4fbcfae8b15e4ce5d132c408bca69ebb9cf146ed",
+      "title": null,
+      "description": null,
+      "language": null,
+      "repository": "NodeBB/NodeBB",
+      "status": "failed",
+      "started_at": "2026-10-30T05:35:57.794Z",
+      "ended_at": "2026-10-30T05:58:40.558Z",
+      "duration_sec": 1362.8,
+      "cost_usd": 1.3115,
+      "reward": null,
+      "graded_by": null,
+      "tests": {},
+      "replay": false,
+      "end_reason": "authority_done",
+      "mode": "forum",
+      "rulebook": "base-0",
+      "models": {
+       "authority": "moonshotai/kimi-k2.7-code",
+       "worker": "moonshotai/kimi-k2.7-code",
+       "authority_thinking": "medium",
+       "worker_thinking": "medium"
+      },
+      "evomas": null,
+      "threads": 5,
+      "posts": 4,
+      "workers": 4,
+      "epoch": 0,
+      "problem": "Grading failed: RuntimeError: Verifier produced no usable test results; no solution grade assigned",
+      "superseded": false
+     }
+    ],
+    "earlier": [],
+    "retry": null,
+    "task_ids": [
+     "instance_NodeBB__NodeBB-445b70deda20201b7d9a68f7224da751b3db728c-v4fbcfae8b15e4ce5d132c408bca69ebb9cf146ed",
+     "instance_internetarchive__openlibrary-e8084193a895d8ee81200f49093389a3887479ce-ve8c8d62a2b60610a3c4631f5f23ed866bada9818"
+    ]
+   }
+  ]
+ }
+}

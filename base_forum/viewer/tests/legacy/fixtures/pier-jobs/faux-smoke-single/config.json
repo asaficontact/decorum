@@ -1,0 +1,60 @@
+{
+    "job_name": "faux-smoke-single",
+    "jobs_dir": "/redacted/decorum/base_forum/jobs",
+    "n_attempts": 1,
+    "timeout_multiplier": 1.0,
+    "debug": false,
+    "n_concurrent_trials": 1,
+    "quiet": false,
+    "retry": {
+        "max_retries": 0
+    },
+    "environment": {
+        "type": "docker",
+        "import_path": null,
+        "force_build": false,
+        "delete": true,
+        "mounts": null,
+        "env": {},
+        "kwargs": {}
+    },
+    "verifier": {
+        "override_timeout_sec": null,
+        "max_timeout_sec": null,
+        "env": {},
+        "disable": false
+    },
+    "metrics": [],
+    "agents": [
+        {
+            "name": null,
+            "import_path": "decorum_pier:DecorumSingle",
+            "model_name": "moonshotai/kimi-k2.7-code",
+            "override_timeout_sec": null,
+            "override_setup_timeout_sec": null,
+            "max_timeout_sec": null,
+            "kwargs": {
+                "rulebook": "base-0",
+                "authority_thinking": "high",
+                "commit": false,
+                "wall_clock_sec": 2880,
+                "faux": "smoke",
+                "dataset": "legacy-smoke@bcf08825cd17"
+            },
+            "env": {}
+        }
+    ],
+    "datasets": [
+        {
+            "path": "tasks",
+            "name": null,
+            "version": null,
+            "ref": null,
+            "task_names": [
+                "smoke-task"
+            ]
+        }
+    ],
+    "tasks": [],
+    "artifacts": []
+}

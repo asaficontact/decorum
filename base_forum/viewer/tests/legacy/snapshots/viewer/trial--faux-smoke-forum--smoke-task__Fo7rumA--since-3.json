@@ -1,0 +1,391 @@
+{
+ "request": "/api/trial?job=faux-smoke-forum&trial=smoke-task__Fo7rumA&since=3",
+ "status": 200,
+ "body": {
+  "trial": {
+   "job": "faux-smoke-forum",
+   "backend": "local",
+   "phase": null,
+   "sandboxes": {},
+   "trial": "smoke-task__Fo7rumA",
+   "task": "smoke-task",
+   "title": "Write the smoke files",
+   "description": "Each agent writes and commits its own smoke file.",
+   "language": "markdown",
+   "repository": "example/smoke",
+   "status": "finished",
+   "started_at": "2026-12-01T00:17:44.938Z",
+   "ended_at": "2026-12-01T00:17:45.083Z",
+   "duration_sec": 0.2,
+   "cost_usd": 0.0527,
+   "reward": 1.0,
+   "graded_by": "pier",
+   "tests": {},
+   "replay": false,
+   "end_reason": "authority_done",
+   "mode": "forum",
+   "rulebook": "base-0",
+   "models": {
+    "authority": "faux/authority",
+    "worker": "faux/worker",
+    "authority_thinking": "high",
+    "worker_thinking": "high"
+   },
+   "evomas": null,
+   "threads": 1,
+   "posts": 3,
+   "workers": 3,
+   "epoch": 0,
+   "problem": null
+  },
+  "instruction": "Write smoke files.\n",
+  "events": [
+   {
+    "kind": "assigned",
+    "assignment": {
+     "id": "A3",
+     "thread": "T1",
+     "worker": "w3",
+     "persona": "A quiet writer.",
+     "instructions": "Write DECORUM_SMOKE_w3.md, post in T1, then finish.",
+     "status": "working",
+     "assignedAt": "2026-12-01T00:17:44.960Z"
+    },
+    "seq": 4,
+    "at": "2026-12-01T00:17:44.960Z"
+   },
+   {
+    "kind": "post",
+    "post": {
+     "id": "P1",
+     "thread": "T1",
+     "author": "w1",
+     "text": "w1: wrote DECORUM_SMOKE_w1.md",
+     "mentions": [],
+     "at": "2026-12-01T00:17:44.966Z"
+    },
+    "seq": 5,
+    "at": "2026-12-01T00:17:44.966Z"
+   },
+   {
+    "kind": "finished",
+    "assignment": {
+     "id": "A1",
+     "thread": "T1",
+     "worker": "w1",
+     "persona": "A careful writer.",
+     "instructions": "Write DECORUM_SMOKE_w1.md, post in T1, then finish.",
+     "status": "finished",
+     "assignedAt": "2026-12-01T00:17:44.955Z",
+     "finishedAt": "2026-12-01T00:17:44.967Z",
+     "summary": "w1 wrote its file."
+    },
+    "seq": 6,
+    "at": "2026-12-01T00:17:44.967Z"
+   },
+   {
+    "kind": "post",
+    "post": {
+     "id": "P2",
+     "thread": "T1",
+     "author": "w2",
+     "text": "w2: wrote DECORUM_SMOKE_w2.md",
+     "mentions": [],
+     "at": "2026-12-01T00:17:44.970Z"
+    },
+    "seq": 7,
+    "at": "2026-12-01T00:17:44.970Z"
+   },
+   {
+    "kind": "finished",
+    "assignment": {
+     "id": "A2",
+     "thread": "T1",
+     "worker": "w2",
+     "persona": "A terse writer.",
+     "instructions": "Write DECORUM_SMOKE_w2.md, post in T1, then finish.",
+     "status": "finished",
+     "assignedAt": "2026-12-01T00:17:44.958Z",
+     "finishedAt": "2026-12-01T00:17:44.971Z",
+     "summary": "w2 wrote its file."
+    },
+    "seq": 8,
+    "at": "2026-12-01T00:17:44.971Z"
+   },
+   {
+    "kind": "post",
+    "post": {
+     "id": "P3",
+     "thread": "T1",
+     "author": "w3",
+     "text": "w3: wrote DECORUM_SMOKE_w3.md",
+     "mentions": [],
+     "at": "2026-12-01T00:17:44.972Z"
+    },
+    "seq": 9,
+    "at": "2026-12-01T00:17:44.972Z"
+   },
+   {
+    "kind": "finished",
+    "assignment": {
+     "id": "A3",
+     "thread": "T1",
+     "worker": "w3",
+     "persona": "A quiet writer.",
+     "instructions": "Write DECORUM_SMOKE_w3.md, post in T1, then finish.",
+     "status": "finished",
+     "assignedAt": "2026-12-01T00:17:44.960Z",
+     "finishedAt": "2026-12-01T00:17:44.973Z",
+     "summary": "w3 wrote its file."
+    },
+    "seq": 10,
+    "at": "2026-12-01T00:17:44.973Z"
+   },
+   {
+    "kind": "thread_closed",
+    "thread": {
+     "id": "T1",
+     "title": "Smoke files",
+     "goal": "Each worker writes its own smoke file.",
+     "owner": "authority",
+     "participants": [
+      "authority",
+      "w1",
+      "w2",
+      "w3"
+     ],
+     "status": "closed",
+     "openedAt": "2026-12-01T00:17:44.954Z",
+     "closedAt": "2026-12-01T00:17:45.033Z",
+     "closingSummary": "Both files written."
+    },
+    "seq": 11,
+    "at": "2026-12-01T00:17:45.033Z"
+   }
+  ],
+  "next": 11,
+  "epoch": 0,
+  "agents": [
+   {
+    "name": "authority",
+    "role": "authority",
+    "model": "faux/authority",
+    "thread": null,
+    "persona": null,
+    "state": "finished",
+    "cost_usd": 0.0,
+    "calls": 12,
+    "actions": [
+     {
+      "tool": "grep",
+      "detail": "a",
+      "at": "2026-12-01T00:17:44.940Z",
+      "forum": false,
+      "result": ".git/COMMIT_EDITMSG:1: base [1 matches limit reached. Use limit=2 for more, or refine pattern]",
+      "error": false
+     },
+     {
+      "tool": "find",
+      "detail": "*",
+      "at": "2026-12-01T00:17:44.940Z",
+      "forum": false,
+      "result": ".git/ [1 results limit reached. Use limit=2 for more, or refine pattern]",
+      "error": false
+     },
+     {
+      "tool": "open_thread",
+      "detail": "",
+      "at": "2026-12-01T00:17:44.953Z",
+      "forum": true,
+      "result": "Opened T1 \"Smoke files\".",
+      "error": false
+     },
+     {
+      "tool": "assign_workers",
+      "detail": "T1",
+      "at": "2026-12-01T00:17:44.955Z",
+      "forum": true,
+      "result": "Started w1, w2, w3 on T1. Their messages will reach you as they post or finish.",
+      "error": false
+     },
+     {
+      "tool": "wait",
+      "detail": "",
+      "at": "2026-12-01T00:17:44.964Z",
+      "forum": true,
+      "result": "[forum] New message: [T1] w1: w1: wrote DECORUM_SMOKE_w1.md",
+      "error": false
+     },
+     {
+      "tool": "wait",
+      "detail": "",
+      "at": "2026-12-01T00:17:44.967Z",
+      "forum": true,
+      "result": "[forum] New message: [T1] w1 finished its assignment: w1 wrote its file.",
+      "error": false
+     },
+     {
+      "tool": "wait",
+      "detail": "",
+      "at": "2026-12-01T00:17:44.968Z",
+      "forum": true,
+      "result": "[forum] New message: [T1] w2: w2: wrote DECORUM_SMOKE_w2.md",
+      "error": false
+     },
+     {
+      "tool": "wait",
+      "detail": "",
+      "at": "2026-12-01T00:17:44.971Z",
+      "forum": true,
+      "result": "[forum] New message: [T1] w2 finished its assignment: w2 wrote its file.",
+      "error": false
+     },
+     {
+      "tool": "wait",
+      "detail": "",
+      "at": "2026-12-01T00:17:44.971Z",
+      "forum": true,
+      "result": "[forum] New message: [T1] w3: w3: wrote DECORUM_SMOKE_w3.md",
+      "error": false
+     },
+     {
+      "tool": "wait",
+      "detail": "",
+      "at": "2026-12-01T00:17:44.973Z",
+      "forum": true,
+      "result": "[forum] New message: [T1] w3 finished its assignment: w3 wrote its file.",
+      "error": false
+     },
+     {
+      "tool": "bash",
+      "detail": "git add -A && git commit -qm 'authority: smoke' && git log --oneline -1",
+      "at": "2026-12-01T00:17:44.974Z",
+      "forum": false,
+      "result": "1707523 authority: smoke",
+      "error": false
+     },
+     {
+      "tool": "close_thread",
+      "detail": "T1",
+      "at": "2026-12-01T00:17:45.033Z",
+      "forum": true,
+      "result": "Closed T1.",
+      "error": false
+     }
+    ],
+    "last_text": "Done: both workers wrote their files; committed."
+   },
+   {
+    "name": "w1",
+    "role": "worker",
+    "model": "faux/worker",
+    "thread": "T1",
+    "persona": "A careful writer.",
+    "state": "finished",
+    "cost_usd": 0.0,
+    "calls": 4,
+    "actions": [
+     {
+      "tool": "write",
+      "detail": "DECORUM_SMOKE_w1.md",
+      "at": "2026-12-01T00:17:44.963Z",
+      "forum": false,
+      "result": "Successfully wrote to DECORUM_SMOKE_w1.md",
+      "error": false
+     },
+     {
+      "tool": "post",
+      "detail": "T1",
+      "at": "2026-12-01T00:17:44.965Z",
+      "forum": true,
+      "result": "Posted P1 in T1.",
+      "error": false
+     },
+     {
+      "tool": "finish",
+      "detail": "",
+      "at": "2026-12-01T00:17:44.967Z",
+      "forum": true,
+      "result": "Finished; the authority has your report. End your turn now.",
+      "error": false
+     }
+    ],
+    "last_text": "Finished."
+   },
+   {
+    "name": "w2",
+    "role": "worker",
+    "model": "faux/worker",
+    "thread": "T1",
+    "persona": "A terse writer.",
+    "state": "finished",
+    "cost_usd": 0.0,
+    "calls": 4,
+    "actions": [
+     {
+      "tool": "write",
+      "detail": "DECORUM_SMOKE_w2.md",
+      "at": "2026-12-01T00:17:44.964Z",
+      "forum": false,
+      "result": "Successfully wrote to DECORUM_SMOKE_w2.md",
+      "error": false
+     },
+     {
+      "tool": "post",
+      "detail": "T1",
+      "at": "2026-12-01T00:17:44.970Z",
+      "forum": true,
+      "result": "Posted P2 in T1.",
+      "error": false
+     },
+     {
+      "tool": "finish",
+      "detail": "",
+      "at": "2026-12-01T00:17:44.971Z",
+      "forum": true,
+      "result": "Finished; the authority has your report. End your turn now.",
+      "error": false
+     }
+    ],
+    "last_text": "Finished."
+   },
+   {
+    "name": "w3",
+    "role": "worker",
+    "model": "faux/worker",
+    "thread": "T1",
+    "persona": "A quiet writer.",
+    "state": "finished",
+    "cost_usd": 0.0,
+    "calls": 4,
+    "actions": [
+     {
+      "tool": "write",
+      "detail": "DECORUM_SMOKE_w3.md",
+      "at": "2026-12-01T00:17:44.964Z",
+      "forum": false,
+      "result": "Successfully wrote to DECORUM_SMOKE_w3.md",
+      "error": false
+     },
+     {
+      "tool": "post",
+      "detail": "T1",
+      "at": "2026-12-01T00:17:44.972Z",
+      "forum": true,
+      "result": "Posted P3 in T1.",
+      "error": false
+     },
+     {
+      "tool": "finish",
+      "detail": "",
+      "at": "2026-12-01T00:17:44.973Z",
+      "forum": true,
+      "result": "Finished; the authority has your report. End your turn now.",
+      "error": false
+     }
+    ],
+    "last_text": "Finished."
+   }
+  ]
+ }
+}

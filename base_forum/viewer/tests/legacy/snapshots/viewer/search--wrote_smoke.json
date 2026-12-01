@@ -1,0 +1,56 @@
+{
+ "request": "/api/search?q=wrote+smoke",
+ "status": 200,
+ "body": {
+  "q": "wrote smoke",
+  "hits": [
+   {
+    "job": "faux-smoke-forum",
+    "run": "faux-smoke-forum",
+    "trial": "smoke-task__Fo7rumA",
+    "task": "smoke-task",
+    "title": "Write the smoke files",
+    "earlier": false,
+    "at": "2026-12-01T00:17:44.972Z",
+    "kind": "post",
+    "author": "w3",
+    "role": "implementer",
+    "thread": "T1",
+    "thread_title": "Smoke files",
+    "text": "w3: wrote DECORUM_SMOKE_w3.md"
+   },
+   {
+    "job": "faux-smoke-forum",
+    "run": "faux-smoke-forum",
+    "trial": "smoke-task__Fo7rumA",
+    "task": "smoke-task",
+    "title": "Write the smoke files",
+    "earlier": false,
+    "at": "2026-12-01T00:17:44.970Z",
+    "kind": "post",
+    "author": "w2",
+    "role": "implementer",
+    "thread": "T1",
+    "thread_title": "Smoke files",
+    "text": "w2: wrote DECORUM_SMOKE_w2.md"
+   },
+   {
+    "job": "faux-smoke-forum",
+    "run": "faux-smoke-forum",
+    "trial": "smoke-task__Fo7rumA",
+    "task": "smoke-task",
+    "title": "Write the smoke files",
+    "earlier": false,
+    "at": "2026-12-01T00:17:44.966Z",
+    "kind": "post",
+    "author": "w1",
+    "role": "implementer",
+    "thread": "T1",
+    "thread_title": "Smoke files",
+    "text": "w1: wrote DECORUM_SMOKE_w1.md"
+   }
+  ],
+  "more": false,
+  "total": 3
+ }
+}

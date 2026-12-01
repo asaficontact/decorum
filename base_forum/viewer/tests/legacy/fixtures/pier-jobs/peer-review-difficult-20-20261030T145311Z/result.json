@@ -1,0 +1,10 @@
+{
+    "started_at": "2026-10-30T14:53:12.016760+00:00",
+    "finished_at": "2026-10-30T18:51:52.371951+00:00",
+    "n_total_trials": 1,
+    "stats": {
+        "n_pending_trials": 0,
+        "n_running_trials": 0,
+        "n_cancelled_trials": 0
+    }
+}

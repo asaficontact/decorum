@@ -16,8 +16,21 @@ Coding agents such as Claude Code and Codex now work as teams: a main agent spaw
 |---|---|
 | [`docs/proposal/`](docs/proposal/) | Project proposal: NeurIPS 2026 style LaTeX (`main.tex`, `figure.tex`, `references.bib`) and the compiled `main.pdf` |
 | [`docs/literature_review/`](docs/literature_review/) | Literature review in 7 themes, with notes, BibTeX and PDFs per theme, a merged `references.bib`, and `VALIDATION.md` |
+| [`docs/mid_term_report/`](docs/mid_term_report/) | Mid-term report |
+| [`docs/PRDs/`](docs/PRDs/) | Planning documents: phase 1 (kernel, rules, rulebook), phase 2 (the Evolver), the parallel work plan, and team status files under `status/` |
+| [`base_forum/`](base_forum/) | The implementation: the forum runtime on the pi coding agent (`runtime/`), the Pier adapter, the launchers (`scripts/run_baseline.sh`, `scripts/run_prime.py`), the base rulebook `base-0`, named datasets, and the trace viewer. See [`base_forum/README.md`](base_forum/README.md) |
+| [`decorum/`](decorum/) | Phase 1 and 2 code as it is built: the shared contracts in `evolver/contracts/` (frozen at tag `phase1-contracts`), the kernel's frozen rule API in `kernel/src/api.ts`, and the Evolver's folders |
 
-There is no implementation yet. The harness will be built on the Pi coding agent, with the Claude Agent SDK as the fallback.
+The harness is implemented on the pi coding agent in `base_forum/` and runs on DeepSWE and SWE-bench Pro, with a
+forum mode and three comparison modes (one agent alone, majority vote, peer review). Phase 1 moves its kernel to
+`decorum/kernel`, makes rules into version folders and adds the hook bus; phase 2 builds the Evolver on top. The
+planning documents are in `docs/PRDs/`.
+
+## Tests
+
+```bash
+base_forum/scripts/test_all.sh   # every suite; prints per-suite counts; fails on any failure or skip
+```
 
 ## Building the proposal
 

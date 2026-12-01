@@ -1,0 +1,14 @@
+{
+    "reward": 0,
+    "graded_by": "regrade",
+    "f2p_total": 16,
+    "f2p_passed": 0,
+    "p2p_total": 20,
+    "p2p_passed": 0,
+    "classification": "agent_execution_failure",
+    "reason": "Creator3 ran a broad pkill command matching the shared orchestration process. The runtime received SIGTERM before review/revision/aggregation; no final solution was submitted.",
+    "grade_stage": "agent",
+    "checks_executed": 0,
+    "blocked_required_checks": 36,
+    "provenance": "provenance.json"
+}

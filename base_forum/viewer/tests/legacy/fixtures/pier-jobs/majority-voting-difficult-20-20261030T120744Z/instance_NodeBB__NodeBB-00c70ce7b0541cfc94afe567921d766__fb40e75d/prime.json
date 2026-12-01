@@ -1,0 +1,40 @@
+{
+    "phase": "failed",
+    "created_at": "2026-10-30T12:07:44.579591+00:00",
+    "started_at": "2026-10-30T12:07:44.927646+00:00",
+    "task_sha256": "61d86db0e56e3c68ccf89788a569d9f4e766f054350dd579b9bade50cf8fe933",
+    "sandboxes": {
+        "agent": {
+            "id": "t2aaep73geqp4328nsiw7l6j",
+            "deleted": true,
+            "image": "prime/<redacted>/decorum-d5c72c08da8a73885f180ae7:v1"
+        },
+        "verifier": {
+            "id": "pr99k1b0mdf3dd2hr1v0qoum",
+            "deleted": true,
+            "image": "prime/<redacted>/decorum-d5c72c08da8a73885f180ae7:v1"
+        }
+    },
+    "jobs": {
+        "agent": {
+            "launching": true,
+            "started_at": "2026-10-30T12:09:52.997770+00:00",
+            "deadline": 1793365192.997789,
+            "handle": {
+                "job_id": "c0971b2e",
+                "sandbox_id": "t2aaep73geqp4328nsiw7l6j",
+                "stdout_log_file": "/tmp/job_c0971b2e.stdout.log",
+                "stderr_log_file": "/tmp/job_c0971b2e.stderr.log",
+                "exit_file": "/tmp/job_c0971b2e.exit"
+            },
+            "finished_at": "2026-10-30T12:28:24.904046+00:00",
+            "exit_code": 0
+        }
+    },
+    "image_preparing": "prime/<redacted>/decorum-d5c72c08da8a73885f180ae7:v1",
+    "image": "prime/<redacted>/decorum-d5c72c08da8a73885f180ae7:v1",
+    "base_sha": "ae3fa85f40db0dca83d19dda1afb96064dffcc83",
+    "heartbeat": "2026-10-30T12:28:24.751433+00:00",
+    "patch_sha256": "9229d7f9a7e7e7efc789819a28fa8c6751dc6c280b8a828a9d4ddd2c6c031d10",
+    "patch_saved": true
+}

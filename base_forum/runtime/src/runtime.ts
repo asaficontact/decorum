@@ -39,6 +39,8 @@ import {
 	worktreePatch,
 } from "./evomas.ts";
 import { commitAll, createIsolatedWorkspace, headSha, mergeBranch, prepareGit, removeStaleIndexLock, resetToBase } from "./workspace.ts";
+import type { Scheduler, TimerHandle } from "./scheduler.ts";
+import { realScheduler } from "./scheduler.ts";
 
 export const VERSION = "0.1.0";
 
@@ -84,6 +86,12 @@ export interface RuntimeOptions {
 	 * trial never ends with patches and no aggregator to read them.
 	 */
 	aggregatorReserve?: number;
+	/** The clock and the timers (the wall clock, `wait` timeouts, the aggregator's warning, layer ends). Default: the real ones. */
+	scheduler?: Scheduler;
+	/**
+	 * The clock alone, kept from before the scheduler; it overrides the scheduler's now(). Do not combine it with
+	 * `scheduler`: timer delays would be computed on this clock and run on the scheduler's.
+	 */
 	now?: () => number;
 	log?: (line: string) => void;
 }
@@ -192,7 +200,9 @@ const NAME_RE = /^[a-z][a-z0-9-]{0,23}$/;
 export class ForumRuntime implements ForumHost {
 	readonly forum: Forum;
 	readonly rulebook: Rulebook;
-	private readonly o: Required<Omit<RuntimeOptions, "workDir" | "log" | "now">> & { workDir: string; now: () => number; log: (line: string) => void };
+	private readonly o: Required<Omit<RuntimeOptions, "workDir" | "log" | "now" | "scheduler">> & { workDir: string; now: () => number; log: (line: string) => void };
+	/** Every timer the runtime sets goes through this. */
+	private readonly scheduler: Scheduler;
 	private readonly agents = new Map<string, AgentHandle>();
 	private readonly startedAtMs: number;
 	private stopped: string | null = null;
@@ -204,13 +214,14 @@ export class ForumRuntime implements ForumHost {
 	/** assign_workers calls run one at a time: pi runs a message's tool calls in parallel, and the cap and the names must not race. */
 	private assignLock: Promise<unknown> = Promise.resolve();
 	private readonly errors: string[] = [];
-	private wallTimer: NodeJS.Timeout | null = null;
+	private wallTimer: TimerHandle | null = null;
 	/** Vote and peer review: the layer running now, the share of the budget it may spend, and why it was stopped. */
 	private layer: { index: number; end: number; stopped: string | null } | null = null;
 	private evomas: EvomasSummary | null = null;
 
 	constructor(opts: RuntimeOptions) {
-		const now = opts.now ?? Date.now;
+		const scheduler = opts.scheduler ?? realScheduler;
+		const now = opts.now ?? (() => scheduler.now());
 		this.o = {
 			maxAuthorityWakes: 60,
 			maxWorkerNudges: 2,
@@ -228,6 +239,7 @@ export class ForumRuntime implements ForumHost {
 		const ruleWall = opts.rulebook.budget.wall_clock_sec;
 		const wall = opts.wallClockSec !== undefined ? (ruleWall === null ? opts.wallClockSec : Math.min(ruleWall, opts.wallClockSec)) : ruleWall;
 		this.rulebook = { ...opts.rulebook, budget: { ...opts.rulebook.budget, wall_clock_sec: wall } };
+		this.scheduler = scheduler;
 		this.startedAtMs = now();
 		mkdirSync(opts.outDir, { recursive: true });
 		this.forum = new Forum({ logPath: join(opts.outDir, "forum.jsonl"), now: () => new Date(now()) });
@@ -242,7 +254,7 @@ export class ForumRuntime implements ForumHost {
 		const baseSha = headSha(this.o.repo);
 		const wall = this.rulebook.budget.wall_clock_sec;
 		if (wall !== null) {
-			this.wallTimer = setTimeout(() => {
+			this.wallTimer = this.scheduler.setTimeout(() => {
 				const d = checkBudget(this.rulebook, this.state());
 				this.stop(d.ok ? "budget.wall_clock_sec" : d.rule, d.ok ? `Wall clock of ${wall} s reached.` : d.reason);
 			}, wall * 1000);
@@ -278,7 +290,7 @@ export class ForumRuntime implements ForumHost {
 		}
 		if (this.stopped) endReason = this.stopped;
 		await this.stopAll(this.stopped ? this.stopReason : evomas ? `The ${this.o.mode === "vote" ? "vote" : "peer review"} is over.` : "The authority ended the trial.");
-		if (this.wallTimer) clearTimeout(this.wallTimer);
+		if (this.wallTimer) this.scheduler.clearTimeout(this.wallTimer);
 		let autoCommitted = false;
 		let commitsUndone = 0;
 		// An agent's git command killed by a stop can leave index.lock behind; no agent is running now.
@@ -392,7 +404,7 @@ export class ForumRuntime implements ForumHost {
 				answer = this.agents.get(AGGREGATOR)?.answer ?? "";
 				return [r];
 			} finally {
-				if (warn) clearTimeout(warn);
+				if (warn) this.scheduler.clearTimeout(warn);
 			}
 		});
 		e.aggregator.ran = true;
@@ -418,7 +430,7 @@ export class ForumRuntime implements ForumHost {
 				} finally {
 					a.loop = null;
 					a.finished = true;
-					if (warn) clearTimeout(warn);
+					if (warn) this.scheduler.clearTimeout(warn);
 				}
 				again = a.answer;
 				return [];
@@ -457,11 +469,11 @@ export class ForumRuntime implements ForumHost {
 	}
 
 	/** Tell the aggregator, once, shortly before the wall clock ends the trial, to answer now: a cut-off aggregator leaves no patch. */
-	private warnBeforeWallClock(): NodeJS.Timeout | null {
+	private warnBeforeWallClock(): TimerHandle | null {
 		const wall = this.rulebook.budget.wall_clock_sec;
 		if (wall === null) return null;
 		const at = this.startedAtMs + (wall - AGGREGATOR_WARN_SEC) * 1000 - this.o.now();
-		return setTimeout(() => {
+		return this.scheduler.setTimeout(() => {
 			const a = this.agents.get(AGGREGATOR);
 			if (!a?.running) return;
 			this.log(`${AGGREGATOR} warned: ${AGGREGATOR_WARN_SEC} s of the wall clock left`);
@@ -477,12 +489,12 @@ export class ForumRuntime implements ForumHost {
 		const wall = this.rulebook.budget.wall_clock_sec;
 		const atMs = wall === null || end >= 1 ? null : this.startedAtMs + wall * end * 1000 - this.o.now();
 		const timer =
-			atMs === null ? null : setTimeout(() => this.stopLayer(`this layer's share of the wall clock (${Math.round(wall! * end)} s of ${wall} s) is spent; the rest is kept for the layers after it.`), Math.max(0, atMs));
+			atMs === null ? null : this.scheduler.setTimeout(() => this.stopLayer(`this layer's share of the wall clock (${Math.round(wall! * end)} s of ${wall} s) is spent; the rest is kept for the layers after it.`), Math.max(0, atMs));
 		try {
 			const reports = await run();
 			return { reports, stopped: this.layer.stopped };
 		} finally {
-			if (timer) clearTimeout(timer);
+			if (timer) this.scheduler.clearTimeout(timer);
 			this.layer = null;
 		}
 	}
@@ -811,14 +823,14 @@ export class ForumRuntime implements ForumHost {
 		if (this.stopped) return Promise.resolve(`The trial is stopping: ${this.stopReason}`);
 		return new Promise((resolve) => {
 			const done = (out: string) => {
-				clearTimeout(timer);
+				this.scheduler.clearTimeout(timer);
 				a.waiting = null;
 				signal?.removeEventListener("abort", onAbort);
 				this.abort.signal.removeEventListener("abort", onAbort);
 				resolve(out);
 			};
 			const onAbort = () => done(`Stopped while waiting${this.stopped ? `: ${this.stopReason}` : "."}`);
-			const timer = setTimeout(() => done(`No forum message in ${timeoutSec} s. ${this.workerStatusLine()}`), timeoutSec * 1000);
+			const timer = this.scheduler.setTimeout(() => done(`No forum message in ${timeoutSec} s. ${this.workerStatusLine()}`), timeoutSec * 1000);
 			a.waiting = (evs) => done(evs.length ? digest(evs) : `Every worker has stopped. ${this.workerStatusLine()}`);
 			signal?.addEventListener("abort", onAbort, { once: true });
 			this.abort.signal.addEventListener("abort", onAbort, { once: true });

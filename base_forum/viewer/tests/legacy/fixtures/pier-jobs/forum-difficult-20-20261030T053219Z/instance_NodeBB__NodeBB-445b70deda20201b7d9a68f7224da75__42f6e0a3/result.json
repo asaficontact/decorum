@@ -1,0 +1,41 @@
+{
+    "task_name": "instance_NodeBB__NodeBB-445b70deda20201b7d9a68f7224da751b3db728c-v4fbcfae8b15e4ce5d132c408bca69ebb9cf146ed",
+    "config": {
+        "task": {
+            "path": "/redacted/decorum/base_forum/jobs/forum-difficult-20-20261030T053219Z/.tasks/instance_NodeBB__NodeBB-445b70deda20201b7d9a68f7224da751b3db728c-v4fbcfae8b15e4ce5d132c408bca69ebb9cf146ed"
+        },
+        "agent": {
+            "import_path": "decorum_pier:DecorumForum",
+            "model_name": "moonshotai/kimi-k2.7-code",
+            "kwargs": {
+                "rulebook": "/redacted/decorum/base_forum/jobs/forum-difficult-20-20261030T053219Z/.runtime/rulebook.yaml",
+                "worker_model": "moonshotai/kimi-k2.7-code",
+                "authority_thinking": "medium",
+                "worker_thinking": "medium",
+                "commit": false,
+                "min_workers": "4",
+                "max_workers": "4",
+                "max_live_workers": "4",
+                "budget_usd": "10",
+                "dataset": "swe-pro-hard-mix-20-14vh-4h-2m@8d02c6a1daca"
+            }
+        },
+        "backend": "prime"
+    },
+    "backend": "prime",
+    "started_at": "2026-10-30T05:32:20.393094+00:00",
+    "verifier_result": null,
+    "exception_info": {
+        "exception_type": "RuntimeError",
+        "exception_message": "Verifier produced no usable test results; no solution grade assigned"
+    },
+    "agent_execution": {
+        "started_at": "2026-10-30T05:35:56.885845+00:00",
+        "finished_at": "2026-10-30T06:02:28.150884+00:00"
+    },
+    "verifier": {
+        "started_at": "2026-10-30T06:02:39.061284+00:00",
+        "finished_at": "2026-10-30T06:02:47.233887+00:00"
+    },
+    "finished_at": "2026-10-30T06:02:48.053208+00:00"
+}

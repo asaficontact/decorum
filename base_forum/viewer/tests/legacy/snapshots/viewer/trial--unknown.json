@@ -1,0 +1,7 @@
+{
+ "request": "/api/trial?job=faux-smoke-forum&trial=no-such-trial",
+ "status": 404,
+ "body": {
+  "error": "no such trial"
+ }
+}

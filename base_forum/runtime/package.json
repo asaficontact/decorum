@@ -7,7 +7,7 @@
   "engines": { "node": ">=24.5" },
   "bin": { "decorum-forum": "src/main.ts" },
   "scripts": {
-    "test": "node --test test/*.test.ts",
+    "test": "node --import ./test/isolate-git.ts --test test/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

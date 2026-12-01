@@ -1,0 +1,124 @@
+{
+    "id": "10000000-0000-4000-8000-000000000003",
+    "task_name": "tasks/smoke-task",
+    "trial_name": "smoke-task__V0teAAA",
+    "trial_uri": "file:///redacted/decorum/base_forum/jobs/faux-smoke-vote/smoke-task__V0teAAA",
+    "task_id": {
+        "path": "tasks/smoke-task"
+    },
+    "source": "tasks",
+    "task_checksum": "0000000000000000000000000000000000000000000000000000000000000000",
+    "config": {
+        "task": {
+            "path": "tasks/smoke-task",
+            "git_url": null,
+            "git_commit_id": null,
+            "name": null,
+            "ref": null,
+            "overwrite": false,
+            "download_dir": null,
+            "source": "tasks"
+        },
+        "trial_name": "smoke-task__V0teAAA",
+        "trials_dir": "/redacted/decorum/base_forum/jobs/faux-smoke-vote",
+        "timeout_multiplier": 1.0,
+        "agent": {
+            "name": null,
+            "import_path": "decorum_pier:DecorumVote",
+            "model_name": "moonshotai/kimi-k2.7-code",
+            "override_timeout_sec": null,
+            "override_setup_timeout_sec": null,
+            "max_timeout_sec": null,
+            "kwargs": {
+                "rulebook": "base-0",
+                "authority_thinking": "high",
+                "commit": false,
+                "wall_clock_sec": 2880,
+                "faux": "smoke",
+                "dataset": "legacy-smoke@bcf08825cd17",
+                "worker_model": "moonshotai/kimi-k2.7-code",
+                "worker_thinking": "high",
+                "workers": 3
+            },
+            "env": {}
+        },
+        "environment": {
+            "type": "docker",
+            "import_path": null,
+            "force_build": false,
+            "delete": true,
+            "mounts": null,
+            "env": {},
+            "kwargs": {}
+        },
+        "verifier": {
+            "override_timeout_sec": null,
+            "max_timeout_sec": null,
+            "env": {},
+            "disable": false
+        },
+        "artifacts": [],
+        "job_id": "00000000-0000-4000-8000-000000000003"
+    },
+    "agent_info": {
+        "name": "decorum-vote",
+        "version": "0.1.0",
+        "model_info": {
+            "name": "kimi-k2.7-code",
+            "provider": "moonshotai"
+        }
+    },
+    "agent_result": {
+        "n_input_tokens": 20988,
+        "n_cache_tokens": 5368,
+        "n_output_tokens": 220,
+        "cost_usd": 0.016596800000000002,
+        "summarization_count": null,
+        "n_agent_steps": 11,
+        "rollout_details": null,
+        "metadata": {
+            "decorum": {
+                "mode": "vote",
+                "rulebook": "base-0",
+                "end_reason": "vote_done",
+                "auto_committed": false,
+                "workers": 3,
+                "forum": {
+                    "threads": 2,
+                    "posts": 1,
+                    "assignments": 3,
+                    "refusals": 0,
+                    "events": 12
+                },
+                "refusals": 0,
+                "evomas": {
+                    "topology": "vote",
+                    "agents_per_layer": 3,
+                    "patches": 3,
+                    "reports": 3,
+                    "applied": true,
+                    "same_as": "worker1"
+                },
+                "dataset": "legacy-smoke@bcf08825cd17"
+            }
+        }
+    },
+    "verifier_result": {
+        "rewards": {
+            "reward": 1.0
+        }
+    },
+    "exception_info": null,
+    "started_at": "2026-12-01T00:17:46.641Z",
+    "finished_at": "2026-12-01T00:17:47.228Z",
+    "agent_execution": {
+        "started_at": "2026-12-01T00:17:46.641Z",
+        "finished_at": "2026-12-01T00:17:47.228Z"
+    },
+    "verifier": {
+        "started_at": "2026-12-01T00:17:47.228Z",
+        "finished_at": "2026-12-01T00:17:47.228Z"
+    },
+    "n_agent_steps": 11,
+    "step_results": null
+}

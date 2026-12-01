@@ -1,0 +1,337 @@
+{
+  "decorum_version": "0.1.0",
+  "mode": "peer-review",
+  "rulebook": {
+    "name": "base-0",
+    "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+    "visibility": "all",
+    "posting": "all",
+    "workspace": "shared",
+    "closing": "self",
+    "authority": "manager",
+    "budget": {
+      "usd_per_trial": 10,
+      "max_live_workers": 4,
+      "max_workers_total": 6,
+      "min_workers_total": 3,
+      "wall_clock_sec": 9000
+    },
+    "norms": ""
+  },
+  "models": {
+    "authority": "faux/authority",
+    "worker": "faux/worker",
+    "authority_thinking": "high",
+    "worker_thinking": "high"
+  },
+  "repo": "/app",
+  "started_at": "2026-12-01T00:17:47.915Z",
+  "ended_at": "2026-12-01T00:17:48.386Z",
+  "duration_sec": 0.5,
+  "end_reason": "peer_review_done",
+  "base_sha": "a19837327e2803d6d053f56167f04a851e1ee53e",
+  "final_sha": "a19837327e2803d6d053f56167f04a851e1ee53e",
+  "auto_committed": false,
+  "commit_policy": "leave",
+  "commits_undone": 0,
+  "cost_usd": 0.0222493,
+  "tokens": {
+    "input": 20580,
+    "output": 449,
+    "cache_read": 7713,
+    "cache_write": 20582
+  },
+  "llm_calls": 16,
+  "authority_wakes": 0,
+  "agents": [
+    {
+      "name": "creator1",
+      "role": "creator",
+      "model": "faux/worker",
+      "thinking": "high",
+      "cwd": "/tmp/decorum-work/worktrees/creator1",
+      "branch": "decorum/creator1",
+      "session_file": "sessions/creator1/2026-12-01T00-17-48-063Z_01a22ef6-fc1f-72a3-ab0b-f55389c4cf8c.jsonl",
+      "usage": {
+        "input": 4455,
+        "output": 52,
+        "cacheRead": 1503,
+        "cacheWrite": 4455,
+        "costUsd": 0.0047093,
+        "llmCalls": 3,
+        "compactions": 0
+      },
+      "assignment": {
+        "thread": "T1",
+        "persona": "",
+        "instructions": "Write smoke files.",
+        "status": "finished",
+        "summary": "Patch: 1 files (DECORUM_SMOKE_creator1.md), 192 bytes."
+      },
+      "errors": []
+    },
+    {
+      "name": "creator2",
+      "role": "creator",
+      "model": "faux/worker",
+      "thinking": "high",
+      "cwd": "/tmp/decorum-work/worktrees/creator2",
+      "branch": "decorum/creator2",
+      "session_file": "sessions/creator2/2026-12-01T00-17-48-065Z_01a22ef6-fc21-72a3-ab0b-f5552737792e.jsonl",
+      "usage": {
+        "input": 4455,
+        "output": 52,
+        "cacheRead": 1503,
+        "cacheWrite": 4455,
+        "costUsd": 0.0047093,
+        "llmCalls": 3,
+        "compactions": 0
+      },
+      "assignment": {
+        "thread": "T1",
+        "persona": "",
+        "instructions": "Write smoke files.",
+        "status": "finished",
+        "summary": "Patch: 1 files (DECORUM_SMOKE_creator2.md), 192 bytes."
+      },
+      "errors": []
+    },
+    {
+      "name": "reviewer1",
+      "role": "reviewer",
+      "model": "faux/worker",
+      "thinking": "high",
+      "cwd": "/app",
+      "branch": null,
+      "session_file": "sessions/reviewer1/2026-12-01T00-17-48-246Z_01a22ef6-fcd6-72a3-ab0b-f5577b00158c.jsonl",
+      "usage": {
+        "input": 2223,
+        "output": 69,
+        "cacheRead": 831,
+        "cacheWrite": 2224,
+        "costUsd": 0.0024441000000000003,
+        "llmCalls": 2,
+        "compactions": 0
+      },
+      "assignment": {
+        "thread": "T2",
+        "persona": "EvoMAS reviewer: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+        "instructions": "EvoMAS's task query with the 2 reports before it.",
+        "status": "finished",
+        "summary": "Answered with a patch: 1 files."
+      },
+      "errors": []
+    },
+    {
+      "name": "reviewer2",
+      "role": "reviewer",
+      "model": "faux/worker",
+      "thinking": "high",
+      "cwd": "/app",
+      "branch": null,
+      "session_file": "sessions/reviewer2/2026-12-01T00-17-48-247Z_01a22ef6-fcd7-72a3-ab0b-f559fd4f32c7.jsonl",
+      "usage": {
+        "input": 2223,
+        "output": 69,
+        "cacheRead": 831,
+        "cacheWrite": 2224,
+        "costUsd": 0.0024441000000000003,
+        "llmCalls": 2,
+        "compactions": 0
+      },
+      "assignment": {
+        "thread": "T2",
+        "persona": "EvoMAS reviewer: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+        "instructions": "EvoMAS's task query with the 2 reports before it.",
+        "status": "finished",
+        "summary": "Answered with a patch: 1 files."
+      },
+      "errors": []
+    },
+    {
+      "name": "reviser1",
+      "role": "reviser",
+      "model": "faux/worker",
+      "thinking": "high",
+      "cwd": "/app",
+      "branch": null,
+      "session_file": "sessions/reviser1/2026-12-01T00-17-48-256Z_01a22ef6-fce0-72a3-ab0b-f55b734ea1b3.jsonl",
+      "usage": {
+        "input": 2362,
+        "output": 69,
+        "cacheRead": 969,
+        "cacheWrite": 2362,
+        "costUsd": 0.0025969,
+        "llmCalls": 2,
+        "compactions": 0
+      },
+      "assignment": {
+        "thread": "T3",
+        "persona": "EvoMAS reviser: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+        "instructions": "EvoMAS's task query with the 4 reports before it.",
+        "status": "finished",
+        "summary": "Answered with a patch: 1 files."
+      },
+      "errors": []
+    },
+    {
+      "name": "reviser2",
+      "role": "reviser",
+      "model": "faux/worker",
+      "thinking": "high",
+      "cwd": "/app",
+      "branch": null,
+      "session_file": "sessions/reviser2/2026-12-01T00-17-48-257Z_01a22ef6-fce1-72a3-ab0b-f55d184e58cf.jsonl",
+      "usage": {
+        "input": 2362,
+        "output": 69,
+        "cacheRead": 969,
+        "cacheWrite": 2362,
+        "costUsd": 0.0025969,
+        "llmCalls": 2,
+        "compactions": 0
+      },
+      "assignment": {
+        "thread": "T3",
+        "persona": "EvoMAS reviser: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+        "instructions": "EvoMAS's task query with the 4 reports before it.",
+        "status": "finished",
+        "summary": "Answered with a patch: 1 files."
+      },
+      "errors": []
+    },
+    {
+      "name": "aggregator",
+      "role": "aggregator",
+      "model": "faux/authority",
+      "thinking": "high",
+      "cwd": "/app",
+      "branch": null,
+      "session_file": "sessions/aggregator/2026-12-01T00-17-48-263Z_01a22ef6-fce7-72a3-ab0b-f55e034a60d4.jsonl",
+      "usage": {
+        "input": 2500,
+        "output": 69,
+        "cacheRead": 1107,
+        "cacheWrite": 2500,
+        "costUsd": 0.0027487,
+        "llmCalls": 2,
+        "compactions": 0
+      },
+      "assignment": null,
+      "errors": []
+    }
+  ],
+  "forum": {
+    "threads": 4,
+    "posts": 5,
+    "assignments": 6,
+    "refusals": 0,
+    "events": 26
+  },
+  "refusals": [],
+  "evomas": {
+    "topology": "peer-review",
+    "agents_per_layer": 2,
+    "reserve": 0.45,
+    "layers": [
+      {
+        "role": "creator",
+        "kind": "coder",
+        "stopped": null,
+        "reports": [
+          {
+            "agent": "creator1",
+            "ok": true,
+            "report": "diff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex 0000000..413f6bb\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n",
+            "patch_bytes": 192,
+            "files": [
+              "DECORUM_SMOKE_creator1.md"
+            ],
+            "error": null
+          },
+          {
+            "agent": "creator2",
+            "ok": true,
+            "report": "diff --git a/DECORUM_SMOKE_creator2.md b/DECORUM_SMOKE_creator2.md\nnew file mode 100644\nindex 0000000..9a14fc5\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator2.md\n@@ -0,0 +1 @@\n+written by creator2\n",
+            "patch_bytes": 192,
+            "files": [
+              "DECORUM_SMOKE_creator2.md"
+            ],
+            "error": null
+          }
+        ]
+      },
+      {
+        "role": "reviewer",
+        "kind": "reader",
+        "stopped": null,
+        "reports": [
+          {
+            "agent": "reviewer1",
+            "ok": true,
+            "report": "The reports agree; creator1's patch is the cleanest.\n\n```diff\ndiff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex 0000000..413f6bb\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n```",
+            "patch_bytes": 192,
+            "files": [
+              "DECORUM_SMOKE_creator1.md"
+            ],
+            "error": null
+          },
+          {
+            "agent": "reviewer2",
+            "ok": true,
+            "report": "The reports agree; creator1's patch is the cleanest.\n\n```diff\ndiff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex 0000000..413f6bb\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n```",
+            "patch_bytes": 192,
+            "files": [
+              "DECORUM_SMOKE_creator1.md"
+            ],
+            "error": null
+          }
+        ]
+      },
+      {
+        "role": "reviser",
+        "kind": "reader",
+        "stopped": null,
+        "reports": [
+          {
+            "agent": "reviser1",
+            "ok": true,
+            "report": "The reports agree; creator1's patch is the cleanest.\n\n```diff\ndiff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex 0000000..413f6bb\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n```",
+            "patch_bytes": 192,
+            "files": [
+              "DECORUM_SMOKE_creator1.md"
+            ],
+            "error": null
+          },
+          {
+            "agent": "reviser2",
+            "ok": true,
+            "report": "The reports agree; creator1's patch is the cleanest.\n\n```diff\ndiff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex 0000000..413f6bb\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n```",
+            "patch_bytes": 192,
+            "files": [
+              "DECORUM_SMOKE_creator1.md"
+            ],
+            "error": null
+          }
+        ]
+      }
+    ],
+    "aggregator": {
+      "ran": true,
+      "answer_chars": 257,
+      "error": null,
+      "patch_bytes": 192,
+      "patch_files": [
+        "DECORUM_SMOKE_creator1.md"
+      ],
+      "apply": {
+        "applied": true,
+        "method": "git apply",
+        "output": "git apply:"
+      },
+      "same_as": "creator1",
+      "retry": null
+    }
+  },
+  "errors": []
+}
