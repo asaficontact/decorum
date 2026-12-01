@@ -1,0 +1,125 @@
+{
+  "about": "contracts/fixtures/trial-rule-error: task.verify's handler threw once on task.close, so the trial is rule_invalid (valid false) although it ended normally; reward 0.",
+  "job": "fixture-2-20261202T100000Z",
+  "trial": "instance_fixture__beta-222222222__RuleEr1",
+  "overview": {
+    "status": "finished",
+    "reward": 0.0,
+    "schema": 2,
+    "valid": false,
+    "validity": "rule_invalid",
+    "infra_reason": null,
+    "rule_mode": "enforce",
+    "rule_modes": {},
+    "version": "v900-fixture",
+    "rulebook": "base-1",
+    "end_reason": "manager_done",
+    "workers": 2,
+    "threads": 2,
+    "posts": 1,
+    "refusals": 0,
+    "deferrals": 0,
+    "requests": 0,
+    "rule_errors": 1,
+    "plan_tasks": 2,
+    "tasks_closed": 2,
+    "cost_usd": 0.0265,
+    "problem": null
+  },
+  "detail": {
+    "agents": [
+      {
+        "name": "manager",
+        "role": "manager",
+        "state": "finished"
+      },
+      {
+        "name": "m1",
+        "role": "member",
+        "role_card": "implementer",
+        "state": "stopped",
+        "tasks": [
+          "K1"
+        ]
+      },
+      {
+        "name": "m2",
+        "role": "member",
+        "role_card": "tester",
+        "state": "stopped",
+        "tasks": [
+          "K2"
+        ]
+      }
+    ],
+    "plan": {
+      "tasks": [
+        {
+          "id": "K1",
+          "state": "closed",
+          "owner": "m1",
+          "evidence": null
+        },
+        {
+          "id": "K2",
+          "state": "closed",
+          "owner": "m2"
+        }
+      ]
+    },
+    "threads": [
+      {
+        "id": "T1",
+        "type": "general",
+        "posts": 0
+      },
+      {
+        "id": "T2",
+        "type": "work",
+        "title": "beta change",
+        "posts": 1
+      }
+    ],
+    "decisions": [],
+    "decisions_by_rule": {},
+    "requests": [],
+    "rule_errors": [
+      {
+        "seq": 16,
+        "rule": "task.verify",
+        "hook": "task.close",
+        "code": "threw",
+        "member": "m1",
+        "message": "TypeError: Cannot read properties of undefined (reading 'trim')"
+      }
+    ],
+    "validity": {
+      "valid": false,
+      "validity": "rule_invalid",
+      "infra_reason": null,
+      "rule_mode": "enforce",
+      "rule_modes": {}
+    }
+  },
+  "team": {
+    "reward": 0.0,
+    "team": [
+      {
+        "worker": "m1",
+        "role": "implementer",
+        "posts": 1
+      },
+      {
+        "worker": "m2",
+        "role": "tester",
+        "posts": 0
+      }
+    ],
+    "posts_authority": 0,
+    "posts_workers": 1,
+    "refusals": 0,
+    "rule_errors": 1,
+    "valid": false,
+    "validity": "rule_invalid"
+  }
+}
