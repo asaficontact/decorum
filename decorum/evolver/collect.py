@@ -68,6 +68,7 @@ REWARD_PLACES = (("regrade/reward.json", ("reward",), "regrade"),
                  ("verifier/reward.json", ("reward",), "verifier"),
                  ("result.json", ("verifier_result", "rewards", "reward"), "pier"))
 POLL_SEC = 1.0
+OUT_LOCK = ".evaluate.lock"  # held by the call running on an out folder; removed when it ends
 SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)  # end the call: stop the launcher job, then exit 1
 STOP_GRACE_SEC = 10.0  # the host sends SIGKILL 30 s after SIGTERM (02 EA-16); stop the launcher well before
 SCORING_RULES = """scoring rules (contracts/cli.md 5.7, E-16):
@@ -774,10 +775,12 @@ def launch_line(settings: dict[str, str], argv: list[str]) -> str:
     return "launch: " + " ".join(words)
 
 
-# Launcher variables a caller's environment must not carry into a job: BACKEND=prime would turn a local job into a
-# paid Prime run, TASKS / N_TASKS / RULEBOOK would contradict DATASET and VERSION, PRIME_RESUME would resume another
-# job. evaluate.sh sets the settings of cli.md 7.2 itself (TASK_IDS and DRY_RUN only when a job needs them).
-UNSET_FOR_LAUNCHER = ("BACKEND", "TASKS", "N_TASKS", "RULEBOOK", "PRIME_RESUME", "TASK_IDS", "DRY_RUN")
+# Launcher variables a caller's environment must not carry into a job: the settings of cli.md 7.2 (evaluate.sh sets
+# those a job needs itself; a Prime resume needs none), and BACKEND=prime, which would turn a local job into a paid
+# Prime run, TASKS / N_TASKS / RULEBOOK, which would contradict DATASET and VERSION, PRIME_RESUME, another job.
+LAUNCHER_SETTINGS = ("VERSION", "DATASET", "TASK_IDS", "CONCURRENCY", "RULE_MODE", "DRY_RUN", "JOBS_DIR", "JOB_NAME",
+                     "MODE")
+UNSET_FOR_LAUNCHER = LAUNCHER_SETTINGS + ("BACKEND", "TASKS", "N_TASKS", "RULEBOOK", "PRIME_RESUME")
 
 
 def launcher_env(settings: dict[str, str], dry_run: bool) -> dict[str, str]:
@@ -795,32 +798,42 @@ def signal_group(pgid: int, sig: int, leader: subprocess.Popen | None = None) ->
         leader.poll()  # reap our own leader first: a zombie keeps the group id in use
     try:
         os.killpg(pgid, sig)
-    except ProcessLookupError:
-        return False
-    except PermissionError:  # macOS answers EPERM for a group that holds only zombies
+    except (ProcessLookupError, PermissionError):  # no such group; macOS: EPERM for a group of zombies only
         return False
     return True
 
 
-def end_group(pgid: int, leader: subprocess.Popen | None = None) -> None:
-    """SIGTERM a process group, SIGKILL what is left after the grace period; signals to us wait until it is done."""
-    signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
+def end_group(pgid: int, leader: subprocess.Popen | None = None) -> bool:
+    """SIGTERM a process group, SIGKILL what is left after the grace period; signals to us wait until it is done.
+
+    False when the group still answers after a second grace period of SIGKILLs (on Linux a group of zombies does,
+    e.g. under a PID 1 that reaps nothing); the caller logs it and goes on.
+    """
+    held = signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
     try:
         if signal_group(pgid, signal.SIGTERM, leader):
             deadline = time.monotonic() + STOP_GRACE_SEC
             while time.monotonic() < deadline and signal_group(pgid, 0, leader):
                 time.sleep(0.1)
+            deadline = time.monotonic() + STOP_GRACE_SEC
             while signal_group(pgid, signal.SIGKILL, leader):
+                if time.monotonic() >= deadline:
+                    return False
                 time.sleep(0.05)
         if leader is not None:
             leader.wait()
+        return True
     finally:
-        signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
+        signal.pthread_sigmask(signal.SIG_SETMASK, held)
 
 
 def process_start(pid: int) -> str | None:
-    """When a process started (`ps -o lstart`), to tell it from a later process that reuses its pid; None if gone."""
-    r = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True)
+    """When a process started (`ps -o lstart`), to tell it from a later process that reuses its pid; None if gone.
+
+    `ps` runs in the C locale and UTC, so the text does not depend on the caller's locale or time zone.
+    """
+    env = {"LC_ALL": "C", "TZ": "UTC", "PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+    r = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, env=env)
     return r.stdout.strip() or None
 
 
@@ -831,15 +844,21 @@ class LauncherJob:
     was killed outright can end a launcher that outlived it before collecting (`end_orphan_launcher`).
     """
 
-    def __init__(self, argv: list[str], env: dict[str, str], job_dir: Path, record: Path) -> None:
-        self.dir, self.record = job_dir, record
+    def __init__(self, argv: list[str], env: dict[str, str], job_dir: Path, record: Path, log: Log) -> None:
+        self.dir, self.record, self.log = job_dir, record, log
         self.killed = False
         try:
+            # the launcher must not inherit the signals this process holds back while it starts a job
             self.proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=2, stderr=2,
-                                         start_new_session=True)
+                                         start_new_session=True,
+                                         preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS))
         except OSError as e:
             raise Crash(f"the launcher cannot be started: {e}") from None
-        write_json_atomic(record, {"pgid": self.proc.pid, "started": process_start(self.proc.pid)})
+        try:
+            write_json_atomic(record, {"pgid": self.proc.pid, "started": process_start(self.proc.pid)})
+        except BaseException:  # never leave a launcher running without its record
+            self.stop()
+            raise
 
     def running(self) -> bool:
         return self.proc.poll() is None
@@ -850,7 +869,8 @@ class LauncherJob:
     def stop(self) -> None:
         """End what is left of the job's process group."""
         self.killed = self.killed or self.running()
-        end_group(self.proc.pid, self.proc)
+        if not end_group(self.proc.pid, self.proc):
+            self.log(f"the launcher's process group {self.proc.pid} still answers after SIGKILL; going on")
         self.record.unlink(missing_ok=True)
 
 
@@ -861,16 +881,22 @@ def end_orphan_launcher(out: Path, log: Log, dry_run: bool) -> None:
     pid any more (a group id is a pid that cannot be reused while the group exists); a leader pid that now belongs
     to a process with another start time means our group is gone.
     """
-    record = read_dict(out / "launcher.json")
-    if record is None:
+    path = out / "launcher.json"
+    if not path.exists():
         return
-    pgid, started = record.get("pgid"), process_start(record.get("pgid"))
-    if (started is None or started == record.get("started")) and signal_group(pgid, 0):
-        if dry_run:
-            raise UsageError(f"the launcher of an earlier call (process group {pgid}) is still running; "
-                             "a --resume without --dry-run ends it")
-        log(f"ending the launcher of an earlier call that is still running (process group {pgid})")
-        end_group(pgid)
+    record = read_dict(path) or {}
+    pgid = record.get("pgid")
+    if type(pgid) is not int or pgid <= 1:  # 0 and 1 would signal our own group or every process
+        log(f"{path} names no launcher process group ({pgid!r}); ignored")
+    else:
+        started = process_start(pgid)
+        if (started is None or started == record.get("started")) and signal_group(pgid, 0):
+            if dry_run:
+                raise UsageError(f"the launcher of an earlier call (process group {pgid}) is still running; "
+                                 "a --resume without --dry-run ends it")
+            log(f"ending the launcher of an earlier call that is still running (process group {pgid})")
+            if not end_group(pgid):
+                log(f"process group {pgid} still answers after SIGKILL; going on")
     if not dry_run:
         (out / "launcher.json").unlink(missing_ok=True)
 
@@ -1087,28 +1113,38 @@ class Evaluation:
         record = self.call.out / "launcher.json"
         if prime_resume:
             return LauncherJob(launcher_argv(self.call) + ["--resume", str(job_dir)], launcher_env({}, dry_run=False),
-                               job_dir, record)
+                               job_dir, record, self.log)
         settings = launcher_settings(self.call, job, tasks)
-        return LauncherJob(launcher_argv(self.call), launcher_env(settings, dry_run=False), job_dir, record)
+        return LauncherJob(launcher_argv(self.call), launcher_env(settings, dry_run=False), job_dir, record, self.log)
 
     def watch(self, attempt: int, job: FauxJob | LauncherJob) -> list[str]:
         """Collect a job's trials as they finish; end the job on a cap (cli.md 5.4). Returns the tasks collected."""
         collected: list[str] = []
         draining: set[Path] | None = None  # the trials that were running when the cost cap was reached
+        while True:
+            running = job.running()
+            collected += self.sweep(attempt, job.dir, job_ended=not running and not job.killed)
+            if not running:
+                return collected
+            if self.stopped == "max_cost" and draining is None:
+                draining = {p for _, p in trial_folders(job.dir) if p not in self.accounted}
+            if self.stopped == "too_many_invalid" or (draining is not None and draining <= self.accounted):
+                job.stop()
+            else:
+                job.advance()
+
+    def run_job(self, attempt: int, name: str, tasks: list[str], prime_resume: bool) -> list[str]:
+        """Start a job and watch it; the job is ended on every way out, also a stop signal right after its start."""
+        job = None
+        held = signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)  # until the job is in hand
         try:
-            while True:
-                running = job.running()
-                collected += self.sweep(attempt, job.dir, job_ended=not running and not job.killed)
-                if not running:
-                    return collected
-                if self.stopped == "max_cost" and draining is None:
-                    draining = {p for _, p in trial_folders(job.dir) if p not in self.accounted}
-                if self.stopped == "too_many_invalid" or (draining is not None and draining <= self.accounted):
-                    job.stop()
-                else:
-                    job.advance()
+            job = self.start(attempt, name, tasks, prime_resume)
+            signal.pthread_sigmask(signal.SIG_SETMASK, held)
+            return self.watch(attempt, job)
         finally:
-            job.stop()
+            if job is not None:
+                job.stop()
+            signal.pthread_sigmask(signal.SIG_SETMASK, held)
 
     def run_attempt(self, attempt: int) -> None:
         may_prime_resume = self.call.backend == "prime" and self.call.resume
@@ -1122,8 +1158,7 @@ class Evaluation:
                 return
             name, tasks, prime_resume = planned
             may_prime_resume = False
-            job = self.start(attempt, name, tasks, prime_resume)
-            collected = self.watch(attempt, job)
+            collected = self.run_job(attempt, name, tasks, prime_resume)
             if self.stopped:
                 return
             lost = [t for t in tasks if t not in collected]
@@ -1131,11 +1166,23 @@ class Evaluation:
                 raise Crash(f"job {name} ended without trials for {', '.join(lost)}")
 
     def run(self) -> int:
+        """The whole call, under the lock of its out folder: a second call on the same folder exits 2."""
         c = self.call
+        c.out.mkdir(parents=True, exist_ok=True)
+        lock = lock_out(c.out)
+        try:
+            return self.run_locked()
+        finally:
+            (c.out / OUT_LOCK).unlink(missing_ok=True)
+            lock.close()
+
+    def run_locked(self) -> int:
+        c = self.call
+        if not c.resume and c.results_path.exists():
+            raise UsageError(f"{c.out} already holds a results.json (use another --out, or --resume)")
         if c.resume and c.results_path.exists():
             if self.load_recorded():
                 return 0
-        c.out.mkdir(parents=True, exist_ok=True)
         self.log.open(c.out / "evaluate.log")
         self.log(f"evaluate {c.version} ({c.version_sha256[:12]}) on {c.dataset.ref}, backend {c.backend}, mode "
                  f"{c.mode}, rule mode {c.rule_mode}, {c.attempts} attempt(s) of {len(c.tasks)} task(s); out {c.out}")
@@ -1181,6 +1228,28 @@ class Evaluation:
         self.write()
         self.log(f"{'complete' if complete else 'stopped: ' + str(self.stopped)}; results {c.results_path}")
         return 0 if complete else 3
+
+
+def lock_out(out: Path):
+    """Take the exclusive lock `<out>/.evaluate.lock` for one call; UsageError when another call holds it.
+
+    The file is removed when the call ends; a lock taken on a file that was meanwhile removed and re-created by
+    another call is detected by its inode and taken again.
+    """
+    path = out / OUT_LOCK
+    while True:
+        f = path.open("a")
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            f.close()
+            raise UsageError(f"another evaluate.sh call is running on {out} (it holds {path})") from None
+        try:
+            if os.fstat(f.fileno()).st_ino == os.stat(path).st_ino:
+                return f
+        except FileNotFoundError:
+            pass
+        f.close()
 
 
 def append_score(call: Call, summary: dict) -> None:

@@ -24,7 +24,8 @@ from e5_support import (FIXTURE_2, REWARDS, TASK_A, TASK_B, clean_env, copy_vers
 
 from conftest import EVOLVER, REPO_ROOT
 
-LAUNCHER_SETTINGS = ["VERSION", "DATASET", "TASK_IDS", "CONCURRENCY", "RULE_MODE", "JOBS_DIR", "JOB_NAME", "MODE"]
+LAUNCHER_SETTINGS = ["VERSION", "DATASET", "TASK_IDS", "CONCURRENCY", "RULE_MODE", "JOBS_DIR", "JOB_NAME", "MODE",
+                     "DRY_RUN"]
 
 
 def outcomes(r: dict) -> list[tuple[int, str, str, int]]:
@@ -183,9 +184,10 @@ def test_q_e5_6_sigkill_then_resume_ends_the_orphaned_launcher_first(tree, tmp_p
     proc.wait()
     started = [int(x) for x in pids.read_text().split()]
     assert any(alive(pid) for pid in started)  # the launcher outlived evaluate.sh
-    p = evaluate_sh(evaluate_in(tree), *common, "--resume", "--dry-run", env=stub_env(tmp_path))
+    elsewhere = {"TZ": "Asia/Tokyo", "LC_ALL": "fr_FR.UTF-8", "LANG": "fr_FR.UTF-8"}  # the start time still matches
+    p = evaluate_sh(evaluate_in(tree), *common, "--resume", "--dry-run", env=stub_env(tmp_path, **elsewhere))
     assert p.returncode == 2 and "still running" in p.stderr
-    p = evaluate_sh(evaluate_in(tree), *common, "--resume", env=stub_env(tmp_path))
+    p = evaluate_sh(evaluate_in(tree), *common, "--resume", env=stub_env(tmp_path, **elsewhere))
     assert p.returncode == 0, p.stderr
     assert not any(alive(pid) for pid in started)
     r = load(out / "results.json")
@@ -261,6 +263,102 @@ def test_q_e5_6_the_log_file_is_closed_when_a_call_ends(tmp_path, monkeypatch):
     assert collect.evaluate([str(copy_version(tmp_path)), str(FIXTURE_2), "--backend", "faux", "--no-manifest-write",
                              "--out", str(tmp_path / "out")]) == 0
     assert logs and logs[0].file is None and (tmp_path / "out" / "evaluate.log").read_text()
+
+
+def test_q_e5_6_process_start_ignores_the_callers_locale_and_time_zone(monkeypatch):
+    import collect
+
+    here = collect.process_start(os.getpid())
+    for tz, lang in (("Asia/Tokyo", "fr_FR.UTF-8"), ("America/Los_Angeles", "de_DE.UTF-8")):
+        monkeypatch.setenv("TZ", tz)
+        monkeypatch.setenv("LC_ALL", lang)
+        assert collect.process_start(os.getpid()) == here
+
+
+@pytest.mark.parametrize("record", ['{"pgid": 0, "started": "x"}', '{"pgid": 1}', '{"pgid": "123"}',
+                                    '{"pgid": true}', "not json"])
+def test_q_e5_6_a_launcher_record_without_a_real_group_is_ignored_and_removed(tmp_path, monkeypatch, record):
+    import collect
+
+    signalled = []
+    monkeypatch.setattr(collect, "end_group", lambda *a, **k: signalled.append(a) or True)
+    (tmp_path / "launcher.json").write_text(record)
+    collect.end_orphan_launcher(tmp_path, collect.Log(), dry_run=False)
+    assert signalled == [] and not (tmp_path / "launcher.json").exists()
+
+
+def test_q_e5_6_the_sigkill_loop_gives_up_after_a_deadline(monkeypatch):
+    """A group that keeps answering (Linux zombies under a PID 1 that reaps nothing) does not hang the call."""
+    import collect
+
+    monkeypatch.setattr(collect, "STOP_GRACE_SEC", 0.3)
+    monkeypatch.setattr(collect, "signal_group", lambda *a: True)
+    t0 = time.monotonic()
+    assert collect.end_group(999999) is False
+    assert time.monotonic() - t0 < 2
+
+
+def test_q_e5_6_a_launcher_is_never_left_running_without_its_record(tmp_path, monkeypatch):
+    """`ps` missing (or any failure) between the start and the record ends the new group."""
+    import collect
+
+    seen = []
+
+    def no_ps(pid):
+        seen.append(pid)
+        raise FileNotFoundError("ps")
+
+    monkeypatch.setattr(collect, "process_start", no_ps)
+    with pytest.raises(FileNotFoundError):
+        collect.LauncherJob(["sh", "-c", "sleep 60 & wait"], dict(os.environ), tmp_path / "job",
+                            tmp_path / "launcher.json", collect.Log())
+    assert seen and not collect.signal_group(seen[0], 0) and not (tmp_path / "launcher.json").exists()
+
+
+def test_q_e5_6_a_stop_signal_right_after_a_job_starts_ends_it(tmp_path, monkeypatch):
+    import collect
+    from e5_support import make_call
+
+    call = make_call(tmp_path / "out", backend="local")
+    monkeypatch.setattr(collect, "launcher_argv", lambda _call: ["sh", "-c", "sleep 60 & wait"])
+    ev = collect.Evaluation(call, collect.Log())
+    started = []
+    real_start = collect.Evaluation.start
+
+    def start_then_signal(self, *args):
+        job = real_start(self, *args)
+        started.append(job.proc.pid)
+        signal.pthread_kill(threading.main_thread().ident, signal.SIGTERM)  # held back until the job is in hand
+        return job
+
+    def handler(signum, _frame):
+        raise collect.Terminated(signal.Signals(signum).name)
+
+    monkeypatch.setattr(collect.Evaluation, "start", start_then_signal)
+    previous = signal.signal(signal.SIGTERM, handler)
+    try:
+        (tmp_path / "out").mkdir()
+        with pytest.raises(collect.Terminated):
+            ev.run_job(1, "attempt-1", call.tasks, False)
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    assert started and not collect.signal_group(started[0], 0)
+    assert not (tmp_path / "out" / "launcher.json").exists()
+
+
+def test_q_e5_6_a_second_call_on_the_same_out_folder_exits_2(tree, tmp_path):
+    v900 = copy_version(tmp_path)
+    out = tmp_path / "out"
+    common = [str(v900), str(FIXTURE_2), "--backend", "local", "--allow-unlocked", "--no-manifest-write", "--out",
+              str(out)]
+    first = subprocess.Popen([str(evaluate_in(tree)), *common], env=stub_env(tmp_path, STUB_DELAY="2"),
+                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    wait_for(lambda: (out / "launcher.json").exists())
+    p = evaluate_sh(evaluate_in(tree), *common, "--resume", env=stub_env(tmp_path))
+    assert p.returncode == 2 and "another evaluate.sh call is running" in p.stderr
+    assert first.wait(timeout=60) == 0  # the first call was not disturbed
+    assert sorted(x.name for x in out.iterdir()) == ["evaluate.log", "jobs", "results.json"]
+    assert len(stub_calls(tmp_path)) == 1
 
 
 KILLER = r"""
@@ -350,9 +448,11 @@ def test_q_e5_7_prime_resume_uses_the_runners_own_resume(tree, tmp_path):
     job = out / "jobs" / "attempt-1"
     assert p.stdout.splitlines()[0] == f"launch: {shlex.quote(sys.executable)} " \
                                        f"{tree / 'base_forum' / 'scripts' / 'run_prime.py'} --resume {job}"
-    p = evaluate_sh(evaluate_in(tree), *common, "--resume", env=stub_env(tmp_path))
+    callers = {k: "from-the-caller" for k in LAUNCHER_SETTINGS} | {"BACKEND": "local"}
+    p = evaluate_sh(evaluate_in(tree), *common, "--resume", env=stub_env(tmp_path, **callers))
     assert p.returncode == 0, p.stderr
-    assert stub_calls(tmp_path)[-1]["argv"] == ["--resume", str(job)]
+    last = stub_calls(tmp_path)[-1]
+    assert (last["argv"], last["settings"], last["leaked"]) == (["--resume", str(job)], {}, {})
     r = load(out / "results.json")
     validate_results(r)
     assert outcomes(r) == [(1, TASK_A, "passed", 0), (1, TASK_B, "passed", 0)]

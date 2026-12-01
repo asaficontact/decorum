@@ -66,8 +66,11 @@ decorum/evolver/evaluate.sh decorum/evolver/contracts/fixtures/v900-fixture \
 A real evaluation (needs Docker or Prime and a model key; costs money):
 
 ```
-decorum/evolver/evaluate.sh v000-base base_forum/tasks/datasets/ansible-smoke.json --backend local --max-cost-usd 5   # needs a key
-decorum/evolver/evaluate.sh v000-base decorum/evolver/splits/evolve-20.json --backend prime --attempts 1 --retry-infra 1 --max-cost-usd 45   # needs a key
+# needs a key:
+decorum/evolver/evaluate.sh v000-base base_forum/tasks/datasets/ansible-smoke.json --backend local --max-cost-usd 5
+# needs a key:
+decorum/evolver/evaluate.sh v000-base decorum/evolver/splits/evolve-20.json --backend prime --attempts 1 \
+  --retry-infra 1 --max-cost-usd 45
 ```
 
 ### What a call writes
@@ -75,10 +78,16 @@ decorum/evolver/evaluate.sh v000-base decorum/evolver/splits/evolve-20.json --ba
 The out folder (default `decorum/evolver/results/<version>/<slug>@<hash>/<UTC time>/`, or `--out`) holds
 `results.json`, `evaluate.log` (the collector's log; it states the scoring rules) and `jobs/<job>/`, the launcher's
 job folders: `attempt-<k>`, `attempt-<k>-retry-<r>` for a retry round, `attempt-<k>-resume-<r>` for a resume. The
-collector copies nothing out of a trial folder. While a `local` or `prime` job runs, `launcher.json` names the
-launcher's process group, so that a `--resume` after `evaluate.sh` itself was killed outright ends a launcher that
-outlived it before collecting (a `--resume --dry-run` refuses instead); it is removed when the job ends. Without `--no-manifest-write`, a complete call on a whole dataset
-(no `--tasks`) also appends one entry to the version's `manifest.json` `scores`.
+collector copies nothing out of a trial folder. Two more files exist only while a call runs:
+
+- `.evaluate.lock`, held by the call for its whole run: a second call on the same out folder (for example a
+  `--resume` started while the first still runs) exits 2. It is removed when the call ends.
+- `launcher.json`, while a `local` or `prime` job runs: it names the launcher's process group, so that a `--resume`
+  after `evaluate.sh` itself was killed outright ends a launcher that outlived it before collecting (a
+  `--resume --dry-run` refuses instead). It is removed when the job ends.
+
+Without `--no-manifest-write`, a complete call on a whole dataset (no `--tasks`) also appends one entry to the
+version's `manifest.json` `scores`.
 
 ### `results.json`
 

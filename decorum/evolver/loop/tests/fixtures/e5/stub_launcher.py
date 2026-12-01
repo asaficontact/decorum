@@ -76,6 +76,9 @@ def main(argv: list[str]) -> int:
                                 "leaked": leaked}) + "\n")
     if argv[:1] == ["--resume"]:
         job = Path(argv[1])
+        if settings.get("DRY_RUN"):
+            print(f"plan: resume {job}", flush=True)
+            return 0
         record = json.loads((job / "config.json").read_text())
         tasks, version_dir, rule_mode = record["stub_tasks"], record["stub_version"], record["stub_rule_mode"]
         done = {json.loads((p / "config.json").read_text())["task"]["path"].rsplit("/", 1)[1]
