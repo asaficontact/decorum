@@ -70,7 +70,7 @@ export interface TextNormaliser {
 }
 
 /** Placeholders for paths, hashes and ids, and canonical forum ids, for every string of one trial. */
-export function textNormaliser(roots: Record<string, string>, ids: Map<string, string>): TextNormaliser {
+export function textNormaliser(roots: Record<string, string>, ids: Map<string, string>, schema2 = false): TextNormaliser {
 	const pairs: Array<[string, string]> = Object.entries(roots).map(([name, p]) => [p, `<${name.replace(/~real$/, "")}>`]);
 	pairs.sort((a, b) => b[0].length - a[0].length);
 	const tmpRoots = new Set<string>([tmpdir()]);
@@ -83,7 +83,8 @@ export function textNormaliser(roots: Record<string, string>, ids: Map<string, s
 	tmpRoots.add("/tmp");
 	tmpRoots.add("/private/tmp");
 	const tmpRe = new RegExp(`(?:${[...tmpRoots].sort((a, b) => b.length - a.length).map(escapeRe).join("|")})/[^\\s"'\`/:]+`, "g");
-	const idRe = /\b([TPA])(\d+)\b/g;
+	// schema 2 (forum mode from M4) adds request ids (R1); its tasks (K1, plan order) are deterministic and kept
+	const idRe = schema2 ? /\b([TPR])(\d+)\b/g : /\b([TPA])(\d+)\b/g;
 	const f = ((text: string): string => {
 		let s = text;
 		for (const [p, name] of pairs) s = s.split(p).join(name);
@@ -94,6 +95,8 @@ export function textNormaliser(roots: Record<string, string>, ids: Map<string, s
 		s = s.replace(/\btool:\d+:[a-z0-9]+\b/g, "<toolcall>").replace(/\b(?:call|toolu|fc)_[A-Za-z0-9]{8,}\b/g, "<toolcall>");
 		// process ids
 		s = s.replace(/\b(pid|PID)([ =:]+)\d+\b/g, "$1$2<pid>");
+		// schema 2: SHA-256 hashes (kernel, version, system prompts) change with any kernel or prompt edit
+		if (schema2) s = s.replace(/\b[0-9a-f]{64}\b/g, "<sha256>");
 		// commit hashes (and git's abbreviated blob hashes): 7 to 40 lowercase hex digits
 		s = s.replace(/\b[0-9a-f]{7,40}\b/g, "<sha>");
 		s = s.replace(idRe, (m) => ids.get(m) ?? m);
@@ -184,6 +187,81 @@ export function normaliseEvents(events: ForumEvent[], text: TextNormaliser): Tra
 	});
 }
 
+// ---------- schema 2 events (forum mode from M4) ----------
+
+/** Timestamps in schema 2 events (top level, threads, tasks, posts), and `message_seq` (a routing's reference to another event's seq). */
+const EVENT2_TIME_KEYS = new Set(["seq", "at", "opened_at", "closed_at", "created_at", "started_at", "decided_at", "expires_at", "message_seq"]);
+
+type Ev2 = Record<string, any>;
+
+/**
+ * The agent a schema 2 event belongs to: a post's author; else its actor, unless that is the kernel, when the
+ * member the event is about (member_spawned, task_started, thread_joined, task_stalled) or else "kernel".
+ */
+export function agentOfEvent2(ev: Ev2): string {
+	if (ev.kind === "post") return String(ev.post?.author ?? "kernel");
+	const actor = ev.actor?.name;
+	if (typeof actor === "string" && actor !== "kernel") return actor;
+	if (typeof ev.member === "string") return ev.member;
+	return "kernel";
+}
+
+/** Canonical ids for a schema 2 trace: threads by owner, posts by author, requests by requester (first appearance). */
+export function canonicalIds2(events: readonly Ev2[]): Map<string, string> {
+	const ids = new Map<string, string>();
+	const counts = new Map<string, number>();
+	const give = (id: unknown, owner: unknown) => {
+		if (typeof id !== "string" || ids.has(id)) return;
+		const key = `${id[0]}:${String(owner)}`;
+		const n = (counts.get(key) ?? 0) + 1;
+		counts.set(key, n);
+		ids.set(id, `${key}:${n}`);
+	};
+	for (const ev of events) {
+		if (ev.kind === "thread_opened") give(ev.thread?.id, ev.thread?.owner);
+		else if (ev.kind === "post") give(ev.post?.id, ev.post?.author);
+		else if (ev.kind === "request_opened") give(ev.request?.id ?? ev.request, ev.actor?.name);
+	}
+	return ids;
+}
+
+export function normaliseEvents2(events: readonly Ev2[], text: TextNormaliser): TraceEntry[] {
+	return events.map((ev) => {
+		const agent = agentOfEvent2(ev);
+		let e = mapStrings(dropKeys(ev, EVENT2_TIME_KEYS), text) as Record<string, unknown>;
+		// numbers in kernel-written reasons (limit stops, kernel notes) depend on spend and time
+		if (ev.kind === "limit_stop") e = { ...e, reason: reasonNumbers(String(e.reason)) };
+		if (ev.kind === "note" && KERNEL_AGENTS.has(String(ev.agent))) e = { ...e, text: reasonNumbers(String(e.text)) };
+		return { agent, event: e };
+	});
+}
+
+/**
+ * summary.json schema 2 without what depends on timing or on the machine: timestamps, durations, tokens, costs, model
+ * calls and wakes (how deliveries are grouped into calls; each `wait` is a call), handler times, per-agent usage and
+ * the system-prompt hashes (the prompts hold scratch paths; the views keep their normalised hashes). Rule counts
+ * stay, except those of the hooks raised once per model call or per tool call (`tool.call`, `tool.result`,
+ * `usage.update`), which follow the number of calls (a manager's `wait` is a tool call), and of `member.resume`,
+ * raised when a delivery finds the member idle rather than mid-turn.
+ */
+export function normaliseSummary2(summary: unknown, text: TextNormaliser): Record<string, unknown> {
+	const s = structuredClone(summary) as Record<string, any>;
+	for (const k of ["started_at", "ended_at", "duration_sec", "cost_usd", "tokens", "llm_calls", "manager_wakes"]) delete s[k];
+	for (const a of [s.manager, ...(s.members ?? [])]) {
+		if (!a) continue;
+		delete a.usage;
+		delete a.system_prompt_sha256;
+	}
+	for (const t of s.plan?.tasks ?? []) for (const k of ["created_at", "started_at", "closed_at"]) delete t[k];
+	// a bash call is counted as an edit when another agent's write lands during it (shared checkout, P1 overlap)
+	if (s.edits?.by_tool) delete s.edits.by_tool.bash;
+	for (const r of Object.values((s.rules ?? {}) as Record<string, any>)) {
+		delete r.max_handler_ms;
+		for (const h of ["tool.call", "tool.result", "usage.update", "member.resume"]) delete r.by_hook?.[h];
+	}
+	return mapStrings(s, text) as Record<string, unknown>;
+}
+
 // ---------- summary ----------
 
 /**
@@ -223,12 +301,17 @@ function normaliseDelivered(d: Delivered, text: TextNormaliser): Delivered {
 	return out;
 }
 
-/** A forum delivery: a digest handed to the agent as a prompt or by steering, or a wait's result. */
-function isForumDelivery(d: Delivered): boolean {
+/**
+ * A forum delivery: a digest handed to the agent as a prompt or by steering, or a wait's result. Schema 2 (forum v2)
+ * adds the snapshot tools, `list_tasks`, `list_threads` and `read_thread`: their results show the forum's state at
+ * the moment of the call, which the other agents change concurrently (the trace keeps every change).
+ */
+function isForumDelivery(d: Delivered, schema2 = false): boolean {
+	if (schema2 && d.role === "tool" && ["list_tasks", "list_threads", "read_thread"].includes(d.tool ?? "")) return true;
 	return (d.role === "tool" && d.tool === "wait") || (d.role === "user" && d.text.startsWith("[forum] "));
 }
 
-export function normaliseViews(calls: RawCall[], sessions: Map<string, string>, mode: Mode, text: TextNormaliser): Record<string, CallView[] | ForumView> {
+export function normaliseViews(calls: RawCall[], sessions: Map<string, string>, mode: Mode, text: TextNormaliser, schema2 = false): Record<string, CallView[] | ForumView> {
 	const byAgent = new Map<string, RawCall[]>();
 	for (const c of calls) {
 		const agent = (c.session && sessions.get(c.session)) ?? `?${c.model}`;
@@ -246,7 +329,7 @@ export function normaliseViews(calls: RawCall[], sessions: Map<string, string>, 
 				const h = sha256(text(c.system));
 				if (systems.at(-1) !== h) systems.push(h);
 			}
-			views[agent] = { systems, items: cs.flatMap((c) => c.delivered.filter((d) => !isForumDelivery(d)).map((d) => normaliseDelivered(d, text))) };
+			views[agent] = { systems, items: cs.flatMap((c) => c.delivered.filter((d) => !isForumDelivery(d, schema2)).map((d) => normaliseDelivered(d, text))) };
 		}
 	}
 	return views;
@@ -257,7 +340,9 @@ export function normaliseViews(calls: RawCall[], sessions: Map<string, string>, 
 /** session id -> agent name, from summary.json's session files (<time>_<session id>.jsonl). */
 function sessionsOf(summary: Capture["summary"]): Map<string, string> {
 	const m = new Map<string, string>();
-	for (const a of summary.agents) {
+	const s2 = summary as unknown as { schema_version?: number; manager?: { name: string; session_file: string | null }; members?: Array<{ name: string; session_file: string | null }> };
+	const agents = s2.schema_version === 2 ? [...(s2.manager ? [s2.manager] : []), ...(s2.members ?? [])] : summary.agents;
+	for (const a of agents) {
 		const id = /_([0-9a-f-]{36})\.jsonl$/.exec(a.session_file ?? "")?.[1];
 		if (id) m.set(id, a.name);
 	}
@@ -265,6 +350,19 @@ function sessionsOf(summary: Capture["summary"]): Map<string, string> {
 }
 
 export function normalise(scenario: string, c: Capture): Golden {
+	if ((c.summary as unknown as { schema_version?: number }).schema_version === 2) {
+		const events = c.events as unknown as Ev2[];
+		const text = textNormaliser(c.roots, canonicalIds2(events), true);
+		return {
+			format: GOLDEN_FORMAT,
+			scenario,
+			mode: c.mode,
+			trace: normaliseEvents2(events, text),
+			summary: normaliseSummary2(c.summary, text),
+			views: normaliseViews(c.calls, sessionsOf(c.summary), c.mode, text, true),
+			tree: c.tree.map(text),
+		};
+	}
 	const text = textNormaliser(c.roots, canonicalIds(c.events));
 	return {
 		format: GOLDEN_FORMAT,

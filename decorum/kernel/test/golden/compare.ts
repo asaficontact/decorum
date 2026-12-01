@@ -83,7 +83,7 @@ const field = (e: TraceEntry, ...path: string[]): unknown => path.reduce<unknown
 
 /** The thread an event belongs to, if any. */
 function threadOf(e: TraceEntry): string | undefined {
-	const t = field(e, "thread", "id") ?? field(e, "post", "thread") ?? field(e, "assignment", "thread");
+	const t = field(e, "thread", "id") ?? field(e, "post", "thread") ?? field(e, "assignment", "thread") ?? field(e, "thread");
 	return typeof t === "string" ? t : undefined;
 }
 
@@ -158,6 +158,54 @@ export const HAPPENS_BEFORE: Array<{ name: string; describe: string; pairs: (es:
 		},
 	},
 ];
+
+// Schema 2 (forum mode from M4): the pairs above that name schema 1 kinds find none; these find schema 2's.
+HAPPENS_BEFORE.push(
+	{
+		name: "refused-decision-then-agent",
+		describe: "a refused or deferred action's decision precedes the next event of the agent that acted",
+		pairs: (es) =>
+			es.flatMap((e, i) => {
+				if (kind(e) !== "decision" || !["refuse", "defer"].includes(String(field(e, "effect")))) return [];
+				const next = es.slice(i + 1).find((x) => x.agent === e.agent);
+				return next ? [[e, next] as [Entry, Entry]] : [];
+			}),
+	},
+	{
+		name: "plan-then-spawn",
+		describe: "the accepted plan precedes every member's spawn",
+		pairs: (es) => {
+			const p = es.findIndex((e) => kind(e) === "plan_submitted");
+			if (p < 0) return [];
+			// recorded in the order the two occurred
+			return es.flatMap((e, i) => (kind(e) === "member_spawned" ? [(p < i ? [es[p]!, e] : [e, es[p]!]) as [Entry, Entry]] : []));
+		},
+	},
+	{
+		name: "start-then-close",
+		describe: "a task's start precedes its close",
+		pairs: (es) =>
+			es.flatMap((e, i) => {
+				if (kind(e) !== "task_started") return [];
+				const close = es.slice(i + 1).find((x) => kind(x) === "task_closed" && field(x, "task") === field(e, "task"));
+				return close ? [[e, close] as [Entry, Entry]] : [];
+			}),
+	},
+	{
+		name: "stop-vs-close",
+		describe: "a trial stop (limit_stop) and each task's close occur in the same order",
+		pairs: (es) => {
+			const out: Array<[Entry, Entry]> = [];
+			for (let i = 0; i < es.length; i++) {
+				for (let j = i + 1; j < es.length; j++) {
+					const [a, b] = [es[i]!, es[j]!];
+					if ((kind(a) === "limit_stop" && kind(b) === "task_closed") || (kind(a) === "task_closed" && kind(b) === "limit_stop")) out.push([a, b]);
+				}
+			}
+			return out;
+		},
+	},
+);
 
 export function happensBefore(trace: TraceEntry[]): string[] {
 	const es = identify(trace);

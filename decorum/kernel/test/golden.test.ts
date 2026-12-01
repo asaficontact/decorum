@@ -9,6 +9,9 @@
 //       happens-before pair, or changing a system prompt each makes the comparer fail;
 //   (d) the comparison-mode goldens hold their pins (PINNED) and cannot be re-recorded.
 //
+// Forum mode is Forum v2 on base-1 (v000-base) from M4: its goldens (forum.golden.json) were re-recorded once then
+// (W4.22), with schema 2 traces normalised by test/golden/normalise.ts's schema 2 path.
+//
 // The test never records. To (re-)record the goldens that are not pinned: GOLDEN_RECORD=1 node test/golden/record.ts
 // (see that file).
 
@@ -20,7 +23,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { ForumEvent } from "../src/forum.ts";
 import type { Mode } from "../src/trial.ts";
-import { gitRepo, V0_DIR } from "./helpers.ts";
+import { BASE_DIR, gitRepo } from "./helpers.ts";
 import { compare, happensBefore } from "./golden/compare.ts";
 import type { Capture } from "./golden/harness.ts";
 import type { Job } from "./golden/runner.ts";
@@ -38,9 +41,9 @@ const TEST_TIMEOUT_MS = 10 * 60_000;
 const PROCS = Number(process.env.GOLDEN_PROCS ?? Math.max(2, Math.min(8, availableParallelism() - 2)));
 const PER_PROC = Number(process.env.GOLDEN_PER_PROC ?? 2);
 
-// M4: forum mode is Forum v2; its base-0 goldens are parked (golden-forum.test.ts.pending) until re-recorded (W4.22).
-const ACTIVE_GROUPS = GROUPS.filter((g) => g !== "forum");
-const ACTIVE = SCENARIOS.filter((s) => s.group !== "forum");
+// Forum mode's goldens were re-recorded once, at M4, on Forum v2 and base-1 (W4.22); the comparison modes' are pinned.
+const ACTIVE_GROUPS = GROUPS;
+const ACTIVE = SCENARIOS;
 
 const goldens = new Map<string, Golden>();
 for (const g of GROUPS) {
@@ -111,7 +114,7 @@ function cliSmoke(mode: Mode, flags: string[]): Promise<Capture> {
 	const repo = gitRepo();
 	const out = mkdtempSync(join(tmpdir(), "decorum-out-"));
 	const work = mkdtempSync(join(tmpdir(), "decorum-work-"));
-	const args = [join(import.meta.dirname, "..", "src", "main.ts"), "run", "--version-dir", V0_DIR, "--instruction", "Write smoke files.", "--repo", repo, "--out", out, "--work-dir", work, "--faux", "smoke", "--mode", mode, ...flags];
+	const args = [join(import.meta.dirname, "..", "src", "main.ts"), "run", "--version-dir", BASE_DIR, "--instruction", "Write smoke files.", "--repo", repo, "--out", out, "--work-dir", work, "--faux", "smoke", "--mode", mode, ...flags];
 	return new Promise((resolve, reject) => {
 		const p = spawn(process.execPath, args, { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, MOONSHOT_API_KEY: "", OPENROUTER_API_KEY: "" } });
 		let err = "";
@@ -132,8 +135,9 @@ function cliSmoke(mode: Mode, flags: string[]): Promise<Capture> {
 	});
 }
 
-test("(a) --faux smoke from the CLI equals the smoke goldens in the three comparison modes (trace, summary, tree)", { timeout: TEST_TIMEOUT_MS }, async () => {
+test("(a) --faux smoke from the CLI equals the smoke goldens in all four modes (trace, summary, tree)", { timeout: TEST_TIMEOUT_MS }, async () => {
 	const cases: Array<[string, Mode, string[]]> = [
+		["smoke-forum", "forum", []],
 		["smoke-single", "single", []],
 		["smoke-vote", "vote", ["--workers", "3", "--instance-id", "smoke__smoke-1", "--commit-policy", "leave"]],
 		["smoke-peer-review", "peer-review", ["--workers", "2", "--commit-policy", "leave"]],
@@ -141,7 +145,10 @@ test("(a) --faux smoke from the CLI equals the smoke goldens in the three compar
 	const caps = await Promise.all(cases.map(([, mode, flags]) => cliSmoke(mode, flags)));
 	const diffs = cases.map(([name], i) => {
 		try {
-			return compare(goldens.get(name)!, normalise(name, caps[i]!), { skipViews: true });
+			// The comparison modes' pinned goldens recorded base-0's rulebook; from v000-base the CLI gives them base-1's
+			// legacy view, equal but for the name and description (Q-M4-23 excepts `rulebook` from the comparison)
+			const ignore = cases[i]![1] === "forum" ? {} : { summary: ["rulebook.name", "rulebook.description"] };
+			return compare(goldens.get(name)!, normalise(name, caps[i]!), { skipViews: true, ignore });
 		} finally {
 			disposeCapture(caps[i]!);
 		}
@@ -162,6 +169,73 @@ test(`(b) determinism: ${RUNS} fresh runs with seeded 0-20 ms jitter per model c
 	);
 	const per = Math.floor(RUNS / ACTIVE.length);
 	process.stdout.write(`# determinism: ${RUNS} runs over ${ACTIVE.length} scenarios (${per} or ${per + 1} each), sharded over ${PROCS} processes, ${PER_PROC} at once in each, ${Date.now() - t0} ms\n`);
+});
+
+// ---------- (c) sensitivity ----------
+
+test("(c) sensitivity: the comparer fails on each kind of change (a forum v2 trial)", { timeout: TEST_TIMEOUT_MS }, async (t) => {
+	const name = "forum-manager-refusal";
+	const s = SCENARIOS.find((x) => x.name === name)!;
+	const golden = goldens.get(name)!;
+	const fresh = await s.run(null);
+	disposeCapture(fresh);
+	type Ev = Record<string, any>;
+	const variant = (mutate: (events: Ev[], c: Capture) => Ev[] | void) => {
+		const c = structuredClone(fresh);
+		const evs = c.events as unknown as Ev[];
+		const r = mutate(evs, c);
+		if (r) c.events = r as never;
+		return compare(golden, normalise(name, c));
+	};
+	const idx = (events: Ev[], pred: (e: Ev) => boolean) => {
+		const i = events.findIndex(pred);
+		assert.ok(i >= 0);
+		return i;
+	};
+	const refusal = (e: Ev) => e.kind === "decision" && e.effect === "refuse" && e.actor?.name === "manager";
+
+	await t.test("control: the unchanged run is equal", () => assert.deepEqual(variant(() => undefined), []));
+
+	await t.test("swapping two events of one agent", () => {
+		const d = variant((es) => {
+			const a = idx(es, refusal);
+			const b = idx(es, (e) => e.kind === "plan_submitted");
+			[es[a], es[b]] = [es[b]!, es[a]!];
+		});
+		assert.ok(d.some((x) => x.startsWith("trace, agent manager: sequences differ")), fmt(d));
+	});
+
+	await t.test("dropping a refusal", () => {
+		const d = variant((es) => es.filter((e) => !refusal(e)));
+		assert.ok(d.some((x) => x.startsWith("trace, agent manager: sequences differ")), fmt(d));
+		assert.ok(d.some((x) => x.startsWith("trace: the multisets of events differ")), fmt(d));
+	});
+
+	await t.test("changing a rule id", () => {
+		const d = variant((es) => {
+			es[idx(es, refusal)]!.rule = "thread.read";
+		});
+		assert.ok(d.some((x) => x.startsWith("trace, agent manager: sequences differ") && x.includes('"rule":"thread.read"')), fmt(d));
+	});
+
+	await t.test("breaking a happens-before pair alone (a member's spawn before the plan)", () => {
+		const d = variant((es) => {
+			const p = idx(es, (e) => e.kind === "plan_submitted");
+			const m = idx(es, (e) => e.kind === "member_spawned" && e.member === "m1");
+			const [spawn] = es.splice(m, 1);
+			es.splice(p, 0, spawn!);
+		});
+		// per-agent sequences and the multiset are unchanged; only the order across agents is wrong
+		assert.equal(d.length, 1, fmt(d));
+		assert.match(d[0]!, /^trace: happens-before pairs differ; no longer holds: .*plan-then-spawn/);
+	});
+
+	await t.test("changing what an agent saw (its system prompt)", () => {
+		const d = variant((_, c) => {
+			c.calls[0]!.system += " ";
+		});
+		assert.ok(d.some((x) => x.startsWith("views: manager.systems")), fmt(d));
+	});
 });
 
 test("normaliser: placeholders, canonical ids per agent, numbers in kernel reasons", () => {
