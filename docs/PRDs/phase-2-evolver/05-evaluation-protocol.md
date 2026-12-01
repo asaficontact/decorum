@@ -59,7 +59,7 @@ run; XP-41 says what the noise run needs when parts (b1) and (b2) are late.
   |---|---|---|
   | The `ansible-smoke` repository | VALIDATION and TEST (it may be in EVOLVE) | Used for real smoke runs during development |
   | The task or tasks of the `ansible-smoke` dataset itself | All three splits | Run many times while building |
-  | Every task run during development before the freeze (the October hard set; its list is under `docs/` or a datasets path, to be filled at E5, `06` WE5.6) | VALIDATION and TEST (they may be in EVOLVE) | The kernel, playbook and prompts were written with those traces in view |
+  | Every task run during development before the freeze (the October hard set: `base_forum/tasks/datasets/swe-pro-hard-mix-20-14vh-4h-2m.json`, ref `swe-pro-hard-mix-20-14vh-4h-2m@8d02c6a1daca`; `make_splits.py --dev-tasks`) | VALIDATION and TEST (they may be in EVOLVE) | The kernel, playbook and prompts were written with those traces in view |
   | Tasks whose image does not build or whose reference patch does not pass the verifier on our backend | All three splits | An environment fault is not a task. This check uses no agent run |
 
 - **XP-4 Stratification.** No agent result is used. Every draw is made without a random generator: the
