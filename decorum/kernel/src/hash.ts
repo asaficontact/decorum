@@ -5,7 +5,7 @@
 // reference prints for the same files (test/hash.test.ts checks the vectors of layouts.md 4.6 and parity on
 // generated trees). Command usage, the one-line output and the exit codes are contracts/cli.md section 4.
 //
-//   node src/hash.ts kernel | version <dir> | tree <path>      (until `main.ts hash ...` is wired to hashMain)
+//   node src/main.ts hash kernel | version <dir> | tree <path>   (main.ts calls hashMain; `node src/hash.ts ...` works too)
 //
 // Reads no git and writes nothing.
 

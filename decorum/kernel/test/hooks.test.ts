@@ -2,10 +2,11 @@
 // resolution (refuse > defer > allow), notifications, effect_not_accepted, probes (F-13a), the evaluate/record
 // split of trial.end, decision rows and state.decisions, the hooks M1 raises, and declared-only hooks. The bus is
 // driven directly with a recording host and the fixture rules of test/fixtures/rules (one per raised hook, one for a
-// declared-only hook), and through scripted trials against a version folder given by DECORUM_VERSION_DIR.
+// declared-only hook), and through scripted trials against a version folder given to helpers.ts runTrial (TEST_VERSION_DIR_ENV) or as RuntimeOptions.versionDir.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -22,7 +23,7 @@ import { loadRuleFile } from "../src/sandbox.ts";
 import type { StateAgent, StateSource } from "../src/state.ts";
 import { buildStateData } from "../src/state.ts";
 import { ForumRuntime } from "../src/trial.ts";
-import { call, runTrial, say, scriptedRuntime, tempDir } from "./helpers.ts";
+import { call, runTrial, say, scriptedRuntime, tempDir, TEST_VERSION_DIR_ENV, V0_DIR } from "./helpers.ts";
 
 const FIXTURES = join(import.meta.dirname, "fixtures", "rules");
 const V0 = join(import.meta.dirname, "..", "..", "versions", "v000-base0", "rules");
@@ -86,6 +87,17 @@ test("only the seven hooks hook-status.md marks raised from M1 can be raised; an
 	for (const hook of HOOKS.filter((h) => !(RAISED_HOOKS as readonly string[]).includes(h)))
 		assert.throws(() => bus.evaluate(hook as never, { actor: KERNEL_ACTOR, thread: null, task: null } as never), /declared, raised from M4/, hook);
 	assert.throws(() => bus.evaluate("no.such" as never, {} as never), /not a hook/);
+});
+
+/** SHA-256 of decorum/kernel/src/api.ts at the tag phase1-contracts (MC). M1 to M3 do not touch api.ts (05 M3). */
+const API_TS_AT_PHASE1_CONTRACTS = "aa6e68670d47a780c7ffab556da7e6f96de4b208f91ae71d5e873730a5afaf02";
+
+test("Q-M3-7: api.ts is still the file tagged phase1-contracts (pinned hash; and the tag's bytes when the tag is in this clone)", () => {
+	const file = join(import.meta.dirname, "..", "src", "api.ts");
+	const bytes = readFileSync(file);
+	assert.equal(createHash("sha256").update(bytes).digest("hex"), API_TS_AT_PHASE1_CONTRACTS);
+	const tagged = spawnSync("git", ["show", "phase1-contracts:decorum/kernel/src/api.ts"], { cwd: import.meta.dirname, maxBuffer: 16 * 1024 * 1024 });
+	if (tagged.status === 0) assert.ok(tagged.stdout.equals(bytes), "api.ts equals the tagged file byte for byte");
 });
 
 test("a handler for a declared-only hook (clock.tick) loads and is never called", () => {
@@ -263,18 +275,18 @@ test("asynchronous rule errors (rejected promises from a rule's realm) are drain
 
 // ---------- the kernel: rules loaded at trial start, hooks raised by a trial ----------
 
-/** A version folder in a temp dir holding these rule files (copied), and runs `fn` with DECORUM_VERSION_DIR set to it. */
+/** A version folder in a temp dir holding these rule files (copied), and runs `fn` with helpers.ts's TEST_VERSION_DIR_ENV set to it. */
 async function withVersion<T>(files: string[], fn: () => Promise<T>): Promise<T> {
 	const dir = tempDir("decorum-version-");
 	mkdirSync(join(dir, "rules"));
 	for (const f of files) copyFileSync(f, join(dir, "rules", f.split("/").at(-1)!));
-	const before = process.env.DECORUM_VERSION_DIR;
-	process.env.DECORUM_VERSION_DIR = dir;
+	const before = process.env[TEST_VERSION_DIR_ENV];
+	process.env[TEST_VERSION_DIR_ENV] = dir;
 	try {
 		return await fn();
 	} finally {
-		if (before === undefined) delete process.env.DECORUM_VERSION_DIR;
-		else process.env.DECORUM_VERSION_DIR = before;
+		if (before === undefined) delete process.env[TEST_VERSION_DIR_ENV];
+		else process.env[TEST_VERSION_DIR_ENV] = before;
 	}
 }
 
@@ -283,8 +295,8 @@ const ruleErrors = (outDir: string) => events(outDir).filter((e): e is Extract<F
 
 test("forum mode loads v000-base0 at trial start; single, vote and peer review load no rules and raise no hooks (K-6)", async () => {
 	const { rt, authority, worker } = await scriptedRuntime({});
-	const make = (mode: "forum" | "single" | "vote" | "peer-review") =>
-		new ForumRuntime({ instruction: "x", repo: tempDir(), outDir: tempDir(), mode, rulebook: BASE_RULEBOOK, modelRuntime: rt, authorityModel: authority, workerModel: worker, authorityThinking: "off", workerThinking: "off", log: () => undefined });
+	const make = (mode: "forum" | "single" | "vote" | "peer-review", versionDir: string | null = V0_DIR) =>
+		new ForumRuntime({ instruction: "x", repo: tempDir(), outDir: tempDir(), mode, rulebook: BASE_RULEBOOK, versionDir: versionDir ?? undefined, modelRuntime: rt, authorityModel: authority, workerModel: worker, authorityThinking: "off", workerThinking: "off", log: () => undefined });
 	assert.deepEqual(make("forum").hooks!.rules.map((r) => r.info.key), readdirSync(V0).filter((f) => !f.endsWith(".test.ts")).map((f) => f.slice(0, -3)).sort());
 	for (const mode of ["single", "vote", "peer-review"] as const) {
 		const runtime = make(mode);
@@ -295,13 +307,11 @@ test("forum mode loads v000-base0 at trial start; single, vote and peer review l
 	const bad = tempDir();
 	mkdirSync(join(bad, "rules"));
 	writeFileSync(join(bad, "rules", "fx.bad.ts"), 'import { x } from "./y.ts";\nconst rule = () => x;\nexport default rule;\n');
-	process.env.DECORUM_VERSION_DIR = bad;
-	try {
-		assert.throws(() => make("forum"), (e: unknown) => e instanceof RuleConfigError && e.message.startsWith(join(bad, "rules", "fx.bad.ts")));
-	} finally {
-		delete process.env.DECORUM_VERSION_DIR;
-	}
-	assert.equal(loadRules().length, 7);
+	assert.throws(() => make("forum", bad), (e: unknown) => e instanceof RuleConfigError && e.message.startsWith(join(bad, "rules", "fx.bad.ts")));
+	// forum mode without a version folder is a programming error (main.ts always passes --version-dir); the others need none
+	assert.throws(() => make("forum", null), /forum mode needs the version folder/);
+	assert.equal(make("single", null).versionDir, null);
+	assert.equal(loadRules(V0_DIR).length, 7);
 });
 
 test("a forum trial raises its hooks through the bus; a declared-only handler in the version is never called", async () => {

@@ -335,7 +335,7 @@ def run_scripted(mode: str, workers: int | None, scratch: Path) -> Path:
     g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
     (scratch / "instruction.md").write_text(INSTRUCTION)
     args = ["node", str(RUNTIME / "src" / "main.ts"), "run", "--instruction-file", str(scratch / "instruction.md"),
-            "--repo", str(repo), "--out", str(out), "--mode", mode, "--rulebook", str(BASE_FORUM / "rulebooks" / "base-0.yaml"),
+            "--repo", str(repo), "--out", str(out), "--mode", mode, "--version-dir", str(RUNTIME.parent / "versions" / "v000-base0"),
             "--authority-thinking", "high", "--worker-thinking", "high", "--work-dir", str(work),
             "--commit-policy", "leave", "--faux", "smoke"]  # fmt: skip
     if workers:

@@ -19,7 +19,7 @@ import { FORUM_LOG_FILE, MANAGER_WAKES_MAX, SUMMARY_FILE, VERSION, WORK_DIR_DEFA
 import { route, wait } from "./delivery.ts";
 import { Forum } from "./forum.ts";
 import type { RaisedHook, HookFields, Outcome, RecordAt } from "./hooks.ts";
-import { forumHookHost, HookBus, loadRules, versionDir } from "./hooks.ts";
+import { forumHookHost, HookBus, loadRules } from "./hooks.ts";
 import { startWallTimer, stop, stopAll } from "./limits.ts";
 import { authorityLoop } from "./manager_loop.ts";
 import type { AgentReport, ApplyResult, LayerSpec, Topology } from "./modes/evomas.ts";
@@ -50,6 +50,12 @@ export interface RuntimeOptions {
 	outDir: string;
 	mode: Mode;
 	rulebook: Rulebook;
+	/**
+	 * Forum mode: the version folder whose rules/ the trial loads at start (main.ts `--version-dir`, B-1). Required in
+	 * forum mode; the other modes load no rules (K-6) and ignore it. main.ts has already checked the folder
+	 * (manifest.ts loadVersion) and read its rulebook.yaml into `rulebook`.
+	 */
+	versionDir?: string;
 	modelRuntime: ModelRuntime;
 	authorityModel: Model<any>;
 	workerModel: Model<any>;
@@ -165,7 +171,7 @@ export class ForumRuntime implements ForumHost {
 	readonly toolCalls = new Map<string, ToolCallRecord[]>();
 	/** Tool calls recorded and still running, by pi's tool call id. */
 	readonly pendingToolCalls = new Map<string, ToolCallRecord>();
-	readonly o: Required<Omit<RuntimeOptions, "workDir" | "log" | "now" | "scheduler">> & { workDir: string; now: () => number; log: (line: string) => void };
+	readonly o: Required<Omit<RuntimeOptions, "workDir" | "log" | "now" | "scheduler" | "versionDir">> & { workDir: string; now: () => number; log: (line: string) => void };
 	/** Every timer the runtime sets goes through this. */
 	readonly scheduler: Scheduler;
 	readonly agents = new Map<string, AgentHandle>();
@@ -206,7 +212,8 @@ export class ForumRuntime implements ForumHost {
 		this.rulebook = { ...opts.rulebook, budget: { ...opts.rulebook.budget, wall_clock_sec: wall } };
 		this.rulebookView = legacyRulebookView(this.rulebook);
 		// Trial start: the rules load before anything is written; a broken rule file is a configuration error (exit 2, R-16).
-		this.versionDir = opts.mode === "forum" ? versionDir() : null;
+		if (opts.mode === "forum" && !opts.versionDir) throw new Error("ForumRuntime: forum mode needs the version folder (versionDir; main.ts --version-dir).");
+		this.versionDir = opts.mode === "forum" ? opts.versionDir! : null;
 		this.hooks = this.versionDir !== null ? new HookBus(loadRules(this.versionDir), forumHookHost(this)) : null;
 		this.scheduler = scheduler;
 		this.startedAtMs = now();
