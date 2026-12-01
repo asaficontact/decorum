@@ -458,11 +458,18 @@ class EvaluateShBackend(Backend):
     `DECORUM_FAUX_REWARDS`, passed through in the environment) and takes no host lock.
 
     `check` and `new_version` are delegated to `commands`, phase 1's real scripts (`ScriptCommands`, 06 WE7.1); by
-    default those of the tree that holds `evaluate_sh`."""
+    default those of the tree that holds `evaluate_sh`.
+
+    `trial_env` (the run's `trials` block as launcher variables, `proposer.trial_env`: `AUTHORITY_MODEL`,
+    `WORKER_MODEL`, `AUTHORITY_THINKING`, `WORKER_THINKING`) is laid over this process's environment for every
+    `evaluate.sh` call; `collect.py` passes it on to run_baseline.sh and records the models in `results.json`. Empty:
+    the environment is inherited unchanged."""
 
     def __init__(self, run_dir: Path, *, trial_margin_sec: float, poll_sec: float = 60.0,
-                 term_grace_sec: float = 30.0, commands: "ScriptCommands | None" = None, **kwargs):
+                 term_grace_sec: float = 30.0, commands: "ScriptCommands | None" = None,
+                 trial_env: dict[str, str] | None = None, **kwargs):
         super().__init__(run_dir, **kwargs)
+        self.trial_env = dict(trial_env or {})
         self.takes_lock = self.label != "faux"
         self.trial_margin_sec = trial_margin_sec
         self.poll_sec = poll_sec
@@ -487,13 +494,19 @@ class EvaluateShBackend(Backend):
                 on_progress(req, results)
 
         return run_process_group(self.command(req), log_path=req.out / "stdout.log", timeout_sec=self.timeout_sec(req),
-                                 poll_sec=self.poll_sec, on_poll=poll, term_grace_sec=self.term_grace_sec)
+                                 poll_sec=self.poll_sec, on_poll=poll, term_grace_sec=self.term_grace_sec,
+                                 env=self.environment())
+
+    def environment(self) -> dict[str, str] | None:
+        """The environment of an `evaluate.sh` call: this process's with `trial_env` over it; None (inherit) when
+        the run sets no trial models."""
+        return {**os.environ, **self.trial_env} if self.trial_env else None
 
     def dry_run(self, req: EvalRequest) -> int:
         """EA-53: in its own process group with a timeout; its output goes to `host/dry-run.log`."""
         exit_code, _ = run_process_group(self.command(req) + ["--dry-run"],
                                          log_path=self.run_dir / "host" / "dry-run.log", timeout_sec=600,
-                                         term_grace_sec=self.term_grace_sec)
+                                         term_grace_sec=self.term_grace_sec, env=self.environment())
         return 2 if exit_code is None else exit_code
 
     def check(self, version_dir: Path, out_dir: Path, env: dict, workspace: bool = False) -> CheckResult:

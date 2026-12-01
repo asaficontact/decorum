@@ -224,7 +224,9 @@ def build_env(cfg: dict, ws: Workspace, launch: Launch, environ: Mapping[str, st
     the proposer key (`proposer.key_env`, else that one name from the trial environment file) and, on the host,
     `PATH` are read. Raises `EnvironmentRefused` on a missing key, or when the session would hold a key the trials
     use (EA-32 b): a trial-model key variable (`trial_key_names`) in the session's environment, or a proposer key
-    equal to the value of one (in the trial environment file or the host's environment)."""
+    equal to the value of one (in the trial environment file or the host's environment). With
+    `proposer.allow_shared_trial_key: true` (default false; the owner's one OpenAI key serves both the proposer and
+    gpt trials) the second is a logged warning instead; the first is always refused."""
     p = cfg["proposer"]
     trial = _read_env_file(launch.trial_env_file)
     key = environ.get(p["key_env"]) or trial.get(p["key_env"], "")  # read by name; the file is never passed on
@@ -238,13 +240,16 @@ def build_env(cfg: dict, ws: Workspace, launch: Launch, environ: Mapping[str, st
     cli = cli_profile(cfg)
     env = {"PATH": path, "HOME": home, "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TERM": "dumb", "TMPDIR": tmp,
            "DECORUM_NODE_MODULES": deps, cli.key: key, cli.config_env: f"{home}/{cli.config_dir}"}
-    trial_keys = trial_key_names(environ)
+    trial_keys = trial_key_names(environ, cfg.get("trials"))
     clash = sorted(trial_keys & set(env))
     if clash:
         raise EnvironmentRefused(f"the session would hold a trial-model key variable: {', '.join(clash)}")
     trial_values = {v for name, v in {**trial, **environ}.items() if name in trial_keys and v}
     if key in trial_values:
-        raise EnvironmentRefused("the proposer key is a key the trials use")
+        if p.get("allow_shared_trial_key") is not True:
+            raise EnvironmentRefused("the proposer key is a key the trials use")
+        log.warning("the proposer key %s is also a key the trials use (proposer.allow_shared_trial_key: true); the "
+                    "session gets it as %s only", p["key_env"], cli.key)
     for name, value in env.items():
         if any(c in value for c in "\n\r\0"):
             raise EnvironmentRefused(f"{name} holds a line break or NUL")
@@ -1343,18 +1348,32 @@ def _read_env_file(path: Path) -> dict[str, str]:
 
 # The trial models' providers and their key variables, as phase 1's launcher reads them (run_baseline.sh: the env-file
 # check of AUTHORITY_MODEL and WORKER_MODEL; contracts/cli.md section 7.2, B-8). The launcher's own defaults apply when
-# the host environment sets no model (evaluate.sh sets none).
+# neither the run's `trials` block nor the host environment sets a model.
 TRIAL_MODEL_DEFAULTS = {"AUTHORITY_MODEL": "moonshotai/kimi-k3", "WORKER_MODEL": "moonshotai/kimi-k2.7-code"}
 PROVIDER_KEYS = {"moonshotai": "MOONSHOT_API_KEY", "moonshotai-cn": "MOONSHOT_API_KEY",
-                 "openrouter": "OPENROUTER_API_KEY", "kimi-coding": "KIMI_API_KEY"}
+                 "openrouter": "OPENROUTER_API_KEY", "kimi-coding": "KIMI_API_KEY", "openai": "OPENAI_API_KEY",
+                 "anthropic": "ANTHROPIC_API_KEY", "fireworks": "FIREWORKS_API_KEY", "together": "TOGETHER_API_KEY"}
+# The run configuration's optional `trials` block -> the launcher variables `evaluate.sh` passes on to run_baseline.sh.
+TRIAL_SETTINGS = {"manager_model": "AUTHORITY_MODEL", "worker_model": "WORKER_MODEL",
+                  "manager_thinking": "AUTHORITY_THINKING", "worker_thinking": "WORKER_THINKING"}
+TRIAL_THINKING = ("off", "minimal", "low", "medium", "high", "xhigh", "max")  # collect.py's THINKING
+MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._:/-]*")
 
 
-def trial_key_names(environ: Mapping[str, str]) -> set[str]:
-    """The key variables the trials use (EA-32 b): one per trial model's provider, from the launcher's table. A
-    provider the table does not know is refused (fail closed), never guessed."""
+def trial_env(trials: Mapping | None) -> dict[str, str]:
+    """The launcher variables of a run's `trials` block (`manager_model` -> `AUTHORITY_MODEL`, ...), only the keys
+    it sets; empty without the block (the launcher's environment and defaults apply, as before the block existed)."""
+    return {TRIAL_SETTINGS[k]: str(v) for k, v in (trials or {}).items() if k in TRIAL_SETTINGS and v is not None}
+
+
+def trial_key_names(environ: Mapping[str, str], trials: Mapping | None = None) -> set[str]:
+    """The key variables the trials use (EA-32 b): one per trial model's provider, from the launcher's table. Each
+    trial model is the run's `trials` block's when it sets one, else the environment's, else the launcher default.
+    A provider the table does not know is refused (fail closed), never guessed."""
     names = set()
+    configured = trial_env(trials)
     for setting, default in TRIAL_MODEL_DEFAULTS.items():
-        model = environ.get(setting) or default
+        model = configured.get(setting) or environ.get(setting) or default
         provider = model.split("/", 1)[0]
         if provider not in PROVIDER_KEYS:
             raise EnvironmentRefused(f"{setting}={model}: provider {provider!r} is not one the launcher knows, so its "

@@ -85,6 +85,20 @@ def load(path: str | os.PathLike) -> Dataset:
                    hash=data["hash"], task_meta=meta)
 
 
+def is_path(value: object) -> bool:
+    """A `datasets.<split>` value that names a dataset file (it holds a `/` or ends in `.json`), not a split slug."""
+    return isinstance(value, str) and ("/" in value or value.endswith(".json"))
+
+
+def resolve(tree: str | os.PathLike, value: str) -> Path:
+    """The dataset file a `datasets.<split>` value names: a slug is `<tree>/decorum/evolver/splits/<slug>.json`; a
+    path (explore runs, `is_path`) is taken as it is when absolute, else relative to the tree root."""
+    if is_path(value):
+        p = Path(value).expanduser()
+        return p if p.is_absolute() else Path(tree) / p
+    return Path(tree) / "decorum" / "evolver" / "splits" / f"{value}.json"
+
+
 def task_root(benchmark: str, env: Mapping[str, str] = os.environ) -> Path:
     """The folder holding `<task id>/instruction.md` for a benchmark (layouts.md section 7)."""
     if benchmark == "swebenchpro":
