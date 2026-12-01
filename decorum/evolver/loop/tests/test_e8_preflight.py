@@ -87,8 +87,7 @@ def test_q_e8_1_a_split_file_that_differs_from_the_lock_fails(tmp_path, monkeypa
 
 
 def test_q_e8_1_the_pilot_configuration_and_its_placeholders(tmp_path):
-    assert preflight.placeholders(PILOT) == ["proposer.model", "proposer.container_image", "proposer.api_host",
-                                             "proposer.prices"]
+    assert preflight.placeholders(PILOT) == ["proposer.container_image"]  # O-6 set the model, its prices, the host
     filled = json.loads(json.dumps(PILOT))
     filled["proposer"].update(FILLED)
     assert preflight.placeholders(filled) == []
