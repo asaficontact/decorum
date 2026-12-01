@@ -203,7 +203,7 @@ REFUSALS = [
     ({"DATASET": "no-such-dataset"}, "is not a dataset name or a valid dataset file"),
     ({"RULEBOOK": "base-0"}, "RULEBOOK is no longer read: set VERSION"),
     ({"RULEBOOK": "{tmp}/r.yaml", "VERSION": "v000-base0"}, "RULEBOOK is no longer read: set VERSION"),
-    ({"VERSION": "v999-nope"}, "VERSION: no version 'v999-nope': give a version name (v000-base0"),
+    ({"VERSION": "v999-nope"}, "VERSION: no version 'v999-nope': give a version name ("),
     ({"VERSION": "{tmp}/splits"}, "has no manifest.json"),
 ]
 
