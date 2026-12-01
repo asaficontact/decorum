@@ -5,18 +5,22 @@ The trajectory test runs the runtime's scripted smoke trial (node, no model, no 
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import gzip
 import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from pier.models.trajectories import Trajectory
 
-from decorum_pier.agent import RUNTIME_DIR, DecorumForum, DecorumPeerReview, DecorumSingle, DecorumVote, _evomas_metadata
+from decorum_pier import agent as agent_module
+from decorum_pier.agent import RUNTIME_DIR, DecorumForum, DecorumPeerReview, DecorumSingle, DecorumVote, _evomas_metadata, stage_tree
 from decorum_pier.atif import build_trajectory
 
 
@@ -308,9 +312,121 @@ def test_configuration_errors_are_named(tmp_path):
         make(tmp_path, model_name="acme/model")
 
 
+# ---------- the staged tree (B-2, Q-M1-9): recursive, non-TypeScript files included, the version folder when present ----------
+
+
+def fake_decorum(root: Path, *, version: bool = True) -> Path:
+    """A decorum/ folder with the subfolders M1 creates, a non-TypeScript file, and things that must not be staged."""
+    files = {
+        "kernel/src/main.ts": "// main\n",
+        "kernel/src/rulebook.ts": "// rulebook\n",
+        "kernel/src/tools/shared.ts": "// nested\n",
+        "kernel/src/modes/evomas.ts": "// nested\n",
+        "kernel/src/templates/manager.njk": "{{ not typescript }}\n",
+        "kernel/package.json": (RUNTIME_DIR / "package.json").read_text(),
+        "kernel/package-lock.json": (RUNTIME_DIR / "package-lock.json").read_text(),
+        "kernel/test/runtime.test.ts": "// not staged\n",
+        "kernel/src/__pycache__/x.pyc": "not staged",
+    }
+    if version:
+        files |= {
+            "versions/v000-base0/rulebook.yaml": "visibility: all\n",
+            "versions/v000-base0/rules/posting.ts": "// rule\n",
+            "versions/v000-base0/rules/posting.test.ts": "// rule test\n",
+            "versions/v001-other/rules/x.ts": "// another version: not staged before M3\n",
+        }
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    (root / "kernel/node_modules/pkg").mkdir(parents=True)
+    (root / "kernel/node_modules/pkg/index.js").write_text("not staged")
+    return root
+
+
+STAGED = [
+    "kernel/package.json",
+    "kernel/src/main.ts",
+    "kernel/src/modes/evomas.ts",
+    "kernel/src/rulebook.ts",
+    "kernel/src/templates/manager.njk",
+    "kernel/src/tools/shared.ts",
+]
+STAGED_VERSION = [
+    "versions/v000-base0/rulebook.yaml",
+    "versions/v000-base0/rules/posting.test.ts",
+    "versions/v000-base0/rules/posting.ts",
+]
+
+
+def test_stage_tree_is_recursive_includes_non_typescript_files_and_the_version_folder(tmp_path):
+    decorum = fake_decorum(tmp_path / "decorum")
+    assert stage_tree(tmp_path / "stage", decorum) == sorted(STAGED + STAGED_VERSION)
+    assert (tmp_path / "stage/kernel/src/templates/manager.njk").read_text() == "{{ not typescript }}\n"
+
+
+def test_stage_tree_without_a_version_folder_stages_the_kernel_alone(tmp_path):
+    decorum = fake_decorum(tmp_path / "decorum", version=False)
+    assert stage_tree(tmp_path / "stage", decorum) == STAGED
+
+
+def test_stage_tree_of_the_repository_stages_every_kernel_source_file(tmp_path):
+    src = RUNTIME_DIR / "src"
+    expected = {f"kernel/src/{p.relative_to(src).as_posix()}" for p in src.rglob("*") if p.is_file()} | {"kernel/package.json"}
+    version = RUNTIME_DIR.parent / "versions/v000-base0"
+    expected |= {f"versions/v000-base0/{p.relative_to(version).as_posix()}" for p in version.rglob("*") if p.is_file()}
+    staged = stage_tree(tmp_path / "stage")
+    assert set(staged) == expected
+    assert "kernel/src/main.ts" in staged and "kernel/src/api.ts" in staged
+
+
+class FakeEnvironment:
+    """Records what setup uploads and runs; Pier's preinstalled path, so no install step runs."""
+
+    def __init__(self, agent_name: str, uploaded: Path):
+        self.agent_install_spec = SimpleNamespace(agent_name=agent_name)
+        self.uploaded = uploaded
+        self.commands: list[str] = []
+
+    async def exec(self, command, **kw):
+        self.commands.append(command)
+        return SimpleNamespace(return_code=0, stdout="", stderr="")
+
+    def agent_process_env(self, env):
+        return env
+
+    async def upload_dir(self, source, target):
+        assert target == "/installed-agent/decorum"
+        shutil.copytree(source, self.uploaded)
+
+
+def test_setup_uploads_the_staged_tree_and_links_node_modules_under_the_kernel(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent_module, "DECORUM_DIR", fake_decorum(tmp_path / "decorum"))
+    forum = make(tmp_path / "logs")
+    env = FakeEnvironment(forum.name(), tmp_path / "uploaded")
+    asyncio.run(forum.setup(env))
+    uploaded = sorted(p.relative_to(env.uploaded).as_posix() for p in env.uploaded.rglob("*") if p.is_file())
+    assert uploaded == sorted(STAGED + STAGED_VERSION + ["rulebook.yaml"])
+    link = env.commands[-1]
+    assert "ln -sfn /opt/decorum/deps/node_modules /installed-agent/decorum/kernel/node_modules" in link
+    assert "import('/installed-agent/decorum/kernel/src/rulebook.ts')" in link
+    assert "loadRulebook('/installed-agent/decorum/rulebook.yaml')" in link
+    assert forum._command().startswith("/opt/decorum/node/bin/node /installed-agent/decorum/kernel/src/main.ts run ")
+
+
+def test_decorum_root_locates_the_kernel_and_the_rulebooks(tmp_path):
+    code = "from decorum_pier import agent as a; print(a.RUNTIME_DIR); print(a.RULEBOOKS_DIR)"
+    clean = {k: v for k, v in os.environ.items() if k not in ("DECORUM_ROOT", "DECORUM_BASE_FORUM_DIR")}
+    run = lambda env: subprocess.run([sys.executable, "-c", code], env={**clean, **env}, capture_output=True, text=True, check=True).stdout.split()
+    default = run({})
+    assert Path(default[0]) == Path(__file__).resolve().parents[3] / "decorum" / "kernel"
+    assert Path(default[1]) == Path(__file__).resolve().parents[2] / "rulebooks"
+    assert run({"DECORUM_ROOT": str(tmp_path)}) == [str(tmp_path / "decorum/kernel"), str(tmp_path / "base_forum/rulebooks")]
+    assert run({"DECORUM_ROOT": str(tmp_path), "DECORUM_BASE_FORUM_DIR": str(tmp_path / "bf")})[1] == str(tmp_path / "bf/rulebooks")
+
+
 @pytest.mark.skipif(
     shutil.which("node") is None or not (RUNTIME_DIR / "node_modules").exists(),
-    reason="needs node and npm ci in runtime/",
+    reason="needs node and npm ci in decorum/kernel/",
 )
 def test_trajectory_from_a_real_smoke_trial(tmp_path):
     repo = tmp_path / "repo"

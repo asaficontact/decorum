@@ -18,7 +18,7 @@ before M2.
 
 Normal test runs never write the corpus. Re-record only when a prompt change is intended (never in M0 to M2):
 
-    cd base_forum/runtime
+    cd decorum/kernel
     CORPUS_RECORD=1 node --test test/prompt-corpus.test.ts
 
 Then review the diff of `corpus.json`: changed cases show as changed lines under `"text"`, changed or new
