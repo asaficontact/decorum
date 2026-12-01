@@ -4,6 +4,7 @@ smaller command-boundary fixes."""
 
 from __future__ import annotations
 
+import os
 import shutil
 
 from e1_support import config, ready, scenario
@@ -62,3 +63,77 @@ def test_d4_a_deleted_finished_candidate_is_refused_and_reported(tmp_path, monke
     assert "c002" in capsys.readouterr().err
     assert "candidates/c002: missing (allocated by state.json)" in digest.check_layout(env.run_dir)
     assert env.evolve("status") == evolve.OK and "candidates/c002: missing" in capsys.readouterr().out
+
+
+def test_d5_a_damaged_state_json_is_named_and_never_rewritten(tmp_path, monkeypatch, capsys):
+    """A truncated or empty `state.json` gives a clear exit 2 naming the file from every command (status, audit,
+    raise-cap, run), and the file is left as it is."""
+    env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 1}))
+    state = env.run_dir / "state.json"
+    for damaged in (state.read_text()[:40], "{}"):
+        state.write_text(damaged)
+        for args in (("status",), ("audit",), ("raise-cap", "--usd", "2000", "--reason", "x"), ("run",)):
+            capsys.readouterr()
+            assert env.evolve(*args) == evolve.ENV, args
+            assert "state.json" in capsys.readouterr().err
+            assert state.read_text() == damaged
+
+
+def test_d5_a_missing_candidate_and_a_read_only_run_exit_2(tmp_path, monkeypatch, capsys):
+    """A removed `candidates/c001` makes `status` and `readjudicate` exit 2 with a clear message; a read-only run folder makes `run` exit 2 (OSError at the command boundary), and the run resumes once
+    the permissions are restored."""
+    env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 2}),
+                scenario(rounds=[{}, {"proposer": {"knobs": ["no_change"]}}]))
+    assert env.evolve("run", "--rounds", "2") == evolve.OK
+    folder = env.run_dir / "candidates/c001"
+    shutil.move(folder, tmp_path / "c001-aside")
+    capsys.readouterr()
+    assert env.evolve("status") == evolve.ENV and "c001/meta.json" in capsys.readouterr().err
+    assert env.evolve("readjudicate", "c001") == evolve.ENV and "c001" in capsys.readouterr().err
+    shutil.move(tmp_path / "c001-aside", folder)
+    folders = [env.run_dir, env.run_dir / "host"]
+    for folder in folders:
+        folder.chmod(0o555)
+    try:
+        if os.access(env.run_dir, os.W_OK):  # running as root: modes do not stop writes
+            return
+        assert env.evolve("run") == evolve.ENV
+        assert "cannot use" in capsys.readouterr().err
+    finally:
+        for folder in folders:
+            folder.chmod(0o755)
+    assert env.evolve("run") == evolve.OK
+
+
+def test_d6_init_writes_history_and_status_passes_before_noise(tmp_path, monkeypatch, capsys):
+    from e1_support import Env
+    env = Env(tmp_path, monkeypatch, config(tmp_path))
+    assert env.evolve("init") == evolve.OK
+    assert (env.run_dir / "history.md").is_file() and digest.check_layout(env.run_dir) == []
+    capsys.readouterr()
+    assert env.evolve("status") == evolve.OK and "layout: ok" in capsys.readouterr().out
+
+
+def test_d6_raise_cap_ceiling_frozen_config_and_phase_messages(tmp_path, monkeypatch, capsys):
+    """EA-50: `raise-cap` refuses a cap above 10 x budget.run_usd (1e308 included); `raise-cap`, `promote` and
+    `audit` refuse an edited frozen `config.yaml`, which `status` reports; `run` after the rounds says so."""
+    env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 1}))
+    capsys.readouterr()
+    for usd in ("1e308", "14001"):
+        assert env.evolve("raise-cap", "--usd", usd, "--reason", "x") == evolve.ENV
+        assert "10 x budget.run_usd" in capsys.readouterr().err
+    assert env.evolve("raise-cap", "--usd", "14000", "--reason", "x") == evolve.OK
+    cfg = env.run_dir / "config.yaml"
+    original = cfg.read_text()
+    cfg.chmod(0o644)
+    cfg.write_text(original + "# edited\n")
+    for args in (("raise-cap", "--usd", "14000", "--reason", "x"), ("promote", "c000"), ("audit",)):
+        capsys.readouterr()
+        assert env.evolve(*args) == evolve.ENV, args
+        assert "differs from the copy frozen at init" in capsys.readouterr().err
+    assert env.evolve("status") == evolve.OK and "config: " in capsys.readouterr().out
+    cfg.write_text(original)
+    from loop.archive import Archive
+    Archive(env.run_dir).update_state(phase="finalists")
+    capsys.readouterr()
+    assert env.evolve("run") == evolve.ENV and "the rounds are over" in capsys.readouterr().err

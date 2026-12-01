@@ -965,7 +965,8 @@ the pilot 1 x 20 trials, $30, cap $39); a main test arm is 3 x 30 trials ($135, 
   `state.run_cap_usd` minus the ledger total. When the phase becomes `finalists` the VALIDATION share is
   released to the validation calls, and when it becomes `test` the rest is released.
   `evolve.py raise-cap --usd X --reason "..."` raises `state.run_cap_usd` and is logged in `state.cap_raises`
-  and `evolve.log`; it is the only way the cap changes, and a setup run refuses it.
+  and `evolve.log`; it is the only way the cap changes, and a setup run refuses it. A raise cannot be undone, so
+  it refuses a cap above 10 x `budget.run_usd` (a larger cap needs a new run).
 - **EA-51 Fresh pass pending (D4).** `state.fresh_pending` lists flagged versions whose fresh pass did not
   complete. A fresh call that is infra-broken or stops with `too_many_invalid` sets `meta.fresh.state` to
   `pending` and adds the id; the round goes on to RECORD. Before the next SELECT, and before the run stops for

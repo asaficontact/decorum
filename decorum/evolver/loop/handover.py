@@ -162,9 +162,9 @@ def cmd_handover(args: argparse.Namespace) -> int:
         archive = evolve._existing_archive(args.run)
         with evolve._run_lock(archive.run_dir):
             dest = build(archive.run_dir, evolve._tree(archive.run_dir))
-    except HandoverError as e:
+    except HandoverError as e:  # a precondition (EA-9: exit 2, like every other command's)
         print(f"evolve.py handover: {e}", file=sys.stderr)
-        return 1
+        return 2
     except evolve.Exit as e:
         print(f"evolve.py handover: {e.message}", file=sys.stderr)
         return e.code

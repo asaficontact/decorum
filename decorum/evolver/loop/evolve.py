@@ -82,6 +82,7 @@ CONFIG_KEYS = {
 }
 MAIN_RUN_KEYS = {"datasets": ("validation", "test"), "finalists": ("top_k", "validation_passes"),
                  "test": ("attempts", "arms", "optional_arms")}
+RAISE_CAP_CEILING = 10  # EA-50: `raise-cap` refuses a cap above 10 x budget.run_usd (a raise cannot be undone)
 REAL_PROPOSER_KEYS = ("model", "key_env", "repair_timeout_sec", "prices", "container_image", "api_host")
 ISOLATION_LEVELS = ("container", "container_open_net", "host_user")
 PREREGISTRATION = Path("docs") / "PRDs" / "phase-2-evolver" / "preregistration.md"  # 05 section 18, in the tree
@@ -1511,11 +1512,43 @@ def _make_context(run_dir: Path, archive: Archive) -> Ctx:
                decisions=decisions.GateDecisions(archive, tree), log=log)
 
 
-def _existing_archive(arg: str) -> Archive:
+STATE_KEYS = ("run_id", "created_at", "config_sha256", "phase", "kernel_sha256", "lock_commit", "guides_commit",
+              "harness_commit", "isolation_level", "dataset", "next_candidate", "round", "current", "flagged",
+              "full_passes_started", "sentinel_cursor", "full_start", "fresh_pending", "hold", "holds_released",
+              "models_baseline", "run_cap_usd", "cap_raises", "stop")  # 02 section 5.2, as `init` writes it
+SPEND_KEYS = ("caps", "reserved_final_usd", "entries")  # 02 section 5.7
+
+
+def _existing_archive(arg: str, *, frozen: bool = True) -> Archive:
+    """An initialised run whose `state.json` and `spend.json` can be read (02 sections 5.2, 5.7) and, with
+    `frozen`, whose `config.yaml` is still the copy frozen at `init` (02 section 5.1). A damaged file is named and
+    never rewritten: exit 2."""
     run_dir = _run_dir(arg)
     if not (run_dir / "state.json").exists():
         raise Exit(ENV, f"{run_dir} is not an initialised run (evolve.py init)")
-    return Archive(run_dir)
+    for name, keys in (("state.json", STATE_KEYS), ("spend.json", SPEND_KEYS)):
+        path = run_dir / name
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            raise Exit(ENV, f"{path} cannot be read ({type(e).__name__}: {e}); it is never rewritten: restore it "
+                            "from a copy of the run") from e
+        missing = [k for k in keys if not isinstance(data, dict) or k not in data]
+        if missing:
+            raise Exit(ENV, f"{path} misses {', '.join(missing)}; it is never rewritten: restore it from a copy of "
+                            "the run")
+    archive = Archive(run_dir)
+    if frozen:
+        _check_frozen_config(archive)
+    return archive
+
+
+def _check_frozen_config(archive: Archive) -> None:
+    """02 section 5.1: the run's `config.yaml` is read-only after `init` and every command that acts on the run
+    refuses a copy whose SHA-256 differs from `state.config_sha256`."""
+    path = archive.run_dir / "config.yaml"
+    if not path.is_file() or _sha256(path) != archive.state()["config_sha256"]:
+        raise Exit(ENV, f"{path} differs from the copy frozen at init (02 section 5.1)")
 
 
 @contextmanager
@@ -1537,8 +1570,7 @@ def _session(arg: str) -> Iterator[Ctx]:
     """The set-up of `noise` and `run`: the run lock, the frozen configuration, the kernel."""
     archive = _existing_archive(arg)
     with _run_lock(archive.run_dir):
-        if _sha256(archive.run_dir / "config.yaml") != archive.state()["config_sha256"]:
-            raise Exit(ENV, "config.yaml differs from the copy frozen at init (02 section 5.1)")
+        _check_frozen_config(archive)
         ctx = _make_context(archive.run_dir, archive)
         _check_kernel(ctx)
         yield ctx
@@ -1629,6 +1661,7 @@ def _create_run(run_dir: Path, raw: bytes, cfg: dict, lock: dict, dataset: dict,
                              version_sha256=hashes.hash_version(archive.version_dir("c000")), round=0, stage="done",
                              status="flagged"))
     archive.init_spend(cfg["budget"]["run_usd"], cfg["budget"]["rounds_usd"], reserved)
+    digest.write_history(run_dir)  # 02 section 2.2: history.md exists from init on (empty until the noise run)
 
 
 def cmd_noise(args: argparse.Namespace) -> int:
@@ -1660,6 +1693,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         _startup(ctx)
         st = ctx.state()
         classes = ctx.run_dir / "task_classes.json"
+        if st["phase"] in ("finalists", "test", "closed"):
+            raise Exit(ENV, f"the rounds are over (phase {st['phase']}); run starts no round after them (02 section 12)")
         if st["phase"] not in ("noise", "rounds") or not classes.exists():
             raise Exit(ENV, "run needs a complete noise run (evolve.py noise)")
         if st["hold"] and st["hold"]["reason"] == "noise_health":
@@ -1678,8 +1713,8 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_status(args: argparse.Namespace) -> int:
-    """EA-38."""
-    archive = _existing_archive(args.run)
+    """EA-38. It shows a run whose `config.yaml` was edited (and says so) rather than refusing it."""
+    archive = _existing_archive(args.run, frozen=False)
     st, spend, cfg = archive.state(), archive.spend(), archive.config()
     gate_decisions = decisions.GateDecisions(archive, _tree(archive.run_dir))
     current = st["current"] or "none"
@@ -1708,6 +1743,11 @@ def cmd_status(args: argparse.Namespace) -> int:
     lines.append(f"  estimated: ${estimated:.2f} ({share:.0%} of spend)")
     for raised in st["cap_raises"]:
         lines.append(f"cap raised {raised['at']}: ${raised['from_usd']} -> ${raised['to_usd']}: {raised['reason']}")
+    try:
+        _check_frozen_config(archive)
+        lines.append("config: the copy frozen at init")
+    except Exit as e:
+        lines.append(f"config: {e.message}")
     problems = digest.check_layout(archive.run_dir)  # 02 section 2.2 (WE3.4)
     lines.append("layout: ok" if not problems else f"layout: {len(problems)} problem(s): " + "; ".join(problems[:20]))
     print("\n".join(lines))
@@ -1732,6 +1772,10 @@ def cmd_raise_cap(args: argparse.Namespace) -> int:
             raise Exit(ENV, f"--usd {args.usd} is not a finite amount")
         if archive.config()["run"]["kind"] == "setup":
             raise Exit(ENV, "a setup run refuses raise-cap (EA-50)")
+        ceiling = RAISE_CAP_CEILING * archive.config()["budget"]["run_usd"]
+        if args.usd > ceiling:
+            raise Exit(ENV, f"--usd {args.usd} is above {RAISE_CAP_CEILING} x budget.run_usd (${ceiling}); a raise is "
+                            "irreversible, so a larger cap needs a new run (EA-50)")
         if args.usd <= st["run_cap_usd"] or args.usd < archive.spent():
             raise Exit(ENV, f"the new cap ${args.usd} must be above the cap in force ${st['run_cap_usd']} and the "
                             f"spend ${archive.spent()}")
@@ -1845,6 +1889,11 @@ def main(argv: list[str] | None = None) -> int:
         if e.message:
             print(f"evolve.py {args.command}: {e.message}", file=sys.stderr)
         return e.code
+    except OSError as e:  # a run folder that cannot be read or written (a removed file, a read-only folder): exit 2
+        where = e.filename or "a file of the run"
+        print(f"evolve.py {args.command}: cannot use {where}: {e.strerror or e}; nothing was rewritten past it; "
+              "repair the run folder (files, permissions) and run the command again", file=sys.stderr)
+        return ENV
 
 
 if __name__ == "__main__":
