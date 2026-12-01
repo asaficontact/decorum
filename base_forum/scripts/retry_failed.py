@@ -23,8 +23,12 @@ How: each failed attempt's folder is moved to <job>/.attempts/<trial>/ and logge
 the job's own config.json: same models, rulebook, time limit and concurrency. The keys come from the same env file as
 run_baseline.sh (ENV_FILE, default base_forum/.env); they are passed to Pier and never printed.
 
-Exit 0 when Pier finished (whatever the results), 2 on a usage error or when there is nothing to retry, 3 when the
-job looks like it is still running, Pier's own code otherwise. Standard library only (macOS ships Python 3.9).
+A job created before phase 1 (B-7: its config.json has no `decorum` member and its agent kwargs have `rulebook` and no
+`version`) cannot be retried with the phase 1 kernel: the script stops with a message naming the git tag `pre-phase1`
+and changes nothing.
+
+Exit 0 when Pier finished (whatever the results), 2 on a usage error, a pre-phase-1 job, or when there is nothing to
+retry, 3 when the job looks like it is still running, Pier's own code otherwise. Standard library only (macOS ships Python 3.9).
 """
 
 from __future__ import annotations
@@ -54,6 +58,26 @@ KEYS = {  # provider prefix of a model -> the key it needs (as in run_baseline.s
     "anthropic": "ANTHROPIC_API_KEY",
     "together": "TOGETHER_API_KEY",
 }
+
+
+PRE_PHASE1_TAG = "pre-phase1"
+
+
+def is_pre_phase1(config: dict) -> bool:
+    """B-7 (contracts/layouts.md 9.3): no `decorum` member, and agents[0].kwargs has `rulebook` and no `version`."""
+    if "decorum" in config:
+        return False
+    agents = config.get("agents") or [{}]
+    kwargs = (agents[0] if isinstance(agents[0], dict) else {}).get("kwargs") or {}
+    return isinstance(kwargs, dict) and "rulebook" in kwargs and "version" not in kwargs
+
+
+def pre_phase1_message(job: Path) -> str:
+    return (
+        f"retry_failed: {job} was created before phase 1 (its config.json names a rulebook and no version), and the "
+        f"phase 1 kernel cannot run it again. To retry it, check out the git tag {PRE_PHASE1_TAG} "
+        f"(git checkout {PRE_PHASE1_TAG}) and run this script from there. Nothing was changed."
+    )
 
 
 def read_json(path: Path) -> dict | None:
@@ -450,6 +474,9 @@ def main(argv: list[str]) -> int:
             f"retry_failed: {a.job} has no config.json; is it a Pier job folder?",
             file=sys.stderr,
         )
+        return 2
+    if is_pre_phase1(config):
+        print(pre_phase1_message(job), file=sys.stderr)
         return 2
     if config.get("backend") == "prime":
         print("Prime runs cannot rerun solutions through Pier. Use Resume monitoring in the Forum.", file=sys.stderr)

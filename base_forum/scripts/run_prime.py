@@ -172,12 +172,13 @@ def create_plan(e):
     job = Path(e.get("JOBS_DIR", BASE / "jobs")) / name
     job.mkdir(parents=True, exist_ok=False)
     import shutil
-    from decorum_pier.agent import RUNTIME_DIR, _resolve_rulebook
+    from decorum_pier.agent import RUNTIME_DIR, _resolve_rulebook, stage_tree
+    # The snapshot mirrors decorum/ as the Pier upload stages it (kernel/src/**, kernel/package.json, the version
+    # folder), plus the lockfile the install reads and the rulebook.
     runtime = job / ".runtime"
     runtime.mkdir()
-    shutil.copytree(RUNTIME_DIR / "src", runtime / "src")
-    for filename in ["package.json", "package-lock.json"]:
-        shutil.copy(RUNTIME_DIR / filename, runtime / filename)
+    stage_tree(runtime, RUNTIME_DIR.parent)
+    shutil.copy(RUNTIME_DIR / "package-lock.json", runtime / "kernel" / "package-lock.json")
     shutil.copy(_resolve_rulebook(e.get("RULEBOOK", "base-0")), runtime / "rulebook.yaml")
     agent["kwargs"]["rulebook"] = str((runtime / "rulebook.yaml").resolve())
     cfg = {"backend": "prime", "job_name": name, "n_concurrent_trials": concurrency,
@@ -522,7 +523,7 @@ class Coordinator:
             save(trial / "prime.json", state)
             return  # graded and failed attempts are immutable, including on resume.
         import decorum_pier
-        from decorum_pier.agent import OPT
+        from decorum_pier.agent import KERNEL, OPT, stage_tree
         runtime_dir = self.job / ".runtime"
         state = read_json(trial / "prime.json")
         cfg = read_json(trial / "config.json")
@@ -550,7 +551,7 @@ class Coordinator:
                 raise ValueError("Unsupported Prime agent class: " + class_name)
             cls = getattr(decorum_pier, class_name)
             adapter = cls(logs_dir=trial / "agent", model_name=ag["model_name"], **kw)
-            adapter.runtime_dir = runtime_dir
+            adapter.runtime_dir = runtime_dir / "kernel"
             model_env = {}
             from decorum_pier.agent import PROVIDERS
             if not kw.get("faux"):
@@ -573,13 +574,12 @@ class Coordinator:
                     with tempfile.TemporaryDirectory() as tmp:
                         import shutil
                         stage = Path(tmp)
-                        shutil.copytree(runtime_dir / "src", stage / "src")
-                        shutil.copy(runtime_dir / "package.json", stage / "package.json")
+                        stage_tree(stage, runtime_dir)
                         shutil.copy(adapter.rulebook_path, stage / "rulebook.yaml")
                         (stage / "instruction.md").write_text((task / "instruction.md").read_text())
                         await self.upload_tree(sandbox, stage, REMOTE)
-                    await self.checked(sandbox, f"ln -sfn {OPT}/deps/node_modules {REMOTE}/node_modules && mkdir -p {OUT} && "
-                        f"{OPT}/node/bin/node -e " + shlex.quote(f"import('{REMOTE}/src/rulebook.ts').then(m => m.loadRulebook('{REMOTE}/rulebook.yaml'))"))
+                    await self.checked(sandbox, f"ln -sfn {OPT}/deps/node_modules {KERNEL}/node_modules && mkdir -p {OUT} && "
+                        f"{OPT}/node/bin/node -e " + shlex.quote(f"import('{KERNEL}/src/rulebook.ts').then(m => m.loadRulebook('{REMOTE}/rulebook.yaml'))"))
                     state["base_sha"] = (await self.checked(sandbox, "cd /app && git rev-parse HEAD")).strip()
                     await self.network(sandbox, adapter.network_allowlist().domains)
                 phase("running")

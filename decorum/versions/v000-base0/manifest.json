@@ -1,0 +1,11 @@
+{
+  "name": "v000-base0",
+  "parent": null,
+  "parent_sha256": null,
+  "created_at": "2026-12-01T02:56:03Z",
+  "api_version": 1,
+  "kernel_sha256": "75ee3d615d576c8e84021c666e8de4ba72b408284f8aeef370e74c77a9525620",
+  "summary": "Phase 1 root until M4 (W1.6 to W4.14): today's base-0 rulebook (manager-led open forum, shared checkout, a worker closes its own assignment) with one rule file per existing rule; no playbook and no role cards.",
+  "changes": [],
+  "scores": []
+}

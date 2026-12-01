@@ -4,7 +4,8 @@
     python3 base_forum/scripts/summarize.py base_forum/jobs/<job> [--reference base_forum/tasks/baseline-10.tsv] [--csv out.csv]
 
 Reads <job>/<trial>/result.json (Pier) and <job>/<trial>/agent/decorum/summary.json (the runtime). Standard
-library only, so it runs with any python3.
+library only, so it runs with any python3. Both trace schemas are read (trace_schema.py); when a job holds schema 2
+trials (from M4) the table adds their validity and plan, and the totals count the invalid trials.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 
 import retry_failed  # same folder: the summary names what retry_failed.py would retry
+import trace_schema  # same folder: which schema a trial wrote
 
 
 def _seconds(timing: dict | None) -> float | None:
@@ -71,6 +73,10 @@ def load(job: Path) -> list[dict]:
             continue
         s_path = trial / "agent" / "decorum" / "summary.json"
         s = json.loads(s_path.read_text()) if s_path.exists() else {}
+        trace = trace_schema.load(trial)
+        if trace.schema == trace_schema.SCHEMA_2:
+            rows.append(row2(trial, result, trace, earlier))
+            continue
         # every agent but the one that leads (the authority, or a vote's or a peer review's aggregator)
         workers = [a for a in s.get("agents", []) if a.get("role") not in (None, "authority", "aggregator")]
         exc = result.get("exception_info") or {}
@@ -102,6 +108,39 @@ def load(job: Path) -> list[dict]:
             }
         )
     return rows
+
+
+def row2(trial: Path, result: dict, trace: trace_schema.Trace, earlier: dict[str, int]) -> dict:
+    """A schema 2 trial's row: the same columns, read from its manager, members, plan and decisions, plus its
+    validity (TR-3) and its plan (tasks closed of tasks)."""
+    s = trace.summary
+    f = trace_schema.fold(trace.events, s)
+    exc = result.get("exception_info") or {}
+    reward, graded_by = _reward(result, trial)
+    tasks = f["plan"]["tasks"]
+    return {
+        "task": retry_failed.task_of(trial),
+        "trial": trial.name,
+        "reward": reward,
+        "graded_by": graded_by,
+        "cost_usd": s.get("cost_usd", (result.get("agent_result") or {}).get("cost_usd")),
+        "agent_minutes": round((_seconds(result.get("agent_execution")) or 0) / 60, 1),
+        "mode": trace.mode,
+        "rulebook": (s.get("rulebook") or (f["started"] or {}).get("rulebook") or {}).get("name"),
+        "end_reason": s.get("end_reason") or ("no summary" if not s else None),
+        "workers": sum(1 for m in f["members"] if m["spawned"]),
+        "threads": len(f["threads"]),
+        "posts": len(trace.by_kind.get("post", [])),
+        "refusals": sum(1 for d in f["decisions"] if d["effect"] == "refuse"),
+        "auto_committed": s.get("auto_committed"),
+        "exception": None if graded_by == "regrade" else exc.get("exception_type"),
+        "attempts": 1 + earlier.get(retry_failed.task_of(trial), 0),
+        "schema": 2,
+        "version": (s.get("version") or (f["started"] or {}).get("version") or {}).get("name"),
+        "validity": f["validity"]["validity"] or ("running" if not s else None),
+        "tasks": f"{sum(1 for t in tasks if t['state'] == 'closed')}/{len(tasks)}",
+        "rule_errors": len(f["rule_errors"]),
+    }
 
 
 REFERENCE_COLUMNS = {
@@ -158,6 +197,12 @@ def main() -> int:
     ]
     if any(r["attempts"] > 1 for r in rows):
         cols.append("attempts")
+    schema2 = [r for r in rows if r.get("schema") == 2]
+    if schema2:  # schema 2 trials (from M4): their plan and whether they count
+        cols[cols.index("end_reason"):cols.index("end_reason")] = ["tasks", "validity"]
+        for r in rows:
+            r.setdefault("tasks", None)
+            r.setdefault("validity", None)
     fmt = lambda v: (
         "-" if v is None else (f"{v:.2f}" if isinstance(v, float) else str(v))
     )
@@ -182,6 +227,14 @@ def main() -> int:
     print(
         f"cost ${cost:.2f} total, ${cost / len(rows):.2f} per trial; workers used in {sum(1 for r in rows if r['workers'])} of {len(rows)} trials"
     )
+    if schema2:
+        invalid = [r for r in schema2 if r["validity"] in ("rule_invalid", "infra_invalid")]
+        versions = sorted({r["version"] for r in schema2 if r["version"]})
+        print(
+            f"{len(schema2)} schema 2 trial(s) of version {', '.join(versions) or '?'}: {len(invalid)} invalid"
+            + (" (" + ", ".join(f"{r['task']} {r['validity']}" for r in invalid) + "); an invalid trial does not count, whatever its reward"
+               if invalid else "")
+        )  # fmt: skip
     earlier, earlier_cost = earlier_attempts(a.job)
     if earlier:
         print(

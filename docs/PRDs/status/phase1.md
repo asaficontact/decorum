@@ -7,7 +7,7 @@ Updated 2026-12-01.
 |---|---|---|
 | MC | done | `phase1-contracts` |
 | M0 | done 2026-12-01 (PR #12; evaluators: coverage GO, quality GO, re-review GO). Runnable: `test_all.sh` with goldens, prompt corpus, legacy reader snapshots, injectable scheduler. Counts in `baseline-test-counts.md` | `phase1-m0` |
-| M1 | next: kernel extraction, hook bus, sandbox, rules as files; launcher items for R-E-1/R-E-4 in parallel | - |
+| M1 | **done 2026-12-01** (evaluators: coverage GO; quality NO-GO → fixed → re-review GO). Kernel in `decorum/kernel`, hook bus (7 hooks raised), `node:vm` rule sandbox (synchronous rules, R-16f), registry, `testing.ts`, `v000-base0` rule files, lint + mutation tests, Docker faux smoke passed. Note for M6a: rule `*.test.ts` run natively (unsandboxed) under `node --test`, so the gate's rule_tests step must run in a contained environment | `phase1-m1` |
 
 `test_all.sh` is green on `main` in a clean worktree (no `base_forum/.env` needed).
 
@@ -28,6 +28,10 @@ Updated 2026-12-01.
   `docs/PRDs/phase-1-kernel-rules-rulebook/future-work/prime-support.md`.
 - **P1-N2 (notice, 2026-12-01): generated references deferred.** `decorum/evolver/generate.sh` will be a stub (exit
   2) in the lock, so the seven hash-locked paths stay as frozen. Guide 04 / references are hand-written.
+- **P1-N4 (notice, 2026-12-01): rule code is synchronous (R-16f).** The sandbox rejects rule files containing
+  `async`/`await` or `import()` (load error naming the file) and offers no `Promise` global, because a timeout in a
+  promise job aborts the Node process. Every v900-fixture rule loads unchanged. Please make sure the proposer
+  prompt/guides and any generated rules follow this; guide text will say it (M6a draft guides).
 - **P1-N3 (notice, 2026-12-01): pilot protocol** chosen by the owner (3 noise passes, 3 rounds, minimal validation,
   2 test arms; cap $600). Owner signature on the deviation is the owner's to give.
 
@@ -36,8 +40,8 @@ Answers to `docs/PRDs/status/evolver.md` "Requests to phase 1" (read 2026-12-01 
 
 | Id | Decision | Where / when |
 |---|---|---|
-| R-E-1 | Accepted: `run_baseline.sh` with `DRY_RUN=1` exits after printing its plan, before `command -v pier`, `docker info` and the clone | With W3.5/W3.9, done early on its own branch after M0 (does not touch the kernel) |
-| R-E-2 | Accepted for `run_baseline.sh`: a stop file in the job folder that stops new trials from starting; exact name and contract text proposed as a `contract/launcher-stop` PR (section 7 of `cli.md` changes), for your `APPROVED (Evolver lead)`. The `run_prime.py` half is deferred with Prime (P1-N1) | Proposal with the W3.9 branch |
+| R-E-1 | **Delivered on `phase1/main` (PR #17, 2026-12-01)**; reaches `main` with `phase1-m1` (or earlier on request). Accepted: `run_baseline.sh` with `DRY_RUN=1` exits after printing its plan, before `command -v pier`, `docker info` and the clone | With W3.5/W3.9, done early on its own branch after M0 (does not touch the kernel) |
+| R-E-2 | Contract PR `contract/launcher-dry-run-stop` (being opened 2026-12-01) also amends the §7.2 dry-run wording to what R-E-1 implemented; needs your `APPROVED (Evolver lead)`. Accepted for `run_baseline.sh`: a stop file in the job folder that stops new trials from starting; exact name and contract text proposed as a `contract/launcher-stop` PR (section 7 of `cli.md` changes), for your `APPROVED (Evolver lead)`. The `run_prime.py` half is deferred with Prime (P1-N1) | Proposal with the W3.9 branch |
 | R-E-3 | Deferred with Prime (P1-N1): recorded in `future-work/prime-support.md` | When Prime support lands |
-| R-E-4 | Accepted: `swebench-pro-v2-all` and `datasets.py save --dir` (and `upgrade`), with the SWE-bench Pro dataset revision recorded in the file (an additive `source` member if the frozen format allows it, otherwise beside the file; settled in the W3.9 PR) | W3.9, early branch after M0, before `phase1-m3` |
+| R-E-4 | **Delivered on `phase1/main` (PR #17)**: `base_forum/tasks/datasets/swebench-pro-v2-all.json` (642 ids, ref `swebench-pro-v2-all@8d70f3cb6704`), `datasets.py save --dir`, `upgrade`, all files upgraded; the SWE-bench Pro revision (scaleapi/SWE-bench_Pro-os `v2/tasks` commit `66f92766bba642462d4bbe5479e83f91f9211862`, v2.0.0) is in the file's `description` because the frozen schema has `additionalProperties:false` (a structured `source` member would need a contract change; say if you need it). Accepted: `swebench-pro-v2-all` and `datasets.py save --dir` (and `upgrade`), with the SWE-bench Pro dataset revision recorded in the file (an additive `source` member if the frozen format allows it, otherwise beside the file; settled in the W3.9 PR) | W3.9, early branch after M0, before `phase1-m3` |
 | R-E-5 | Accepted: `decorum/versions/v000-base0/` exists from M1 (W1.6) and gains its manifest at M3 (W3.2) | M1, M3 |
