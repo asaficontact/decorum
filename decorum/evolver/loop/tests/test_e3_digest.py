@@ -76,6 +76,65 @@ def attempt_folder(run_dir: Path, cid: str, task: str, n: int) -> Path:
     return run_dir / "candidates" / cid / "tasks" / task / f"attempt-{n}"
 
 
+# The fixture texts and ids change whenever phase 1 regenerates the trial fixtures; the tests below find what they
+# edit or expect by structure (event kinds, tool calls, message roles), never by a fixture's literal text.
+
+
+def jsonl(path: Path) -> list[dict]:
+    return [json.loads(line) for line in split_lines(path.read_text(encoding="utf-8"))]
+
+
+def with_line(text: str, n: int, change) -> tuple[str, dict]:
+    """`text` (JSON lines) with line `n` (1-based) re-serialised after `change` edited its parsed object in place;
+    every other line keeps its bytes. Returns the new text and the edited object."""
+    lines = text.split("\n")
+    obj = json.loads(lines[n - 1])
+    change(obj)
+    lines[n - 1] = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+    return "\n".join(lines), obj
+
+
+def edit_line(path: Path, n: int, change) -> dict:
+    text, obj = with_line(path.read_text(encoding="utf-8"), n, change)
+    path.write_text(text, encoding="utf-8")
+    return obj
+
+
+def first_line(objs: list[dict], match) -> int:
+    """The 1-based number of the first object that `match`es."""
+    return next(n for n, obj in enumerate(objs, 1) if match(obj))
+
+
+def text_item(obj: dict) -> dict | None:
+    """The first text item of a session line's message content, if it has one."""
+    content = (obj.get("message") or {}).get("content")
+    return next((i for i in content if isinstance(i, dict) and i.get("type") == "text"), None) \
+        if isinstance(content, list) else None
+
+
+def refusal(forum: list[dict]) -> tuple[int, dict]:
+    """The forum line and event of the trial's first refused decision."""
+    n = first_line(forum, lambda e: e["kind"] == "decision" and e["effect"] == "refuse")
+    return n, forum[n - 1]
+
+
+def tool_call_line(session: list[dict], call_id: str) -> int:
+    """The session line of the assistant message making the tool call `call_id`."""
+    return first_line(session, lambda o: any(isinstance(i, dict) and i.get("type") == "toolCall"
+                                             and i.get("id") == call_id
+                                             for i in (o.get("message") or {}).get("content") or []))
+
+
+def text_line_before(session: list[dict], n: int) -> int:
+    """The last session line before line `n` whose message has a text item."""
+    return max(k for k, o in enumerate(session[:n - 1], 1) if text_item(o))
+
+
+def set_post_text(text: str):
+    """A change of a post event: its text becomes its mentions (`@m1 `...) followed by `text`."""
+    return lambda e: e["post"].update(text="".join(f"@{m} " for m in e["post"]["mentions"]) + text)
+
+
 # --------------------------------------------------------------------------------------------------------------------
 # Q-E3-2 attempt writing
 
@@ -120,7 +179,8 @@ def test_q_e3_2_attempt_writing_copies_the_fixed_list_and_is_idempotent(tmp_path
     assert [r["pass"] for r in records] == [True, False, False, None]
     assert [r["scored"] for r in records] == [True, True, True, False]
     assert records[3]["cost_source"] == "estimate" and records[3]["cost_usd"] == 1.5  # EA-24
-    assert records[0]["cost_source"] == "results" and records[0]["cost_usd"] == 0.05296
+    decisions = next(t for t in RESULTS["attempts"][0]["trials"] if t["trial_dir"].startswith("trial-decisions/"))
+    assert records[0]["cost_source"] == "results" and records[0]["cost_usd"] == decisions["cost_usd"]
     for task in (TASK_A, TASK_B):
         task_md = (run_dir / "candidates/c000/tasks" / task / "task.md").read_text()
         assert task_md.startswith(f"# {task}\n\nrepository: ")
@@ -173,30 +233,30 @@ def test_q_e3_7_host_paths_are_scrubbed(tmp_path, monkeypatch):
     trials = copy_trials(job)
     trial_folder = trials / "trial-decisions"
     decorum_dir = trial_folder / "agent/decorum"
+    forum_path = decorum_dir / "forum.jsonl"
     (session,) = (decorum_dir / "sessions/m1").glob("*.jsonl")
-    injected = {
-        decorum_dir / "forum.jsonl": ("[placeholder note to m1]",
-                                      f"see {trial_folder}/agent/decorum/stdout.txt and {home}/notes.txt"),
-        session: ("[placeholder: file content]",
-                  f"{trial_folder}/verifier/x {job}/config.json {job}/trial-failed/result.json {home}2/kept /app"),
-    }
-    originals = {}
-    for path, (old, new) in injected.items():
-        originals[path] = path.read_text()
-        assert old in originals[path]
-        path.write_text(originals[path].replace(old, new))
+    originals = {path: path.read_text() for path in (forum_path, session)}
+    post = first_line(jsonl(forum_path), lambda e: e["kind"] == "post")
+    tool_result = first_line(jsonl(session), lambda o: (o.get("message") or {}).get("role") == "toolResult"
+                             and text_item(o) is not None)
+
+    def set_result_text(text: str):
+        return lambda o: text_item(o).update(text=text)
+
+    edit_line(forum_path, post, set_post_text(f"see {trial_folder}/agent/decorum/stdout.txt and {home}/notes.txt"))
+    edit_line(session, tool_result, set_result_text(
+        f"{trial_folder}/verifier/x {job}/config.json {job}/trial-failed/result.json {home}2/kept /app"))
     ds = dataset("fixture-2")
     hosts = digest.host_paths(run_dir, tmp_path / "work")
     assert dataset_file.TREE in hosts and home in hosts
     (folder, *_) = collect(run_dir, "c000", RESULTS, trials, ds, "host/c000/eval/noise-1", "noise", hosts)
 
     forum = (folder / "forum.jsonl").read_text()
-    assert forum == originals[decorum_dir / "forum.jsonl"].replace(
-        "[placeholder note to m1]", "see <trial>/agent/decorum/stdout.txt and <host>/notes.txt")
+    assert forum == with_line(originals[forum_path], post,
+                              set_post_text("see <trial>/agent/decorum/stdout.txt and <host>/notes.txt"))[0]
     m1 = (folder / "sessions/m1.jsonl").read_text()
-    assert m1 == originals[session].replace(
-        "[placeholder: file content]", f"<trial>/verifier/x <host>/config.json <host>/trial-failed/result.json"
-                                       f" {home}2/kept /app")
+    assert m1 == with_line(originals[session], tool_result, set_result_text(
+        f"<trial>/verifier/x <host>/config.json <host>/trial-failed/result.json {home}2/kept /app"))[0]
     assert len(m1.splitlines()) == len(originals[session].splitlines())
     leaks = [p for p in (run_dir / "candidates").rglob("*") if p.is_file()
              for needle in (f"{home}/", str(job), str(trial_folder)) if needle in p.read_text()]
@@ -257,9 +317,14 @@ def test_q_e3_3_trial_md_of_the_fixtures(name):
     rule, value, hook, effect, task, thread, member and reason; same bytes twice; no verifier text; schema 1
     refused. The notification's reason is made to differ from its text, so the reason itself is checked."""
     forum, summary, sessions = fixture_inputs(name)
-    notification_reason = '"reason":"m2 has ended 2 turns in a row without progress on K2."'
-    assert (notification_reason in forum) == (name == "trial-decisions")
-    forum = forum.replace(notification_reason, '"reason":"m2 is idle on K2."')
+    notifications = [n for n, line in enumerate(split_lines(forum), 1) if json.loads(line)["kind"] == "notification"]
+    assert bool(notifications) == (name == "trial-decisions")
+    for n in notifications:
+        def idle(e):
+            assert e["reason"] == e["text"]
+            e["reason"] = f"{e['member']} is idle on {e['task']}."
+        forum, e = with_line(forum, n, idle)
+        assert e["reason"] != e["text"]
     attempt = fixture_attempt(name)
     text = digest.render_trial(attempt, forum, summary, sessions)
     assert text == digest.render_trial(attempt, forum, summary, sessions)
@@ -291,7 +356,12 @@ def test_q_e3_3_trial_md_of_the_fixtures(name):
     if name == "trial-rule-error":
         assert "**RULE_ERROR** · rule_invalid" in text
     else:
-        assert "sessions/m2.jsonl:L9" in text and "also refused: task.verify" in text
+        _, refused = refusal(events)
+        member = refused["member"]
+        call = tool_call_line([json.loads(line) for line in split_lines(sessions[member])], refused["tool_call_id"])
+        assert refused["also_refused"]
+        assert f"sessions/{member}.jsonl:L{call}" in text
+        assert f"also refused: {', '.join(refused['also_refused'])}" in text
 
     schema1 = forum.replace('"schema":2', '"schema":1', 1)
     with pytest.raises(ValueError, match="schema 2"):
@@ -873,16 +943,23 @@ def test_q_e3_3_line_separators_inside_json_strings(tmp_path, run_dir, capsys, m
     decorum_dir = trials / "trial-decisions/agent/decorum"
     odd = "a\u2028b\u2029c\u0085d"
     forum = decorum_dir / "forum.jsonl"
-    forum.write_text(forum.read_text().replace("[placeholder note to m1]", odd), encoding="utf-8")
+    forum_lines = forum.read_text(encoding="utf-8").count("\n")
+    refused_line, refused = refusal(jsonl(forum))
+    assert refused["member"] == "m2"
+    # the odd characters sit before the refused decision and before its tool call: a miscount shifts their L<n>
+    post = first_line(jsonl(forum), lambda e: e["kind"] == "post")
+    assert post < refused_line
+    post_text = edit_line(forum, post, set_post_text(odd))["post"]["text"]
     (session,) = (decorum_dir / "sessions/m2").glob("*.jsonl")
-    session.write_text(session.read_text().replace("[placeholder: thread header and posts]", odd, 1), encoding="utf-8")
-    assert odd in forum.read_text() and odd in session.read_text()
+    call = tool_call_line(jsonl(session), refused["tool_call_id"])
+    edit_line(session, text_line_before(jsonl(session), call), lambda o: text_item(o).update(text=odd))
+    assert odd in forum.read_text(encoding="utf-8") and odd in session.read_text(encoding="utf-8")
     (folder, *_) = collect(run_dir, "c000", RESULTS, trials, dataset("fixture-2"), "host/c000/eval/noise-1", "noise")
     text = (folder / "trial.md").read_text(encoding="utf-8")
     copied = {a: (folder / f"sessions/{a}.jsonl").read_text(encoding="utf-8") for a in ("manager", "m1", "m2")}
     pointed = check_pointers(text, (folder / "forum.jsonl").read_text(encoding="utf-8"), copied)
-    assert 18 in pointed and "sessions/m2.jsonl:L9" in text and f"  > @m1 {odd}" in text
-    assert "forum.jsonl (29 lines)" in text
+    assert refused_line in pointed and f"sessions/m2.jsonl:L{call}" in text and f"  > {post_text}" in text
+    assert f"forum.jsonl ({forum_lines} lines)" in text
     monkeypatch.chdir(folder)
     from loop import render_session
     assert render_session.main(["sessions/m2.jsonl"]) == 0
@@ -899,13 +976,14 @@ def test_q_e3_2_a_trace_that_does_not_render_still_gets_its_folder(tmp_path, run
     trial = {**RESULTS["attempts"][0]["trials"][0], "trial_dir": str(trials / "trial-decisions/agent/decorum")}
     forum = trials / "trial-decisions/agent/decorum/forum.jsonl"
     whole = forum.read_text()
+    assert len(split_lines(whole)[-1]) > 40  # the cut breaks the last line only
     forum.write_text(whole[:-40])
     cdir = run_dir / "candidates/c000"
     folder = digest.write_attempt(trial, cdir, "noise", 1, call=call).folder
     assert (folder / "trial.md").read_text().splitlines()[2] == (
         "The trace does not render (see summary.json and forum.jsonl); infra_reason none.")
     assert "does not render" in caplog.text and not list(cdir.rglob("*.tmp"))
-    assert len(digest.read_attempts(cdir)[0].events()) == 28
+    assert len(digest.read_attempts(cdir)[0].events()) == len(split_lines(whole)) - 1
 
     forum.unlink()
     folder = digest.write_attempt(trial, cdir, "noise", 2, call=call).folder
@@ -1051,17 +1129,26 @@ def test_q_e3_3_carriage_returns_and_whole_tool_call_ids(tmp_path, run_dir):
     trials = copy_trials(tmp_path / "jobs")
     decorum_dir = trials / "trial-decisions/agent/decorum"
     forum = decorum_dir / "forum.jsonl"
-    forum.write_text(forum.read_text().replace("[placeholder note to m1]", "one\\rtwo\\r\\nthree"))
+    post = first_line(jsonl(forum), lambda e: e["kind"] == "post")
+    post_text = edit_line(forum, post, set_post_text("one\rtwo\r\nthree"))["post"]["text"]
     summary = decorum_dir / "summary.json"
-    summary.write_text(summary.read_text().replace('"Implement the change in alpha"', '"Implement\\rit"'))
+    s = json.loads(summary.read_text())
+    task = s["plan"]["tasks"][0]
+    task["title"] = "Implement\rit"
+    summary.write_text(json.dumps(s, indent=2, ensure_ascii=False))
+    _, refused = refusal(jsonl(forum))
+    assert refused["member"] == "m2"
     (session,) = (decorum_dir / "sessions/m2").glob("*.jsonl")
-    session.write_text(session.read_text().replace("[placeholder: thread header and posts]",
-                                                   "close_task_2_1dc639a1_older", 1))
+    call = tool_call_line(jsonl(session), refused["tool_call_id"])
+    longer = refused["tool_call_id"] + "_older"  # holds the id, on a line before the one making the call
+    edit_line(session, text_line_before(jsonl(session), call), lambda o: text_item(o).update(text=longer))
     (folder, *_) = collect(run_dir, "c000", RESULTS, trials, dataset("fixture-2"), "host/c000/eval/noise-1", "noise")
     text = (folder / "trial.md").read_text(encoding="utf-8", newline="")
-    assert "\r" not in text and "  > @m1 one\n  > two\n  > three\n" in text and "| K1 | Implement it |" in text
-    assert "close_task_2_1dc639a1_older" in (folder / "sessions/m2.jsonl").read_text()
-    assert "sessions/m2.jsonl:L9" in text
+    mentions = post_text.removesuffix("one\rtwo\r\nthree")  # "@m1 " for the fixture's post to m1
+    assert "\r" not in text and f"  > {mentions}one\n  > two\n  > three\n" in text
+    assert f"| {task['id']} | Implement it |" in text
+    assert longer in (folder / "sessions/m2.jsonl").read_text()
+    assert f"sessions/m2.jsonl:L{call}" in text
 
 
 def test_write_atomic_leaves_no_tmp_on_failure(tmp_path, monkeypatch):
@@ -1106,7 +1193,9 @@ def test_q_e3_2_summary_that_is_not_utf8_is_not_archived(tmp_path, run_dir):
     reader (digest, rule-activity table, task_classes.json) can fail on it."""
     trials = copy_trials(tmp_path / "jobs")
     summary = trials / "trial-decisions/agent/decorum/summary.json"
-    summary.write_bytes(summary.read_bytes().replace(b"[placeholder summary]", b"[bad \xff byte]", 1))
+    title = json.dumps(json.loads(summary.read_text())["plan"]["tasks"][0]["title"], ensure_ascii=False).encode()
+    assert title in summary.read_bytes()
+    summary.write_bytes(summary.read_bytes().replace(title, b'"[bad \xff byte]"', 1))
     ds = dataset("fixture-2")
     write_json(run_dir / "state.json", {"kernel_sha256": "0" * 64,
                                         "dataset": {"name": "fixture-2", "hash": ds.hash, "tasks": list(ds.tasks)}})

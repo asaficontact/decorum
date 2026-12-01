@@ -14,6 +14,10 @@ from conftest import EVOLVER, FIXTURES
 from loop import render_session
 
 SESSION = next((FIXTURES / "trial-decisions/agent/decorum/sessions/m2").glob("*.jsonl"))
+# the tool call id of m2's refused call, as forum.jsonl records it
+FORUM = (FIXTURES / "trial-decisions/agent/decorum/forum.jsonl").read_text().splitlines()
+REFUSED_CALL = next(e["tool_call_id"] for e in map(json.loads, FORUM)
+                    if e["kind"] == "decision" and e["effect"] == "refuse" and e["member"] == "m2")
 
 
 @pytest.fixture
@@ -56,9 +60,9 @@ def test_q_e3_6_render_session_grep_clip_and_out(workspace, capsys):
     """Q-E3-6 (EP-29, EP-30): --grep keeps matching blocks with one block of context each side; texts are clipped
     at --max-chars by the rule of EP-22; --out writes only under out/."""
     lines = SESSION.read_text().splitlines()
-    hits = [i for i, line in enumerate(lines, 1) if "close_task_2_1dc639a1" in line]
+    hits = [i for i, line in enumerate(lines, 1) if REFUSED_CALL in line]
     assert hits
-    assert render_session.main([SESSION_ARG, "--grep", "close_task_2_1dc639a1", "--out", "out/sessions/m2.md",
+    assert render_session.main([SESSION_ARG, "--grep", REFUSED_CALL, "--out", "out/sessions/m2.md",
                                 "--max-chars", "40"]) == 0
     assert capsys.readouterr().out == ""
     text = (workspace / "out/sessions/m2.md").read_text()
