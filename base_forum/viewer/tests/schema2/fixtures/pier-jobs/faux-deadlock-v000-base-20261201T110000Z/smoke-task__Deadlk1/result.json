@@ -1,0 +1,127 @@
+{
+    "id": "10000000-0000-4000-8000-000000000202",
+    "task_name": "tasks/smoke-task",
+    "trial_name": "smoke-task__Deadlk1",
+    "trial_uri": "file:///redacted/decorum/base_forum/jobs/faux-deadlock-v000-base-20261201T110000Z/smoke-task__Deadlk1",
+    "task_id": {
+        "path": "tasks/smoke-task"
+    },
+    "source": "tasks",
+    "task_checksum": "0000000000000000000000000000000000000000000000000000000000000000",
+    "config": {
+        "task": {
+            "path": "tasks/smoke-task",
+            "git_url": null,
+            "git_commit_id": null,
+            "name": null,
+            "ref": null,
+            "overwrite": false,
+            "download_dir": null,
+            "source": "tasks"
+        },
+        "trial_name": "smoke-task__Deadlk1",
+        "trials_dir": "/redacted/decorum/base_forum/jobs/faux-deadlock-v000-base-20261201T110000Z",
+        "timeout_multiplier": 1.0,
+        "agent": {
+            "name": null,
+            "import_path": "decorum_pier:DecorumForum",
+            "model_name": "moonshotai/kimi-k3",
+            "override_timeout_sec": null,
+            "override_setup_timeout_sec": null,
+            "max_timeout_sec": null,
+            "kwargs": {
+                "version": "v000-base",
+                "authority_thinking": "high",
+                "commit": false,
+                "wall_clock_sec": 2880,
+                "worker_model": "moonshotai/kimi-k2.7-code",
+                "worker_thinking": "high",
+                "faux": "deadlock",
+                "dataset": "schema2-smoke@bcf08825cd17"
+            },
+            "env": {}
+        },
+        "environment": {
+            "type": "docker",
+            "import_path": null,
+            "force_build": false,
+            "delete": true,
+            "mounts": null,
+            "env": {},
+            "kwargs": {}
+        },
+        "verifier": {
+            "override_timeout_sec": null,
+            "max_timeout_sec": null,
+            "env": {},
+            "disable": false
+        },
+        "artifacts": [],
+        "job_id": "00000000-0000-4000-8000-000000000202"
+    },
+    "agent_info": {
+        "name": "decorum-forum",
+        "version": "0.1.0",
+        "model_info": {
+            "name": "kimi-k3",
+            "provider": "moonshotai"
+        }
+    },
+    "agent_result": {
+        "n_input_tokens": 105877,
+        "n_cache_tokens": 48213,
+        "n_output_tokens": 355,
+        "cost_usd": 0.06319530000000001,
+        "summarization_count": null,
+        "n_agent_steps": 16,
+        "rollout_details": null,
+        "metadata": {
+            "decorum": {
+                "schema_version": 2,
+                "mode": "forum",
+                "rulebook": "base-1",
+                "version_name": "v000-base",
+                "end_reason": "manager_done",
+                "valid": true,
+                "validity": "valid",
+                "infra_reason": null,
+                "rule_mode": "enforce",
+                "rule_modes": {},
+                "rulebook_overrides": {},
+                "members": 3,
+                "peak_live_members": 3,
+                "tasks": 3,
+                "plan_revision": 1,
+                "rule_errors": 0,
+                "requests": {
+                    "opened": 0,
+                    "approved": 0,
+                    "rejected": 0,
+                    "expired": 0,
+                    "approved_then_refused": 0
+                },
+                "manager_wakes": 0,
+                "version": "v000-base",
+                "dataset": "schema2-smoke@bcf08825cd17"
+            }
+        }
+    },
+    "verifier_result": {
+        "rewards": {
+            "reward": 0.0
+        }
+    },
+    "exception_info": null,
+    "started_at": "2026-12-01T12:13:37.548Z",
+    "finished_at": "2026-12-01T12:14:07.627Z",
+    "agent_execution": {
+        "started_at": "2026-12-01T12:13:37.548Z",
+        "finished_at": "2026-12-01T12:14:07.627Z"
+    },
+    "verifier": {
+        "started_at": "2026-12-01T12:14:07.627Z",
+        "finished_at": "2026-12-01T12:14:07.627Z"
+    },
+    "n_agent_steps": 16,
+    "step_results": null
+}

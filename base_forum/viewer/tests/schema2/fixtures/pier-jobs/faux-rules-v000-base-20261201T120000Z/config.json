@@ -1,0 +1,96 @@
+{
+    "job_name": "faux-rules-v000-base-20261201T120000Z",
+    "jobs_dir": "/redacted/decorum/base_forum/jobs",
+    "n_attempts": 1,
+    "timeout_multiplier": 1.0,
+    "debug": false,
+    "n_concurrent_trials": 1,
+    "quiet": false,
+    "retry": {
+        "max_retries": 0
+    },
+    "environment": {
+        "type": "docker",
+        "import_path": null,
+        "force_build": false,
+        "delete": true,
+        "mounts": null,
+        "env": {},
+        "kwargs": {}
+    },
+    "verifier": {
+        "override_timeout_sec": null,
+        "max_timeout_sec": null,
+        "env": {},
+        "disable": false
+    },
+    "metrics": [],
+    "agents": [
+        {
+            "name": null,
+            "import_path": "decorum_pier:DecorumForum",
+            "model_name": "moonshotai/kimi-k3",
+            "override_timeout_sec": null,
+            "override_setup_timeout_sec": null,
+            "max_timeout_sec": null,
+            "kwargs": {
+                "version": "v000-base",
+                "authority_thinking": "high",
+                "commit": false,
+                "wall_clock_sec": 2880,
+                "worker_model": "moonshotai/kimi-k2.7-code",
+                "worker_thinking": "high",
+                "faux": "smoke",
+                "dataset": "schema2-smoke@bcf08825cd17"
+            },
+            "env": {}
+        }
+    ],
+    "datasets": [
+        {
+            "path": "tasks",
+            "name": null,
+            "version": null,
+            "ref": null,
+            "task_names": [
+                "smoke-task"
+            ]
+        }
+    ],
+    "tasks": [],
+    "artifacts": [],
+    "decorum": {
+        "schema_version": 1,
+        "version": "v000-base",
+        "version_dir": "/redacted/decorum/decorum/versions/v000-base",
+        "version_sha256": "c81d739827a3e4309fb8803dbd9b3a38e3c9ca898f25794bb014cc7497af12c4",
+        "kernel_sha256": "209b4dcf49689cfafb835733b65a75686e63d3c4aaa3f6a9baeb0a4bca284e11",
+        "mode": "forum",
+        "rule_mode": "enforce",
+        "rule_modes": {},
+        "overrides": {
+            "forum.task.close": "manager",
+            "forum.task.start": "deps_done"
+        },
+        "dataset": "schema2-smoke@bcf08825cd17",
+        "tasks": [
+            "smoke-task"
+        ],
+        "backend": "local",
+        "concurrency": 1,
+        "models": {
+            "manager": "moonshotai/kimi-k3",
+            "member": "moonshotai/kimi-k2.7-code"
+        },
+        "thinking": {
+            "manager": "high",
+            "member": "high"
+        },
+        "host_arch": "arm64",
+        "pi_version": null,
+        "task_images": {
+            "smoke-task": null
+        },
+        "created_at": "2026-12-01T12:14:08Z"
+    }
+}

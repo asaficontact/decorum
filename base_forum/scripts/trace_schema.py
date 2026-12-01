@@ -284,7 +284,9 @@ def fold(events: list[dict] | None, summary: dict | None = None) -> dict:
                     if f in TASK_FIELDS and f not in ("id", "state"):
                         tasks[ch["task"]][f] = copy.deepcopy(v)
             elif ch.get("kind") == "cancel_task" and task(ch.get("task")):  # closed at the amendment (TR-5 plan)
-                tasks[ch["task"]].update(state="cancelled", closed_at=at, closed_by=who)
+                # the kernel keeps the reason as the cancelled task's summary (plan.ts): the summary.json plan says so
+                tasks[ch["task"]].update(state="cancelled", closed_at=at, closed_by=who,
+                                         summary=ch.get("reason") or tasks[ch["task"]]["summary"])  # fmt: skip
             elif ch.get("kind") == "add_member" and _name(ch.get("member")):
                 if all(m.get("name") != ch["member"] for m in plan["team"]):
                     plan["team"].append({"name": ch["member"], "role_card": ch.get("role_card"), "persona": ch.get("persona")})
@@ -318,7 +320,8 @@ def fold(events: list[dict] | None, summary: dict | None = None) -> dict:
             t = tasks[e["task"]]
             t.update(state="pending", closed_at=None, closed_by=None, reopened=(t["reopened"] or 0) + 1)
         elif k == "task_cancelled" and task(e.get("task")) and tasks[e["task"]]["state"] != "cancelled":
-            tasks[e["task"]].update(state="cancelled", closed_at=at, closed_by=e.get("by"))
+            tasks[e["task"]].update(state="cancelled", closed_at=at, closed_by=e.get("by"),
+                                    summary=e.get("reason") or tasks[e["task"]]["summary"])  # fmt: skip
         elif k == "decision":
             decisions.append({f: e.get(f) for f in ("seq", "at", "rule", "value", "hook", "effect", "member", "tool",
                                                     "tool_call_id", "task", "thread", "thread_type", "reason",

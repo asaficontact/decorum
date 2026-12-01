@@ -1,0 +1,672 @@
+{
+  "schema_version": 2,
+  "mode": "forum",
+  "valid": true,
+  "validity": "valid",
+  "infra_reason": null,
+  "rule_mode": "enforce",
+  "rule_modes": {},
+  "version": {
+    "name": "v000-base",
+    "parent": null,
+    "sha256": "c81d739827a3e4309fb8803dbd9b3a38e3c9ca898f25794bb014cc7497af12c4"
+  },
+  "kernel": {
+    "version": "0.1.0",
+    "sha256": "209b4dcf49689cfafb835733b65a75686e63d3c4aaa3f6a9baeb0a4bca284e11",
+    "api_version": 1,
+    "constants": {
+      "MANAGER_WAKES_MAX": 60,
+      "WAIT_MIN_SEC": 10,
+      "WAIT_MAX_SEC": 1800,
+      "WAIT_DEFAULT_SEC": 600,
+      "TICK_SEC": 30,
+      "HANDLER_TIMEOUT_MS": 1000,
+      "RULE_LOAD_TIMEOUT_MS": 2000,
+      "NOTIFY_MIN_GAP_SEC": 60,
+      "NOTIFY_MAX_PER_TRIAL": 20,
+      "RULE_TEXT_MAX_CHARS": 500,
+      "DESCRIBE_MAX_CHARS": 200,
+      "TYPE_DESCRIPTION_MAX_CHARS": 300,
+      "STATE_HISTORY_MAX": 200,
+      "THREAD_TYPES_MAX": 8,
+      "MODEL_RETRIES_MAX": 4
+    }
+  },
+  "rulebook": {
+    "name": "base-1",
+    "description": "Manager-led forum with a plan of tasks, a general thread and work threads. The manager plans, assigns and verifies and does not edit files; members own tasks. (set for this run: forum.task.close=manager, forum.task.start=deps_done)",
+    "limits": {
+      "usd_per_trial": 10,
+      "wall_clock_sec": 2880
+    },
+    "forum": {
+      "manager.edits": false,
+      "workspace": "shared",
+      "team.min": 3,
+      "team.max": 6,
+      "team.max_live": 4,
+      "team.spawn": "on_assign",
+      "plan.amend": "manager",
+      "task.assign": "manager",
+      "task.start": "deps_done",
+      "task.close": "manager",
+      "task.files": "none",
+      "thread.create": "manager",
+      "thread.read": "all",
+      "thread.post": "all",
+      "member.idle": "quiet",
+      "member.idle_turns": 3,
+      "request.timeout_sec": 600,
+      "trial.end": "manager",
+      "role.tools": "enforce"
+    },
+    "thread_types": {
+      "general": {
+        "description": "Whole-team channel for questions, notices and requests. Opened at the start; everyone is in it.",
+        "auto_open": true,
+        "auto_join": true,
+        "thread.join": "open",
+        "thread.notify": "mentions",
+        "thread.tools": "inherit",
+        "thread.max_members": null
+      },
+      "work": {
+        "description": "Discussion of one or more tasks between their owners and the manager.",
+        "auto_open": false,
+        "auto_join": false,
+        "thread.join": "assigned",
+        "thread.notify": "all",
+        "thread.tools": "inherit",
+        "thread.max_members": null
+      }
+    },
+    "norms": ""
+  },
+  "rulebook_overrides": {
+    "forum.task.close": "manager",
+    "forum.task.start": "deps_done"
+  },
+  "plan": {
+    "revision": 1,
+    "tasks": [
+      {
+        "id": "K1",
+        "title": "Smoke file K1",
+        "goal": "Write DECORUM_SMOKE_K1.md and check that it is there.",
+        "instructions": "Write DECORUM_SMOKE_K1.md, check it with a shell command, post in your thread, then close K1 with the check as evidence.",
+        "labels": [
+          "smoke"
+        ],
+        "owner": "m1",
+        "collaborators": [],
+        "depends_on": [],
+        "files": [
+          "DECORUM_SMOKE_K1.md"
+        ],
+        "thread": "T2",
+        "state": "closed",
+        "created_by": "manager",
+        "created_at": "2026-12-01T12:14:08.432Z",
+        "started_at": "2026-12-01T12:14:08.435Z",
+        "closed_at": "2026-12-01T12:14:08.497Z",
+        "closed_by": "m1",
+        "summary": "Wrote DECORUM_SMOKE_K1.md.",
+        "evidence": "$ test -s DECORUM_SMOKE_K1.md && echo \"K1 ok\"\nK1 ok",
+        "reopened": 0
+      },
+      {
+        "id": "K2",
+        "title": "Smoke file K2",
+        "goal": "Write DECORUM_SMOKE_K2.md and check that it is there.",
+        "instructions": "Write DECORUM_SMOKE_K2.md, check it with a shell command, post in your thread, then close K2 with the check as evidence.",
+        "labels": [
+          "smoke"
+        ],
+        "owner": "m2",
+        "collaborators": [],
+        "depends_on": [],
+        "files": [
+          "DECORUM_SMOKE_K2.md"
+        ],
+        "thread": "T3",
+        "state": "closed",
+        "created_by": "manager",
+        "created_at": "2026-12-01T12:14:08.432Z",
+        "started_at": "2026-12-01T12:14:08.436Z",
+        "closed_at": "2026-12-01T12:14:08.514Z",
+        "closed_by": "m2",
+        "summary": "Wrote DECORUM_SMOKE_K2.md.",
+        "evidence": "$ test -s DECORUM_SMOKE_K2.md && echo \"K2 ok\"\nK2 ok",
+        "reopened": 0
+      },
+      {
+        "id": "K3",
+        "title": "Smoke file K3",
+        "goal": "Write DECORUM_SMOKE_K3.md and check that it is there.",
+        "instructions": "Write DECORUM_SMOKE_K3.md, check it with a shell command, post in your thread, then close K3 with the check as evidence.",
+        "labels": [
+          "smoke"
+        ],
+        "owner": "m3",
+        "collaborators": [],
+        "depends_on": [
+          "K1"
+        ],
+        "files": [
+          "DECORUM_SMOKE_K3.md"
+        ],
+        "thread": "T4",
+        "state": "closed",
+        "created_by": "manager",
+        "created_at": "2026-12-01T12:14:08.432Z",
+        "started_at": "2026-12-01T12:14:08.498Z",
+        "closed_at": "2026-12-01T12:14:08.541Z",
+        "closed_by": "m3",
+        "summary": "Wrote DECORUM_SMOKE_K3.md.",
+        "evidence": "$ test -s DECORUM_SMOKE_K3.md && echo \"K3 ok\"\nK3 ok",
+        "reopened": 0
+      }
+    ]
+  },
+  "members": [
+    {
+      "name": "m1",
+      "role_card": "implementer",
+      "state": "idle",
+      "tasks": [
+        "K1"
+      ],
+      "spawned_by": "tool:1796127248427:0xhm596h9lpk",
+      "usage": {
+        "input": 19140,
+        "output": 99,
+        "cacheRead": 22420,
+        "cacheWrite": 19143,
+        "costUsd": 0.021580000000000002,
+        "llmCalls": 7,
+        "compactions": 0
+      },
+      "session_file": "sessions/m1/2026-12-01T12-14-08-439Z_01a23186-d037-7337-b2f4-586c82b320c4.jsonl",
+      "system_prompt_sha256": "f0cdec90c6951cebd0552d29b565718429585533a9e1a83e9bfb3595a46d61ba",
+      "rule_text_chars": 9
+    },
+    {
+      "name": "m2",
+      "role_card": "implementer",
+      "state": "idle",
+      "tasks": [
+        "K2"
+      ],
+      "spawned_by": "tool:1796127248427:0xhm596h9lpk",
+      "usage": {
+        "input": 19140,
+        "output": 99,
+        "cacheRead": 22420,
+        "cacheWrite": 19143,
+        "costUsd": 0.021580000000000002,
+        "llmCalls": 7,
+        "compactions": 0
+      },
+      "session_file": "sessions/m2/2026-12-01T12-14-08-445Z_01a23186-d03d-7337-b2f4-586fe9b4ac01.jsonl",
+      "system_prompt_sha256": "4b14be179e6dc8a70a40c1750957e5b4fe9ace1d660c37bf2a8208ec22fd35c0",
+      "rule_text_chars": 9
+    },
+    {
+      "name": "m3",
+      "role_card": "tester",
+      "state": "idle",
+      "tasks": [
+        "K3"
+      ],
+      "spawned_by": "tool:1796127248427:0xhm596h9lpk",
+      "usage": {
+        "input": 19125,
+        "output": 99,
+        "cacheRead": 22315,
+        "cacheWrite": 19126,
+        "costUsd": 0.0215545,
+        "llmCalls": 7,
+        "compactions": 0
+      },
+      "session_file": "sessions/m3/2026-12-01T12-14-08-501Z_01a23186-d075-7337-b2f4-58706f2a8323.jsonl",
+      "system_prompt_sha256": "9959e44843e8d331d40f698421bec949604e4b079582f583fc23121c757c080e",
+      "rule_text_chars": 9
+    }
+  ],
+  "manager": {
+    "name": "manager",
+    "model": "faux/manager",
+    "thinking": "high",
+    "session_file": "sessions/manager/2026-12-01T12-14-08-408Z_01a23186-d017-7337-b2f4-586b5dee25fe.jsonl",
+    "usage": {
+      "input": 52504,
+      "output": 476,
+      "cacheRead": 66797,
+      "cacheWrite": 52510,
+      "costUsd": 0.060135699999999986,
+      "llmCalls": 14,
+      "compactions": 0
+    },
+    "system_prompt_sha256": "2baba989e8320aa5353adea7ba46d14b6455d2eb75c24db57e6f7aba4b6192ec",
+    "rule_text_chars": 0
+  },
+  "peak_live_members": 3,
+  "rules": {
+    "manager.edits": {
+      "enforcement": "prevented",
+      "chars": 0,
+      "max_handler_ms": 0.27520800000002055,
+      "errors": 0,
+      "probe_evaluations": 0,
+      "by_hook": {
+        "tool.call": {
+          "evaluations": 28,
+          "allow": 28,
+          "refuse": 0,
+          "defer": 0,
+          "notify": 0,
+          "route": 0,
+          "errors": 0
+        }
+      }
+    },
+    "member.idle": {
+      "enforcement": "detected",
+      "chars": 0,
+      "max_handler_ms": 0,
+      "errors": 0,
+      "probe_evaluations": 0,
+      "by_hook": {
+        "member.idle": {
+          "evaluations": 0,
+          "allow": 0,
+          "refuse": 0,
+          "defer": 0,
+          "notify": 0,
+          "route": 0,
+          "errors": 0
+        }
+      }
+    },
+    "plan.amend": {
+      "enforcement": "prevented",
+      "chars": 0,
+      "max_handler_ms": 0,
+      "errors": 0,
+      "probe_evaluations": 0,
+      "by_hook": {
+        "plan.amend": {
+          "evaluations": 0,
+          "allow": 0,
+          "refuse": 0,
+          "defer": 0,
+          "notify": 0,
+          "route": 0,
+          "errors": 0
+        }
+      }
+    },
+    "role.tools": {
+      "enforcement": "prevented",
+      "chars": 0,
+      "max_handler_ms": 0.23266699999999219,
+      "errors": 0,
+      "probe_evaluations": 0,
+      "by_hook": {
+        "tool.call": {
+          "evaluations": 28,
+          "allow": 28,
+          "refuse": 0,
+          "defer": 0,
+          "notify": 0,
+          "route": 0,
+          "errors": 0
+        }
+      }
+    },
+    "task.assign": {
+      "enforcement": "prevented",
+      "chars": 0,
+      "max_handler_ms": 0.15220799999997325,
+      "errors": 0,
+      "probe_evaluations": 3,
+      "by_hook": {
+        "task.assign": {
+          "evaluations": 3,
+          "allow": 3,
+          "refuse": 0,
+          "defer": 0,
+          "notify": 0,
+          "route": 0,
+          "errors": 0
+        }
+      }
+    },
+    "task.close": {
+      "enforcement": "prevented",
+      "chars": 27,
+      "max_handler_ms": 0.2536249999999427,
+      "errors": 0,
+      "probe_evaluations": 0,
+      "by_hook": {
+        "task.close": {
+          "evaluations": 6,
+          "allow": 3,
+          "refuse": 0,
+          "defer": 3,
+          "notify": 0,
+          "route": 0,
+          "errors": 0
+        }
+      }
+    },
+    "task.files": {
+      "enforcement": "prevented",
+      "chars": 0,
+      "max_handler_ms": 0.6069999999999709,
+      "errors": 0,
+      "probe_evaluations": 0,
+      "by_hook": {
+        "tool.call": {
+          "evaluations": 28,
+          "allow": 28,
+          "refuse": 0,
+          "defer": 0,
+          "notify": 0,
+          "route": 0,
+          "errors": 0
+        }
+      }
+    },
+    "task.start": {
+      "enforcement": "prevented",
+      "chars": 84,
+      "max_handler_ms": 0.235541000000012,
+      "errors": 0,
+      "probe_evaluations": 0,
+      "by_hook": {
+        "task.start": {
+          "evaluations": 4,
+          "allow": 3,
+          "refuse": 1,
+          "defer": 0,
+          "notify": 0,
+          "route": 0,
+          "errors": 0
+        }
+      }
+    },
+    "team.max": {
+      "enforcement": "prevented",
+      "chars": 0,
+      "max_handler_ms": 0.17124999999998636,
+      "errors": 0,
+      "probe_evaluations": 0,
+      "by_hook": {
+        "member.spawn": {
+          "evaluations": 3,
+          "allow": 3,
+          "refuse": 0,
+          "defer": 0,
+          "notify": 0,
+          "route": 0,
+          "errors": 0
+        },
+        "plan.submit": {
+          "evaluations": 1,
+          "allow": 1,
+          "refuse": 0,
+          "defer": 0,
+          "notify": 0,
+          "route": 0,
+          "errors": 0
+        },
+        "plan.amend": {
+          "evaluations": 0,
+          "allow": 0,
+          "refuse": 0,
+          "defer": 0,
+          "notify": 0,
+          "route": 0,
+          "errors": 0
+        }
+      }
+    },
+    "team.max_live": {
+      "enforcement": "prevented",
+      "chars": 0,
+      "max_handler_ms": 0.1971250000000282,
+      "errors": 0,
+      "probe_evaluations": 0,
+      "by_hook": {
+        "member.spawn": {
+          "evaluations": 3,
+          "allow": 3,
+          "refuse": 0,
+          "defer": 0,
+          "notify": 0,
+          "route": 0,
+          "errors": 0
+        },
+        "member.resume": {
+          "evaluations": 4,
+          "allow": 4,
+          "refuse": 0,
+          "defer": 0,
+          "notify": 0,
+          "route": 0,
+          "errors": 0
+        }
+      }
+    },
+    "team.min": {
+      "enforcement": "prevented",
+      "chars": 0,
+      "max_handler_ms": 0.3435419999999567,
+      "errors": 0,
+      "probe_evaluations": 0,
+      "by_hook": {
+        "trial.end": {
+          "evaluations": 1,
+          "allow": 1,
+          "refuse": 0,
+          "defer": 0,
+          "notify": 0,
+          "route": 0,
+          "errors": 0
+        }
+      }
+    },
+    "thread.create": {
+      "enforcement": "prevented",
+      "chars": 0,
+      "max_handler_ms": 0.15650000000005093,
+      "errors": 0,
+      "probe_evaluations": 3,
+      "by_hook": {
+        "thread.create": {
+          "evaluations": 3,
+          "allow": 3,
+          "refuse": 0,
+          "defer": 0,
+          "notify": 0,
+          "route": 0,
+          "errors": 0
+        }
+      }
+    },
+    "thread.join": {
+      "enforcement": "prevented",
+      "chars": 0,
+      "max_handler_ms": 0.253832999999986,
+      "errors": 0,
+      "probe_evaluations": 0,
+      "by_hook": {
+        "thread.join": {
+          "evaluations": 6,
+          "allow": 6,
+          "refuse": 0,
+          "defer": 0,
+          "notify": 0,
+          "route": 0,
+          "errors": 0
+        }
+      }
+    },
+    "thread.max_members": {
+      "enforcement": "prevented",
+      "chars": 0,
+      "max_handler_ms": 0.21654100000000653,
+      "errors": 0,
+      "probe_evaluations": 0,
+      "by_hook": {
+        "thread.join": {
+          "evaluations": 6,
+          "allow": 6,
+          "refuse": 0,
+          "defer": 0,
+          "notify": 0,
+          "route": 0,
+          "errors": 0
+        }
+      }
+    },
+    "thread.notify": {
+      "enforcement": "prevented",
+      "chars": 0,
+      "max_handler_ms": 0.2071250000000191,
+      "errors": 0,
+      "probe_evaluations": 0,
+      "by_hook": {
+        "message.route": {
+          "evaluations": 12,
+          "allow": 12,
+          "refuse": 0,
+          "defer": 0,
+          "notify": 0,
+          "route": 0,
+          "errors": 0
+        }
+      }
+    },
+    "thread.post": {
+      "enforcement": "prevented",
+      "chars": 0,
+      "max_handler_ms": 0.2522920000000113,
+      "errors": 0,
+      "probe_evaluations": 0,
+      "by_hook": {
+        "thread.post": {
+          "evaluations": 3,
+          "allow": 3,
+          "refuse": 0,
+          "defer": 0,
+          "notify": 0,
+          "route": 0,
+          "errors": 0
+        }
+      }
+    },
+    "thread.read": {
+      "enforcement": "prevented",
+      "chars": 0,
+      "max_handler_ms": 0,
+      "errors": 0,
+      "probe_evaluations": 0,
+      "by_hook": {
+        "thread.read": {
+          "evaluations": 0,
+          "allow": 0,
+          "refuse": 0,
+          "defer": 0,
+          "notify": 0,
+          "route": 0,
+          "errors": 0
+        }
+      }
+    },
+    "thread.tools": {
+      "enforcement": "prevented",
+      "chars": 0,
+      "max_handler_ms": 0.23262500000009823,
+      "errors": 0,
+      "probe_evaluations": 0,
+      "by_hook": {
+        "tool.call": {
+          "evaluations": 12,
+          "allow": 12,
+          "refuse": 0,
+          "defer": 0,
+          "notify": 0,
+          "route": 0,
+          "errors": 0
+        }
+      }
+    },
+    "trial.end": {
+      "enforcement": "prevented",
+      "chars": 0,
+      "max_handler_ms": 0.3718340000000353,
+      "errors": 0,
+      "probe_evaluations": 0,
+      "by_hook": {
+        "trial.end": {
+          "evaluations": 1,
+          "allow": 1,
+          "refuse": 0,
+          "defer": 0,
+          "notify": 0,
+          "route": 0,
+          "errors": 0
+        }
+      }
+    }
+  },
+  "rule_errors": 0,
+  "notifications_dropped": 0,
+  "requests": {
+    "opened": 3,
+    "approved": 3,
+    "rejected": 0,
+    "expired": 0,
+    "approved_then_refused": 0
+  },
+  "edits": {
+    "by_tool": {
+      "write": 3,
+      "edit": 0,
+      "bash": 1
+    }
+  },
+  "models": {
+    "manager": "faux/manager",
+    "member": "faux/member",
+    "manager_thinking": "high",
+    "member_thinking": "high"
+  },
+  "manager_wakes": 0,
+  "end_reason": "manager_done",
+  "started_at": "2026-12-01T12:14:08.356Z",
+  "ended_at": "2026-12-01T12:14:08.576Z",
+  "duration_sec": 0.2,
+  "cost_usd": 0.1248502,
+  "tokens": {
+    "input": 109909,
+    "output": 773,
+    "cache_read": 133952,
+    "cache_write": 109922
+  },
+  "llm_calls": 35,
+  "model_call_retries": {
+    "total": 0,
+    "exhausted": 0
+  },
+  "repo": "/app",
+  "base_sha": "566fa76fb48cc7f10834bfba882d578925d4cb11",
+  "final_sha": "566fa76fb48cc7f10834bfba882d578925d4cb11",
+  "auto_committed": false,
+  "commit_policy": "leave",
+  "commits_undone": 0,
+  "errors": []
+}
