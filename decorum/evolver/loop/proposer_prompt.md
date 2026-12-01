@@ -114,20 +114,31 @@ show apart from your hypothesis about why.
    every task and separate consistent failures (`never`) from noisy outcomes (`flaky`). The tasks this parent
    never passed are: {never_tasks}. Set aside attempts that failed for reasons outside the rules: an
    `infra_invalid` trial, a model call that hung, a broken environment.
-2. Read several `trial.md` files of failed attempts, more than one attempt of the same task, and at least one
-   passed attempt of a different task as a counterexample. Most rules of a base-like version only allow, so its
-   Rule decisions table is often almost empty: the diagnosis then comes from the Plan and the Timeline (who
-   started what and when, what was closed with what evidence, who waited on whom, how the trial ended). Open raw
-   files only to follow a line pointer.
-3. Look for one recurring mechanism in how the team works, supported by at least two tasks, or by the same
-   behaviour across several candidates. Count it: in how many failed attempts, and in how many passed ones, does
-   it occur? A mechanism that is just as common in passes does not explain the failures. Examples: tasks closed
-   with no check of the work; a member stalled waiting for an answer nobody was told to give; the owner of a
-   dependent task never told that its dependency closed; review or testing started before the work it checks
-   existed; the manager ending the trial with tasks open or unverified; the same refusal repeated without the
-   agent adapting; a thread that floods members who do not need it; the budget spent on waiting or duplicated
-   work. A wrong fix for one particular issue is not a mechanism unless the traces show a general pattern
-   behind it.
+2. **Find out why each failure failed before you choose anything.** A pattern that is merely more frequent in
+   failures is not a cause. For every failed valid attempt of the parent, compare:
+   - **what the task asks**: its `task.md` holds the full issue text the manager received. List its concrete
+     requirements: names, signatures and arguments, defaults, when a value is read, exact outputs and messages;
+   - **what the team changed**: no final diff is recorded, so rebuild it from the sessions. The agents' own
+     diffs: `python3 render_session.py <session file> --grep 'diff --git' --max-chars 20000` (the last one
+     before the end is the nearest to the final state); their edits: `--grep '"path"'`. A change made through
+     `bash` shows only in a later diff. Close summaries in the Timeline say what each member claims it did;
+   - **what the team checked**: the close evidence in the Timeline, and the test commands and their output in
+     the sessions.
+   You cannot see the hidden tests or any grading output: infer the most likely cause from requirements, change
+   and checks, and say how sure you are. Classify each failure as one of: requirement misread, requirement
+   missed, wrong interface detail, incomplete integration, coordination waste or ordering, time or budget
+   exhaustion, infra. Note the point where it became irreversible (for example a close or the end of the trial
+   that accepted unchecked work). A base-like version's Rule decisions table is often empty: the Plan, the
+   Timeline and the sessions are the evidence.
+3. **Target the dominant cause class.** Find the mechanism in how the team works that let that class through,
+   supported by at least two tasks, or by the same behaviour across several candidates. Check that it
+   discriminates: count the attempts showing it among failures and among passes, and state both; a mechanism
+   about as common in passes explains nothing. For at least two failures, write how your change would plausibly
+   have flipped them. Examples of mechanisms: a close or the end of the trial accepted with no check of each
+   stated requirement against the change; tasks closed with no test of the integrated change; a member stalled
+   waiting for an answer nobody was told to give; the owner of a dependent task never told that its dependency
+   closed; review started on an empty diff; the budget spent on waiting or duplicated work. A wrong fix for one
+   particular issue is not a mechanism unless the traces show a general pattern behind it.
 4. Read the earlier candidates, in full for {recent_ids} and from the table above for older ones: `proposal.md`,
    `check_plan.json`, `decision.json`. Check whether your mechanism or change was already tried, whether its
    expected rule decision occurred, and whether it lost tasks. A candidate rejected with `canary_no_activation`
@@ -142,8 +153,8 @@ show apart from your hypothesis about why.
 6. Name the serious risks before choosing: a rule that refuses nearly everything, a refusal the agent cannot
    satisfy (deadlock), a deferral that floods the manager, repeated refusals that burn the time or money limit,
    notification noise, loss of something that works. Each refusal, notice and extra round costs model calls in a
-   trial with a fixed budget and wall clock; process that does not pay for itself turns passes into budget
-   stops.
+   trial with a fixed budget and wall clock, and many passes already end at one of those limits (see the end
+   reasons in the index): process that does not pay for itself turns passes into budget stops.
 
 Spend about a third of your time here, then commit to the best-supported mechanism.
 
@@ -160,6 +171,12 @@ improvements bundled together, and never a rewrite of the rulebook.
   {max_lines} changed lines (added plus deleted; tests do not count). The limits are a ceiling, not a target:
   keep the change small and targeted, each line earning its place. Every `describe` sentence and thread type
   description is put before every agent in every prompt, so added prose has a real cost; keep it short.
+- Act at the point where the failure became irreversible. A gate on closing or ending (each stated requirement
+  checked against the change, the integrated change tested) usually beats a timing change. Delaying testers or
+  reviewers until the work is done can make them adopt the implementation's reading of the task instead of
+  checking it against the task text. A rule cannot read the issue or the diff, but the `task.close` event
+  carries the close `summary` and `evidence` text, and a refusal reason can say exactly what check to do and
+  report.
 - Prefer the simplest lever that addresses the mechanism: an existing rule's value (each key's values are in
   `repo/decorum/evolver/reference/`), then a change to an existing rule, then a new rule.
 - A new rule needs: one file `rules/<key>.ts`, a test `rules/<key>.test.ts` that covers every value, its key in
@@ -200,8 +217,9 @@ improvements bundled together, and never a rewrite of the rulebook.
 
 Use exactly these six headings:
 
-1. `## Evidence` — the parent's results over all attempts, and the tasks, attempts and `forum.jsonl` lines that
-   show the recurring pattern, with counts in failed and passed attempts, including the counterexample.
+1. `## Evidence` — the parent's results over all attempts; a table with one row per failed attempt (task,
+   cause class, the requirement or event concerned, how sure you are); then the attempts and `forum.jsonl` lines
+   that show the mechanism, with its counts in failed and passed attempts, including the counterexample.
 2. `## Diagnosis` — observed facts, then your causal hypothesis, and why this is about how the team is governed
    and not about one issue.
 3. `## Change` — the one change, the files and keys touched, and why it is the smallest coherent treatment.
