@@ -319,3 +319,17 @@ def test_smoke_both_scripts_end_to_end_on_the_fakes(tree, tmp_path):
                            capture_output=True, text=True, env=e, timeout=600)
     assert again.returncode == 0, again.stderr
     assert state(run)["round"] == 2 and (run / "report" / "round-2.md").is_file()
+
+
+@pytest.mark.needs_phase1_jobs
+def test_phase1_base1_summary_imports_for_kimi_and_is_refused_for_luna():
+    """The real base-1 summary (read in place): one trial per hard-20 task, Kimi's models, v000-base; a Luna run
+    refuses them."""
+    dataset = explore.dataset_file.load(explore.replay.DEFAULT_DATASET)
+    trials = explore.select_base_trials([str(explore.replay.DEFAULT_SUMMARY)], dataset.tasks, None)
+    assert len(trials) == 20 and len({t.task for t in trials}) == 20
+    explore.check_trial_models(trials, explore.DEFAULT_TRIALS)
+    explore.check_trial_version(trials, EVOLVER.parent / "versions" / "v000-base")
+    luna = {**explore.DEFAULT_TRIALS, "manager_model": "openai/gpt-6-luna", "worker_model": "openai/gpt-6-luna"}
+    with pytest.raises(explore.ExploreError, match="ran other models"):
+        explore.check_trial_models(trials, luna)

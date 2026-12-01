@@ -665,9 +665,6 @@ class RunView:
     def score(self, cid: str) -> Fraction:
         return selection.score(self.attempts(cid), self.tasks)
 
-    def rates(self, cid: str) -> dict[str, Fraction]:
-        return selection.rates(self.attempts(cid), self.tasks)
-
     def name(self, cid: str | None) -> str:
         if not cid:
             return "-"
@@ -746,7 +743,8 @@ def round_report(view: RunView, meta: dict) -> tuple[str, str]:
         L.append("- Size: " + ", ".join(f"{k} {meta['size'].get(k)}/{limits.get(k)}"
                                         for k in ("rule_files", "rulebook_keys", "changed_lines")))
     proposal = _read(cand / "proposal.md")
-    L += ["", "### The proposer's rationale (`proposal.md`)", "", proposal.strip() if proposal else "(none)", ""]
+    proposal = re.sub(r"(?m)^(#{1,4}) ", r"\1### ", proposal.strip()) if proposal else "(none)"  # under ###
+    L += ["", "### The proposer's rationale (`proposal.md`)", "", proposal, ""]
     lines = diff.splitlines()
     L += [f"### Diff against the parent (`round-{meta['round']}.diff`, {len(lines)} lines: rulebook, rules, "
           "manifest)", "", "```diff", *(lines[:300] or ["(no change, or no child version)"])]
@@ -769,8 +767,9 @@ def round_report(view: RunView, meta: dict) -> tuple[str, str]:
     if not canary_attempts and not canary:
         L.append("- not run")
     else:
+        activation = {_short(t): n for t, n in (canary.get("activation") or {}).items()}
         L.append(f"- preservation task {_short(canary.get('preservation_task') or '-')}; form "
-                 f"{canary.get('form')}; activation {canary.get('activation')}")
+                 f"{canary.get('form')}; expected decisions seen per treatment task {activation or 'none'}")
         L += ["", "| task | child |", "|---|---|"]
         L += [f"| {_short(t)} | {_result(canary_attempts.get(t))} |" for t in canary.get("tasks", canary_attempts)]
     full = {a["task"]: a for a in own if a["stage"] == "full"}
@@ -778,16 +777,15 @@ def round_report(view: RunView, meta: dict) -> tuple[str, str]:
     if not full:
         L.append("- not run")
     else:
-        rates = view.rates(parent)
         parent_score = [a for a in view.attempts(parent) if selection.is_score_attempt(a) and a["scored"]]
         classes = {t: c for c in ("never", "always", "flaky", "unknown") for t in snap.get(c, [])}
-        L += ["| task | parent class | child | child cost | parent pass rate | parent mean cost |",
+        L += ["| task | parent class | child | child cost | parent passed | parent mean cost |",
               "|---|---|---|---|---|---|"]
         for t in view.tasks:
-            costs = [a["cost_usd"] for a in parent_score if a["task"] == t and a["cost_usd"] is not None]
-            n_scored = sum(a["task"] == t for a in parent_score)
+            on_task = [a for a in parent_score if a["task"] == t]
+            costs = [a["cost_usd"] for a in on_task if a["cost_usd"] is not None]
             L.append(f"| {_short(t)} | {classes.get(t, '-')} | {_result(full.get(t))} | "
-                     f"{_usd((full.get(t) or {}).get('cost_usd'))} | {_num(rates.get(t, 0))} ({n_scored}) | "
+                     f"{_usd((full.get(t) or {}).get('cost_usd'))} | {sum(a['pass'] for a in on_task)}/{len(on_task)} | "
                      f"{_usd(sum(costs) / len(costs)) if costs else 'n/a'} |")
         f = (decision or {}).get("full") or {}
         if f:
@@ -864,7 +862,7 @@ def summary_report(view: RunView) -> str:
         L += ["", "| task | class | results | cost |", "|---|---|---|---|"]
         for t in view.tasks:
             runs = by_task.get(t, [])
-            L.append(f"| {_short(t)} | {(classes.get('classes') or {}).get(t, '-')} | "
+            L.append(f"| {_short(t)} | {((classes.get('tasks') or {}).get(t) or {}).get('class', '-')} | "
                      f"{' '.join(_result(a) for a in runs) or '-'} | "
                      f"{_usd(sum(a['cost_usd'] or 0 for a in runs))} |")
     L += ["", "## Rounds", ""]
