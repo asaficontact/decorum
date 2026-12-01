@@ -15,7 +15,7 @@ import pytest
 
 from e1_support import EVOLVER, NEVER, Env, config, make_tree, ready, scenario
 from fixtures.e4.guard import no_real_process_table  # noqa: F401
-from loop import evolve
+from loop import evolve, order_gate
 from loop import proposer as proposer_lib
 from loop.archive import read_json
 from loop.fake import proposer as fake_proposer
@@ -172,7 +172,7 @@ def test_q_e4_9_paid_rounds_need_container_or_the_written_acceptance(tmp_path, m
     `state.json` and in `meta.json` for every session."""
     root = tmp_path
     if line:
-        prereg = root / "tree" / evolve.PREREGISTRATION
+        prereg = root / "tree" / order_gate.PREREGISTRATION
         make_tree(root)
         prereg.parent.mkdir(parents=True, exist_ok=True)
         prereg.write_text(f"# Pre-registration\n\nisolation_level_accepted: {line}\n")
@@ -194,7 +194,7 @@ def test_q_e4_9_the_level_is_measured_again_before_every_paid_state(tmp_path, mo
     `preregistration.md` the next round is refused, exit 2, before its session (no log, no spend); fake- and
     faux-labelled rounds are never refused."""
     make_tree(tmp_path)
-    prereg = tmp_path / "tree" / evolve.PREREGISTRATION
+    prereg = tmp_path / "tree" / order_gate.PREREGISTRATION
     prereg.parent.mkdir(parents=True, exist_ok=True)
     prereg.write_text("isolation_level_accepted: host_user\n")
     cfg = config(tmp_path, stop={"max_rounds": 1}, proposer={"isolation_level": "host_user", "isolation_accepted": True})

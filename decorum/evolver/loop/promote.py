@@ -2,8 +2,9 @@
 
 The loop never commits anything. After the rounds the operator runs `evolve.py promote <cNNN> --run <id>`, which
 copies `candidates/<cNNN>/version/` to `decorum/versions/<version_name>/` of the main checkout and makes one commit
-on branch `evolver/main` that holds that folder and the hook requests the host filed under
-`decorum/evolver/hook-requests/` (EA-34, EA-44), nothing else. Preconditions: `state.stop` is set; no candidate
+on branch `evolver/main` that holds that folder and the hook requests RECORD filed under
+`decorum/evolver/hook-requests/` in this run (EA-34, EA-44; listed per candidate in
+`host/<cNNN>/proposer/hook-requests-filed.json`), nothing else: an operator's draft there is never committed. Preconditions: `state.stop` is set; no candidate
 is in progress (`state.current` is null); the run is not a setup run; the candidate is flagged; the checkout is on
 `evolver/main`; the destination does not exist; the parent's folder exists and its `hash version` is the
 manifest's `parent_sha256` (parents are promoted before their children; `v000-base` is tracked); `hash version` of
@@ -23,6 +24,20 @@ from loop.archive import Archive, read_json
 
 BRANCH = "evolver/main"
 HOOK_REQUESTS = "decorum/evolver/hook-requests"  # filed by the host at RECORD (EA-44)
+FILED = "hook-requests-filed.json"  # host/<cNNN>/proposer/: the files RECORD filed for that candidate
+
+
+def filed_hook_requests(archive: Archive, tree: Path) -> list[str]:
+    """The hook-request files RECORD filed in this run (listed in `host/<cNNN>/proposer/hook-requests-filed.json`)
+    that exist and are not yet committed as they are; an operator's own file under `hook-requests/` is never
+    picked up."""
+    found = set()
+    for record in sorted(archive.host_dir.glob(f"c*/proposer/{FILED}")):
+        for rel in read_json(record):
+            if rel.startswith(HOOK_REQUESTS + "/") and (tree / rel).is_file() and \
+                    _git(tree, "status", "--porcelain", "--untracked-files=all", "--", rel).stdout.strip():
+                found.add(rel)
+    return sorted(found)
 
 
 class PromoteError(Exception):
@@ -85,10 +100,7 @@ def promote(archive: Archive, tree: Path, cid: str) -> str:
         shutil.rmtree(tmp, ignore_errors=True)
         raise PromoteError(f"hash version of the copy of {cid} is not its recorded version_sha256")
     tmp.replace(dest)
-    paths = [rel]
-    requests = _git(tree, "status", "--porcelain", "--untracked-files=all", "--", HOOK_REQUESTS).stdout
-    if requests.strip():  # EA-34, EA-44: the hook requests the host filed go into the same commit
-        paths.append(HOOK_REQUESTS)
+    paths = [rel, *filed_hook_requests(archive, tree)]  # EA-34, EA-44: the requests RECORD filed, nothing else
     done = _git(tree, "add", "--", *paths)
     if done.returncode == 0:
         done = _git(tree, "commit", "--only", "-m", title, "-m", body, "--", *paths)

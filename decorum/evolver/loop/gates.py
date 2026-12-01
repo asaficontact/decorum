@@ -62,7 +62,7 @@ class Finding:
                 "file": self.file, "line": self.line, "key": self.key, "seconds": 0}
 
 
-def _first_in_g0_order(findings: Iterable[Finding]) -> list[Finding]:
+def first_in_g0_order(findings: Iterable[Finding]) -> list[Finding]:
     return sorted(findings, key=lambda f: selection.STAGE0_CODES.index(f.code))
 
 
@@ -170,7 +170,7 @@ def stage0(inputs: Stage0Inputs) -> Stage0Result:
         plan_form = None if cp else form(plan["expected"])
     if inputs.proposal:                                                                              # G0.9
         findings += proposal_findings(inputs.proposal)
-    findings = _first_in_g0_order(findings)
+    findings = first_in_g0_order(findings)
     rejected = bool(findings) and inputs.try_number >= 2
     return Stage0Result(findings, size, plan_form, bool(findings) and not rejected,
                         f"rejected:{findings[0].code}" if rejected else None)
@@ -817,7 +817,7 @@ def decide(inputs: DecisionInputs) -> dict:
         reason, stage = inputs.host_void
         return done(f"void:{reason}", stage, f"Void ({reason}), raised by the host in state {stage}.")
     if inputs.stage0:
-        first = _first_in_g0_order(inputs.stage0)
+        first = first_in_g0_order(inputs.stage0)
         return done(f"rejected:{first[0].code}", "stage0",
                     f"Stage 0 rejected the candidate: {first[0].code} ({first[0].message}); "
                     f"{len(first)} finding(s) in all.", failed_checks=[f.failed_check() for f in first])

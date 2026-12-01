@@ -82,9 +82,9 @@ CONFIG_KEYS = {
 }
 MAIN_RUN_KEYS = {"datasets": ("validation", "test"), "finalists": ("top_k", "validation_passes"),
                  "test": ("attempts", "arms", "optional_arms")}
+RAISE_CAP_CEILING = 10  # EA-50: `raise-cap` refuses a cap above 10 x budget.run_usd (a raise cannot be undone)
 REAL_PROPOSER_KEYS = ("model", "key_env", "repair_timeout_sec", "prices", "container_image", "api_host")
 ISOLATION_LEVELS = ("container", "container_open_net", "host_user")
-PREREGISTRATION = Path("docs") / "PRDs" / "phase-2-evolver" / "preregistration.md"  # 05 section 18, in the tree
 RUN_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 
 
@@ -379,7 +379,7 @@ def should_stop(ctx: Ctx) -> str | None:
         return "max_rounds"
     if (ctx.run_dir / "STOP").exists():
         return "stop_file"
-    if outcomes[-2:] == ["void:proposer_failed"] * 2:
+    if proposer_lib.proposer_unavailable(outcomes):
         return "proposer_unavailable"
     return None
 
@@ -413,20 +413,20 @@ def _check_paid(ctx: Ctx, cid: str) -> str:
     hold = ctx.state()["hold"]
     if hold is not None and hold["reason"] == "model_changed":
         raise Exit(HOLD, f"paused by the hold model_changed ({hold['detail']}); clear it with release-hold")
-    return _isolation(ctx, cid)
+    return isolation(ctx, cid)
 
 
 def _preregistration(tree: Path) -> str:
-    path = tree / PREREGISTRATION
+    path = tree / order_gate.PREREGISTRATION
     return path.read_text(encoding="utf-8") if path.is_file() else ""
 
 
-def _isolation(ctx: Ctx, cid: str | None) -> str:
+def isolation(ctx: Ctx, cid: str | None) -> str:
     """EA-48, 06 WE4.7, 07 Q-E4-9: measure the level (`probe_isolation`; with a fake proposer the configured
     level, 02 section 6.5) and refuse it (exit 2, before anything is spent) unless it is `container` or the owner's
     written acceptance covers it (`proposer.isolation_accepted` and the line `isolation_level_accepted: <level>` in
     `preregistration.md`). Rounds on `fake` and `faux` labels are never refused."""
-    level = ctx.proposer.measure_isolation(ctx.run_dir.name)
+    level = ctx.proposer.measure_isolation(f"{ctx.run_dir.name}-{workspace.owner_key(ctx.run_dir)}")
     reason = proposer_lib.isolation_refusal(level, ctx.config, ctx.backend.label, _preregistration(ctx.tree))
     if reason:
         ctx.log.event("isolation_refused", level="error", candidate=cid, isolation_level=level, reason=reason)
@@ -436,16 +436,19 @@ def _isolation(ctx: Ctx, cid: str | None) -> str:
 
 def _startup(ctx: Ctx) -> None:
     """EA-14, EA-15: a crash in `select` (a candidate folder without `meta.json`, or `state.current` naming a
-    folder that was never created) becomes `void:interrupted`, and its id is not reused; then the flagged list
-    and the in-progress candidate must agree with `state.json`."""
+    folder that was never created) becomes `void:interrupted`, and its id is not reused, but only when nothing
+    beyond `select` exists for it (else exit 2); every id below `state.next_candidate` must have its folder; then
+    the flagged list and the in-progress candidate must agree with `state.json`."""
     for old in ctx.archive.candidates_dir.glob("c*/.version.old"):  # killed between the two renames of _snapshot
         if not (old.parent / "version").exists():
             old.replace(old.parent / "version")
             ctx.log.event("snapshot_restored", level="warning", candidate=old.parent.name)
     current = ctx.state()["current"]
     if current and not (ctx.archive.candidates_dir / current).is_dir():
+        _refuse_if_past_select(ctx, current, "its folder is missing")
         (ctx.archive.candidates_dir / current).mkdir(parents=True)  # killed between state.json and the folder
     for cid in ctx.archive.meta_less_ids():
+        _refuse_if_past_select(ctx, cid, "its meta.json is missing")
         # the round of a crash in select is the one state.json counted with it; another orphan's is unknown
         rnd = ctx.state()["round"] if cid == current else None
         if ctx.archive.decision(cid) is None:  # no meta.json, so no parent: the one decision without a D-snapshot
@@ -461,12 +464,29 @@ def _startup(ctx: Ctx) -> None:
             ctx.archive.update_state(current=None)
     st = ctx.state()
     current = st["current"]
+    missing = [f"c{n:03d}" for n in range(int(st["next_candidate"]))
+               if not (ctx.archive.candidates_dir / f"c{n:03d}").is_dir()]
+    if missing:
+        raise Exit(ENV, f"candidate folder(s) {', '.join(missing)} are missing although state.json allocated them "
+                        f"(next_candidate {st['next_candidate']}); restore them from a copy of the run (EA-15)")
     metas = ctx.archive.all()
     stray = [m["id"] for m in metas if m["status"] == "in_progress" and m["id"] != current]
     flagged = sorted(m["id"] for m in metas if m["status"] == "flagged" and m["id"] != current)
     if stray or flagged != sorted(f for f in st["flagged"] if f != current):
         raise Exit(ENV, f"meta.json files disagree with state.json (flagged {flagged} against {st['flagged']}, "
                         f"in progress {stray}) (EA-15)")
+
+
+def _refuse_if_past_select(ctx: Ctx, cid: str, what: str) -> None:
+    """EA-14, EA-15: a candidate without its folder or `meta.json` is a crash in `select` only when nothing beyond
+    `select` exists for it; its `host/<id>/` folder or a ledger entry shows that it got further, and the run folder
+    was damaged: exit 2, nothing rewritten."""
+    entries = [e["id"] for e in ctx.archive.spend()["entries"] if e["candidate"] == cid]
+    host = (ctx.archive.host_dir / cid).exists()
+    if host or entries:
+        raise Exit(ENV, f"{cid}: {what}, yet " + ("host/" + cid + "/ exists" if host else "")
+                   + (" and " if host and entries else "") + (f"the ledger holds {', '.join(entries)}" if entries else "")
+                   + ": it got past select, so this is no select crash; restore the candidate folder (EA-15)")
 
 
 # ------------------------------------------------------------------------------------------------ calls
@@ -731,22 +751,32 @@ def _void_budget(ctx: Ctx, cid: str, stage: str) -> str:
 
 
 # -------------------------------------------------------------------------------------------- workspace
-def _sources(ctx: Ctx) -> workspace.Sources:
+def sources(ctx: Ctx) -> workspace.Sources:
     """What every workspace of the run is assembled from (EA-43, EA-47): the main checkout (the run's tree) and the
     commits `init` recorded. The run id is the run folder's name (EA-7)."""
     st = ctx.state()
     return workspace.Sources(main_checkout=ctx.tree, lock_commit=st["lock_commit"], guides_commit=st["guides_commit"],
-                             root=Path(ctx.config["workspace"]["root"]).expanduser(), run_id=ctx.run_dir.name)
+                             root=Path(ctx.config["workspace"]["root"]).expanduser(), run_id=ctx.run_dir.name,
+                             owner=workspace.owner_key(ctx.run_dir))
+
+
+def _claim_workspaces(ctx: Ctx) -> None:
+    """02 section 9.2: `<workspace.root>/<run-id>/` belongs to this run folder (its owner marker, written at
+    `init`); another checkout's run of the same name is refused, exit 2, before anything of its is touched."""
+    try:
+        workspace.claim_root(Path(ctx.config["workspace"]["root"]).expanduser(), ctx.run_dir.name, ctx.run_dir)
+    except workspace.WorkspaceError as e:
+        raise Exit(ENV, f"{e} (02 section 9.2)") from e
 
 
 def _workspace(ctx: Ctx, cid: str) -> workspace.Workspace:
     """The handle of a candidate's workspace `<workspace.root>/<run-id>/<cNNN>/` (EA-7), rebuilt from `meta.json`
     (`version_name`, `parent_version_name`, `parent_sha256`, `proposer.baseline_commit`)."""
     meta = ctx.archive.get(cid)
-    return workspace.Workspace(path=workspace.workspace_path(_sources(ctx), cid), run_id=ctx.run_dir.name, cid=cid,
+    return workspace.Workspace(path=workspace.workspace_path(sources(ctx), cid), run_id=ctx.run_dir.name, cid=cid,
                                child=meta["version_name"], parent=meta["parent_version_name"],
                                baseline_commit=(meta["proposer"] or {}).get("baseline_commit") or "",
-                               parent_sha256=meta["parent_sha256"])
+                               parent_sha256=meta["parent_sha256"], owner=workspace.owner_key(ctx.run_dir))
 
 
 def _build_workspace(ctx: Ctx, cid: str, task_text: str, *, link_evidence: bool) -> workspace.Workspace:
@@ -755,6 +785,7 @@ def _build_workspace(ctx: Ctx, cid: str, task_text: str, *, link_evidence: bool)
     repository, the evidence of every finished candidate, `TASK.md`. Then `evidence-digest.json` (02 section 5.12).
     Raises `workspace.WorkspaceError` (the caller records `void:workspace_failed`)."""
     meta = ctx.archive.get(cid)
+    _claim_workspaces(ctx)
 
     def new_version(parent: str, name: str, dest: Path, cwd: Path) -> None:
         if ctx.backend.new_version(parent, name, dest, cwd) != 0:
@@ -762,7 +793,7 @@ def _build_workspace(ctx: Ctx, cid: str, task_text: str, *, link_evidence: bool)
 
     finished = [ctx.archive.candidates_dir / m["id"] for m in ctx.archive.all()
                 if m["status"] != "in_progress" and m["id"] != cid]
-    ws = workspace.create(_sources(ctx), cid, parent_name=meta["parent_version_name"],
+    ws = workspace.create(sources(ctx), cid, parent_name=meta["parent_version_name"],
                           parent_dir=ctx.archive.version_dir(meta["parent"]), base_dir=ctx.archive.version_dir("c000"),
                           child_name=meta["version_name"], history=ctx.run_dir / "history.md", finished=finished,
                           task_text=task_text, link_evidence=link_evidence, new_version=new_version)
@@ -773,7 +804,8 @@ def _build_workspace(ctx: Ctx, cid: str, task_text: str, *, link_evidence: bool)
 def _ensure_workspace(ctx: Ctx, cid: str) -> workspace.Workspace:
     """The workspace of a candidate that is past `propose` (for its repair turn); rebuilt after a crash took it
     (crash table: build it again, EA-47, and copy `version/` back into the child). The rebuilt workspace has its
-    own baseline commit, recorded in `meta.proposer`; its evidence is copied, never linked."""
+    own baseline commit, recorded in `meta.proposer`; its evidence is copied, never linked. Its `home/` is empty:
+    the session the CLI stored there is gone with the old workspace, so a repair turn cannot resume it (warned)."""
     ws = _workspace(ctx, cid)
     if ws.path.is_dir() and ws.baseline_commit:
         return ws
@@ -792,7 +824,11 @@ def _ensure_workspace(ctx: Ctx, cid: str) -> workspace.Workspace:
             shutil.copyfile(item, ws.child_dir / item.name)
     write_json_atomic(_proposer_dir(ctx, cid) / "evidence-digest.json", workspace.evidence_digest(ws))
     ctx.archive.update(cid, proposer={**(ctx.archive.get(cid)["proposer"] or {}), "baseline_commit": ws.baseline_commit})
-    ctx.log.event("workspace_rebuilt", level="warning", candidate=cid, state=ctx.archive.get(cid)["stage"])
+    ctx.log.event("workspace_rebuilt", level="warning", candidate=cid, state=ctx.archive.get(cid)["stage"],
+                  reason="the workspace was gone; its home/ (the CLI's session store) is new and empty, so a repair "
+                         "turn's --resume cannot find the session: the turn runs without its history, or fails to "
+                         "launch (void:proposer_failed)")
+    ctx.log.say(f"{cid}: the workspace was rebuilt; its home/ is empty, so the repair turn cannot resume the session")
     return ws
 
 
@@ -859,6 +895,7 @@ def _after_session(ctx: Ctx, cid: str, turn: int, ws: workspace.Workspace, resul
     guard = _guard(ctx, cid, ws)
     if any(f["code"] == "evidence_modified" for f in guard):
         _charge_session(ctx, cid, turn, _session_cost(result))
+        ctx.backend.fault_point(f"{'propose' if turn == 1 else 'repair'}:evidence_modified")
         ctx.log.event("evidence_modified", level="error", candidate=cid, state="propose" if turn == 1 else "repair",
                       files=[f["file"] for f in guard if f["code"] == "evidence_modified"][:20])
         return _end(ctx, cid, ("evidence_modified", "propose" if turn == 1 else "repair"))
@@ -870,8 +907,16 @@ def _session_cost(result: dict) -> tuple[float, str] | None:
     return (result["cost_usd"], result["cost_source"]) if (result["cost_usd"] or 0) > 0 else None
 
 
-# G0.2 records the gate derives itself from `changed_paths` (stage 0 gets both): not repeated from the guard.
-_GUARD_FROM_CHANGED_PATHS = ("changed outside the child folder", "the baseline commit ")
+def _said_by_changed_paths(finding: dict, changed: list[str] | None, child: str) -> bool:
+    """A guard record that G0.2 derives itself from `changed_paths` (stage 0 gets both), told by its code and
+    file, not its text: an `outside_child` record without a file when the baseline is gone (`changed` None), or one
+    whose path (under `repo/`) is a changed path outside the child folder."""
+    if finding["code"] != "outside_child":
+        return False
+    if finding.get("file") is None:
+        return changed is None
+    rel = str(finding["file"]).removeprefix("repo/")
+    return changed is not None and rel in set(changed) and not rel.startswith(f"{workspace.VERSIONS}/{child}/")
 
 
 def _finish_session(ctx: Ctx, cid: str, turn: int, ws: workspace.Workspace, result: dict,
@@ -907,12 +952,12 @@ def _finish_session(ctx: Ctx, cid: str, turn: int, ws: workspace.Workspace, resu
             write_text_atomic(ctx.archive.candidates_dir / cid / name, data.decode("utf-8", errors="replace"))
     write_text_atomic(pdir / "workspace.diff", workspace.workspace_diff(ws))  # 4
     try:
-        changed = workspace.changed_paths(ws) if workspace._commit_exists(ws) else None
+        changed = workspace.changed_paths(ws) if workspace.commit_exists(ws) else None
     except workspace.TreeError:
         changed = []  # the guard reported it
     write_json_atomic(pdir / f"diff-guard-{turn}.json", {
         "changed_paths": changed,
-        "findings": [f for f in guard if not str(f["message"]).startswith(_GUARD_FROM_CHANGED_PATHS)]})
+        "findings": [f for f in guard if not _said_by_changed_paths(f, changed, ws.child)]})
     shutil.rmtree(pdir / "hook-requests", ignore_errors=True)
     workspace.collect_hook_requests(ws, pdir / "hook-requests")
     previous = meta["proposer"] or {}
@@ -955,7 +1000,15 @@ def _st_propose(ctx: Ctx, cid: str) -> str:
         return "stage0"
     if log.exists():
         _cleanup(ctx, cid)
-        _charge_session(ctx, cid, 1, ctx.proposer.parse_cost(log))
+        cost = ctx.proposer.parse_cost(log)
+        ws = _workspace(ctx, cid)
+        if ws.baseline_commit and ws.path.is_dir() and (_proposer_dir(ctx, cid) / "evidence-digest.json").is_file() \
+                and any(f["code"] == "evidence_modified" for f in _guard(ctx, cid, ws)):
+            # the session changed the evidence and the host died before deciding: the same outcome as uninterrupted
+            _charge_session(ctx, cid, 1, cost)
+            ctx.log.event("evidence_modified", level="error", candidate=cid, state="propose", resumed=True)
+            return _end(ctx, cid, ("evidence_modified", "propose"))
+        _charge_session(ctx, cid, 1, cost)
         return _end(ctx, cid, ("interrupted", "propose"))
     level = _check_paid(ctx, cid)
     if admit(ctx, "proposer", 0) is None:
@@ -1069,6 +1122,7 @@ def _run_turn(ctx: Ctx, cid: str, turn: int, level: str, launch_fn) -> dict:
     except (proposer_lib.EnvironmentRefused, proposer_lib.SessionRefused) as e:
         raise Exit(ENV, f"{cid}: the proposer session was refused before it started: {e}") from e
     state = "propose" if turn == 1 else "repair"
+    ctx.archive.update(cid, isolation_level=result["isolation_level"])  # EA-48: whatever the session's outcome
     ctx.log.event("session", candidate=cid, state=state, log=_rel(ctx, log), exit_code=result["exit_code"],
                   timed_out=result["timed_out"], launch_failed=result["launch_failed"],
                   isolation_level=result["isolation_level"])
@@ -1269,8 +1323,11 @@ def _st_record(ctx: Ctx, cid: str) -> str:
     if collected.is_dir():
         filed = workspace.file_hook_requests(collected, ctx.tree, decision["decided_at"][:10])
         if filed:
-            ctx.log.event("hook_requests_filed", candidate=cid, state="record",
-                          files=[str(p.relative_to(ctx.tree)) for p in filed])
+            files = [str(p.relative_to(ctx.tree)) for p in filed]
+            record = _proposer_dir(ctx, cid) / promote.FILED  # what `promote` commits (EA-44), nothing else
+            earlier = read_json(record) if record.is_file() else []
+            write_json_atomic(record, sorted(set(earlier) | set(files)))
+            ctx.log.event("hook_requests_filed", candidate=cid, state="record", files=files)
     if not ctx.config["workspace"]["keep"]:
         workspace.remove(_workspace(ctx, cid))
     if outcome == "void:budget" and not ctx.state()["stop"]:  # EA-22, EA-27: the stop of a void:budget round
@@ -1491,11 +1548,43 @@ def _make_context(run_dir: Path, archive: Archive) -> Ctx:
                decisions=decisions.GateDecisions(archive, tree), log=log)
 
 
-def _existing_archive(arg: str) -> Archive:
+STATE_KEYS = ("run_id", "created_at", "config_sha256", "phase", "kernel_sha256", "lock_commit", "guides_commit",
+              "harness_commit", "isolation_level", "dataset", "next_candidate", "round", "current", "flagged",
+              "full_passes_started", "sentinel_cursor", "full_start", "fresh_pending", "hold", "holds_released",
+              "models_baseline", "run_cap_usd", "cap_raises", "stop")  # 02 section 5.2, as `init` writes it
+SPEND_KEYS = ("caps", "reserved_final_usd", "entries")  # 02 section 5.7
+
+
+def _existing_archive(arg: str, *, frozen: bool = True) -> Archive:
+    """An initialised run whose `state.json` and `spend.json` can be read (02 sections 5.2, 5.7) and, with
+    `frozen`, whose `config.yaml` is still the copy frozen at `init` (02 section 5.1). A damaged file is named and
+    never rewritten: exit 2."""
     run_dir = _run_dir(arg)
     if not (run_dir / "state.json").exists():
         raise Exit(ENV, f"{run_dir} is not an initialised run (evolve.py init)")
-    return Archive(run_dir)
+    for name, keys in (("state.json", STATE_KEYS), ("spend.json", SPEND_KEYS)):
+        path = run_dir / name
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            raise Exit(ENV, f"{path} cannot be read ({type(e).__name__}: {e}); it is never rewritten: restore it "
+                            "from a copy of the run") from e
+        missing = [k for k in keys if not isinstance(data, dict) or k not in data]
+        if missing:
+            raise Exit(ENV, f"{path} misses {', '.join(missing)}; it is never rewritten: restore it from a copy of "
+                            "the run")
+    archive = Archive(run_dir)
+    if frozen:
+        _check_frozen_config(archive)
+    return archive
+
+
+def _check_frozen_config(archive: Archive) -> None:
+    """02 section 5.1: the run's `config.yaml` is read-only after `init` and every command that acts on the run
+    refuses a copy whose SHA-256 differs from `state.config_sha256`."""
+    path = archive.run_dir / "config.yaml"
+    if not path.is_file() or _sha256(path) != archive.state()["config_sha256"]:
+        raise Exit(ENV, f"{path} differs from the copy frozen at init (02 section 5.1)")
 
 
 @contextmanager
@@ -1517,8 +1606,7 @@ def _session(arg: str) -> Iterator[Ctx]:
     """The set-up of `noise` and `run`: the run lock, the frozen configuration, the kernel."""
     archive = _existing_archive(arg)
     with _run_lock(archive.run_dir):
-        if _sha256(archive.run_dir / "config.yaml") != archive.state()["config_sha256"]:
-            raise Exit(ENV, "config.yaml differs from the copy frozen at init (02 section 5.1)")
+        _check_frozen_config(archive)
         ctx = _make_context(archive.run_dir, archive)
         _check_kernel(ctx)
         yield ctx
@@ -1578,7 +1666,8 @@ def cmd_init(args: argparse.Namespace) -> int:
         _create_run(run_dir, raw, cfg, lock, dataset, commit, base, reserved_final_usd(cfg, *sizes))
         archive = Archive(run_dir)
         ctx = _make_context(run_dir, archive)
-        archive.update_state(isolation_level=_isolation(ctx, None))  # EA-48: the level measured at init
+        _claim_workspaces(ctx)  # 02 section 9.2: the run's workspace folder is its own
+        archive.update_state(isolation_level=isolation(ctx, None))  # EA-48: the level measured at init
         spec = CallSpec("noise", 1, "c000", None, ev["concurrency_full"], ev["abort_after_invalid"])
         if ctx.backend.dry_run(_request(ctx, "c000", spec, cfg["budget"]["stage_caps_usd"]["full"])) != 0:
             raise Exit(ENV, "the evaluate.sh --dry-run pre-flight failed (EA-53)")
@@ -1611,6 +1700,7 @@ def _create_run(run_dir: Path, raw: bytes, cfg: dict, lock: dict, dataset: dict,
                              version_sha256=hashes.hash_version(archive.version_dir("c000")), round=0, stage="done",
                              status="flagged"))
     archive.init_spend(cfg["budget"]["run_usd"], cfg["budget"]["rounds_usd"], reserved)
+    digest.write_history(run_dir)  # 02 section 2.2: history.md exists from init on (empty until the noise run)
 
 
 def cmd_noise(args: argparse.Namespace) -> int:
@@ -1642,6 +1732,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         _startup(ctx)
         st = ctx.state()
         classes = ctx.run_dir / "task_classes.json"
+        if st["phase"] in ("finalists", "test", "closed"):
+            raise Exit(ENV, f"the rounds are over (phase {st['phase']}); run starts no round after them (02 section 12)")
         if st["phase"] not in ("noise", "rounds") or not classes.exists():
             raise Exit(ENV, "run needs a complete noise run (evolve.py noise)")
         if st["hold"] and st["hold"]["reason"] == "noise_health":
@@ -1660,8 +1752,8 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_status(args: argparse.Namespace) -> int:
-    """EA-38."""
-    archive = _existing_archive(args.run)
+    """EA-38. It shows a run whose `config.yaml` was edited (and says so) rather than refusing it."""
+    archive = _existing_archive(args.run, frozen=False)
     st, spend, cfg = archive.state(), archive.spend(), archive.config()
     gate_decisions = decisions.GateDecisions(archive, _tree(archive.run_dir))
     current = st["current"] or "none"
@@ -1690,6 +1782,11 @@ def cmd_status(args: argparse.Namespace) -> int:
     lines.append(f"  estimated: ${estimated:.2f} ({share:.0%} of spend)")
     for raised in st["cap_raises"]:
         lines.append(f"cap raised {raised['at']}: ${raised['from_usd']} -> ${raised['to_usd']}: {raised['reason']}")
+    try:
+        _check_frozen_config(archive)
+        lines.append("config: the copy frozen at init")
+    except Exit as e:
+        lines.append(f"config: {e.message}")
     problems = digest.check_layout(archive.run_dir)  # 02 section 2.2 (WE3.4)
     lines.append("layout: ok" if not problems else f"layout: {len(problems)} problem(s): " + "; ".join(problems[:20]))
     print("\n".join(lines))
@@ -1714,6 +1811,10 @@ def cmd_raise_cap(args: argparse.Namespace) -> int:
             raise Exit(ENV, f"--usd {args.usd} is not a finite amount")
         if archive.config()["run"]["kind"] == "setup":
             raise Exit(ENV, "a setup run refuses raise-cap (EA-50)")
+        ceiling = RAISE_CAP_CEILING * archive.config()["budget"]["run_usd"]
+        if args.usd > ceiling:
+            raise Exit(ENV, f"--usd {args.usd} is above {RAISE_CAP_CEILING} x budget.run_usd (${ceiling}); a raise is "
+                            "irreversible, so a larger cap needs a new run (EA-50)")
         if args.usd <= st["run_cap_usd"] or args.usd < archive.spent():
             raise Exit(ENV, f"the new cap ${args.usd} must be above the cap in force ${st['run_cap_usd']} and the "
                             f"spend ${archive.spent()}")
@@ -1827,6 +1928,11 @@ def main(argv: list[str] | None = None) -> int:
         if e.message:
             print(f"evolve.py {args.command}: {e.message}", file=sys.stderr)
         return e.code
+    except OSError as e:  # a run folder that cannot be read or written (a removed file, a read-only folder): exit 2
+        where = e.filename or "a file of the run"
+        print(f"evolve.py {args.command}: cannot use {where}: {e.strerror or e}; nothing was rewritten past it; "
+              "repair the run folder (files, permissions) and run the command again", file=sys.stderr)
+        return ENV
 
 
 if __name__ == "__main__":

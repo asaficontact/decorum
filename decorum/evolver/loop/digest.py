@@ -1162,6 +1162,12 @@ def check_layout(run_dir: Path) -> list[str]:
             evolve = set(state["dataset"]["tasks"])
         except (TypeError, KeyError):
             problems.append("state.json: does not parse or names no dataset.tasks")
+        try:  # EA-11, EA-15: every allocated id has its folder (but the one being created in select)
+            allocated = [f"c{n:03d}" for n in range(int(state["next_candidate"])) if f"c{n:03d}" != state["current"]]
+        except (TypeError, KeyError, ValueError):
+            allocated = []
+        present = set(_entries(candidates))
+        problems += [f"candidates/{c}: missing (allocated by state.json)" for c in allocated if c not in present]
     for cid in _entries(candidates):
         problems += _check_candidate(candidates / cid, cid, evolve)
     return problems
@@ -1190,9 +1196,13 @@ def _check_candidate(cdir: Path, cid: str, evolve: set[str] | None) -> list[str]
     entries = set(_entries(cdir))
     allowed = CANDIDATE_ENTRIES - NOT_IN_BASE if cid == "c000" else CANDIDATE_ENTRIES
     problems = [f"{where}/{e}: not part of a candidate folder" for e in sorted(entries - allowed)]
-    problems += [f"{where}/{e}: missing" for e in ("version", "meta.json") if e not in entries]
-    if "meta.json" in entries and not isinstance(_json_or_none(cdir / "meta.json"), dict):
+    meta = _json_or_none(cdir / "meta.json") if "meta.json" in entries else None
+    if "meta.json" not in entries:
+        problems.append(f"{where}/meta.json: missing")
+    elif not isinstance(meta, dict):
         problems.append(f"{where}/meta.json: does not parse")
+    if "version" not in entries and not _may_lack_version(meta):
+        problems.append(f"{where}/version: missing")
     if (cdir / "version").is_dir() and set(_entries(cdir / "version")) != VERSION_ENTRIES:
         problems.append(f"{where}/version: entries are not those of a version folder (V-1)")
     if "stage0" in entries and _entries(cdir / "stage0") != ["check-result.json"]:
@@ -1204,6 +1214,16 @@ def _check_candidate(cdir: Path, cid: str, evolve: set[str] | None) -> list[str]
     for task in task_names:
         problems += _check_task(tasks_dir / task, f"{where}/tasks/{task}", cid, task, evolve)
     return problems
+
+
+def _may_lack_version(meta: object) -> bool:
+    """02 section 2.2: `version/` is written by PROPOSE's snapshot (EA-45 step 2). A candidate whose round ended
+    before it (a void: `interrupted` in select or propose, `proposer_failed`, `workspace_failed`, `budget` before
+    the session, `evidence_modified`) never has one, nor has a candidate still in `select` or `propose`."""
+    if not isinstance(meta, dict):
+        return False
+    return meta.get("status") == "void" or (meta.get("status") == "in_progress"
+                                            and meta.get("stage") in ("select", "propose"))
 
 
 def _check_task(tdir: Path, where: str, cid: str, task: str, evolve: set[str] | None) -> list[str]:

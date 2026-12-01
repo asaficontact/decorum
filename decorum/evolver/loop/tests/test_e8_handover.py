@@ -78,7 +78,7 @@ def test_q_e8_6_a_held_out_task_id_refuses_the_bundle(tmp_path, monkeypatch, cap
     (env.tree / "decorum" / "evolver" / "splits" / "validation-20.json").write_text(json.dumps({"tasks": [held_out]}))
     trial = next(env.run_dir.glob("candidates/c000/tasks/*/attempt-1/trial.md"))
     trial.write_text(trial.read_text() + f"\nsee {held_out}\n")
-    assert cli(env, "handover") == 1
+    assert cli(env, "handover") == evolve.ENV
     assert "names a VALIDATION or TEST task" in capsys.readouterr().err
     assert not (env.run_dir / "host" / "handover").exists()
     assert not (env.run_dir / "host" / ".handover.tmp").exists()
@@ -87,7 +87,7 @@ def test_q_e8_6_a_held_out_task_id_refuses_the_bundle(tmp_path, monkeypatch, cap
 def test_q_e8_6_needs_a_complete_noise_run(tmp_path, monkeypatch, capsys):
     env = Env(tmp_path, monkeypatch, config(tmp_path))
     assert env.evolve("init") == 0
-    assert cli(env, "handover") == 1
+    assert cli(env, "handover") == evolve.ENV
     assert "the noise run is not complete" in capsys.readouterr().err
 
 

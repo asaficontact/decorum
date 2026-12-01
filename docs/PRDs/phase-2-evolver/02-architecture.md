@@ -134,6 +134,10 @@ decorum/evolver/runs/<run-id>/
     analysis/                    tables and figures written by `evolve.py report` (05 section 16)
 ```
 
+- A candidate's `version/` is written by PROPOSE's snapshot (EA-45). A void candidate whose round ended before
+  it (`void:interrupted` in select or propose, `proposer_failed`, `workspace_failed`, `evidence_modified`, or
+  `budget` before the session) has none, nor has a candidate still in `select` or `propose`; the layout check
+  (`digest.check_layout`) accepts that and nothing else.
 - **EA-4** `c000` is the base version: `candidates/c000/version/` is a copy of `decorum/versions/v000-base/` and
   its attempts are the noise-run passes. It has no `proposal.md`, `check_plan.json` or `stage0/`.
 - **EA-5** Raw trial folders stay in the job folders of the call that ran them, `<out>/jobs/<job>/` as `cli.md`
@@ -257,7 +261,7 @@ Rules:
 | `noise` (all passes complete, no `task_classes.json`) | Write it and run the health checks |
 | `select` before `meta.json` | The folder exists with no meta: write `meta.json` with `void:interrupted`; start a new round |
 | `propose` (no `result-1.json`) | The session cannot be trusted or resumed: `void:interrupted`. Charge the cost found in `session-1.jsonl`, else the fallback (EA-23). The container, if still alive, is killed by name |
-| `stage0` | Free and deterministic: run the try again. If the workspace is gone, build it again (EA-47) and copy `version/` back |
+| `stage0` | Free and deterministic: run the try again (it needs no workspace: the diff guard's record is `diff-guard-N.json`). If the repair turn finds the workspace gone, it is built again (EA-47) and `version/` copied back; its `home/` is new, so the CLI's `--resume` cannot find the session: the turn runs without its history or fails to launch (`void:proposer_failed`), and the host warns |
 | `repair` (no `result-2.json`) | The repair turn counts as used. Charge as above; snapshot what is on disk; run stage 0 try 2 |
 | `full` before the calls | `state.full_start` decides: absent or for another candidate, pick and write it; present, reuse it |
 | `canary`, `full`, `parent_rerun`, `confirm`, `fresh` | Call `evaluate.sh` again with the same arguments plus `--resume`; in `full`, each of the two calls separately; in `confirm`, the task list is read from `meta.confirm`, never recomputed. Then collect |
@@ -961,7 +965,8 @@ the pilot 1 x 20 trials, $30, cap $39); a main test arm is 3 x 30 trials ($135, 
   `state.run_cap_usd` minus the ledger total. When the phase becomes `finalists` the VALIDATION share is
   released to the validation calls, and when it becomes `test` the rest is released.
   `evolve.py raise-cap --usd X --reason "..."` raises `state.run_cap_usd` and is logged in `state.cap_raises`
-  and `evolve.log`; it is the only way the cap changes, and a setup run refuses it.
+  and `evolve.log`; it is the only way the cap changes, and a setup run refuses it. A raise cannot be undone, so
+  it refuses a cap above 10 x `budget.run_usd` (a larger cap needs a new run).
 - **EA-51 Fresh pass pending (D4).** `state.fresh_pending` lists flagged versions whose fresh pass did not
   complete. A fresh call that is infra-broken or stops with `too_many_invalid` sets `meta.fresh.state` to
   `pending` and adds the id; the round goes on to RECORD. Before the next SELECT, and before the run stops for

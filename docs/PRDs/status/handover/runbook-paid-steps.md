@@ -216,3 +216,20 @@ most $360 (the rounds at most $270 of it).
 - **Resume after a kill:** the same `evolve.py test --run r1` resumes an incomplete test with `--resume`; once
   `plan.test.completed_at` is set a further invocation is refused (exit 2). The test is run once: no arm is added,
   dropped or re-run afterwards.
+
+## Cleaning up an abandoned run's workspaces
+
+A workspace (`<workspace.root>/<run-id>/<cNNN>/`, and its host copy `<cNNN>.baseline/` beside it) is read-only
+outside the child folder, `out/`, `tmp/` and `home/` (02 EA-47 step 7), so `rm -rf` fails on it. The loop removes
+it at RECORD. For a run you abandon (or a crash you will not resume), remove it with the loop's own remover, which
+restores the write bits as it goes and never follows a link:
+
+```
+cd decorum/evolver && python3 -c "import sys; from pathlib import Path; from loop import workspace; \
+workspace.remove_path(Path(sys.argv[1]).expanduser())" ~/decorum-evolver-work/<run-id>
+```
+
+or `chmod -R u+w ~/decorum-evolver-work/<run-id> && rm -rf ~/decorum-evolver-work/<run-id>`. Remove the whole
+`<run-id>/` folder only when the run folder is gone too: it holds the owner marker `.owner` that keeps another
+checkout's run of the same name out of it (02 section 9.2). If a session's container may still exist, remove it
+first: `docker rm -f decorum-proposer-<run-id>-<owner key>-<cNNN>` (the names are in `evolve.log`).

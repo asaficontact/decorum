@@ -36,9 +36,9 @@ BUNDLE = Path("host") / "handover"
 
 
 class HandoverError(Exception):
-    """A bundle that must not be handed over (exit 1); `code` 2 when the check itself cannot be made."""
+    """A bundle that cannot or must not be handed over: exit 2, a refusal (EA-9; exit 1 is a crash)."""
 
-    def __init__(self, message: str, code: int = 1):
+    def __init__(self, message: str, code: int = 2):
         super().__init__(message)
         self.code = code
 
@@ -56,13 +56,13 @@ def _held_out_ids(archive: Archive, tree: Path) -> set[str]:
         name = datasets.get(key)
         if not name:
             raise HandoverError(f"the run names no {key.upper()} dataset (datasets.{key}), so the bundle cannot be "
-                                "scanned for its task ids; a hand-over is made from a main run", code=2)
+                                "scanned for its task ids; a hand-over is made from a main run")
         path = tree / "decorum" / "evolver" / "splits" / f"{name}.json"
         try:
             tasks = read_json(path)["tasks"]
         except (OSError, ValueError, KeyError, TypeError) as e:
             raise HandoverError(f"decorum/evolver/splits/{name}.json ({key.upper()}) is missing or unreadable, so the "
-                                f"bundle cannot be scanned for its task ids ({type(e).__name__})", code=2) from e
+                                f"bundle cannot be scanned for its task ids ({type(e).__name__})") from e
         ids |= set(tasks)
     return ids - set(archive.state()["dataset"]["tasks"])
 
@@ -175,7 +175,7 @@ def cmd_handover(args: argparse.Namespace) -> int:
         archive = evolve._existing_archive(args.run)
         with evolve._run_lock(archive.run_dir):
             dest = build(archive.run_dir, evolve._tree(archive.run_dir))
-    except HandoverError as e:
+    except HandoverError as e:  # a precondition (EA-9: exit 2, like every other command's)
         print(f"evolve.py handover: {e}", file=sys.stderr)
         return e.code
     except evolve.Exit as e:

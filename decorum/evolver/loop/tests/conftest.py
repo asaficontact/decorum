@@ -134,3 +134,25 @@ def normalise_timestamps(text: str) -> str:
 @pytest.fixture
 def normalise() -> object:
     return normalise_timestamps
+
+
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    """Workspaces are read-only outside their four writable folders (02 EA-47 step 7), so a run a test leaves behind
+    (a hold, a failure, a kill) would leave folders pytest cannot delete. At the end of the session every
+    `workspaces/` folder under the base temporary folder is removed through `workspace.remove_path`."""
+    factory = getattr(session.config, "_tmp_path_factory", None)
+    try:
+        base = factory.getbasetemp() if factory is not None else None
+    except (OSError, ValueError):
+        base = None
+    if base is None or not base.is_dir():
+        return
+    from loop import workspace
+
+    for top, dirs, _ in os.walk(base):
+        for name in [d for d in dirs if d == "workspaces"]:
+            dirs.remove(name)
+            try:
+                workspace.remove_path(Path(top) / name)
+            except (OSError, workspace.WorkspaceError):
+                pass

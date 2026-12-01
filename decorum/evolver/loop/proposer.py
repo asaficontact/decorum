@@ -215,7 +215,12 @@ def build_command(cfg: dict, prompt: str, session_id: str, *, resume: bool, sand
 
 
 def container_name(ws: Workspace) -> str:
-    return f"decorum-proposer-{ws.run_id}-{ws.cid}"
+    return f"decorum-proposer-{_tag(ws)}"
+
+
+def _tag(ws: Workspace) -> str:
+    """The run id, the owner key of its run folder (two checkouts may run runs of one name) and the candidate."""
+    return f"{ws.run_id}-{ws.owner}-{ws.cid}" if ws.owner else f"{ws.run_id}-{ws.cid}"
 
 
 def container_command(cfg: dict, ws: Workspace, inner: list[str], *, env_file: Path, node_modules: Path,
@@ -296,9 +301,10 @@ def isolation_refusal(measured: str, cfg: dict, backend: str, preregistration_te
     return None
 
 
-def proposer_unavailable(previous_outcome: str | None, result: ProposerResult) -> bool:
-    """EA-32 h: a launch failure right after another stops the run with `proposer_unavailable`."""
-    return result.launch_failed and previous_outcome == PROPOSER_FAILED
+def proposer_unavailable(outcomes: list[str]) -> bool:
+    """EA-32 h, the one rule (`evolve.should_stop` asks it before each round): the last two rounds' outcomes, in
+    order, are both launch failures (`void:proposer_failed`), so the run stops with `proposer_unavailable`."""
+    return list(outcomes[-2:]) == [PROPOSER_FAILED] * 2
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -845,11 +851,12 @@ def cleanup(ws: Workspace, docker: Docker | None = None) -> bool:
     after every container session, and by the loop when it resumes `propose` or `repair` after a crash (02 EA-14:
     killed by name)."""
     docker = docker or run_docker
-    network, forwarder = _egress_names(f"{ws.run_id}-{ws.cid}")
+    network, forwarder = _egress_names(_tag(ws))
     _remove(docker, [container_name(ws), forwarder], network)
     res = docker(["inspect", "--type", "container", container_name(ws)], 30)
-    if res.returncode != 0 and "no such" in (res.stderr or "").lower():
-        return True
+    answer = (res.stderr or "").lower()
+    if res.returncode != 0 and ("no such container" in answer or "no such object" in answer):
+        return True  # only Docker's own answer counts; "No such file or directory: 'docker'" does not
     log.error("container %s could not be shown to be gone (docker inspect exit %s); remove it by hand",
               container_name(ws), res.returncode)
     return False
@@ -875,7 +882,7 @@ def _api_host(cfg: dict) -> str:
 @contextmanager
 def _session_network(cfg: dict, ws: Workspace, level: str, docker: Docker) -> Iterator[tuple[str, str | None]]:
     if level == "container":
-        with _egress(cfg, f"{ws.run_id}-{ws.cid}", docker) as (network, ip):
+        with _egress(cfg, _tag(ws), docker) as (network, ip):
             yield network, ip
     else:
         yield "bridge", None

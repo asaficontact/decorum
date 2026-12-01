@@ -244,7 +244,7 @@ class GateDecisions:
         guard = [gates.Finding(r["step"], r["code"], r["message"], file=r.get("file"), line=r.get("line"),
                                key=r.get("key")) for r in getattr(inputs, "guard", ())]
         if guard and outcome != "rejected:no_change":  # G0.3 ends the try at once (no repair, nothing else)
-            findings = gates._first_in_g0_order([*findings, *guard])
+            findings = gates.first_in_g0_order([*findings, *guard])
             rejected = inputs.try_number >= 2
             repair, outcome = not rejected, f"rejected:{findings[0].code}" if rejected else None
         return {"findings": [_finding(f) for f in findings], "size": result.size, "repair": repair,
