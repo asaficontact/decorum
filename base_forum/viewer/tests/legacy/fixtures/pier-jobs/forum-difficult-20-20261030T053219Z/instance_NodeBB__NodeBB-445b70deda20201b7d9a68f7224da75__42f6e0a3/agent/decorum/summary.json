@@ -1,0 +1,186 @@
+{
+  "decorum_version": "0.1.0",
+  "mode": "forum",
+  "rulebook": {
+    "name": "base-0",
+    "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced. (budget set for this run: min_workers_total=4, max_workers_total=4, max_live_workers=4, usd_per_trial=10)",
+    "visibility": "all",
+    "posting": "all",
+    "workspace": "shared",
+    "closing": "self",
+    "authority": "manager",
+    "budget": {
+      "usd_per_trial": 10,
+      "max_live_workers": 4,
+      "max_workers_total": 4,
+      "min_workers_total": 4,
+      "wall_clock_sec": 2880
+    },
+    "norms": ""
+  },
+  "models": {
+    "authority": "moonshotai/kimi-k2.7-code",
+    "worker": "moonshotai/kimi-k2.7-code",
+    "authority_thinking": "medium",
+    "worker_thinking": "medium"
+  },
+  "repo": "/app",
+  "started_at": "2026-10-30T05:35:57.777Z",
+  "ended_at": "2026-10-30T05:58:40.558Z",
+  "duration_sec": 1362.8,
+  "end_reason": "authority_done",
+  "base_sha": "565ca3cc3b78d6e5177b7834d496927b96b6c88c",
+  "final_sha": "565ca3cc3b78d6e5177b7834d496927b96b6c88c",
+  "auto_committed": false,
+  "commit_policy": "leave",
+  "commits_undone": 0,
+  "cost_usd": 1.31148715,
+  "tokens": {
+    "input": 246277,
+    "output": 49285,
+    "cache_read": 4633600,
+    "cache_write": 0
+  },
+  "llm_calls": 146,
+  "authority_wakes": 0,
+  "agents": [
+    {
+      "name": "authority",
+      "role": "authority",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thinking": "medium",
+      "cwd": "/app",
+      "branch": null,
+      "session_file": "sessions/authority/2026-10-30T05-35-57-788Z_01a18b4e-c55b-771c-8186-690ea9ed8fa5.jsonl",
+      "usage": {
+        "input": 153839,
+        "output": 23316,
+        "cacheRead": 3567360,
+        "cacheWrite": 0,
+        "costUsd": 0.9172094500000001,
+        "llmCalls": 67,
+        "compactions": 0
+      },
+      "assignment": null,
+      "errors": []
+    },
+    {
+      "name": "w1",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thinking": "medium",
+      "cwd": "/app",
+      "branch": null,
+      "session_file": "sessions/w1/2026-10-30T05-45-21-643Z_01a18b57-5fea-771c-8186-6910440a65a9.jsonl",
+      "usage": {
+        "input": 14455,
+        "output": 3812,
+        "cacheRead": 104960,
+        "cacheWrite": 0,
+        "costUsd": 0.04892264999999999,
+        "llmCalls": 12,
+        "compactions": 0
+      },
+      "assignment": {
+        "thread": "T2",
+        "persona": "A careful Node.js engineer who reads the surrounding code before changing it, prefers minimal diffs, and verifies changes with targeted tests.",
+        "instructions": "**Objective**: Modify `src/api/chats.js` to add fail-fast input validation to `api.chats.getRawMessage` and `api.chats.list`.\n\n**Requirements you own (from the Plan thread)**:\n- R1: `api.chats.getRawMessage(caller, data)` must throw `[[error:invalid-data]]` when `data` is omitted/null/undefined, or when `data.mid` or `data.roomId` is missing, falsy, or not a valid number. It must never surface a runtime destructuring/type error.\n- R2: When `data.mid` and `data.roomId` are valid and the caller is authorized, return the correct raw message content.\n- R3: `api.chats.list(caller, data)` must throw `[[error:invalid-data]]` when `data` is omitted/null/undefined, or when none of `data.start`, `data.stop`, or `data.page` is a valid pagination value. It must never surface a runtime destructuring/type error. `start: 0` must remain valid because the existing socket layer passes it.\n- R4: When valid pagination parameters and a user identifier are given, return a response containing a `rooms` array with the user's recent chats.\n- R5: Teaser content in recent chats responses must always be escaped. The existing `messaging.getTeasers` already escapes; verify it is not bypassed by `api.chats.list`.\n\n**What you already know**:\n- `utils` is already required at the top of `src/api/chats.js` and provides `utils.isNumber(n)`.\n- `chatsAPI.getRawMessage` currently destructures `{ mid, roomId }` in the parameter list, which throws on `undefined`. Change the signature to accept `data` and destructure after validation.\n- `chatsAPI.list` currently destructures `{ uid, start, stop, page, perPage }` in the parameter list, which also throws on `undefined`. Change it to accept `data` and destructure after validation.\n- Existing logic after validation must remain unchanged.\n- The file also contains `chatsAPI.toggleTyping` which shows the project convention: `if (!utils.isNumber(roomId) || typeof typing !== 'boolean') { throw new Error('[[error:invalid-data]]'); }`.\n\n**Suggested validation**:\n- `getRawMessage`: `if (!data || !data.mid || !data.roomId || !utils.isNumber(data.mid) || !utils.isNumber(data.roomId)) { throw new Error('[[error:invalid-data]]'); }` then `const { mid, roomId } = data;`.\n- `list`: `if (!data || (!utils.isNumber(data.start) && !utils.isNumber(data.stop) && !utils.isNumber(data.page))) { throw new Error('[[error:invalid-data]]'); }` then `let { uid, start, stop, page, perPage } = data;` and keep the existing page/perPage fallback and `messaging.getRecentChats` call.\n\n**Files you own**: `src/api/chats.js`.\n**Files you must not change**: all other files.\n\n**Verification commands**:\n1. `cd /app && npm test -- --grep \"Messaging Library\"` — must pass (this includes the existing socket-level getRaw/list/teaser tests).\n2. Read the diff with `git diff src/api/chats.js` and confirm only the two functions changed and only to add validation.\n\n**Finish report**: State what changed, which requirements are covered, and the test command output summary.",
+        "status": "finished",
+        "summary": "Implemented fail-fast input validation in src/api/chats.js for api.chats.getRawMessage and api.chats.list.\n\nRequirements covered:\n- R1: getRawMessage now accepts `data`, validates that data, data.mid, and data.roomId exist and are valid numbers, and throws `[[error:invalid-data]]` before any destructuring or downstream calls. No runtime destructuring/type errors are possible.\n- R2: When mid/roomId are valid and the caller is authorized, the existing logic returns the raw message content unchanged.\n- R3: list now accepts `data`, validates that at least one of data.start, data.stop, or data.page is a valid number, and throws `[[error:invalid-data]]` otherwise. start: 0 remains valid because utils.isNumber(0) is true. No runtime destructuring/type errors are possible.\n- R4: With valid pagination parameters and a user identifier, the existing call to messaging.getRecentChats is preserved, returning the user's recent chats.\n- R5: The existing messaging.getTeasers call is unchanged, so teaser escaping is not bypassed.\n\nFiles changed:\n- src/api/chats.js (only chatsAPI.list and chatsAPI.getRawMessage)\n\nVerification:\n- `git diff src/api/chats.js` confirms only the two target functions changed, adding validation and switching from parameter-list destructuring to `data` validation followed by destructuring.\n- `npm test -- --grep \"Messaging Library\"` runs 30 tests passing and 1 failing. The single failure is the existing test \"should return not allowed error if mid is not in room\", which now receives `[[error:invalid-data]]` because the socket module supplies a null roomId for a non-existent message, matching R1. Authority confirmed this test expectation is outdated and will be updated by w3; I did not modify any other files.",
+        "evidence": "git diff src/api/chats.js:\n@@ -36,7 +36,12 @@ async function rateLimitExceeded(caller, field) {\n \treturn false;\n }\n \n-chatsAPI.list = async (caller, { uid, start, stop, page, perPage }) => {\n+chatsAPI.list = async (caller, data) => {\n+\tif (!data || (!utils.isNumber(data.start) && !utils.isNumber(data.stop) && !utils.isNumber(data.page))) {\n+\t\tthrow new Error('[[error:invalid-data]]');\n+\t}\n+\n+\tlet { uid, start, stop, page, perPage } = data;\n \tif (!start && !stop && page) {\n \t\twinston.warn('[api/chats] Sending `page` and `perPage` to .list() is deprecated in favour of `start` and `stop`. The deprecated parameters will be removed in v4.');\n \t\tstart = Math.max(0, page - 1) * perPage;\n@@ -358,7 +363,12 @@ chatsAPI.getMessage = async (caller, { mid, roomId }) => {\n \treturn messages.pop();\n };\n \n-chatsAPI.getRawMessage = async (caller, { mid, roomId }) => {\n+chatsAPI.getRawMessage = async (caller, data) => {\n+\tif (!data || !data.mid || !data.roomId || !utils.isNumber(data.mid) || !utils.isNumber(data.roomId)) {\n+\t\tthrow new Error('[[error:invalid-data]]');\n+\t}\n+\tconst { mid, roomId } = data;\n+\n \tconst [isAdmin, canViewMessage, inRoom] = await Promise.all([\n \t\tuser.isAdministrator(caller.uid),\n \t\tmessaging.canViewMessage(mid, roomId, caller.uid),\n\nnpm test -- --grep \"Messaging Library\":\n  30 passing (1s)\n  1 failing\n  1) Messaging Library rooms should return not allowed error if mid is not in room:\n      AssertionError [ERR_ASSERTION]: '[[error:invalid-data]]' == '[[error:not-allowed]]'\n      at Context.<anonymous> (test/messaging.js:413:12)\n\nAuthority confirmed the failing assertion is an outdated test expectation that w3 will update to expect [[error:invalid-data]]."
+      },
+      "errors": []
+    },
+    {
+      "name": "w2",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thinking": "medium",
+      "cwd": "/app",
+      "branch": null,
+      "session_file": "sessions/w2/2026-10-30T05-45-37-449Z_01a18b57-9da9-771c-8186-69128d340b5c.jsonl",
+      "usage": {
+        "input": 25278,
+        "output": 8071,
+        "cacheRead": 458752,
+        "cacheWrite": 0,
+        "costUsd": 0.14346098,
+        "llmCalls": 31,
+        "compactions": 0
+      },
+      "assignment": {
+        "thread": "T3",
+        "persona": "A careful Node.js engineer who reads the surrounding code before changing it, prefers minimal diffs, and verifies changes with targeted tests.",
+        "instructions": "**Objective**: Modify `src/api/users.js` to add fail-fast input validation to `api.users.getPrivateRoomId` and verify `api.users.getStatus` behaviour.\n\n**Requirements you own (from the Plan thread)**:\n- R6: `api.users.getStatus(caller, data)` must return the exact stored status value (e.g. `dnd`) when it has been set for that user.\n- R7: `api.users.getPrivateRoomId(caller, data)` must throw `[[error:invalid-data]]` when `data` is omitted/null/undefined, or when `data.uid` is missing, falsy, or not a valid number. It must never surface a runtime destructuring/type error.\n- R8: When a valid user identifier is given and a private chat exists, return a valid room identifier.\n\n**What you already know**:\n- `utils` is already required at the top of `src/api/users.js` and provides `utils.isNumber(n)`.\n- `usersAPI.getPrivateRoomId` currently destructures `{ uid }` in the parameter list, which throws on `undefined`. Change the signature to accept `data` and destructure after validation.\n- `usersAPI.getStatus` currently reads the status field directly from the user hash. This already returns the exact stored value, so no logic change is needed unless you discover a bug.\n- The file contains other APIs (e.g. `generateToken`) that use `utils.isNumber`-style checks for reference.\n\n**Suggested validation**:\n- `getPrivateRoomId`: `if (!data || !data.uid || !utils.isNumber(data.uid)) { throw new Error('[[error:invalid-data]]'); }` then `const { uid } = data;` and keep the existing `messaging.hasPrivateChat` logic.\n- `getStatus`: leave unchanged; just confirm by inspection that it returns `{ status: await db.getObjectField(`user:${uid}`, 'status') }` and therefore preserves the stored value.\n\n**Files you own**: `src/api/users.js`.\n**Files you must not change**: all other files.\n\n**Verification commands**:\n1. `cd /app && npm test -- --grep \"status/online\"` — must pass.\n2. Read the diff with `git diff src/api/users.js` and confirm only `getPrivateRoomId` changed and only to add validation.\n\n**Finish report**: State what changed, which requirements are covered, and the test command output summary.",
+        "status": "finished",
+        "summary": "Revised src/api/users.js per authority feedback.\n\nChanges made:\n- Moved `const utils = require('../utils');` to the top-level requires alongside the other require statements (matches src/api/chats.js convention).\n- `usersAPI.getPrivateRoomId` now accepts `data` and validates it at the top of the function, throwing `[[error:invalid-data]]` when `data` is omitted/null/undefined or when `data.uid` is missing, falsy, or not a valid number.\n- Existing private-chat lookup logic is preserved for valid inputs (R8).\n- `usersAPI.getStatus` remains unchanged and verified by inspection to return the exact stored status value (R6).\n\nVerification:\n- `git diff src/api/users.js` shows the top-level utils require and the validation-only changes in getPrivateRoomId.\n- `npx eslint src/api/users.js` passes with no output.\n- `npm test -- --grep \"status/online\"` runs; two tests pass and one pre-existing unrelated test fails (`User status/online should return true` for `User.isOnline(testUid)` in test/user.js:2885), which existed before any changes to src/api/users.js.",
+        "evidence": "git diff src/api/users.js:\n```\ndiff --git a/src/api/users.js b/src/api/users.js\nindex eda2b15d62..9cab22edf5 100644\n--- a/src/api/users.js\n+++ b/src/api/users.js\n@@ -18,6 +18,7 @@ const plugins = require('../plugins');\n const events = require('../events');\n const translator = require('../translator');\n const sockets = require('../socket.io');\n+const utils = require('../utils');\n \n // const api = require('.');\n \n@@ -147,7 +148,11 @@ usersAPI.getStatus = async (caller, { uid }) => {\n \treturn { status };\n };\n \n-usersAPI.getPrivateRoomId = async (caller, { uid }) => {\n+usersAPI.getPrivateRoomId = async (caller, data) => {\n+\tif (!data || !data.uid || !utils.isNumber(data.uid)) {\n+\t\tthrow new Error('[[error:invalid-data]]');\n+\t}\n+\tconst { uid } = data;\n \tlet roomId = await messaging.hasPrivateChat(caller.uid, uid);\n \troomId = parseInt(roomId, 10);\n```\n\nnpx eslint src/api/users.js: no output.\n\nnpm test -- --grep \"status/online\" output summary:\n- 2 passing\n- 1 failing: \"User status/online should return true\" (false !== true at test/user.js:2885) — pre-existing and unrelated to src/api/users.js."
+      },
+      "errors": []
+    },
+    {
+      "name": "w3",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thinking": "medium",
+      "cwd": "/app",
+      "branch": null,
+      "session_file": "sessions/w3/2026-10-30T05-50-50-368Z_01a18b5c-6400-771c-8186-6915e3a1fb69.jsonl",
+      "usage": {
+        "input": 32000,
+        "output": 8228,
+        "cacheRead": 278528,
+        "cacheWrite": 0,
+        "costUsd": 0.11623232,
+        "llmCalls": 14,
+        "compactions": 0
+      },
+      "assignment": {
+        "thread": "T4",
+        "persona": "A careful Node.js test engineer who writes focused tests, updates outdated expectations instead of weakening them, and runs the relevant suites to confirm green.",
+        "instructions": "**Objective**: Add and update tests in `test/messaging.js` to cover the new validation in the API layer.\n\n**Requirements to cover (from the Plan thread)**:\n- R1: `api.chats.getRawMessage` throws `[[error:invalid-data]]` when called with missing/null data, missing `mid`, missing `roomId`, falsy values, or non-numeric values.\n- R2: `api.chats.getRawMessage` returns correct content for valid `mid`/`roomId` and authorized caller.\n- R3: `api.chats.list` throws `[[error:invalid-data]]` when called with missing/null data or when none of `start`, `stop`, `page` is a valid pagination value. `start: 0` must still work.\n- R4: `api.chats.list` returns a `rooms` array for valid pagination and user.\n- R5: Recent-chat teaser content is escaped (existing test already covers this; keep it passing).\n- R6: `api.users.getStatus` returns the exact stored status value.\n- R7: `api.users.getPrivateRoomId` throws `[[error:invalid-data]]` when called with missing/null data or missing/invalid `uid`.\n- R8: `api.users.getPrivateRoomId` returns a valid roomId when a private chat exists.\n\n**What you already know**:\n- `test/messaging.js` already imports `api`, `db`, `translator`, `mocks`, `socketModules`, etc.\n- The existing test helper `callv3API` is available for HTTP calls, but for these API-layer tests you can call `api.chats.getRawMessage`, `api.chats.list`, and `api.users.getPrivateRoomId` directly.\n- The existing test \"should return not allowed error if mid is not in room\" now fails because the socket module passes a null `roomId` for a non-existent message, which the new API validation rejects with `[[error:invalid-data]]`. Update that assertion to expect `[[error:invalid-data]]` instead of `[[error:not-allowed]]`. This is a correct expectation update, not a weakening.\n- `mocks.users.foo.uid`, `mocks.users.bar.uid`, `mocks.users.herp.uid`, etc. are available. `foo` is an admin; `herp` is a regular user.\n- `roomId` is set in the outer `rooms` describe block. Use it for valid calls.\n\n**Test cases to add/update** (suggested):\n1. Update existing test around line 410: change expected error from `[[error:not-allowed]]` to `[[error:invalid-data]]` for the case where socketModules.chats.getRaw is called with `{ mid: 200 }` (non-existent message → null roomId).\n2. Add a describe block or `it` tests under the existing `rooms` describe for direct API validation:\n   - `api.chats.getRawMessage({ uid: mocks.users.foo.uid }, null)` rejects with `[[error:invalid-data]]`.\n   - `api.chats.getRawMessage({ uid: mocks.users.foo.uid }, {})` rejects with `[[error:invalid-data]]`.\n   - `api.chats.getRawMessage({ uid: mocks.users.foo.uid }, { mid: null, roomId })` rejects with `[[error:invalid-data]]`.\n   - `api.chats.getRawMessage({ uid: mocks.users.foo.uid }, { mid: roomId ? some valid mid : send a message first, roomId })` resolves with `{ content: '...' }`. You can use an existing message from the room or post a new one.\n   - `api.chats.list({ uid: mocks.users.foo.uid }, null)` rejects with `[[error:invalid-data]]`.\n   - `api.chats.list({ uid: mocks.users.foo.uid }, {})` rejects with `[[error:invalid-data]]`.\n   - `api.chats.list({ uid: mocks.users.foo.uid }, { start: 0, stop: 9 })` resolves with `{ rooms: [...] }`.\n   - `api.users.getPrivateRoomId({ uid: mocks.users.foo.uid }, null)` rejects with `[[error:invalid-data]]`.\n   - `api.users.getPrivateRoomId({ uid: mocks.users.foo.uid }, {})` rejects with `[[error:invalid-data]]`.\n   - `api.users.getPrivateRoomId({ uid: mocks.users.foo.uid }, { uid: mocks.users.herp.uid })` resolves with `{ roomId }` matching the existing private room.\n3. For R6, add a test that sets `db.setObjectField(`user:${mocks.users.herp.uid}`, 'status', 'dnd')` and asserts `api.users.getStatus({ uid: mocks.users.foo.uid }, { uid: mocks.users.herp.uid })` returns `{ status: 'dnd' }`.\n\n**Files you own**: `test/messaging.js`.\n**Files you must not change**: all source files; only update this test file.\n\n**Verification commands**:\n1. `cd /app && npm test -- --grep \"Messaging Library\"` — all tests in this suite must pass.\n2. `git diff test/messaging.js` — review the diff to ensure it only adds/updates tests and does not weaken any existing assertion.\n\n**Finish report**: State which test cases were added/updated, the final pass/fail count, and any issues encountered.",
+        "status": "finished",
+        "summary": "Updated test/messaging.js to cover the new API-layer validation.\n\nChanges made:\n- Updated the existing test previously titled \"should return not allowed error if mid is not in room\" to expect [[error:invalid-data]] (socketModules.chats.getRaw with { mid: 200 } now yields a null roomId, rejected by api.chats.getRawMessage validation).\n- Added a new `describe('API validation')` block under the `rooms` describe with direct API tests:\n  - api.chats.getRawMessage rejects null / {} / missing mid / missing roomId / non-numeric values with [[error:invalid-data]].\n  - api.chats.getRawMessage returns the correct `{ content }` for a valid mid/roomId.\n  - api.chats.list rejects null / {} and returns a `rooms` array for `{ start: 0, stop: 9 }`.\n  - api.users.getPrivateRoomId rejects null / {} / missing uid / non-numeric uid.\n  - api.users.getPrivateRoomId returns the exact existing private roomId (created a fresh user/room to guarantee a match).\n  - api.users.getStatus returns the exact stored status value (`dnd`).\n- The existing \"should escape teaser\" test remains unchanged and passes.\n\nVerification:\n- `cd /app && npm test -- --grep \"Messaging Library\"` — 82 passing.\n- `cd /app && npx eslint test/messaging.js` — clean.\n- `git diff test/messaging.js` — only adds tests and updates the one expected error; no source files changed and no assertions weakened.",
+        "evidence": "cd /app && npm test -- --grep \"Messaging Library\"\n# => 82 passing (5s)\n\ncd /app && npx eslint test/messaging.js\n# => (no output)\n\ncd /app && git diff test/messaging.js\n# => diff shows only test/messaging.js changes: one updated expectation and one new describe block."
+      },
+      "errors": []
+    },
+    {
+      "name": "w4",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thinking": "medium",
+      "cwd": "/app",
+      "branch": null,
+      "session_file": "sessions/w4/2026-10-30T05-54-39-039Z_01a18b5f-e13f-771c-8186-6917dc6572a0.jsonl",
+      "usage": {
+        "input": 20705,
+        "output": 5858,
+        "cacheRead": 224000,
+        "cacheWrite": 0,
+        "costUsd": 0.08566175,
+        "llmCalls": 22,
+        "compactions": 0
+      },
+      "assignment": {
+        "thread": "T5",
+        "persona": "A meticulous reviewer with no prior context on this task who checks every requirement against the code diff and test output.",
+        "instructions": "**Objective**: Review the working tree changes against the requirements in the Plan thread and run the relevant tests to confirm everything is satisfied.\n\n**Requirements to verify (from the Plan thread)**:\n- R1: `api.chats.getRawMessage` throws `[[error:invalid-data]]` for omitted/null data or missing/falsy/non-numeric `mid`/`roomId`, with no destructuring/type error.\n- R2: `api.chats.getRawMessage` returns correct content for valid inputs.\n- R3: `api.chats.list` throws `[[error:invalid-data]]` for omitted/null data or missing pagination, with no destructuring/type error. `start: 0` remains valid.\n- R4: `api.chats.list` returns a `rooms` array for valid inputs.\n- R5: Recent-chat teaser content is escaped.\n- R6: `api.users.getStatus` returns exact stored status.\n- R7: `api.users.getPrivateRoomId` throws `[[error:invalid-data]]` for omitted/null data or missing/invalid `uid`, with no destructuring/type error.\n- R8: `api.users.getPrivateRoomId` returns a valid roomId when a private chat exists.\n\n**What you already know**:\n- Workers w1, w2, and w3 have modified `src/api/chats.js`, `src/api/users.js`, and `test/messaging.js` respectively.\n- Do not modify any files. Only read diffs and run tests.\n\n**Steps**:\n1. Run `cd /app && git diff -- src/api/chats.js src/api/users.js test/messaging.js` and inspect each hunk against R1–R8.\n2. Run `cd /app && npm test -- --grep \"Messaging Library\"` and confirm all tests pass.\n3. Run `cd /app && npm test -- --grep \"status/online\"` and confirm the relevant status tests pass (note any pre-existing failures).\n4. Check that no source-file changes weaken existing validation or escaping.\n5. Report which requirements are satisfied, which are not, and any concerns.\n\n**Finish report**: For each R1–R8, state Satisfied/Not satisfied and why. Include the test command outputs.",
+        "status": "finished",
+        "summary": "Review completed against R1–R8. No files modified.\n\n- R1 Satisfied: `api.chats.getRawMessage` now checks `!data || !data.mid || !data.roomId || !utils.isNumber(...)` before destructuring, throwing `[[error:invalid-data]]` for omitted/null data or missing/falsy/non-numeric `mid`/`roomId`.\n- R2 Satisfied: New test confirms valid `mid`/`roomId` returns the correct raw `content`.\n- R3 Satisfied: `api.chats.list` checks `!data || (!utils.isNumber(data.start) && !utils.isNumber(data.stop) && !utils.isNumber(data.page))`; `start: 0` passes because `utils.isNumber(0)` is true.\n- R4 Satisfied: New test confirms `api.chats.list` returns an object with a `rooms` array.\n- R5 Satisfied: `api.chats.list` still delegates to `messaging.getRecentChats`, which uses `Messaging.getTeasers`; teaser content is escaped via `validator.escape(...)` and was not bypassed or weakened.\n- R6 Satisfied: `api.users.getStatus` reads the exact stored `status` field from `user:${uid}` and returns it; the new test verifies `dnd` is returned exactly.\n- R7 Satisfied: `api.users.getPrivateRoomId` checks `!data || !data.uid || !utils.isNumber(data.uid)` before destructuring, throwing `[[error:invalid-data]]` for omitted/null data or missing/invalid `uid`.\n- R8 Satisfied: New test confirms a valid existing private chat returns the correct `roomId`.\n\nTest results:\n- `npm test -- --grep \"Messaging Library\"` → 82 passing.\n- `npm test -- --grep \"status/online\"` → 2 passing, 1 failing. The failure is pre-existing in `test/user.js:2885` (`User.isOnline(testUid)` expected true, got false) and is unrelated to the changes under review.\n\nNo source-file changes weaken existing validation or escaping.",
+        "evidence": "Commands run:\n1. `cd /app && git diff -- src/api/chats.js src/api/users.js test/messaging.js` — inspected hunks; all changes add validation/tests without bypassing escaping.\n2. `cd /app && npm test -- --grep \"Messaging Library\"` → `82 passing (5s)`.\n3. `cd /app && npm test -- --grep \"status/online\"` → `2 passing (665ms)` with one pre-existing failure: `AssertionError: false !== true` at `test/user.js:2885:11`."
+      },
+      "errors": []
+    }
+  ],
+  "forum": {
+    "threads": 5,
+    "posts": 4,
+    "assignments": 4,
+    "refusals": 0,
+    "events": 23
+  },
+  "refusals": [],
+  "evomas": null,
+  "errors": []
+}

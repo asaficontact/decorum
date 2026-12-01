@@ -35,6 +35,12 @@ MC and W0.1–W0.2 run on the same two days. The Evolver team branches at tag `p
 | M6b | Guides, comparison rulebooks, the person's dry run | n/a |
 | M7 | Baseline write-up and acceptance | n/a |
 
+**Owner decision of 1 December 2026 (O-5).** Cuts 1, 2, 3 and 5 of the PRD's section 12 are taken and Prime
+support (cut 4) is deferred until one evolution run works end to end locally; none is dropped, each is written up
+in [`future-work/`](future-work/README.md). With cut 5, M2 is folded into M4 (no tag `phase1-m2`; M4 starts once
+M3 is tagged). The schedule fallback is the pilot protocol. No capability-costing cut (6 to 8) is taken. The rest
+of this plan is unchanged; where it lists a deferred item, `future-work/` says what happens to it.
+
 - M2 and M3 touch different files and run in parallel after M1.
 - M5 and M6 run in parallel after M4. Work on M5, M6 and the Evolver loop begins against fixtures at tag
   `phase1-contracts` (MC).

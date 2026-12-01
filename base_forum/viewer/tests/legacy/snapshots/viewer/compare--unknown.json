@@ -1,0 +1,7 @@
+{
+ "request": "/api/datasets/compare?dataset=no-such-dataset",
+ "status": 404,
+ "body": {
+  "error": "no dataset 'no-such-dataset' (known: legacy-smoke, swe-pro-hard-mix-20-14vh-4h-2m)"
+ }
+}

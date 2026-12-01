@@ -1,0 +1,7 @@
+{
+ "request": "/api/teams?job=no-such-job",
+ "status": 404,
+ "body": {
+  "error": "no such run"
+ }
+}

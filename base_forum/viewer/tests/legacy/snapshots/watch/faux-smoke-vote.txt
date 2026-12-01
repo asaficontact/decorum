@@ -1,0 +1,29 @@
+$ python3 <BASE_FORUM>/scripts/watch.py <FIXTURES>/pier-jobs/faux-smoke-vote --once
+exit 0
+--- stdout
+══ smoke-task (smoke-task__V0teAAA)
+▶ T1 opened by aggregator: Workers — 3 workers each solve the task alone, in their own copy of the repository.
+  + worker1 joins T1 as 
+      instructions: Write smoke files.
+  + worker2 joins T1 as 
+      instructions: Write smoke files.
+  + worker3 joins T1 as 
+      instructions: Write smoke files.
+  ✓ worker1 finished: Patch: 1 files (DECORUM_SMOKE_worker1.md), 188 bytes.
+  ✓ worker2 finished: Patch: 1 files (DECORUM_SMOKE_worker2.md), 188 bytes.
+  ✓ worker3 finished: Patch: 1 files (DECORUM_SMOKE_worker3.md), 188 bytes.
+■ T1 closed: 3 of 3 answered.
+▶ T2 opened by aggregator: Final patch — aggregator reads every report and answers with the final patch.
+  T2 aggregator: The reports agree; worker1's patch is the cleanest. ```diff diff --git a/DECORUM_SMOKE_worker1.md b/DECORUM_SMOKE_worker1.md new file mode 100644 index 0000000..e2e8593 --- /dev/null +++ b/DECORUM_SMOKE_worker1.md @@ -0,0 +1 @@ +written by worker1 ```
+  · runtime: Applied the final patch (1 files) with git apply; it is worker1's patch.
+■ T2 closed: Applied the final patch (1 files) with git apply; it is worker1's patch.
+    aggregator › ls .
+    worker1 › write DECORUM_SMOKE_worker1.md
+    worker1 › bash git add -A && git commit -qm 'worker1: smoke' && git log --oneline -1
+    worker2 › write DECORUM_SMOKE_worker2.md
+    worker2 › bash git add -A && git commit -qm 'worker2: smoke' && git log --oneline -1
+    worker3 › write DECORUM_SMOKE_worker3.md
+    worker3 › bash git add -A && git commit -qm 'worker3: smoke' && git log --oneline -1
+■ trial ended: vote_done, $0.02, 0.0 min, 1 posts, auto-commit False
+    $ 0.00 spent so far across 1 trial(s)
+--- stderr

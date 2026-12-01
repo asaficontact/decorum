@@ -83,7 +83,7 @@ export async function scriptedRuntime(policies: Record<string, Policy>, cost = {
 
 export async function runTrial(
 	policies: Record<string, Policy>,
-	opts: { mode?: Mode; rulebook?: Partial<Omit<Rulebook, "budget">> & { budget?: Partial<Rulebook["budget"]> }; repo?: string; extra?: Partial<RuntimeOptions>; cost?: { input: number; output: number; cacheRead: number; cacheWrite: number } } = {},
+	opts: { mode?: Mode; rulebook?: Partial<Omit<Rulebook, "budget">> & { budget?: Partial<Rulebook["budget"]> }; repo?: string; extra?: Partial<RuntimeOptions>; cost?: { input: number; output: number; cacheRead: number; cacheWrite: number }; onRuntime?: (runtime: ForumRuntime) => void } = {},
 ) {
 	const { rt, authority, worker, calls } = await scriptedRuntime(policies, opts.cost);
 	const repo = opts.repo ?? gitRepo();
@@ -105,6 +105,8 @@ export async function runTrial(
 		log: () => undefined,
 		...opts.extra,
 	});
+	// a test that watches the trial from inside gets the runtime before it runs
+	opts.onRuntime?.(runtime);
 	const summary = await runtime.run();
 	return { summary, repo, outDir, runtime, calls };
 }

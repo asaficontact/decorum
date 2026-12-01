@@ -1,0 +1,1334 @@
+{
+ "request": "/api/insights",
+ "status": 200,
+ "body": {
+  "runs": [
+   {
+    "run": {
+     "job": "faux-smoke-peer-review",
+     "backend": "local",
+     "name": null,
+     "benchmark": "",
+     "mode": "peer-review",
+     "rulebook": "base-0",
+     "authority_model": "moonshotai/kimi-k2.7-code",
+     "worker_model": "moonshotai/kimi-k2.7-code",
+     "workers": 2,
+     "dataset": {
+      "ref": "legacy-smoke@bcf08825cd17",
+      "slug": "legacy-smoke",
+      "name": "Legacy smoke",
+      "changed": false
+     },
+     "faux": true,
+     "started_at": "2026-12-01T00:17:47.915000+00:00",
+     "finished_at": "2026-12-01T00:17:48.386000+00:00",
+     "status": "finished",
+     "planned": 1,
+     "pending": 0,
+     "counts": {
+      "running": 0,
+      "passed": 1,
+      "not_passed": 0,
+      "ungraded": 0,
+      "failed": 0
+     },
+     "cost_usd": 0.0222,
+     "earlier": [],
+     "retry": {
+      "tasks": [],
+      "in_progress": false,
+      "log": null,
+      "command": "python3 <BASE_FORUM>/scripts/retry_failed.py <FIXTURES>/pier-jobs/faux-smoke-peer-review"
+     },
+     "task_ids": [
+      "smoke-task"
+     ]
+    },
+    "setup": {
+     "rulebook": {
+      "name": "base-0",
+      "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+      "visibility": "all",
+      "posting": "all",
+      "workspace": "shared",
+      "closing": "self",
+      "authority": "manager",
+      "budget": {
+       "usd_per_trial": 10,
+       "max_live_workers": 4,
+       "max_workers_total": 6,
+       "min_workers_total": 3,
+       "wall_clock_sec": 9000
+      },
+      "norms": ""
+     },
+     "models": {
+      "authority": "faux/authority",
+      "worker": "faux/worker",
+      "authority_thinking": "high",
+      "worker_thinking": "high"
+     },
+     "commit_policy": "leave"
+    },
+    "tasks": [
+     {
+      "trial": "smoke-task__PeerRvA",
+      "task": "smoke-task",
+      "title": "Write the smoke files",
+      "repository": "example/smoke",
+      "status": "finished",
+      "reward": 1.0,
+      "tests": {},
+      "cost_usd": 0.0222,
+      "duration_sec": 0.5,
+      "problem": null,
+      "started_at": "2026-12-01T00:17:47.956Z",
+      "team": [
+       {
+        "worker": "creator1",
+        "persona": "",
+        "thread": "T1",
+        "title": "Creators",
+        "posts": 0,
+        "sent_back": 0,
+        "finished": true,
+        "role": "implementer"
+       },
+       {
+        "worker": "creator2",
+        "persona": "",
+        "thread": "T1",
+        "title": "Creators",
+        "posts": 0,
+        "sent_back": 0,
+        "finished": true,
+        "role": "implementer"
+       },
+       {
+        "worker": "reviewer1",
+        "persona": "EvoMAS reviewer: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+        "thread": "T2",
+        "title": "Reviewers",
+        "posts": 1,
+        "sent_back": 0,
+        "finished": true,
+        "role": "reviewer"
+       },
+       {
+        "worker": "reviewer2",
+        "persona": "EvoMAS reviewer: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+        "thread": "T2",
+        "title": "Reviewers",
+        "posts": 1,
+        "sent_back": 0,
+        "finished": true,
+        "role": "reviewer"
+       },
+       {
+        "worker": "reviser1",
+        "persona": "EvoMAS reviser: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+        "thread": "T3",
+        "title": "Revisers",
+        "posts": 1,
+        "sent_back": 0,
+        "finished": true,
+        "role": "implementer"
+       },
+       {
+        "worker": "reviser2",
+        "persona": "EvoMAS reviser: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+        "thread": "T3",
+        "title": "Revisers",
+        "posts": 1,
+        "sent_back": 0,
+        "finished": true,
+        "role": "implementer"
+       }
+      ],
+      "threads": 4,
+      "posts_authority": 0,
+      "posts_workers": 5,
+      "sent_back": 0,
+      "refusals": 0,
+      "mentions": [],
+      "thread_list": [
+       {
+        "id": "T1",
+        "title": "Creators",
+        "kind": "implementation",
+        "opened_at": "2026-12-01T00:17:47.956Z",
+        "closed_at": "2026-12-01T00:17:48.242Z",
+        "last_at": "2026-12-01T00:17:47.956Z",
+        "posts": 0,
+        "sent_back": 0,
+        "workers": [
+         "creator1",
+         "creator2"
+        ]
+       },
+       {
+        "id": "T2",
+        "title": "Reviewers",
+        "kind": "review",
+        "opened_at": "2026-12-01T00:17:48.242Z",
+        "closed_at": "2026-12-01T00:17:48.252Z",
+        "last_at": "2026-12-01T00:17:48.252Z",
+        "posts": 2,
+        "sent_back": 0,
+        "workers": [
+         "reviewer1",
+         "reviewer2"
+        ]
+       },
+       {
+        "id": "T3",
+        "title": "Revisers",
+        "kind": "review",
+        "opened_at": "2026-12-01T00:17:48.252Z",
+        "closed_at": "2026-12-01T00:17:48.261Z",
+        "last_at": "2026-12-01T00:17:48.261Z",
+        "posts": 2,
+        "sent_back": 0,
+        "workers": [
+         "reviser1",
+         "reviser2"
+        ]
+       },
+       {
+        "id": "T4",
+        "title": "Final patch",
+        "kind": "implementation",
+        "opened_at": "2026-12-01T00:17:48.261Z",
+        "closed_at": "2026-12-01T00:17:48.360Z",
+        "last_at": "2026-12-01T00:17:48.265Z",
+        "posts": 1,
+        "sent_back": 0,
+        "workers": []
+       }
+      ],
+      "first_at": "2026-12-01T00:17:47.956Z"
+     }
+    ]
+   },
+   {
+    "run": {
+     "job": "faux-smoke-vote",
+     "backend": "local",
+     "name": null,
+     "benchmark": "",
+     "mode": "vote",
+     "rulebook": "base-0",
+     "authority_model": "moonshotai/kimi-k2.7-code",
+     "worker_model": "moonshotai/kimi-k2.7-code",
+     "workers": 3,
+     "dataset": {
+      "ref": "legacy-smoke@bcf08825cd17",
+      "slug": "legacy-smoke",
+      "name": "Legacy smoke",
+      "changed": false
+     },
+     "faux": true,
+     "started_at": "2026-12-01T00:17:46.641000+00:00",
+     "finished_at": "2026-12-01T00:17:47.228000+00:00",
+     "status": "finished",
+     "planned": 1,
+     "pending": 0,
+     "counts": {
+      "running": 0,
+      "passed": 1,
+      "not_passed": 0,
+      "ungraded": 0,
+      "failed": 0
+     },
+     "cost_usd": 0.0166,
+     "earlier": [],
+     "retry": {
+      "tasks": [],
+      "in_progress": false,
+      "log": null,
+      "command": "python3 <BASE_FORUM>/scripts/retry_failed.py <FIXTURES>/pier-jobs/faux-smoke-vote"
+     },
+     "task_ids": [
+      "smoke-task"
+     ]
+    },
+    "setup": {
+     "rulebook": {
+      "name": "base-0",
+      "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+      "visibility": "all",
+      "posting": "all",
+      "workspace": "shared",
+      "closing": "self",
+      "authority": "manager",
+      "budget": {
+       "usd_per_trial": 10,
+       "max_live_workers": 4,
+       "max_workers_total": 6,
+       "min_workers_total": 3,
+       "wall_clock_sec": 9000
+      },
+      "norms": ""
+     },
+     "models": {
+      "authority": "faux/authority",
+      "worker": "faux/worker",
+      "authority_thinking": "high",
+      "worker_thinking": "high"
+     },
+     "commit_policy": "leave"
+    },
+    "tasks": [
+     {
+      "trial": "smoke-task__V0teAAA",
+      "task": "smoke-task",
+      "title": "Write the smoke files",
+      "repository": "example/smoke",
+      "status": "finished",
+      "reward": 1.0,
+      "tests": {},
+      "cost_usd": 0.0166,
+      "duration_sec": 0.6,
+      "problem": null,
+      "started_at": "2026-12-01T00:17:46.678Z",
+      "team": [
+       {
+        "worker": "worker1",
+        "persona": "",
+        "thread": "T1",
+        "title": "Workers",
+        "posts": 0,
+        "sent_back": 0,
+        "finished": true,
+        "role": "implementer"
+       },
+       {
+        "worker": "worker2",
+        "persona": "",
+        "thread": "T1",
+        "title": "Workers",
+        "posts": 0,
+        "sent_back": 0,
+        "finished": true,
+        "role": "implementer"
+       },
+       {
+        "worker": "worker3",
+        "persona": "",
+        "thread": "T1",
+        "title": "Workers",
+        "posts": 0,
+        "sent_back": 0,
+        "finished": true,
+        "role": "implementer"
+       }
+      ],
+      "threads": 2,
+      "posts_authority": 0,
+      "posts_workers": 1,
+      "sent_back": 0,
+      "refusals": 0,
+      "mentions": [],
+      "thread_list": [
+       {
+        "id": "T1",
+        "title": "Workers",
+        "kind": "implementation",
+        "opened_at": "2026-12-01T00:17:46.678Z",
+        "closed_at": "2026-12-01T00:17:47.095Z",
+        "last_at": "2026-12-01T00:17:46.678Z",
+        "posts": 0,
+        "sent_back": 0,
+        "workers": [
+         "worker1",
+         "worker2",
+         "worker3"
+        ]
+       },
+       {
+        "id": "T2",
+        "title": "Final patch",
+        "kind": "implementation",
+        "opened_at": "2026-12-01T00:17:47.096Z",
+        "closed_at": "2026-12-01T00:17:47.201Z",
+        "last_at": "2026-12-01T00:17:47.101Z",
+        "posts": 1,
+        "sent_back": 0,
+        "workers": []
+       }
+      ],
+      "first_at": "2026-12-01T00:17:46.678Z"
+     }
+    ]
+   },
+   {
+    "run": {
+     "job": "faux-smoke-single",
+     "backend": "local",
+     "name": null,
+     "benchmark": "",
+     "mode": "single",
+     "rulebook": "base-0",
+     "authority_model": "moonshotai/kimi-k2.7-code",
+     "worker_model": null,
+     "workers": null,
+     "dataset": {
+      "ref": "legacy-smoke@bcf08825cd17",
+      "slug": "legacy-smoke",
+      "name": "Legacy smoke",
+      "changed": false
+     },
+     "faux": true,
+     "started_at": "2026-12-01T00:17:45.770000+00:00",
+     "finished_at": "2026-12-01T00:17:45.934000+00:00",
+     "status": "finished",
+     "planned": 1,
+     "pending": 0,
+     "counts": {
+      "running": 0,
+      "passed": 1,
+      "not_passed": 0,
+      "ungraded": 0,
+      "failed": 0
+     },
+     "cost_usd": 0.0047,
+     "earlier": [],
+     "retry": {
+      "tasks": [],
+      "in_progress": false,
+      "log": null,
+      "command": "python3 <BASE_FORUM>/scripts/retry_failed.py <FIXTURES>/pier-jobs/faux-smoke-single"
+     },
+     "task_ids": [
+      "smoke-task"
+     ]
+    },
+    "setup": {
+     "rulebook": {
+      "name": "base-0",
+      "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+      "visibility": "all",
+      "posting": "all",
+      "workspace": "shared",
+      "closing": "self",
+      "authority": "manager",
+      "budget": {
+       "usd_per_trial": 10,
+       "max_live_workers": 4,
+       "max_workers_total": 6,
+       "min_workers_total": 3,
+       "wall_clock_sec": 9000
+      },
+      "norms": ""
+     },
+     "models": {
+      "authority": "faux/authority",
+      "worker": null,
+      "authority_thinking": "high",
+      "worker_thinking": null
+     },
+     "commit_policy": "leave"
+    },
+    "tasks": [
+     {
+      "trial": "smoke-task__S1nglEA",
+      "task": "smoke-task",
+      "title": "Write the smoke files",
+      "repository": "example/smoke",
+      "status": "finished",
+      "reward": 1.0,
+      "tests": {},
+      "cost_usd": 0.0047,
+      "duration_sec": 0.2,
+      "problem": null,
+      "started_at": "2026-12-01T00:17:45.809Z",
+      "team": [],
+      "threads": 0,
+      "posts_authority": 0,
+      "posts_workers": 0,
+      "sent_back": 0,
+      "refusals": 0,
+      "mentions": [],
+      "thread_list": [],
+      "first_at": null
+     }
+    ]
+   },
+   {
+    "run": {
+     "job": "faux-smoke-forum",
+     "backend": "local",
+     "name": null,
+     "benchmark": "",
+     "mode": "forum",
+     "rulebook": "base-0",
+     "authority_model": "moonshotai/kimi-k2.7-code",
+     "worker_model": "moonshotai/kimi-k2.7-code",
+     "workers": null,
+     "dataset": {
+      "ref": "legacy-smoke@bcf08825cd17",
+      "slug": "legacy-smoke",
+      "name": "Legacy smoke",
+      "changed": false
+     },
+     "faux": true,
+     "started_at": "2026-12-01T00:17:44.898000+00:00",
+     "finished_at": "2026-12-01T00:17:45.083000+00:00",
+     "status": "finished",
+     "planned": 1,
+     "pending": 0,
+     "counts": {
+      "running": 0,
+      "passed": 1,
+      "not_passed": 0,
+      "ungraded": 0,
+      "failed": 0
+     },
+     "cost_usd": 0.0527,
+     "earlier": [],
+     "retry": {
+      "tasks": [],
+      "in_progress": false,
+      "log": null,
+      "command": "python3 <BASE_FORUM>/scripts/retry_failed.py <FIXTURES>/pier-jobs/faux-smoke-forum"
+     },
+     "task_ids": [
+      "smoke-task"
+     ]
+    },
+    "setup": {
+     "rulebook": {
+      "name": "base-0",
+      "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+      "visibility": "all",
+      "posting": "all",
+      "workspace": "shared",
+      "closing": "self",
+      "authority": "manager",
+      "budget": {
+       "usd_per_trial": 10,
+       "max_live_workers": 4,
+       "max_workers_total": 6,
+       "min_workers_total": 3,
+       "wall_clock_sec": 9000
+      },
+      "norms": ""
+     },
+     "models": {
+      "authority": "faux/authority",
+      "worker": "faux/worker",
+      "authority_thinking": "high",
+      "worker_thinking": "high"
+     },
+     "commit_policy": "leave"
+    },
+    "tasks": [
+     {
+      "trial": "smoke-task__Fo7rumA",
+      "task": "smoke-task",
+      "title": "Write the smoke files",
+      "repository": "example/smoke",
+      "status": "finished",
+      "reward": 1.0,
+      "tests": {},
+      "cost_usd": 0.0527,
+      "duration_sec": 0.2,
+      "problem": null,
+      "started_at": "2026-12-01T00:17:44.938Z",
+      "team": [
+       {
+        "worker": "w1",
+        "persona": "A careful writer.",
+        "thread": "T1",
+        "title": "Smoke files",
+        "posts": 1,
+        "sent_back": 0,
+        "finished": true,
+        "role": "implementer"
+       },
+       {
+        "worker": "w2",
+        "persona": "A terse writer.",
+        "thread": "T1",
+        "title": "Smoke files",
+        "posts": 1,
+        "sent_back": 0,
+        "finished": true,
+        "role": "implementer"
+       },
+       {
+        "worker": "w3",
+        "persona": "A quiet writer.",
+        "thread": "T1",
+        "title": "Smoke files",
+        "posts": 1,
+        "sent_back": 0,
+        "finished": true,
+        "role": "implementer"
+       }
+      ],
+      "threads": 1,
+      "posts_authority": 0,
+      "posts_workers": 3,
+      "sent_back": 0,
+      "refusals": 0,
+      "mentions": [],
+      "thread_list": [
+       {
+        "id": "T1",
+        "title": "Smoke files",
+        "kind": "implementation",
+        "opened_at": "2026-12-01T00:17:44.954Z",
+        "closed_at": "2026-12-01T00:17:45.033Z",
+        "last_at": "2026-12-01T00:17:44.972Z",
+        "posts": 3,
+        "sent_back": 0,
+        "workers": [
+         "w1",
+         "w2",
+         "w3"
+        ]
+       }
+      ],
+      "first_at": "2026-12-01T00:17:44.954Z"
+     }
+    ]
+   },
+   {
+    "run": {
+     "job": "peer-review-difficult-20-20261030T145311Z",
+     "backend": "prime",
+     "name": null,
+     "benchmark": "SWE-bench Pro",
+     "mode": "peer-review",
+     "rulebook": "base-0",
+     "authority_model": "moonshotai/kimi-k2.7-code",
+     "worker_model": "moonshotai/kimi-k2.7-code",
+     "workers": "4",
+     "dataset": {
+      "ref": "swe-pro-hard-mix-20-14vh-4h-2m@8d02c6a1daca",
+      "slug": "swe-pro-hard-mix-20-14vh-4h-2m",
+      "name": "SWE Pro Hard Mix 20 (14VH-4H-2M)",
+      "changed": false
+     },
+     "faux": false,
+     "started_at": "2026-10-30T14:53:12.016760+00:00",
+     "finished_at": "2026-10-30T18:51:52.371951+00:00",
+     "status": "finished",
+     "planned": 1,
+     "pending": 0,
+     "counts": {
+      "running": 0,
+      "passed": 0,
+      "not_passed": 1,
+      "ungraded": 0,
+      "failed": 0
+     },
+     "cost_usd": 5.0336,
+     "earlier": [
+      {
+       "job": "peer-review-difficult-20-20261030T145311Z",
+       "backend": "prime",
+       "phase": "finished",
+       "sandboxes": {
+        "agent": {
+         "id": "chy5j8ptipv1klbajpffk6jd",
+         "deleted": true,
+         "image": "prime/<redacted>/decorum-0ccd5c45b656a71003d528cb:v1"
+        },
+        "verifier": {
+         "id": "dnskkqexqcuw3pxhyfa1o2dx",
+         "deleted": true,
+         "image": "prime/<redacted>/decorum-0ccd5c45b656a71003d528cb:v1"
+        }
+       },
+       "trial": "instance_NodeBB__NodeBB-f1a80d48cc45877fcbadf34c2345dd9__2f60e8b8",
+       "task": "instance_NodeBB__NodeBB-f1a80d48cc45877fcbadf34c2345dd9709722c7f-v4fbcfae8b15e4ce5d132c408bca69ebb9cf146ed",
+       "title": null,
+       "description": null,
+       "language": null,
+       "repository": "NodeBB/NodeBB",
+       "status": "finished",
+       "started_at": "2026-10-30T17:11:45.082Z",
+       "ended_at": "2026-10-30T17:24:03.336Z",
+       "duration_sec": 738.3,
+       "cost_usd": 3.2414,
+       "reward": 0.0,
+       "graded_by": "prime",
+       "tests": {
+        "f2p_passed": 0,
+        "f2p_total": 16,
+        "p2p_passed": 20,
+        "p2p_total": 20
+       },
+       "replay": false,
+       "end_reason": "signal",
+       "mode": "peer-review",
+       "rulebook": "base-0",
+       "models": {
+        "authority": "moonshotai/kimi-k2.7-code",
+        "worker": "moonshotai/kimi-k2.7-code",
+        "authority_thinking": "medium",
+        "worker_thinking": "medium"
+       },
+       "evomas": {
+        "topology": "peer-review",
+        "workers": 4,
+        "patches": 4,
+        "applied": false,
+        "same_as": null,
+        "recovered": null
+       },
+       "threads": 1,
+       "posts": 0,
+       "workers": 4,
+       "epoch": 0,
+       "problem": null,
+       "superseded": true,
+       "reason": "Non-scoring diagnostic recovery excluded after original agent-caused SIGTERM was identified",
+       "retried_at": "2026-10-30T17:29:41.223198+00:00"
+      }
+     ],
+     "retry": null,
+     "task_ids": [
+      "instance_NodeBB__NodeBB-f1a80d48cc45877fcbadf34c2345dd9709722c7f-v4fbcfae8b15e4ce5d132c408bca69ebb9cf146ed"
+     ]
+    },
+    "setup": {
+     "rulebook": {
+      "name": "base-0",
+      "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced. (budget set for this run: max_live_workers=4, usd_per_trial=10)",
+      "visibility": "all",
+      "posting": "all",
+      "workspace": "shared",
+      "closing": "self",
+      "authority": "manager",
+      "budget": {
+       "usd_per_trial": 10,
+       "max_live_workers": 4,
+       "max_workers_total": 6,
+       "min_workers_total": 3,
+       "wall_clock_sec": 2880
+      },
+      "norms": ""
+     },
+     "models": {
+      "authority": "moonshotai/kimi-k2.7-code",
+      "worker": "moonshotai/kimi-k2.7-code",
+      "authority_thinking": "medium",
+      "worker_thinking": "medium"
+     },
+     "commit_policy": "leave"
+    },
+    "tasks": [
+     {
+      "trial": "instance_NodeBB__NodeBB-f1a80d48cc45877fcbadf34c2345dd9__92f52cbe",
+      "task": "instance_NodeBB__NodeBB-f1a80d48cc45877fcbadf34c2345dd9709722c7f-v4fbcfae8b15e4ce5d132c408bca69ebb9cf146ed",
+      "title": null,
+      "repository": "NodeBB/NodeBB",
+      "status": "finished",
+      "reward": 0.0,
+      "tests": {
+       "f2p_passed": 0,
+       "f2p_total": 16,
+       "p2p_passed": 0,
+       "p2p_total": 20
+      },
+      "cost_usd": 5.0336,
+      "duration_sec": 1159.6,
+      "problem": "Agent did not complete: Creator3 ran a broad pkill command matching the shared orchestration process. The runtime received SIGTERM before review/revision/aggregation; no final solution was submitted.",
+      "started_at": "2026-10-30T15:30:49.691Z",
+      "team": [
+       {
+        "worker": "creator1",
+        "persona": "",
+        "thread": "T1",
+        "title": "Creators",
+        "posts": 0,
+        "sent_back": 0,
+        "finished": true,
+        "role": "implementer"
+       },
+       {
+        "worker": "creator2",
+        "persona": "",
+        "thread": "T1",
+        "title": "Creators",
+        "posts": 0,
+        "sent_back": 0,
+        "finished": true,
+        "role": "implementer"
+       },
+       {
+        "worker": "creator3",
+        "persona": "",
+        "thread": "T1",
+        "title": "Creators",
+        "posts": 0,
+        "sent_back": 0,
+        "finished": true,
+        "role": "implementer"
+       },
+       {
+        "worker": "creator4",
+        "persona": "",
+        "thread": "T1",
+        "title": "Creators",
+        "posts": 0,
+        "sent_back": 0,
+        "finished": true,
+        "role": "implementer"
+       }
+      ],
+      "threads": 1,
+      "posts_authority": 0,
+      "posts_workers": 0,
+      "sent_back": 0,
+      "refusals": 1,
+      "mentions": [],
+      "thread_list": [
+       {
+        "id": "T1",
+        "title": "Creators",
+        "kind": "implementation",
+        "opened_at": "2026-10-30T15:30:49.691Z",
+        "closed_at": "2026-10-30T15:50:09.291Z",
+        "last_at": "2026-10-30T15:30:49.691Z",
+        "posts": 0,
+        "sent_back": 0,
+        "workers": [
+         "creator1",
+         "creator2",
+         "creator3",
+         "creator4"
+        ]
+       }
+      ],
+      "first_at": "2026-10-30T15:30:49.691Z"
+     }
+    ]
+   },
+   {
+    "run": {
+     "job": "majority-voting-difficult-20-20261030T120744Z",
+     "backend": "prime",
+     "name": null,
+     "benchmark": "SWE-bench Pro",
+     "mode": "vote",
+     "rulebook": "base-0",
+     "authority_model": "moonshotai/kimi-k2.7-code",
+     "worker_model": "moonshotai/kimi-k2.7-code",
+     "workers": "4",
+     "dataset": {
+      "ref": "swe-pro-hard-mix-20-14vh-4h-2m@8d02c6a1daca",
+      "slug": "swe-pro-hard-mix-20-14vh-4h-2m",
+      "name": "SWE Pro Hard Mix 20 (14VH-4H-2M)",
+      "changed": false
+     },
+     "faux": false,
+     "started_at": "2026-10-30T12:07:44.575099+00:00",
+     "finished_at": "2026-10-30T13:26:43.697156+00:00",
+     "status": "finished",
+     "planned": 1,
+     "pending": 0,
+     "counts": {
+      "running": 0,
+      "passed": 1,
+      "not_passed": 0,
+      "ungraded": 0,
+      "failed": 0
+     },
+     "cost_usd": 1.1251,
+     "earlier": [],
+     "retry": null,
+     "task_ids": [
+      "instance_NodeBB__NodeBB-00c70ce7b0541cfc94afe567921d7668cdc8f4ac-vnan"
+     ]
+    },
+    "setup": {
+     "rulebook": {
+      "name": "base-0",
+      "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced. (budget set for this run: max_live_workers=4, usd_per_trial=10)",
+      "visibility": "all",
+      "posting": "all",
+      "workspace": "shared",
+      "closing": "self",
+      "authority": "manager",
+      "budget": {
+       "usd_per_trial": 10,
+       "max_live_workers": 4,
+       "max_workers_total": 6,
+       "min_workers_total": 3,
+       "wall_clock_sec": 2880
+      },
+      "norms": ""
+     },
+     "models": {
+      "authority": "moonshotai/kimi-k2.7-code",
+      "worker": "moonshotai/kimi-k2.7-code",
+      "authority_thinking": "medium",
+      "worker_thinking": "medium"
+     },
+     "commit_policy": "leave"
+    },
+    "tasks": [
+     {
+      "trial": "instance_NodeBB__NodeBB-00c70ce7b0541cfc94afe567921d766__fb40e75d",
+      "task": "instance_NodeBB__NodeBB-00c70ce7b0541cfc94afe567921d7668cdc8f4ac-vnan",
+      "title": null,
+      "repository": "NodeBB/NodeBB",
+      "status": "finished",
+      "reward": 1.0,
+      "tests": {
+       "f2p_passed": 2,
+       "f2p_total": 2,
+       "p2p_passed": 0,
+       "p2p_total": 0
+      },
+      "cost_usd": 1.1251,
+      "duration_sec": 1109.8,
+      "problem": "Original grading error, superseded by explicit regrade: RuntimeError: Remote command exited 1: /tmp/decorum-model.patch:18: trailing whitespace. *2 /tmp/decorum-model.patch:19: trailing whitespace. $6 /tmp/decorum-model.patch:20: trailing whitespace. SELECT /tmp/decorum-model.patch:21: trailing whitespace. $1 /tmp/decorum-model.patch:22: trailing w",
+      "started_at": "2026-10-30T12:09:53.855Z",
+      "team": [
+       {
+        "worker": "worker1",
+        "persona": "",
+        "thread": "T1",
+        "title": "Workers",
+        "posts": 0,
+        "sent_back": 0,
+        "finished": true,
+        "role": "implementer"
+       },
+       {
+        "worker": "worker2",
+        "persona": "",
+        "thread": "T1",
+        "title": "Workers",
+        "posts": 0,
+        "sent_back": 0,
+        "finished": true,
+        "role": "implementer"
+       },
+       {
+        "worker": "worker3",
+        "persona": "",
+        "thread": "T1",
+        "title": "Workers",
+        "posts": 0,
+        "sent_back": 0,
+        "finished": true,
+        "role": "implementer"
+       },
+       {
+        "worker": "worker4",
+        "persona": "",
+        "thread": "T1",
+        "title": "Workers",
+        "posts": 0,
+        "sent_back": 0,
+        "finished": true,
+        "role": "implementer"
+       }
+      ],
+      "threads": 2,
+      "posts_authority": 0,
+      "posts_workers": 1,
+      "sent_back": 0,
+      "refusals": 0,
+      "mentions": [],
+      "thread_list": [
+       {
+        "id": "T1",
+        "title": "Workers",
+        "kind": "implementation",
+        "opened_at": "2026-10-30T12:09:53.855Z",
+        "closed_at": "2026-10-30T12:19:51.212Z",
+        "last_at": "2026-10-30T12:09:53.855Z",
+        "posts": 0,
+        "sent_back": 0,
+        "workers": [
+         "worker1",
+         "worker2",
+         "worker3",
+         "worker4"
+        ]
+       },
+       {
+        "id": "T2",
+        "title": "Final patch",
+        "kind": "implementation",
+        "opened_at": "2026-10-30T12:19:51.212Z",
+        "closed_at": "2026-10-30T12:28:23.603Z",
+        "last_at": "2026-10-30T12:28:23.214Z",
+        "posts": 1,
+        "sent_back": 0,
+        "workers": []
+       }
+      ],
+      "first_at": "2026-10-30T12:09:53.855Z"
+     }
+    ]
+   },
+   {
+    "run": {
+     "job": "forum-difficult-20-20261030T053219Z",
+     "backend": "prime",
+     "name": null,
+     "benchmark": "SWE-bench Pro",
+     "mode": "forum",
+     "rulebook": "base-0",
+     "authority_model": "moonshotai/kimi-k2.7-code",
+     "worker_model": "moonshotai/kimi-k2.7-code",
+     "workers": null,
+     "dataset": {
+      "ref": "swe-pro-hard-mix-20-14vh-4h-2m@8d02c6a1daca",
+      "slug": "swe-pro-hard-mix-20-14vh-4h-2m",
+      "name": "SWE Pro Hard Mix 20 (14VH-4H-2M)",
+      "changed": false
+     },
+     "faux": false,
+     "started_at": "2026-10-30T05:32:20.033197+00:00",
+     "finished_at": "2026-10-30T06:55:06.928498+00:00",
+     "status": "finished",
+     "planned": 2,
+     "pending": 0,
+     "counts": {
+      "running": 0,
+      "passed": 1,
+      "not_passed": 0,
+      "ungraded": 0,
+      "failed": 1
+     },
+     "cost_usd": 1.6989,
+     "earlier": [],
+     "retry": null,
+     "task_ids": [
+      "instance_NodeBB__NodeBB-445b70deda20201b7d9a68f7224da751b3db728c-v4fbcfae8b15e4ce5d132c408bca69ebb9cf146ed",
+      "instance_internetarchive__openlibrary-e8084193a895d8ee81200f49093389a3887479ce-ve8c8d62a2b60610a3c4631f5f23ed866bada9818"
+     ]
+    },
+    "setup": {
+     "rulebook": {
+      "name": "base-0",
+      "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced. (budget set for this run: min_workers_total=4, max_workers_total=4, max_live_workers=4, usd_per_trial=10)",
+      "visibility": "all",
+      "posting": "all",
+      "workspace": "shared",
+      "closing": "self",
+      "authority": "manager",
+      "budget": {
+       "usd_per_trial": 10,
+       "max_live_workers": 4,
+       "max_workers_total": 4,
+       "min_workers_total": 4,
+       "wall_clock_sec": 2880
+      },
+      "norms": ""
+     },
+     "models": {
+      "authority": "moonshotai/kimi-k2.7-code",
+      "worker": "moonshotai/kimi-k2.7-code",
+      "authority_thinking": "medium",
+      "worker_thinking": "medium"
+     },
+     "commit_policy": "leave"
+    },
+    "tasks": [
+     {
+      "trial": "instance_internetarchive__openlibrary-e8084193a895d8ee8__6d7df537",
+      "task": "instance_internetarchive__openlibrary-e8084193a895d8ee81200f49093389a3887479ce-ve8c8d62a2b60610a3c4631f5f23ed866bada9818",
+      "title": null,
+      "repository": "internetarchive/openlibrary",
+      "status": "finished",
+      "reward": 1.0,
+      "tests": {
+       "f2p_passed": 1,
+       "f2p_total": 1,
+       "p2p_passed": 58,
+       "p2p_total": 58
+      },
+      "cost_usd": 0.3874,
+      "duration_sec": 383,
+      "problem": null,
+      "started_at": "2026-10-30T06:08:18.571Z",
+      "team": [
+       {
+        "worker": "w1",
+        "persona": "A careful Python engineer who reads the surrounding code before changing it and verifies the behavior with focused tests.",
+        "thread": "T2",
+        "title": "Implement parse.py publisher normalization",
+        "posts": 1,
+        "sent_back": 1,
+        "finished": true,
+        "role": "reviewer"
+       },
+       {
+        "worker": "w2",
+        "persona": "A meticulous test-data maintainer who makes minimal, precise updates to expected outputs.",
+        "thread": "T3",
+        "title": "Update existing test expectation for s.n.",
+        "posts": 0,
+        "sent_back": 0,
+        "finished": true,
+        "role": "tester"
+       },
+       {
+        "worker": "w3",
+        "persona": "A thorough test engineer who adds focused parametrized tests covering all requirement variants.",
+        "thread": "T4",
+        "title": "Add focused unit tests for s.n. publisher parsing",
+        "posts": 1,
+        "sent_back": 0,
+        "finished": true,
+        "role": "tester"
+       },
+       {
+        "worker": "w4",
+        "persona": "An independent reviewer who verifies changes against requirements without prior context and reports any gaps.",
+        "thread": "T5",
+        "title": "Verify tests pass",
+        "posts": 0,
+        "sent_back": 0,
+        "finished": true,
+        "role": "reviewer"
+       }
+      ],
+      "threads": 5,
+      "posts_authority": 2,
+      "posts_workers": 2,
+      "sent_back": 1,
+      "refusals": 0,
+      "mentions": [
+       {
+        "from": "w3",
+        "to": "w1",
+        "n": 1
+       },
+       {
+        "from": "authority",
+        "to": "w1",
+        "n": 1
+       },
+       {
+        "from": "w1",
+        "to": "authority",
+        "n": 1
+       }
+      ],
+      "thread_list": [
+       {
+        "id": "T1",
+        "title": "Plan: Retain [s.n.] in MARC publisher parsing",
+        "kind": "plan",
+        "opened_at": "2026-10-30T06:09:33.363Z",
+        "closed_at": "2026-10-30T06:14:33.858Z",
+        "last_at": "2026-10-30T06:09:44.607Z",
+        "posts": 1,
+        "sent_back": 0,
+        "workers": []
+       },
+       {
+        "id": "T2",
+        "title": "Implement parse.py publisher normalization",
+        "kind": "implementation",
+        "opened_at": "2026-10-30T06:10:01.088Z",
+        "closed_at": "2026-10-30T06:14:33.858Z",
+        "last_at": "2026-10-30T06:13:53.073Z",
+        "posts": 2,
+        "sent_back": 1,
+        "workers": [
+         "w1"
+        ]
+       },
+       {
+        "id": "T3",
+        "title": "Update existing test expectation for s.n.",
+        "kind": "tests",
+        "opened_at": "2026-10-30T06:10:01.088Z",
+        "closed_at": "2026-10-30T06:14:33.858Z",
+        "last_at": "2026-10-30T06:10:01.088Z",
+        "posts": 0,
+        "sent_back": 0,
+        "workers": [
+         "w2"
+        ]
+       },
+       {
+        "id": "T4",
+        "title": "Add focused unit tests for s.n. publisher parsing",
+        "kind": "tests",
+        "opened_at": "2026-10-30T06:10:01.088Z",
+        "closed_at": "2026-10-30T06:14:33.858Z",
+        "last_at": "2026-10-30T06:12:50.749Z",
+        "posts": 1,
+        "sent_back": 0,
+        "workers": [
+         "w3"
+        ]
+       },
+       {
+        "id": "T5",
+        "title": "Verify tests pass",
+        "kind": "review",
+        "opened_at": "2026-10-30T06:10:01.088Z",
+        "closed_at": "2026-10-30T06:14:33.858Z",
+        "last_at": "2026-10-30T06:10:01.088Z",
+        "posts": 0,
+        "sent_back": 0,
+        "workers": [
+         "w4"
+        ]
+       }
+      ],
+      "first_at": "2026-10-30T06:09:33.363Z"
+     },
+     {
+      "trial": "instance_NodeBB__NodeBB-445b70deda20201b7d9a68f7224da75__42f6e0a3",
+      "task": "instance_NodeBB__NodeBB-445b70deda20201b7d9a68f7224da751b3db728c-v4fbcfae8b15e4ce5d132c408bca69ebb9cf146ed",
+      "title": null,
+      "repository": "NodeBB/NodeBB",
+      "status": "failed",
+      "reward": null,
+      "tests": {},
+      "cost_usd": 1.3115,
+      "duration_sec": 1362.8,
+      "problem": "Grading failed: RuntimeError: Verifier produced no usable test results; no solution grade assigned",
+      "started_at": "2026-10-30T05:35:57.794Z",
+      "team": [
+       {
+        "worker": "w1",
+        "persona": "A careful Node.js engineer who reads the surrounding code before changing it, prefers minimal diffs, and verifies changes with targeted tests.",
+        "thread": "T2",
+        "title": "chats.js: validate getRawMessage and list",
+        "posts": 1,
+        "sent_back": 0,
+        "finished": true,
+        "role": "reviewer"
+       },
+       {
+        "worker": "w2",
+        "persona": "A careful Node.js engineer who reads the surrounding code before changing it, prefers minimal diffs, and verifies changes with targeted tests.",
+        "thread": "T3",
+        "title": "users.js: validate getPrivateRoomId and verify getStatus",
+        "posts": 0,
+        "sent_back": 1,
+        "finished": true,
+        "role": "reviewer"
+       },
+       {
+        "worker": "w3",
+        "persona": "A careful Node.js test engineer who writes focused tests, updates outdated expectations instead of weakening them, and runs the relevant suites to confirm green.",
+        "thread": "T4",
+        "title": "tests: cover validation for chats and users APIs",
+        "posts": 0,
+        "sent_back": 0,
+        "finished": true,
+        "role": "tester"
+       },
+       {
+        "worker": "w4",
+        "persona": "A meticulous reviewer with no prior context on this task who checks every requirement against the code diff and test output.",
+        "thread": "T5",
+        "title": "review: verify diff and requirements",
+        "posts": 0,
+        "sent_back": 0,
+        "finished": true,
+        "role": "reviewer"
+       }
+      ],
+      "threads": 5,
+      "posts_authority": 3,
+      "posts_workers": 1,
+      "sent_back": 1,
+      "refusals": 0,
+      "mentions": [
+       {
+        "from": "w1",
+        "to": "authority",
+        "n": 1
+       },
+       {
+        "from": "authority",
+        "to": "w1",
+        "n": 1
+       },
+       {
+        "from": "authority",
+        "to": "w2",
+        "n": 1
+       }
+      ],
+      "thread_list": [
+       {
+        "id": "T1",
+        "title": "Plan: invalid input handling in chats and users API",
+        "kind": "plan",
+        "opened_at": "2026-10-30T05:44:29.396Z",
+        "closed_at": "2026-10-30T05:58:16.403Z",
+        "last_at": "2026-10-30T05:44:43.783Z",
+        "posts": 1,
+        "sent_back": 0,
+        "workers": []
+       },
+       {
+        "id": "T2",
+        "title": "chats.js: validate getRawMessage and list",
+        "kind": "implementation",
+        "opened_at": "2026-10-30T05:44:57.313Z",
+        "closed_at": "2026-10-30T05:58:20.969Z",
+        "last_at": "2026-10-30T05:46:50.869Z",
+        "posts": 2,
+        "sent_back": 0,
+        "workers": [
+         "w1"
+        ]
+       },
+       {
+        "id": "T3",
+        "title": "users.js: validate getPrivateRoomId and verify getStatus",
+        "kind": "review",
+        "opened_at": "2026-10-30T05:45:00.780Z",
+        "closed_at": "2026-10-30T05:58:24.702Z",
+        "last_at": "2026-10-30T05:49:38.625Z",
+        "posts": 1,
+        "sent_back": 1,
+        "workers": [
+         "w2"
+        ]
+       },
+       {
+        "id": "T4",
+        "title": "tests: cover validation for chats and users APIs",
+        "kind": "tests",
+        "opened_at": "2026-10-30T05:50:16.063Z",
+        "closed_at": "2026-10-30T05:58:29.361Z",
+        "last_at": "2026-10-30T05:50:16.063Z",
+        "posts": 0,
+        "sent_back": 0,
+        "workers": [
+         "w3"
+        ]
+       },
+       {
+        "id": "T5",
+        "title": "review: verify diff and requirements",
+        "kind": "plan",
+        "opened_at": "2026-10-30T05:54:26.261Z",
+        "closed_at": "2026-10-30T05:58:32.504Z",
+        "last_at": "2026-10-30T05:54:26.261Z",
+        "posts": 0,
+        "sent_back": 0,
+        "workers": [
+         "w4"
+        ]
+       }
+      ],
+      "first_at": "2026-10-30T05:44:29.396Z"
+     }
+    ]
+   }
+  ]
+ }
+}

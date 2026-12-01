@@ -1,0 +1,97 @@
+{
+ "request": "/api/teams?job=faux-smoke-single",
+ "status": 200,
+ "body": {
+  "run": {
+   "job": "faux-smoke-single",
+   "backend": "local",
+   "name": null,
+   "benchmark": "",
+   "mode": "single",
+   "rulebook": "base-0",
+   "authority_model": "moonshotai/kimi-k2.7-code",
+   "worker_model": null,
+   "workers": null,
+   "dataset": {
+    "ref": "legacy-smoke@bcf08825cd17",
+    "slug": "legacy-smoke",
+    "name": "Legacy smoke",
+    "changed": false
+   },
+   "faux": true,
+   "started_at": "2026-12-01T00:17:45.770000+00:00",
+   "finished_at": "2026-12-01T00:17:45.934000+00:00",
+   "status": "finished",
+   "planned": 1,
+   "pending": 0,
+   "counts": {
+    "running": 0,
+    "passed": 1,
+    "not_passed": 0,
+    "ungraded": 0,
+    "failed": 0
+   },
+   "cost_usd": 0.0047,
+   "earlier": [],
+   "retry": {
+    "tasks": [],
+    "in_progress": false,
+    "log": null,
+    "command": "python3 <BASE_FORUM>/scripts/retry_failed.py <FIXTURES>/pier-jobs/faux-smoke-single"
+   },
+   "task_ids": [
+    "smoke-task"
+   ]
+  },
+  "setup": {
+   "rulebook": {
+    "name": "base-0",
+    "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+    "visibility": "all",
+    "posting": "all",
+    "workspace": "shared",
+    "closing": "self",
+    "authority": "manager",
+    "budget": {
+     "usd_per_trial": 10,
+     "max_live_workers": 4,
+     "max_workers_total": 6,
+     "min_workers_total": 3,
+     "wall_clock_sec": 9000
+    },
+    "norms": ""
+   },
+   "models": {
+    "authority": "faux/authority",
+    "worker": null,
+    "authority_thinking": "high",
+    "worker_thinking": null
+   },
+   "commit_policy": "leave"
+  },
+  "tasks": [
+   {
+    "trial": "smoke-task__S1nglEA",
+    "task": "smoke-task",
+    "title": "Write the smoke files",
+    "repository": "example/smoke",
+    "status": "finished",
+    "reward": 1.0,
+    "tests": {},
+    "cost_usd": 0.0047,
+    "duration_sec": 0.2,
+    "problem": null,
+    "started_at": "2026-12-01T00:17:45.809Z",
+    "team": [],
+    "threads": 0,
+    "posts_authority": 0,
+    "posts_workers": 0,
+    "sent_back": 0,
+    "refusals": 0,
+    "mentions": [],
+    "thread_list": [],
+    "first_at": null
+   }
+  ]
+ }
+}
