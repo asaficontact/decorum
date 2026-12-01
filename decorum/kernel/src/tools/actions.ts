@@ -577,8 +577,10 @@ export function proposeTask(rt: ForumRuntime, agent: string, p: { title: string;
  * On approval, after the re-raise with `approved` allowed: performs the deferred action as the requester and
  * returns a line for the parties. `req.fields` are the deferred event's fields (HookFields of `req.hook`).
  */
-export function applyApproved(rt: ForumRuntime, req: Pick<RequestRecord, "hook" | "requester" | "fields">): string {
-	const f = req.fields as Record<string, unknown>;
+export function applyApproved(rt: ForumRuntime, req: Pick<RequestRecord, "hook" | "requester" | "fields"> & { readonly task?: string | null; readonly thread?: string | null }): string {
+	// the event's fields (an approved outcome's event), or a request record's own fields plus its task and thread
+	const raw = req.fields as Record<string, unknown>;
+	const f: Record<string, unknown> = { ...raw, task: raw.task ?? req.task ?? null, thread: raw.thread ?? (req.thread ? { id: req.thread } : null) };
 	const by = req.requester;
 	switch (req.hook as HookName) {
 		case "plan.amend": {

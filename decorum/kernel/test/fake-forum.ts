@@ -1,8 +1,8 @@
-// Stream C's test harness for forum mode v2: a real ForumRuntime (plan, forum, members, tools, loops) whose ports to
-// the modules other streams own in M4 are simple fakes: a scriptable hook bus (B), a trace log in memory (D), a
-// default router and delivery (B), `wait` (B), and the summary (D). The version is the real v000-base folder and
-// the templates are stream E's real renderers. Sessions are real pi sessions on the faux provider (runForum) or
-// fake handles whose prompt never returns (driving the tools directly).
+// Stream C's test harness for forum mode v2: a real ForumRuntime (plan, forum, members, tools, loops) on stream B's
+// real delivery and requests and stream E's real templates, over the real v000-base folder, with a scriptable hook bus
+// (FakeBus: the tests pin the kernel's side of each hook, not a rule's decision), an in-memory trace, and a summary
+// stub. Sessions are real pi sessions on the faux provider (runForum) or fake handles whose prompt never returns
+// (driving the tools directly).
 
 import { fauxProvider } from "@earendil-works/pi-ai";
 import type { AssistantMessage, Context } from "@earendil-works/pi-ai";
@@ -10,14 +10,14 @@ import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
 import type { HookName, RoutedMessage, RuleValue } from "../src/api.ts";
 import type { AgentHandle } from "../src/agents.ts";
-import { AGENT_MARKER_RE, MANAGER, WAIT_MIN_SEC } from "../src/constants.ts";
-import type { InboxItem } from "../src/delivery.ts";
+import { AGENT_MARKER_RE, MANAGER } from "../src/constants.ts";
+import type { Approval, Routing } from "../src/api.ts";
+import { defaultRouting, deliverTo, routeMessage } from "../src/delivery.ts";
 import type { HookFields, Outcome, RecordAt } from "../src/hooks.ts";
-import { inboxOf, liveMembers, memberStatusLine, wakeMember } from "../src/member_loop.ts";
-import { renderDigest } from "../src/prompts.ts";
+import { forumHookHost } from "../src/hooks.ts";
 import { BASE_RULEBOOK } from "../src/rulebook.ts";
 import { ManualScheduler } from "../src/scheduler.ts";
-import type { NewSchema2Event, Schema2Event } from "../src/trace.ts";
+import type { Schema2Event } from "../src/trace.ts";
 import { TraceLog } from "../src/trace.ts";
 import type { ForumBus, ForumPorts, ForumRuntime as FR } from "../src/trial.ts";
 import { ForumRuntime, versionFromFolder } from "../src/trial.ts";
@@ -37,61 +37,77 @@ export interface BusCall {
 	readonly at: RecordAt | null;
 }
 
-/** A hook bus whose decisions come from a test policy; it records every raise and probe. */
-export class FakeBus implements ForumBus {
+/**
+ * A hook bus whose decisions come from a test policy (stream B's real HookBus decides from rules; these tests pin the
+ * kernel's side of each hook). It records every raise and probe; a recorded defer opens a real request (requests.ts),
+ * so `decide` and expiry run B's machinery, and the approved re-raise is allowed unless the policy refuses it.
+ */
+export class FakeBus {
 	readonly rules = [];
 	readonly raised = new Set<HookName>();
 	readonly decisions = [];
+	readonly observers = [];
 	readonly calls: BusCall[] = [];
 	policy: FakePolicy = () => undefined;
 	private seq = 0;
-	private nRequests = 0;
 	private readonly rt: () => FR;
 	constructor(rt: () => FR) {
 		this.rt = rt;
 	}
-
-	evaluate<H extends HookName>(hook: H, fields: HookFields<H>, probe = false): Outcome<H> {
-		this.raised.add(hook);
-		const event = { hook, seq: ++this.seq, at: new Date(this.rt().o.now()).toISOString(), ...fields, approved: null } as unknown as Outcome<H>["event"];
-		const d = this.policy(hook, event as unknown as { [k: string]: unknown }, probe) ?? undefined;
-		const base = { event, notifications: [], errors: [], alsoRefused: [], alsoDeferred: [] };
-		if (d && (d.effect === "refuse" || d.effect === "defer")) return { ...base, effect: d.effect, rule: d.rule, reason: d.reason };
-		return { ...base, effect: "allow", rule: null, reason: null };
+	observe(): () => void {
+		return () => undefined;
 	}
-	record(o: Outcome, at: RecordAt): void {
+	isDescribeOnly(): boolean {
+		return false;
+	}
+	evaluate<H extends HookName>(hook: H, fields: HookFields<H>, opts: { readonly approved?: Approval | null; readonly probe?: boolean } = {}): Outcome<H> {
+		this.raised.add(hook);
+		const approved = opts.approved ?? null;
+		const event = { hook, seq: ++this.seq, at: new Date(this.rt().o.now()).toISOString(), ...fields, approved } as unknown as Outcome<H>["event"];
+		let d = this.policy(hook, event as unknown as { [k: string]: unknown }, opts.probe === true) ?? undefined;
+		if (d && d.effect === "defer" && approved !== null) d = undefined; // F-19: a defer is ignored on the re-raise
+		const base = { event, notifications: [], errors: [], alsoRefused: [], alsoDeferred: [], handlers: [], probe: opts.probe === true, request: null };
+		if (d && (d.effect === "refuse" || d.effect === "defer")) return { ...base, effect: d.effect, rule: d.rule, reason: d.reason, value: null };
+		return { ...base, effect: "allow", rule: null, reason: null, value: null };
+	}
+	record<H extends HookName>(o: Outcome<H>, at: RecordAt): Outcome<H> {
 		this.calls.push({ hook: o.event.hook, probe: false, fields: o.event as unknown as { [k: string]: unknown }, at });
-		if (o.effect === "defer") {
-			// stream B opens the request on a real defer; the fake records one so tools can name it
-			const id = `R${++this.nRequests}`;
-			const ev = o.event as unknown as { [k: string]: unknown };
-			const { hook: _h, seq: _s, at: _a, approved: _ap, ...fields } = ev;
-			this.rt().requests.all.set(id, {
-				id,
+		if (o.effect !== "defer") return o;
+		const ev = o.event as unknown as { [k: string]: unknown };
+		const { hook: _h, seq: _s, at: _a, approved: _ap, actor, thread, task, ...fields } = ev;
+		const t = thread as { id: string; type: string } | null;
+		const r = this.rt().requests.open(
+			{
 				hook: o.event.hook,
 				requester: o.event.actor.name,
 				approver: MANAGER,
 				rule: o.rule!,
 				question: o.reason,
-				state: "pending",
 				opened_at: o.event.at,
-				closed_at: null,
-				note: null,
-				task: o.event.task,
-				thread: o.event.thread?.id ?? null,
+				task: (task as string | null) ?? null,
+				thread: t?.id ?? null,
+				thread_type: t?.type ?? null,
+				actor: actor as Outcome["event"]["actor"],
 				fields,
-			});
-		}
+				at: { agent: at.agent, tool: at.tool, toolCallId: at.toolCallId ?? null },
+			},
+			at.request,
+		);
+		return { ...o, request: r.id };
 	}
-	raise<H extends HookName>(hook: H, fields: HookFields<H>, at: RecordAt): Outcome<H> {
-		const o = this.evaluate(hook, fields);
-		this.record(o, at);
-		return o;
+	raise<H extends HookName>(hook: H, fields: HookFields<H>, at: RecordAt, opts: { readonly approved?: Approval | null } = {}): Outcome<H> {
+		return this.record(this.evaluate(hook, fields, { approved: opts.approved ?? null }), at);
 	}
 	probe<H extends HookName>(hook: H, fields: HookFields<H>): Outcome<H> {
-		const o = this.evaluate(hook, fields, true);
+		const o = this.evaluate(hook, fields, { probe: true });
 		this.calls.push({ hook, probe: true, fields: o.event as unknown as { [k: string]: unknown }, at: null });
 		return o;
+	}
+	promote<H extends HookName>(p: Outcome<H>, at: RecordAt): Outcome<H> {
+		return this.record({ ...p, probe: false }, at);
+	}
+	route(_msg: RoutedMessage, _fields: unknown, routing: Routing): Routing {
+		return routing;
 	}
 	/** Real raises of a hook, in order. */
 	real(hook: HookName): BusCall[] {
@@ -110,131 +126,23 @@ export class FakeTrace extends TraceLog {
 	}
 }
 
-/** Every routed message and direct delivery, for assertions. */
+/** Every routed message (with B's default recipients) and every direct delivery through the port, for assertions. */
 export interface Deliveries {
 	routed: Array<{ msg: RoutedMessage; to: string[] }>;
 	delivered: Array<{ to: string; line: string; kind: string }>;
 }
 
-function lineOf(rt: FR, msg: RoutedMessage, ev: Schema2Event): string {
-	const e = ev as unknown as { [k: string]: unknown };
-	switch (msg.kind) {
-		case "post": {
-			const p = e.post as { thread: string; author: string; text: string };
-			return `[${p.thread}] ${p.author}: ${p.text}`;
-		}
-		case "task_closed":
-			return `[${msg.task}] closed by ${msg.by}: ${String(e.summary)}`;
-		case "task_stalled":
-			return `[${msg.task}] ${String(e.member)} stopped without closing it: ${String(e.last_text)}`;
-		case "task_assigned":
-			return `[${msg.task}] assigned to you by ${msg.by}`;
-		case "task_reopened":
-			return `[${msg.task}] reopened by ${msg.by}: ${String(e.reason)}`;
-		case "task_cancelled":
-			return `[${msg.task}] cancelled by ${msg.by}: ${String(e.reason)}`;
-		case "thread_closed":
-			return `[${msg.thread}] closed by ${msg.by}: ${rt.forum.thread(msg.thread).closingSummary ?? ""}`;
-	}
-}
-
-/** F-25's default routing, simplified (everything delivered): enough to drive the lifecycle. */
-function recipients(rt: FR, msg: RoutedMessage, ev: Schema2Event): string[] {
-	const e = ev as unknown as { [k: string]: unknown };
-	switch (msg.kind) {
-		case "post": {
-			const t = rt.forum.thread(msg.thread);
-			const named = msg.post.mentions.filter((m) => m === MANAGER || rt.members.has(m));
-			return [...new Set([...t.participants, ...named])].filter((x) => x !== msg.post.author);
-		}
-		case "task_closed":
-		case "task_stalled":
-			return [MANAGER].filter((x) => x !== msg.by);
-		case "task_assigned":
-			return [String(e.assignee)].filter((x) => x !== msg.by);
-		case "task_reopened":
-		case "task_cancelled": {
-			const t = rt.plan.task(msg.task);
-			return [...new Set([t.owner, ...t.collaborators].filter((x): x is string => !!x))].filter((x) => x !== msg.by);
-		}
-		case "thread_closed":
-			return rt.forum.thread(msg.thread).participants.filter((x) => x !== msg.by);
-	}
-}
-
-export function fakeDelivery(log: Deliveries): Pick<ForumPorts, "routeMessage" | "deliverTo" | "queueTo" | "wait" | "wakeManager"> {
-	const deliverTo: ForumPorts["deliverTo"] = (rt, name, item) => {
-		log.delivered.push({ to: name, line: item.line, kind: item.kind });
-		if (rt.stopped) return;
-		const rec = rt.members.get(name);
-		const h = rt.agents.get(name);
-		if (!h) {
-			if (rec) (rec.held ??= []).push(item); // invariant 9: held until the session exists
-			return;
-		}
-		inboxOf(h).push(item);
-		if (h.waiting) {
-			const r = h.waiting;
-			h.waiting = null;
-			r([]);
-			return;
-		}
-		if (h.running) return; // read when its turn ends
-		if (name === MANAGER) rt.authorityWake?.();
-		else if (!h.loop) wakeMember(rt, name, item.kind);
-	};
+/** Stream B's real delivery, logged. */
+export function loggedDelivery(log: Deliveries): Pick<ForumPorts, "routeMessage" | "deliverTo"> {
 	return {
 		routeMessage: (rt, msg, ev) => {
-			const to = recipients(rt, msg, ev);
-			log.routed.push({ msg, to });
-			const line = lineOf(rt, msg, ev);
-			for (const r of to) {
-				const item = { seq: ev.seq, kind: ev.kind, line, event: ev };
-				// F-25: a peer's post is queued for an idle member that is not mentioned
-				const rec = rt.members.get(r);
-				const idle = rec !== undefined && rec.state !== "working" && rec.state !== "waiting";
-				if (msg.kind === "post" && idle && !msg.post.mentions.includes(r) && msg.post.author !== MANAGER && msg.post.author !== rt.forum.thread(msg.thread).owner) {
-					log.delivered.push({ to: r, line, kind: `queued:${ev.kind}` });
-					const h = rt.agents.get(r);
-					if (h) inboxOf(h).push(item);
-					else (rec.held ??= []).push(item);
-				} else deliverTo(rt, r, item);
-			}
+			const r = defaultRouting(rt, msg, ev);
+			log.routed.push({ msg, to: [...r.deliver, ...r.queue] });
+			routeMessage(rt, msg, ev);
 		},
-		deliverTo,
-		queueTo: (rt, name, item) => {
-			const h = rt.agents.get(name);
-			if (h) inboxOf(h).push(item);
-			else {
-				const rec = rt.members.get(name);
-				if (rec) (rec.held ??= []).push(item);
-			}
-		},
-		wait: (rt, agent, timeoutSec, signal) => {
-			const a = rt.agents.get(agent)!;
-			const drain = () => renderDigest({ lines: inboxOf(a).splice(0).map((i: InboxItem) => i.line), status: agent === MANAGER ? memberStatusLine(rt) : null });
-			if (inboxOf(a).length) return Promise.resolve(drain());
-			if (agent === MANAGER && liveMembers(rt) === 0) return Promise.resolve(`No member is working, so no message will arrive. ${memberStatusLine(rt)}`);
-			if (rt.stopped) return Promise.resolve(`The trial is stopping: ${rt.stopReason}`);
-			return new Promise((resolve) => {
-				const done = (out: string) => {
-					rt.scheduler.clearTimeout(timer);
-					a.waiting = null;
-					resolve(out);
-				};
-				const timer = rt.scheduler.setTimeout(() => done(`No forum message in ${timeoutSec} s. ${memberStatusLine(rt)}`), Math.max(WAIT_MIN_SEC, timeoutSec) * 1000);
-				a.waiting = () => done(inboxOf(a).length ? drain() : `No member is working. ${memberStatusLine(rt)}`);
-				signal?.addEventListener("abort", () => done("Stopped while waiting."), { once: true });
-			});
-		},
-		wakeManager: (rt) => {
-			const m = rt.agents.get(MANAGER);
-			if (m?.waiting) {
-				const r = m.waiting;
-				m.waiting = null;
-				r([]);
-			}
-			rt.authorityWake?.();
+		deliverTo: (rt, name, item) => {
+			log.delivered.push({ to: name, line: item.line, kind: item.kind });
+			deliverTo(rt, name, item);
 		},
 	};
 }
@@ -290,9 +198,12 @@ export async function harness(opts: HarnessOptions = {}): Promise<Harness> {
 			const v = versionFromFolder(dir);
 			return { ...v, rulebook: { ...v.rulebook, forum: { ...v.rulebook.forum, ...opts.forum } } };
 		},
-		makeBus: () => bus,
+		makeBus: (r) => {
+			forumHookHost(r); // binds the trial's requests (requests.ts) to the kernel host
+			return bus as unknown as ForumBus;
+		},
 		makeTrace: (r) => (trace = new FakeTrace({ now: () => new Date(r.o.now()) })),
-		...fakeDelivery(deliveries),
+		...loggedDelivery(deliveries),
 		buildSummary: (r, x) => {
 			const s = { end_reason: x.endReason, members: x.members, plan: { revision: r.plan.revision, tasks: r.plan.traceTasks() }, cost_usd: 0 };
 			summaries.push(s);

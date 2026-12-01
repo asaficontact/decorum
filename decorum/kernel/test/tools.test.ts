@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { MANAGER } from "../src/constants.ts";
 import { FORUM_TOOLS } from "../src/prompts.ts";
-import { abandonDeferred, applyApproved, RefusalError } from "../src/tools/actions.ts";
+import { applyApproved, RefusalError } from "../src/tools/actions.ts";
 import * as A from "../src/tools/actions.ts";
 import { managerTools } from "../src/tools/manager.ts";
 import { memberTools } from "../src/tools/member.ts";
@@ -324,13 +324,18 @@ test("Q-M4-4 (C's part) a deferred close puts the task in close_pending; rejecti
 	// rejected: back to in_progress, owner woken with the reason
 	const m1 = h.rt.members.get("m1")!;
 	m1.handle!.loop = null;
-	abandonDeferred(h.rt, h.rt.requests.all.get("R1")!, "rejected: add tests");
+	m1.handle!.running = false;
+	// the manager rejects through stream B's requests: the close handler restores the task (F-22)
+	A.decide(h.rt, MANAGER, { request: "R1", decision: "reject", note: "add tests" });
+	assert.equal(h.rt.requests.all.get("R1")!.state, "rejected");
 	assert.equal(h.rt.plan.task("K1").state, "in_progress");
 	assert.ok(m1.handle!.loop, "the owner's loop runs again");
 	assert.equal(m1.state, "working");
-	// a second deferred close, approved: applyApproved closes it as the requester
+	// a second deferred close, approved: the re-raise allows it and the kernel closes it as the requester (F-19)
 	A.closeTask(h.rt, "m1", { task: "K1", summary: "done, with tests" });
-	assert.match(applyApproved(h.rt, h.rt.requests.all.get("R2")!), /K1 closed/);
+	A.decide(h.rt, MANAGER, { request: "R2", decision: "approve" });
+	assert.equal(h.rt.requests.all.get("R2")!.state, "approved");
+	assert.equal(h.bus.real("task.close").at(-1)!.fields.approved && (h.bus.real("task.close").at(-1)!.fields.approved as { request: string }).request, "R2");
 	assert.equal(h.rt.plan.task("K1").state, "closed");
 	assert.equal(h.rt.plan.task("K1").closed_by, "m1");
 });

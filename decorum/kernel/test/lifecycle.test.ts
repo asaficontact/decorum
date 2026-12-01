@@ -8,6 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { Context } from "@earendil-works/pi-ai";
 import { MANAGER } from "../src/constants.ts";
+import { inboxOf } from "../src/delivery.ts";
 import { liveMembers, onMemberIdle, wakeMember } from "../src/member_loop.ts";
 import type { ManualScheduler } from "../src/scheduler.ts";
 import * as A from "../src/tools/actions.ts";
@@ -17,32 +18,32 @@ import { addManager, harness, settle } from "./fake-forum.ts";
 import type { Policy } from "./helpers.ts";
 import { call, say } from "./helpers.ts";
 
-/** The tool name of the agent's last tool result, and its text. */
+const textOf = (m: { content: unknown }): string =>
+	typeof m.content === "string" ? m.content : Array.isArray(m.content) ? (m.content as { text?: string }[]).map((c) => c.text ?? "").join("\n") : "";
+
+/**
+ * The tool name of the agent's last tool result, and its text; a forum message steered in after a tool result
+ * (mid-turn) is skipped, a forum digest that started a new turn is returned as a prompt (tool null).
+ */
 function lastResult(ctx: Context): { tool: string | null; text: string } {
-	for (let i = ctx.messages.length - 1; i >= 0; i--) {
-		const m = ctx.messages[i] as { role: string; toolName?: string; content: unknown };
-		if (m.role === "toolResult") {
-			const text = Array.isArray(m.content) ? (m.content as { text?: string }[]).map((c) => c.text ?? "").join("\n") : String(m.content);
-			return { tool: m.toolName ?? null, text };
+	const ms = ctx.messages as unknown as { role: string; toolName?: string; content: unknown }[];
+	for (let i = ms.length - 1; i >= 0; i--) {
+		const m = ms[i]!;
+		if (m.role === "toolResult") return { tool: m.toolName ?? null, text: textOf(m) };
+		if (m.role === "user") {
+			const steered = /^\[forum\]/.test(textOf(m)) && ms[i - 1]?.role === "toolResult";
+			if (!steered) return { tool: null, text: textOf(m) };
 		}
-		if (m.role === "user") return { tool: null, text: typeof m.content === "string" ? m.content : (m.content as { text?: string }[]).map((c) => c.text ?? "").join("\n") };
 	}
 	return { tool: null, text: "" };
 }
 
-/** The task id of the member's latest brief (the last user message, or a close_task result, naming a task). */
+/** The task id of the member's latest brief (a `[brief] Task Kn` prompt, or a close_task result handing the next one). */
 function currentTask(ctx: Context): string | null {
-	for (let i = ctx.messages.length - 1; i >= 0; i--) {
-		const m = ctx.messages[i] as { role: string; toolName?: string; content: unknown };
-		const text = typeof m.content === "string" ? m.content : Array.isArray(m.content) ? (m.content as { text?: string }[]).map((c) => c.text ?? "").join("\n") : "";
-		if (m.role === "toolResult" && m.toolName === "close_task") {
-			const next = /Your next task:[\s\S]*?\b(K\d+)\b/.exec(text);
-			if (next) return next[1]!;
-		}
-		if (m.role === "user") {
-			const k = /\b(K\d+)\b/.exec(text);
-			if (k) return k[1]!;
-		}
+	const ms = ctx.messages as unknown as { role: string; toolName?: string; content: unknown }[];
+	for (let i = ms.length - 1; i >= 0; i--) {
+		const k = /\[brief\] Task (K\d+)/.exec(textOf(ms[i]!));
+		if (k && (ms[i]!.role === "user" || ms[i]!.toolName === "close_task")) return k[1]!;
 	}
 	return null;
 }
@@ -210,7 +211,7 @@ test("Q-M4-12 / invariant 9: a delivery to an unspawned member is held and arriv
 	// the manager's post reached m2 although it was unspawned when posted: in its first prompt
 	const first = h.rt.agents.get("m2")!.session.messages.find((m) => m.role === "user")!;
 	assert.match(JSON.stringify(first.content), /use the helper in util\.py/);
-	assert.ok(h.deliveries.delivered.some((d) => d.to === "m2" && /util\.py/.test(d.line)));
+	assert.ok(h.deliveries.routed.some((r) => r.msg.kind === "post" && r.to.includes("m2")), "routed to m2 while it was unspawned");
 });
 
 // ---------------------------------------------------------------------------------------------------------
@@ -272,7 +273,7 @@ test("Q-M4-12 an idle member is woken by a delivery (member.resume); a refused r
 	assert.equal(m1.resume_refused, "no slot");
 	assert.equal(h.bus.real("member.resume")[0]!.fields.member, "m1");
 	assert.equal(h.bus.real("member.resume")[0]!.fields.cause, "post");
-	assert.equal(m1.handle!.inbox.length, 1, "the mail stays in the inbox");
+	assert.equal(inboxOf(h.rt, "m1").length, 1, "the mail stays in the inbox");
 	assert.equal(wakeMember(h.rt, "m1", "post"), false, "same reason on the probe: nothing logged, still held");
 	assert.equal(h.bus.real("member.resume").length, 1);
 	h.bus.policy = () => undefined;
@@ -280,7 +281,7 @@ test("Q-M4-12 an idle member is woken by a delivery (member.resume); a refused r
 	assert.equal(m1.state, "working");
 	assert.ok(m1.handle!.loop);
 	assert.equal(m1.resume_refused, null);
-	assert.equal(m1.handle!.inbox.length, 0, "the digest went into the prompt");
+	assert.equal(inboxOf(h.rt, "m1").length, 0, "the digest went into the prompt");
 });
 
 test("H-20 clock.tick every TICK_SEC of trial time on the scheduler, with elapsed_sec; none after the trial stops", async () => {
