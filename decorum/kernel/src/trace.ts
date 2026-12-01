@@ -333,6 +333,9 @@ export function kernelConstants(rt?: Pick<ForumRuntime, "o">): { [name: string]:
 		STATE_HISTORY_MAX,
 		THREAD_TYPES_MAX,
 		MODEL_RETRIES_MAX,
+		// K-2's MODEL_CALL_IDLE_TIMEOUT_SEC and MODEL_CALL_MAX_SEC are not listed: a new key here changes the summary
+		// of the hash-locked contract fixtures (decorum/evolver/contracts/fixtures, test/fixture-trials.test.ts), which
+		// only a contract change may do.
 	};
 }
 
@@ -479,14 +482,17 @@ export interface Validity {
  * (`kernel_crash`) or `signal`, or a model call ran out of retries (`model_api`); else `valid`. A model call that
  * failed with an error pi does not retry (no retry was possible: a non-retryable provider error such as a 429 for an
  * exhausted balance) counts in `retriesExhausted` too (agents.ts; M4 review B-2): one such call, from any agent,
- * makes the trial `infra_invalid` / `model_api`, as one exhausted retry does. The comparison modes pass
+ * makes the trial `infra_invalid` / `model_api`, as one exhausted retry does. So does a model call that never answered
+ * (K-2, agents.ts: the kernel aborts it, counts it in `retriesExhausted` and stops the trial on `model_call_timeout`,
+ * whose forum end reason is `error`): `model_api` therefore comes before `kernel_crash`, as the schema's description of
+ * `model_call_retries` has it; `signal` (an operator's interrupt) stays before both. The comparison modes pass
  * `ruleErrors: 0` (they load no rule file), so they are never `rule_invalid`.
  */
 export function validityOf(x: { ruleErrors: number; endReason: string; retriesExhausted: number }): Validity {
 	if (x.ruleErrors > 0) return { valid: false, validity: "rule_invalid", infra_reason: null };
-	if (x.endReason === "error") return { valid: false, validity: "infra_invalid", infra_reason: "kernel_crash" };
 	if (x.endReason === "signal") return { valid: false, validity: "infra_invalid", infra_reason: "signal" };
 	if (x.retriesExhausted > 0) return { valid: false, validity: "infra_invalid", infra_reason: "model_api" };
+	if (x.endReason === "error") return { valid: false, validity: "infra_invalid", infra_reason: "kernel_crash" };
 	return { valid: true, validity: "valid", infra_reason: null };
 }
 

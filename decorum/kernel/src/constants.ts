@@ -25,6 +25,18 @@ export const WORKER_NAME_RE = /^[a-z][a-z0-9-]{0,23}$/;
 export const LAST_TEXT_MAX_CHARS = 2000;
 /** pi's retries of a failed model call. */
 export const MODEL_RETRIES_MAX = 4;
+/**
+ * K-2: an agent's model call from which nothing has streamed (no response start, no text, thinking or tool-call delta)
+ * for this many seconds is aborted, counted as a model call whose retries ran out, and the trial is stopped
+ * (`infra_invalid`, `model_api`). Idle time, not total: a long call that keeps streaming is not cut by this.
+ */
+export const MODEL_CALL_IDLE_TIMEOUT_SEC = 600;
+/**
+ * K-2: the most one model call may take, streaming or not, before it is treated as above. Calls of real trials took at
+ * most 336 s (15,656 calls of the base-1 trials of 2026-12-01); a runaway generation that streamed for 31 minutes
+ * (element-web, 476,170 characters of one tool call's arguments) is what this ends.
+ */
+export const MODEL_CALL_MAX_SEC = 900;
 /** pi's built-in tools an agent gets unless its spec names others. */
 export const AGENT_TOOLS_DEFAULT: readonly string[] = ["read", "bash", "edit", "write", "grep", "find", "ls"];
 
