@@ -47,8 +47,24 @@ def pytest_configure(config: pytest.Config) -> None:
         ("needs_m4", "needs tag phase1-m4; deselected by test_all.sh until the tag is an ancestor of HEAD"),
         ("needs_m6a", "needs tag phase1-m6a; deselected by test_all.sh until the tag is an ancestor of HEAD"),
         ("sim_full", "the full simulation and MDE; run by hand (07-test-plan.md section 2)"),
+        ("needs_prime", "needs phase 1 Prime launcher support (notice P1-N1); deselected unless DECORUM_PRIME_SUPPORT=1"),
     ):
         config.addinivalue_line("markers", f"{name}: {text}")
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Deselect (never skip) `needs_prime` tests until phase 1's Prime launcher support lands.
+
+    Phase 1 notice P1-N1 (2026-12-01, docs/PRDs/status/phase1.md): the `run_prime.py` obligations of
+    `contracts/cli.md` section 7 arrive after one evolution run works locally, not at `phase1-m3`. Set
+    DECORUM_PRIME_SUPPORT=1 once that support is merged; test_all.sh needs no change.
+    """
+    if os.environ.get("DECORUM_PRIME_SUPPORT") == "1":
+        return
+    held = [item for item in items if item.get_closest_marker("needs_prime")]
+    if held:
+        config.hook.pytest_deselected(items=held)
+        items[:] = [item for item in items if not item.get_closest_marker("needs_prime")]
 
 
 @pytest.fixture(autouse=True)
