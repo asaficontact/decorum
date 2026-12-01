@@ -1405,14 +1405,19 @@ def test_start_sends_version_to_run_baseline_and_lists_the_run_with_it(
     """W3.6, Q-M3-8: start() hands run_baseline.sh VERSION (cli.md 7.2), the default when none is posted, never RULEBOOK;
     the starting run shows the version instead of the hard-coded base-0."""
     store, calls = starter(jobs, monkeypatch)
-    r = store.start(start_body(version="v000-base0"))
+    # a versions folder with the root and one child (v000-base0 was deleted at M4; any listed non-default name works)
+    versions = jobs.parent / "versions"
+    for name in ("v000-base", "v001-tight"):
+        (versions / name).mkdir(parents=True)
+    monkeypatch.setattr(fv, "VERSIONS_DIR", versions)
+    r = store.start(start_body(version="v001-tight"))
     env = calls[0][0]
-    assert env["VERSION"] == "v000-base0" and "RULEBOOK" not in env
+    assert env["VERSION"] == "v001-tight" and "RULEBOOK" not in env
     [run] = store.runs()
-    assert run["job"] == r["job"] and run["version"] == "v000-base0" and run["rulebook"] is None
+    assert run["job"] == r["job"] and run["version"] == "v001-tight" and run["rulebook"] is None
     store.start(start_body(name="no version posted"))
     assert calls[1][0]["VERSION"] == fv.DEFAULT_VERSION == "v000-base"
-    for bad in ("v999-missing", "../v000-base0", 3, ""):
+    for bad in ("v999-missing", "../v001-tight", 3, ""):
         with pytest.raises(ValueError, match="version must be one of decorum/versions/"):
             store.start(start_body(version=bad, name="bad"))
     assert len(calls) == 2

@@ -23,7 +23,7 @@
     "rule_errors": 1,
     "plan_tasks": 2,
     "tasks_closed": 2,
-    "cost_usd": 0.0265,
+    "cost_usd": 0.0658,
     "problem": null
   },
   "detail": {
@@ -37,7 +37,7 @@
         "name": "m1",
         "role": "member",
         "role_card": "implementer",
-        "state": "stopped",
+        "state": "idle",
         "tasks": [
           "K1"
         ]
@@ -46,7 +46,7 @@
         "name": "m2",
         "role": "member",
         "role_card": "tester",
-        "state": "stopped",
+        "state": "idle",
         "tasks": [
           "K2"
         ]
@@ -90,7 +90,7 @@
         "hook": "task.close",
         "code": "threw",
         "member": "m1",
-        "message": "TypeError: Cannot read properties of undefined (reading 'trim')"
+        "message": "TypeError: Cannot read properties of null (reading 'trim')"
       }
     ],
     "validity": {
