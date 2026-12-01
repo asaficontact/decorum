@@ -789,7 +789,8 @@ and nothing else.
 - A trial folder is a direct subfolder of a job folder (section 9) that holds a `config.json` with a string at
   `task.path`. One trial folder per attempt of a task in that job; a job launched by `evaluate.sh` runs one
   attempt, so it holds one trial folder per task (an earlier try that `retry_failed.py` replaced is moved to
-  `<job>/.attempts/`, which is not a trial folder).
+  `<job>/.attempts/`, which is not a trial folder), except a task that the job's stop file kept from starting,
+  which has none (`cli.md` 7.5).
 - Its name is `<prefix of the task id>__<random suffix>`: today the first 32 characters and 7 random characters
   (Pier, local) or the first 55 characters and 8 hex (Prime). Readers MUST NOT parse the name.
 - The task id of a trial is the base name of `config.json` `task.path`.
@@ -876,7 +877,8 @@ a job folder); mode `forum`, version `v900-fixture`:
 | Entry | Backend | Status | Content |
 |---|---|---|---|
 | `config.json` | both | Guaranteed | The job's launch record (9.3) |
-| `<trial folder>/` | both | One per task (per attempt) | Section 8 |
+| `<trial folder>/` | both | One per task (per attempt); none for a task the stop file kept from starting | Section 8 |
+| `STOP` | local (Prime: from when Prime support lands) | Optional | The stop file of `cli.md` 7.5: created by the caller (`evaluate.sh`) to stop the launcher starting trials; its content is not read |
 | `result.json` | both | Present | Job-level progress and totals (Pier's job result; Prime's `{ started_at, finished_at, n_total_trials, stats }`). Not used for grading |
 | `dataset.json` | Prime (today); local optional | Optional. Readers use `decorum.dataset` (9.3) | The dataset object (section 6) plus `slug`; its ref is `<slug>@<hash>` |
 | `.runtime/` | Prime | Guaranteed | B-4 snapshot: `.runtime/kernel/` (`src/`, `package.json`, `package-lock.json`), `.runtime/prompts/`, `.runtime/version/` (the version folder). Before M3: today's `src/`, package files and `rulebook.yaml` |
