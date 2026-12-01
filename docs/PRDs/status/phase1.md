@@ -7,7 +7,7 @@ Updated 2026-12-01.
 |---|---|---|
 | MC | done | `phase1-contracts` |
 | M0 | done 2026-12-01 (PR #12; evaluators: coverage GO, quality GO, re-review GO). Runnable: `test_all.sh` with goldens, prompt corpus, legacy reader snapshots, injectable scheduler. Counts in `baseline-test-counts.md` | `phase1-m0` |
-| M1 | in progress: spike done (vm chosen; `spike-rule-sandbox.md`); W1.1 kernel move merged (`decorum/kernel`); W1.6 rule files, W1.4 sandbox/registry/testing, W1.2 split in progress | - |
+| M1 | in progress: merged W1.1 move, W1.2 split, W1.4 sandbox/registry/testing.ts, W1.6 `v000-base0` rule files (runtime suite 229); in progress W1.3/1.5/1.7/1.8 hook wiring, W1.9 lint/mutation; M3 hash/manifest/viewer started early | - |
 
 `test_all.sh` is green on `main` in a clean worktree (no `base_forum/.env` needed).
 
@@ -28,6 +28,10 @@ Updated 2026-12-01.
   `docs/PRDs/phase-1-kernel-rules-rulebook/future-work/prime-support.md`.
 - **P1-N2 (notice, 2026-12-01): generated references deferred.** `decorum/evolver/generate.sh` will be a stub (exit
   2) in the lock, so the seven hash-locked paths stay as frozen. Guide 04 / references are hand-written.
+- **P1-N4 (notice, 2026-12-01): rule code is synchronous (R-16f).** The sandbox rejects rule files containing
+  `async`/`await` or `import()` (load error naming the file) and offers no `Promise` global, because a timeout in a
+  promise job aborts the Node process. Every v900-fixture rule loads unchanged. Please make sure the proposer
+  prompt/guides and any generated rules follow this; guide text will say it (M6a draft guides).
 - **P1-N3 (notice, 2026-12-01): pilot protocol** chosen by the owner (3 noise passes, 3 rounds, minimal validation,
   2 test arms; cap $600). Owner signature on the deviation is the owner's to give.
 

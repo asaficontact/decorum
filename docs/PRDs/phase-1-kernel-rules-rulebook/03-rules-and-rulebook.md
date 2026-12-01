@@ -424,6 +424,12 @@ export default rule;
 - **R-16e** Milestone M1 begins with a short spike proving this loading path on Node 24 in the task sandbox
   image. If `vm` proves unworkable the fallback is one worker thread for rule evaluation with a synchronous
   `Atomics.wait` timeout; the rule file contract does not change either way.
+- **R-16f** (added at M1 from the spike, 1 December 2026) Rule code is synchronous: a rule file that contains
+  the keywords `async` or `await` (outside comments, strings and regular expressions) or a dynamic `import()` is a
+  load error naming the file, and `Promise` is not among the sandbox globals. A timeout that interrupts a promise
+  job inside a `vm` context aborts the whole Node process when async hooks are enabled, so promises cannot be
+  allowed in rule code. A handler returns its effect directly; a thenable result is a `threw` rule error. A rule
+  that exhausts memory crashes its trial (`vm` cannot cap memory; `spike-rule-sandbox.md`, decision).
 
 ### 5.5 API surface
 
