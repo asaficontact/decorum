@@ -1,0 +1,919 @@
+"""The proposer session: environment, command, container, timeout, repair turn and cost (02 sections 7 and 9.2;
+EA-23, EA-32 a b c g h, EA-48; 04 sections 1, 11, 12, 15).
+
+Where the loop calls this module (02 section 4):
+
+- `init`: `probe_isolation` gives `state.isolation_level`; `isolation_refusal` with the configured level (exit 2 when
+  it returns a reason).
+- `propose`: `probe_isolation` again, then `isolation_refusal` (exit 2, before the session); `render_task` for
+  `TASK.md`; `workspace.create`; `run`; `parse_cost` is inside `run`, and `ProposerResult.record` is the content of
+  `result-1.json`, written last (EA-45). `EnvironmentRefused` from `run` is exit 2 before any session (EA-32 b).
+  A result with `launch_failed` is `void:proposer_failed`; `proposer_unavailable` tells when that stops the run.
+  A result whose `cost_usd` is None (a launch failure with no cost in its log) gets no spend entry.
+- `repair`: `repair` with `stage0/check-result.json`; `result-2.json` likewise.
+- Resuming `propose` or `repair` after a crash: `cleanup` removes the session's container by name (EA-14).
+
+The CLI flag spellings were confirmed against the installed CLI (Claude Code 2.1.333, `claude --help`) in E4 (WE4.6).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+import os
+import re
+import shutil
+import signal
+import subprocess
+import stat
+import tempfile
+import threading
+import time
+import uuid
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable, Iterator, Mapping
+
+from loop import workspace
+from loop.workspace import CLI_CONFIG_DIR, LOOP, Workspace
+
+log = logging.getLogger(__name__)
+
+LEVELS = ("host_user", "container_open_net", "container")  # weakest first (EA-48)
+FREE_BACKENDS = ("fake", "faux")
+PROPOSER_FAILED = "void:proposer_failed"
+
+CLI = "claude"
+CLI_KEY = "ANTHROPIC_API_KEY"  # the name the CLI reads its key from (EA-32 a)
+CLI_CONFIG_ENV = "CLAUDE_CONFIG_DIR"  # the CLI's configuration folder (EA-32 a)
+ALLOW_LIST = ("PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR", "DECORUM_NODE_MODULES", CLI_KEY, CLI_CONFIG_ENV)
+ALLOWED_TOOLS = "Read,Glob,Grep,Write,Edit,Bash"
+DISALLOWED_TOOLS = "WebFetch,WebSearch,Agent"
+# Shell network denied by the CLI's sandbox: the fallback below level `container` (EA-48). failIfUnavailable makes a
+# sandbox that cannot start end the session instead of running it unsandboxed.
+SANDBOX_SETTINGS = {"sandbox": {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False,
+                                "network": {"allowedDomains": []}}}
+
+FIXED_SENTENCE = "Your task is below; the same text is in TASK.md in your working directory."  # 04 section 11
+REPAIR_PROMPT = """Stage 0 failed. Read out/check-result.json, fix, finish.
+
+Each record has a step, a code, a message and, where known, a file and line. Fix every record with status
+"fail". Keep the same single change: do not start a different idea and do not add unrelated edits. If a finding
+says a line matches benchmark material, remove or reword that line; you will not be told more. If a finding is
+about out/check_plan.json or out/proposal.md, correct that file; a finding with the detail expected_vs_parent
+means the rule decision you expect already occurs (or, for a removal, does not always occur) in the parent's
+traces, so choose a decision or tasks for which it holds. Run check.sh again as before, with --workspace. This
+is your only repair turn and it ends in 15 minutes."""  # 04 section 12, verbatim
+PROMPT_TEMPLATE = LOOP / "proposer_prompt.md"
+PLACEHOLDERS = ("parent_id", "parent_version", "child_version", "n_treatment", "never_tasks", "recent_ids",
+                "max_rule_files", "max_rulebook_keys", "max_lines", "timeout_min", "candidates_table",
+                "failure_digest")
+
+# Inside the container (EA-48).
+WORK = "/work"
+DEPS = "/deps/node_modules"
+CONTAINER_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+CONTAINER_HARDENING = ("--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only")
+# Resource limits of the session's container (decisions of E4; 02 section 5.1 has no keys for them). /tmp is an
+# in-memory folder of the container, never the host's, for a tool that ignores TMPDIR.
+SESSION_LIMITS = ("--pids-limit", "512", "--memory", "4g", "--memory-swap", "4g",
+                  "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m")
+CONTAINER_DIR = LOOP / "container"
+PROBE_OTHER_HOSTS = ("1.1.1.1", "example.com")  # must be unreachable from the session's network (EA-32 c)
+KILL_GRACE_SEC = 10
+POLL_SEC = 0.5  # the supervisor's step: descendants noted, log size checked
+WATCH_SEC = 10  # the workspace watchdog's step
+MAX_LOG_BYTES = 50_000_000  # the session log; past it the session is stopped and the round voids
+MAX_WRITABLE_BYTES = 2_000_000_000  # allocated bytes under the four writable folders (workspace.writable_usage)
+REAPED = -1000  # `_exited`: the leader was reaped before the host looked; its exit is unknown
+COST_CEILING_FACTOR = 100  # no figure of a session log is charged above 100 times proposer.fallback_cost_usd
+FORWARDER_LIMITS = ("--pids-limit", "64", "--memory", "128m", "--memory-swap", "128m")
+
+ACCEPTANCE_LINE = re.compile(r"^\s*isolation_level_accepted:\s*(\S+)\s*$", re.MULTILINE)
+HOST_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?")
+
+Docker = Callable[[list[str], float], subprocess.CompletedProcess]
+
+
+class EnvironmentRefused(Exception):
+    """The session must not start: the loop exits 2 before it (EA-32 b; a missing key, EA-9)."""
+
+
+class SessionRefused(Exception):
+    """No proposer session once `state.phase` has left `rounds` (02 section 12)."""
+
+
+@dataclass(frozen=True)
+class Launch:
+    """How one session is started, beside the workspace and the configuration."""
+
+    level: str  # the isolation level `probe_isolation` measured for this session (EA-48)
+    log: Path  # host/<cNNN>/proposer/session-N.jsonl
+    phase: str  # state.phase
+    node_modules: Path  # <main checkout>/decorum/kernel/node_modules
+    trial_env_file: Path  # the trial environment file of the main checkout (base_forum/.env, or $ENV_FILE)
+
+
+@dataclass(frozen=True)
+class ProposerResult:
+    session_id: str
+    model: str
+    started_at: str
+    ended_at: str
+    duration_sec: int
+    exit_code: int | None  # None when the process group was killed
+    timed_out: bool
+    launch_failed: bool
+    isolation_level: str
+    cost_usd: float | None  # None only for a launch failure whose log holds no cost: no spend entry is written
+    cost_source: str | None  # cli | tokens | estimate
+    log: Path
+
+    def record(self, run_dir: Path) -> dict:
+        """The content of `result-N.json` (02 section 5.11)."""
+        return {"schema_version": 1, "session_id": self.session_id, "model": self.model,
+                "started_at": self.started_at, "ended_at": self.ended_at, "duration_sec": self.duration_sec,
+                "exit_code": self.exit_code, "timed_out": self.timed_out, "launch_failed": self.launch_failed,
+                "isolation_level": self.isolation_level,
+                "cost_usd": None if self.cost_usd is None else math.ceil(self.cost_usd * 1e4) / 1e4,
+                "cost_source": self.cost_source, "log": Path(self.log).relative_to(run_dir).as_posix()}
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Prompt (04 sections 11 and 12)
+
+
+def render_task(cfg: dict, *, parent_id: str, parent_version: str, child_version: str, never_tasks: list[str],
+                recent_ids: list[str], candidates_table: str, failure_digest: str) -> str:
+    """`TASK.md`: `proposer_prompt.md` with each placeholder replaced in one pass (never `str.format`; inserted text
+    is not scanned again, so braces in a table or digest stay as they are)."""
+    values = {
+        "parent_id": parent_id, "parent_version": parent_version, "child_version": child_version,
+        "n_treatment": "1" if len(never_tasks) == 1 else "2", "never_tasks": ", ".join(never_tasks),
+        "recent_ids": ", ".join(recent_ids) or "none", "max_rule_files": str(cfg["limits"]["rule_files"]),
+        "max_rulebook_keys": str(cfg["limits"]["rulebook_keys"]), "max_lines": str(cfg["limits"]["changed_lines"]),
+        "timeout_min": str(int(cfg["proposer"]["timeout_sec"]) // 60), "candidates_table": candidates_table,
+        "failure_digest": failure_digest,
+    }
+    pattern = re.compile("{(" + "|".join(PLACEHOLDERS) + ")}")
+    return pattern.sub(lambda m: values[m.group(1)], PROMPT_TEMPLATE.read_text(encoding="utf-8"))
+
+
+def session_prompt(task_text: str) -> str:
+    return f"{FIXED_SENTENCE}\n\n{task_text}"
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Environment and command (EA-32 a, b; 02 section 9.2)
+
+
+def build_env(cfg: dict, ws: Workspace, launch: Launch, environ: Mapping[str, str] = os.environ) -> dict[str, str]:
+    """The session's environment, built from the allow-list only (EA-32 a). From the operator's environment only
+    the proposer key and, on the host, `PATH` are read. Raises `EnvironmentRefused` on a missing key or a collision
+    with the trial environment file (EA-32 b)."""
+    p = cfg["proposer"]
+    key = environ.get(p["key_env"], "")
+    if not key:
+        raise EnvironmentRefused(f"the proposer key {p['key_env']} is not set")
+    if launch.level == "host_user":
+        home, tmp, deps, path = str(ws.home), str(ws.tmp), str(launch.node_modules), environ.get("PATH", "")
+    else:
+        home, tmp, deps, path = f"{WORK}/home", f"{WORK}/tmp", DEPS, CONTAINER_PATH
+    env = {"PATH": path, "HOME": home, "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TERM": "dumb", "TMPDIR": tmp,
+           "DECORUM_NODE_MODULES": deps, CLI_KEY: key, CLI_CONFIG_ENV: f"{home}/{CLI_CONFIG_DIR}"}
+    trial = _read_env_file(launch.trial_env_file)
+    clash = sorted(set(trial) & set(env))
+    if clash:
+        raise EnvironmentRefused(f"variables of the trial environment file are in the session's: {', '.join(clash)}")
+    if key in {v for v in trial.values() if v}:
+        raise EnvironmentRefused("the proposer key equals a value of the trial environment file")
+    for name, value in env.items():
+        if any(c in value for c in "\n\r\0"):
+            raise EnvironmentRefused(f"{name} holds a line break or NUL")
+    return env
+
+
+def build_command(cfg: dict, prompt: str, session_id: str, *, resume: bool, sandbox: bool,
+                  max_budget_usd: float | None = None) -> list[str]:
+    """The CLI command (02 section 9.2). `--bare` makes the key in the environment the only credential (no keychain,
+    no OAuth) and skips hooks and CLAUDE.md discovery; `--safe-mode`, `--setting-sources ""`, `--strict-mcp-config`
+    and `--disable-slash-commands` ignore the operator's (and the session's own) settings, skills, plugins and MCP
+    servers. `max_budget_usd` is used only by the paid integration test."""
+    argv = [CLI, "-p", prompt, "--model", cfg["proposer"]["model"], "--output-format", "stream-json", "--verbose",
+            "--permission-mode", "acceptEdits", "--permission-prompts", "none",
+            "--allowedTools", ALLOWED_TOOLS, "--disallowedTools", DISALLOWED_TOOLS,
+            "--resume" if resume else "--session-id", session_id,
+            "--bare", "--safe-mode", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands"]
+    if sandbox:
+        argv += ["--settings", json.dumps(SANDBOX_SETTINGS, separators=(",", ":"))]
+    if max_budget_usd is not None:
+        argv += ["--max-budget-usd", f"{max(0.01, math.ceil(max_budget_usd * 100) / 100):.2f}"]  # never 0.00
+    return argv
+
+
+def container_name(ws: Workspace) -> str:
+    return f"decorum-proposer-{ws.run_id}-{ws.cid}"
+
+
+def container_command(cfg: dict, ws: Workspace, inner: list[str], *, env_file: Path, node_modules: Path,
+                      network: str, egress_ip: str | None) -> list[str]:
+    """`docker run` of the session (EA-48): the workspace read-only at /work, read-write over it only the child
+    folder, out/, tmp/ and home/; the kernel's node_modules read-only at /deps/node_modules; nothing else of the host.
+    With `egress_ip` the model API host name resolves to the egress forwarder on an internal network. The CLI is
+    started through `env -i` with the allow-listed names only, so neither the image's own `ENV` nor Docker's
+    `HOSTNAME` reaches the session."""
+    child = f"{WORK}/repo/decorum/versions/{ws.child}"
+    argv = ["docker", "run", "--rm", "--name", container_name(ws), "--network", network,
+            "--user", f"{os.getuid()}:{os.getgid()}", *CONTAINER_HARDENING, *SESSION_LIMITS,
+            "--env-file", str(env_file), "-w", WORK,
+            "-v", f"{ws.path}:{WORK}:ro",
+            "-v", f"{ws.child_dir}:{child}:rw",
+            "-v", f"{ws.out}:{WORK}/out:rw", "-v", f"{ws.tmp}:{WORK}/tmp:rw", "-v", f"{ws.home}:{WORK}/home:rw",
+            "-v", f"{node_modules}:{DEPS}:ro"]
+    if egress_ip is not None:
+        argv += ["--add-host", f"{_api_host(cfg)}:{egress_ip}"]
+    keep = " ".join(f'{name}="${name}"' for name in ALLOW_LIST)
+    return [*argv, cfg["proposer"]["container_image"], "/bin/sh", "-c", f'exec env -i {keep} "$@"', "sh", *inner]
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Isolation level (EA-48)
+
+
+def probe_isolation(cfg: dict, run_id: str, docker: Docker | None = None) -> str:
+    """Measure the level a session can run at now: `container` when Docker runs the image and, from the session's
+    network, the model API host is reachable while other hosts are not; `container_open_net` when Docker runs the
+    image but that egress allow-list cannot be shown to hold; `host_user` without a usable Docker."""
+    docker = docker or run_docker
+    image = cfg["proposer"]["container_image"]
+    if docker(["version"], 30).returncode != 0 or docker(["image", "inspect", image], 30).returncode != 0:
+        return "host_user"
+    api = _api_host(cfg)
+    probe_name = f"decorum-probe-{run_id}"
+    docker(["rm", "-f", probe_name], 30)
+    try:
+        with _egress(cfg, f"{run_id}-probe", docker) as (network, ip):
+            probe = (CONTAINER_DIR / "egress_probe.js").read_text(encoding="utf-8")
+            out = docker(["run", "--rm", "--name", probe_name, "--network", network,
+                          "--add-host", f"{api}:{ip}", "--user", f"{os.getuid()}:{os.getgid()}",
+                          *CONTAINER_HARDENING, image, "node", "-e", probe, api, *PROBE_OTHER_HOSTS], 60)
+            seen = json.loads(out.stdout)
+            if out.returncode == 0 and seen["api"] is True and not any(seen["others"].values()):
+                return "container"
+    except (EgressError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+        pass
+    finally:
+        docker(["rm", "-f", probe_name], 30)
+    return "container_open_net"
+
+
+def isolation_refusal(measured: str, cfg: dict, backend: str, preregistration_text: str) -> str | None:
+    """Why a round may not start at the measured level, or None (EA-48; 06 WE4.7; 07 Q-E4-9). The loop exits 2 on a
+    reason, before the session. Rounds on `fake` and `faux` are never refused. A paid round needs `container`, or
+    the owner's written acceptance of the level in use: `proposer.isolation_accepted: true` and, in
+    `preregistration.md`, a line `isolation_level_accepted: <level>`. `container_open_net` is refused until its
+    sandbox is shown to start in the container."""
+    if backend in FREE_BACKENDS:
+        return None
+    required = cfg["proposer"]["isolation_level"]
+    if LEVELS.index(measured) < LEVELS.index(required):
+        return f"isolation level {measured} is weaker than the required {required}"
+    if measured == "container":
+        return None
+    if measured == "container_open_net":
+        return ("isolation level container_open_net is refused for paid rounds, even with the owner's acceptance: "
+                "its fallback, the CLI's shell sandbox, has not been shown to start inside the hardened container "
+                "(it needs namespaces Docker's defaults deny; unverifiable without the real CLI, EA-48)")
+    if cfg["proposer"].get("isolation_accepted") is not True:
+        return (f"isolation level {measured} needs proposer.isolation_accepted: true (at host_user the session runs "
+                "as the operator: it can read the operator's files, and the host cannot guarantee that no process "
+                "of the session outlives it)")
+    if measured not in ACCEPTANCE_LINE.findall(preregistration_text):
+        return f"preregistration.md holds no line 'isolation_level_accepted: {measured}'"
+    return None
+
+
+def proposer_unavailable(previous_outcome: str | None, result: ProposerResult) -> bool:
+    """EA-32 h: a launch failure right after another stops the run with `proposer_unavailable`."""
+    return result.launch_failed and previous_outcome == PROPOSER_FAILED
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Sessions (EA-32 g, h; 02 section 9.2)
+
+
+def run(ws: Workspace, cfg: dict, launch: Launch, docker: Docker | None = None,
+        max_budget_usd: float | None = None) -> ProposerResult:
+    """The first session: a new session id chosen here (EP-39), the prompt of `TASK.md`, `proposer.timeout_sec`.
+    The CLI's own budget is `max_budget_usd`, by default `proposer.fallback_cost_usd` (the reserve of EA-22)."""
+    task = (ws.path / "TASK.md").read_text(encoding="utf-8")
+    return _session(ws, cfg, launch, session_prompt(task), str(uuid.uuid4()), resume=False,
+                    timeout=float(cfg["proposer"]["timeout_sec"]), docker=docker or run_docker,
+                    max_budget_usd=max_budget_usd)
+
+
+def repair(ws: Workspace, cfg: dict, launch: Launch, session_id: str, check_result: Path,
+           docker: Docker | None = None, max_budget_usd: float | None = None) -> ProposerResult:
+    """The one repair turn: `check_result` (`stage0/check-result.json`) written byte for byte to
+    `out/check-result.json`, then the same session resumed with the repair prompt (04 section 12). Refused when
+    this candidate already has a repair log (there is never a third session, EP-35), and when `out/` or the name in
+    it is not what the host left (a link, a folder, or a file that reappears: a process of the session is alive)."""
+    if Path(launch.log).exists():
+        raise SessionRefused(f"a repair turn was already started: {launch.log}")
+    _write_new(ws.out, "check-result.json", Path(check_result).read_bytes())
+    return _session(ws, cfg, launch, REPAIR_PROMPT, session_id, resume=True,
+                    timeout=float(cfg["proposer"]["repair_timeout_sec"]), docker=docker or run_docker,
+                    max_budget_usd=max_budget_usd)
+
+
+def _write_new(folder: Path, name: str, data: bytes) -> None:
+    """Replace `folder/name` with `data`, relative to a descriptor of `folder` opened without following a link, and
+    created with O_EXCL | O_NOFOLLOW, so no link planted by the session is ever followed by the host."""
+    try:
+        dirfd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as e:
+        raise SessionRefused(f"{folder.name}/ is not a folder ({e.strerror})") from None
+    try:
+        try:
+            st = os.lstat(name, dir_fd=dirfd)
+        except FileNotFoundError:
+            st = None
+        if st is not None:
+            if stat.S_ISDIR(st.st_mode):
+                raise SessionRefused(f"{folder.name}/{name} is a folder")
+            os.unlink(name, dir_fd=dirfd)
+        try:
+            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=dirfd)
+        except FileExistsError:
+            raise SessionRefused(f"{folder.name}/{name} reappeared: a process of the session is alive") from None
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+    finally:
+        os.close(dirfd)
+
+
+@dataclass
+class _Outcome:
+    launched: bool = False
+    timed_out: bool = False
+    exit_code: int | None = None
+    void: str | None = None  # why the session voids the round although it ran (closest code: proposer_failed)
+
+
+def _session(ws: Workspace, cfg: dict, launch: Launch, prompt: str, session_id: str, *, resume: bool,
+             timeout: float, docker: Docker, max_budget_usd: float | None) -> ProposerResult:
+    if launch.phase != "rounds":
+        raise SessionRefused(f"no proposer session in phase {launch.phase}")
+    if launch.level not in LEVELS:
+        raise ValueError(f"unknown isolation level {launch.level!r}")
+    env = build_env(cfg, ws, launch)
+    budget = max_budget_usd if max_budget_usd is not None else float(cfg["proposer"]["fallback_cost_usd"])
+    inner = build_command(cfg, prompt, session_id, resume=resume, sandbox=launch.level != "container",
+                          max_budget_usd=budget)
+    Path(launch.log).parent.mkdir(parents=True, exist_ok=True)
+    started = datetime.now(timezone.utc)
+    t0 = time.monotonic()
+    outcome = _Outcome()
+    with open(launch.log, "wb") as out, _private_dir() as private:
+        try:
+            if launch.level == "host_user":
+                outcome = _supervise(inner, env, ws.path, out, timeout, ws, kill=None, host_user=True)
+            else:
+                env_file = private / "session.env"
+                fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "w") as f:
+                    f.writelines(f"{k}={v}\n" for k, v in env.items())
+                with _session_network(cfg, ws, launch.level, docker) as (network, ip):
+                    argv = container_command(cfg, ws, inner, env_file=env_file, node_modules=launch.node_modules,
+                                             network=network, egress_ip=ip)
+                    outcome = _supervise(argv, _docker_env(), None, out, timeout, ws, host_user=False,
+                                         kill=lambda: docker(["kill", container_name(ws)], 30))
+        except EgressError as e:
+            out.write(f"egress allow-list could not be built: {e}\n".encode())
+        finally:
+            if launch.level != "host_user" and not cleanup(ws, docker) and outcome.launched:
+                outcome.void = (f"the session's container {container_name(ws)} could not be shown to be gone; "
+                                "remove it by hand")
+        if outcome.void:
+            out.write(f"\nthe round is void: {outcome.void}\n".encode())
+    ended = datetime.now(timezone.utc)
+    seen = _log_costs(launch.log, cfg)
+    launch_failed = not outcome.launched or (not outcome.timed_out and not seen.events)
+    finished = (outcome.launched and outcome.exit_code == 0 and not outcome.timed_out and not outcome.void
+                and seen.last_line_is_result)
+    cost = _charge(seen, cfg, launch.log, finished=finished, launch_failed=launch_failed and not outcome.void)
+    return ProposerResult(
+        session_id=session_id, model=cfg["proposer"]["model"], started_at=_iso(started), ended_at=_iso(ended),
+        duration_sec=int(round(time.monotonic() - t0)), exit_code=None if outcome.timed_out else outcome.exit_code,
+        timed_out=outcome.timed_out, launch_failed=launch_failed or outcome.void is not None,
+        isolation_level=launch.level, cost_usd=cost[0] if cost else None, cost_source=cost[1] if cost else None,
+        log=Path(launch.log))
+
+
+def _supervise(argv: list[str], env: dict, cwd: Path | None, out, timeout: float, ws: Workspace, *,
+               kill: Callable[[], object] | None, host_user: bool) -> _Outcome:
+    """Start `argv` in its own process group, its output pumped into the log by the host up to `MAX_LOG_BYTES`.
+    Every `POLL_SEC` the host notes the session's descendants (`host_user`: by parent pid, start time and uid, from
+    launch on), and every `WATCH_SEC` it checks the space used under the writable folders. A timeout, an oversized
+    log or an oversized workspace stops it.
+
+    The host kills only what it launched (orchestrator decision): `kill` (the container by name), the process group
+    of the command it started, and the descendants it noted. The group is signalled while its leader is still
+    unreaped (`waitid` with `WNOWAIT`), so its id cannot have been reused. A process found by search
+    (`_strays`: started after the session, carrying its TMPDIR or working in the workspace) is never killed: it is
+    named in the log and voids the round, as does a noted descendant that survives."""
+    outcome = _Outcome()
+    try:
+        proc = subprocess.Popen(argv, env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, start_new_session=True)
+    except OSError as e:
+        out.write(f"launch failed: {e}\n".encode())
+        return outcome
+    outcome.launched = True
+    overflow = threading.Event()
+    pump = threading.Thread(target=_pump, args=(proc.stdout, out, overflow), daemon=True)
+    pump.start()
+    started = time.time()
+    tracked: dict[int, tuple[int, str]] = {}
+    deadline, next_watch = time.monotonic() + timeout, 0.0
+    try:
+        while True:
+            if (code := _exited(proc.pid)) is not None:
+                outcome.exit_code = code
+                if code == REAPED:
+                    outcome.void = "the session's process was reaped before the host saw it end; its exit is unknown"
+                break
+            if host_user:
+                _track(tracked, proc.pid)
+            if overflow.is_set():
+                outcome.void = f"the session log passed {MAX_LOG_BYTES} bytes"
+                break
+            if time.monotonic() >= next_watch:
+                next_watch = time.monotonic() + WATCH_SEC
+                outcome.void = _over_space(ws)
+                if outcome.void:
+                    break
+            if time.monotonic() >= deadline:
+                outcome.timed_out = True
+                break
+            time.sleep(POLL_SEC)
+    finally:  # also after a normal exit: nothing the command started may outlive it
+        state = _exited(proc.pid)
+        if state is None and kill is not None:
+            kill()
+        if state != REAPED:  # the leader is not reaped yet, so the group id is still this session's
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+        try:
+            proc.wait(timeout=KILL_GRACE_SEC)
+        except subprocess.TimeoutExpired:
+            log.error("process %s did not exit after SIGKILL", proc.pid)
+        if host_user:
+            survivors = _kill_tracked(tracked)
+            strays = sorted(_strays(ws, started) - set(tracked))
+            if survivors:
+                outcome.void = f"processes of the session outlived it and could not be killed: {survivors}"
+            elif strays:
+                outcome.void = (f"processes started during the session work in or carry the workspace and were not "
+                                f"killed (they were not launched by the host): {strays}")
+        pump.join(timeout=KILL_GRACE_SEC)
+    if overflow.is_set() and not outcome.void:
+        outcome.void = f"the session log passed {MAX_LOG_BYTES} bytes"
+    if outcome.void or outcome.timed_out:
+        outcome.exit_code = None
+    return outcome
+
+
+def _exited(pid: int) -> int | None:
+    """The exit code of the host's child `pid` if it has ended, without reaping it (so its process group id stays
+    reserved); a negative signal number when it was killed; `REAPED` when it was already reaped (its group id may
+    have been reused, so it is never signalled then). None while it runs."""
+    try:
+        info = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)
+    except ChildProcessError:
+        return REAPED
+    if info is None:
+        return None
+    return info.si_status if info.si_code == os.CLD_EXITED else -info.si_status
+
+
+def _pump(src, out, overflow: threading.Event) -> None:
+    """Copy the session's output into the log, at most `MAX_LOG_BYTES`; the rest is read and dropped."""
+    written = 0
+    while chunk := os.read(src.fileno(), 1 << 16):
+        if written < MAX_LOG_BYTES:
+            out.write(chunk[:MAX_LOG_BYTES - written])
+            out.flush()
+        written += len(chunk)
+        if written > MAX_LOG_BYTES:
+            overflow.set()
+
+
+def _over_space(ws: Workspace) -> str | None:
+    try:
+        used = workspace.writable_usage(ws)
+    except workspace.TreeError as e:
+        return f"the writable folders cannot be measured: {e}"
+    return f"the writable folders use {used} bytes, over {MAX_WRITABLE_BYTES}" if used > MAX_WRITABLE_BYTES else None
+
+
+def _read_processes() -> str:
+    """The raw process table: `ps` in UTC on macOS (`pid ppid uid stat lstart`). On Linux /proc is read instead.
+    The one reader of the host's process list besides `_read_cwds`; tests replace both."""
+    return subprocess.run(["ps", "-axo", "pid=,ppid=,uid=,stat=,lstart="], capture_output=True, text=True,
+                          env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "TZ": "UTC"}, timeout=30,
+                          stdin=subprocess.DEVNULL).stdout
+
+
+def _read_cwds() -> str:
+    """`lsof` of the working folders of the operator's processes (macOS), `-F pn` form."""
+    return subprocess.run(["lsof", "-a", "-d", "cwd", "-Fpn", "-u", str(os.getuid())], capture_output=True,
+                          text=True, errors="replace", env={"PATH": "/usr/bin:/usr/sbin:/bin:/sbin", "TZ": "UTC"},
+                          timeout=60, stdin=subprocess.DEVNULL).stdout
+
+
+def _process_table() -> dict[int, tuple[int, int, str]]:
+    """pid -> (parent pid, uid, start time token) of every live, non-zombie process. An unreadable table is empty
+    (nothing is then tracked, and nothing killed)."""
+    table: dict[int, tuple[int, int, str]] = {}
+    if os.path.isdir("/proc/self"):  # Linux: fields after the command name in /proc/<pid>/stat
+        for d in Path("/proc").iterdir():
+            if not d.name.isdigit():
+                continue
+            try:
+                fields = (d / "stat").read_text().rsplit(")", 1)[1].split()
+                uid = d.stat().st_uid
+            except (OSError, IndexError):
+                continue
+            if len(fields) > 19 and fields[0] != "Z" and fields[1].isdigit():
+                table[int(d.name)] = (int(fields[1]), uid, fields[19])
+        return table
+    try:
+        text = _read_processes()
+    except (OSError, subprocess.TimeoutExpired):
+        return table
+    for line in text.splitlines():
+        parts = line.split(None, 4)
+        if len(parts) == 5 and all(x.isdigit() for x in parts[:3]) and not parts[3].startswith("Z"):
+            table[int(parts[0])] = (int(parts[1]), int(parts[2]), parts[4].strip())
+    return table
+
+
+def _track(tracked: dict[int, tuple[int, str]], leader: int) -> None:
+    """Add to `tracked` (pid -> (uid, start token)) the leader and every live process of the same uid whose parent
+    is tracked with the same start time. A process whose parent is unknown is never added."""
+    table, uid = _process_table(), os.getuid()
+    if leader in table and table[leader][1] == uid:
+        tracked.setdefault(leader, table[leader][1:])
+    grown = True
+    while grown:
+        grown = False
+        for pid, (ppid, puid, start) in table.items():
+            if pid not in tracked and puid == uid and ppid in tracked and ppid in table \
+                    and table[ppid][1:] == tracked[ppid]:
+                tracked[pid] = (puid, start)
+                grown = True
+
+
+def _alive(tracked: dict[int, tuple[int, str]]) -> set[int]:
+    table = _process_table()
+    return {pid for pid, ident in tracked.items() if pid in table and table[pid][1:] == ident}
+
+
+def _kill_tracked(tracked: dict[int, tuple[int, str]]) -> list[int]:
+    """Kill the noted descendants that are still the same processes (never a `_protected` one), up to three times.
+    Returns those still alive."""
+    protected = _protected()
+    for _ in range(3):
+        pids = _alive(tracked) - protected
+        if not pids:
+            return []
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+        time.sleep(0.2)
+    return sorted(_alive(tracked) - protected)
+
+
+def _protected() -> set[int]:
+    """The host process, its ancestors, and processes 0 and 1: never killed."""
+    table, pid, seen = _process_table(), os.getpid(), {0, 1}
+    while pid not in seen:
+        seen.add(pid)
+        pid = table.get(pid, (0, 0, ""))[0]
+    return seen
+
+
+def _strays(ws: Workspace, since: float) -> set[int]:
+    """Processes of the operator started after the session began that carry the session: its TMPDIR in their
+    environment (Linux, where the environment can be read apart from the command line) or the workspace as their
+    working folder. Found by search, so only reported (the round voids), never killed. A command line that merely
+    names the workspace never counts."""
+    inside, token, uid = str(ws.path) + os.sep, f"TMPDIR={ws.tmp}".encode(), os.getuid()
+    table = _process_table()
+    found: set[int] = set()
+    if not table:  # a stray must be a known process of the operator; an unreadable table finds none
+        return found
+    if os.path.isdir("/proc/self"):
+        booted_at = time.time() - time.monotonic()  # CLOCK_MONOTONIC counts from boot: close enough to the second
+        hz = os.sysconf("SC_CLK_TCK")
+        for pid, (_, puid, start) in table.items():
+            d = Path("/proc") / str(pid)
+            try:
+                if puid != uid or booted_at + int(start) / hz < since - 1:
+                    continue
+                if token in (d / "environ").read_bytes().split(b"\0") or \
+                        (os.readlink(d / "cwd") + os.sep).startswith(inside):
+                    found.add(pid)
+            except (OSError, ValueError):
+                continue
+    else:
+        try:
+            text = _read_cwds()
+        except (OSError, subprocess.TimeoutExpired):
+            text = ""
+        pid = None
+        for line in text.splitlines():
+            if line.startswith("p") and line[1:].isdigit():
+                pid = int(line[1:])
+            elif line.startswith("n") and pid in table and table[pid][1] == uid \
+                    and (line[1:] + os.sep).startswith(inside) and _started_after(table[pid][2], since):
+                found.add(pid)
+    found.discard(os.getpid())
+    return found
+
+
+def _started_after(lstart: str, since: float) -> bool:
+    """`lstart` as `ps` prints it with TZ=UTC."""
+    try:
+        start = datetime.strptime(lstart, "%a %b %d %H:%M:%S %Y").replace(tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        return False
+    return start >= since - 1
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Cost (EA-23, with the rule that a session can only raise its recorded cost)
+
+
+@dataclass
+class _Seen:
+    """What a session log shows about cost, read line by line."""
+
+    events: int = 0
+    cli: float = 0.0  # the largest `total_cost_usd` of any `result` event
+    tokens: float = 0.0  # every message id at its largest priced usage
+    capped: bool = False  # a figure was absurd and was capped at the ceiling
+    unknown_model: bool = False  # a message of a model missing from the price table
+    last_line_is_result: bool = False  # the last non-empty line of the log is a `result` event
+
+
+def parse_cost(log_path: Path, cfg: dict, *, finished: bool = False,
+               launch_failed: bool = False) -> tuple[float, str] | None:
+    """(usd, source) of one session, never 0, and never lowered by what the session itself printed: the largest of
+    every `result` event's `total_cost_usd` (`cli`) and the token usage of the assistant messages (`tokens`): each
+    message id at its largest usage, priced with `proposer.prices`, a message of a model missing from the table at
+    the table's highest prices (never dropped). Every figure is read defensively (no NaN, infinity, negative or
+    unreadable number counts) and capped at `COST_CEILING_FACTOR` times the fallback, logged when capped. When the
+    session did not finish with exit 0 and its own final `result` as the last line (`finished` false: a timeout,
+    a kill, a crash, a void), or a model missing from the table appears (02 EA-23), `proposer.fallback_cost_usd`
+    is a floor (`estimate` when it is the largest). With no
+    signal at all, the fallback. For a launch failure (EA-32 h) with no cost in its log: None, and the loop writes
+    no spend entry (orchestrator decision; EA-25 forbids recording 0, not recording nothing)."""
+    return _charge(_log_costs(log_path, cfg), cfg, log_path, finished=finished, launch_failed=launch_failed)
+
+
+def _charge(seen: _Seen, cfg: dict, log_path: Path, *, finished: bool, launch_failed: bool) -> tuple[float, str] | None:
+    fallback = cfg["proposer"]["fallback_cost_usd"]
+    if not _positive(fallback):
+        raise ValueError("proposer.fallback_cost_usd must be above 0 (EA-25)")
+    if seen.capped:
+        log.warning("proposer cost of %s held a figure over the ceiling; it was capped", log_path)
+    best = max([(seen.cli, "cli"), (seen.tokens, "tokens")], key=lambda s: s[0])
+    if launch_failed:
+        return best if best[0] > 0 else None
+    if best[0] > 0 and ((finished and not seen.unknown_model) or best[0] >= fallback):
+        return best
+    log.warning("proposer cost of %s is the estimate %.2f USD", log_path, fallback)
+    return float(fallback), "estimate"
+
+
+def _log_costs(log_path: Path, cfg: dict) -> _Seen:
+    prices = {m: p for m, p in (cfg["proposer"].get("prices") or {}).items() if isinstance(p, dict)}
+    highest = {k: max((_number(p.get(k)) for p in prices.values()), default=0.0)
+               for k in ("input", "output", "cache_read", "cache_write")}
+    ceiling = COST_CEILING_FACTOR * float(cfg["proposer"]["fallback_cost_usd"])
+    seen = _Seen()
+    by_message: dict[str, float] = {}
+    for line_is_result, e in _lines(log_path):
+        seen.last_line_is_result = line_is_result
+        if e is None:
+            continue
+        seen.events += 1
+        if e.get("type") == "result":
+            seen.cli = max(seen.cli, _capped(_number(e.get("total_cost_usd")), ceiling, seen))
+        msg = e.get("message") if e.get("type") == "assistant" else None
+        if isinstance(msg, dict) and isinstance(msg.get("usage"), dict):
+            model = msg.get("model")
+            known = isinstance(model, str) and model in prices
+            seen.unknown_model = seen.unknown_model or not known
+            price = prices[model] if known else highest
+            key = msg.get("id") if isinstance(msg.get("id"), str) else f"#{seen.events}"
+            by_message[key] = max(by_message.get(key, 0.0), _capped(_usage_cost(msg["usage"], price), ceiling, seen))
+    seen.tokens = _capped(sum(by_message.values()), ceiling, seen)
+    return seen
+
+
+def _usage_cost(usage: dict, price: Mapping) -> float:
+    total = (_number(usage.get("input_tokens")) * _number(price.get("input"))
+             + _number(usage.get("output_tokens")) * _number(price.get("output"))
+             + _number(usage.get("cache_read_input_tokens")) * _number(price.get("cache_read"))
+             + _number(usage.get("cache_creation_input_tokens")) * _number(price.get("cache_write"))) / 1e6
+    return total if math.isfinite(total) else math.inf
+
+
+def _number(x: object) -> float:
+    """A non-negative finite figure, or 0 (a bool, a string, a list, NaN, a negative); a figure too large for a
+    float is infinite (and then capped by the caller)."""
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
+        return 0.0
+    try:
+        f = float(x)
+    except OverflowError:
+        return math.inf
+    return f if f >= 0 and not math.isnan(f) else 0.0
+
+
+def _capped(x: float, ceiling: float, seen: _Seen) -> float:
+    if x > ceiling:
+        seen.capped = True
+        return ceiling
+    return x
+
+
+def _lines(log_path: Path) -> Iterator[tuple[bool, dict | None]]:
+    """For each non-empty line of a stream log: (is a `result` event, the event or None when not one)."""
+    try:
+        f = open(log_path, "rb")
+    except FileNotFoundError:
+        return
+    with f:
+        for line in f:
+            if not line.strip():
+                continue
+            try:
+                e = json.loads(line)
+            except (ValueError, RecursionError):
+                e = None
+            e = e if isinstance(e, dict) and "type" in e else None
+            yield (e is not None and e.get("type") == "result"), e
+
+
+def read_events(log_path: Path) -> Iterator[dict]:
+    """The JSON objects with a `type` in a stream log, read line by line; other lines (stderr, a line cut by a
+    kill) are skipped."""
+    return (e for _, e in _lines(log_path) if e is not None)
+
+
+def _positive(x: object) -> bool:
+    return _number(x) > 0 and math.isfinite(_number(x))
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Docker and the egress allow-list (EA-48; loop/container/)
+
+
+class EgressError(Exception):
+    """The internal network or the egress forwarder could not be set up."""
+
+
+def _docker_env() -> dict[str, str]:
+    """The docker client's own environment: what it needs to find the daemon, nothing else of the operator's."""
+    names = ("PATH", "HOME", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY")
+    return {k: os.environ[k] for k in names if k in os.environ}
+
+
+def run_docker(args: list[str], timeout: float) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(["docker", *args], env=_docker_env(), capture_output=True, text=True, timeout=timeout,
+                              stdin=subprocess.DEVNULL)
+    except FileNotFoundError as e:
+        return subprocess.CompletedProcess(["docker", *args], 127, "", str(e))
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(["docker", *args], 124, "", f"no answer in {timeout} s")
+
+
+@contextmanager
+def _egress(cfg: dict, tag: str, docker: Docker) -> Iterator[tuple[str, str]]:
+    """An internal network with no route out, and on it the egress forwarder: the one container that also sits on
+    the default bridge and relays TCP port 443 to `proposer.api_host` only. Yields (network, forwarder address)."""
+    network, forwarder = _egress_names(tag)
+    image, api = cfg["proposer"]["container_image"], _api_host(cfg)
+    code = (CONTAINER_DIR / "egress_forwarder.js").read_text(encoding="utf-8")
+
+    def ok(args: list[str]) -> str:
+        res = docker(args, 60)
+        if res.returncode != 0:
+            raise EgressError(f"docker {args[0]} {args[1]} failed: {res.stderr.strip()}")
+        return res.stdout.strip()
+
+    _remove(docker, [forwarder], network)  # what a crashed host may have left under these names
+    try:
+        ok(["network", "create", "--internal", network])
+        ok(["run", "-d", "--rm", "--name", forwarder, "--network", "bridge", "--user", f"{os.getuid()}:{os.getgid()}",
+            *CONTAINER_HARDENING, *FORWARDER_LIMITS, image, "node", "-e", code, api])
+        ok(["network", "connect", network, forwarder])
+        ip = ok(["inspect", "-f", '{{(index .NetworkSettings.Networks "%s").IPAddress}}' % network, forwarder])
+        if not ip:
+            raise EgressError("the forwarder has no address on the internal network")
+        yield network, ip
+    finally:
+        _remove(docker, [forwarder], network)
+
+
+def cleanup(ws: Workspace, docker: Docker | None = None) -> bool:
+    """Remove the session's container, its egress forwarder and its network by name, and confirm that the
+    container is gone: only `docker inspect` answering "no such container" counts; anything else (found, daemon
+    unreachable, no answer, no docker) is False, the round voids and the name is logged for removal by hand. Run
+    after every container session, and by the loop when it resumes `propose` or `repair` after a crash (02 EA-14:
+    killed by name)."""
+    docker = docker or run_docker
+    network, forwarder = _egress_names(f"{ws.run_id}-{ws.cid}")
+    _remove(docker, [container_name(ws), forwarder], network)
+    res = docker(["inspect", "--type", "container", container_name(ws)], 30)
+    if res.returncode != 0 and "no such" in (res.stderr or "").lower():
+        return True
+    log.error("container %s could not be shown to be gone (docker inspect exit %s); remove it by hand",
+              container_name(ws), res.returncode)
+    return False
+
+
+def _egress_names(tag: str) -> tuple[str, str]:
+    return f"decorum-net-{tag}", f"decorum-egress-{tag}"
+
+
+def _remove(docker: Docker, containers: list[str], network: str) -> None:
+    for name in containers:
+        docker(["rm", "-f", name], 30)
+    docker(["network", "rm", network], 30)
+
+
+def _api_host(cfg: dict) -> str:
+    host = cfg["proposer"]["api_host"]
+    if not isinstance(host, str) or not HOST_NAME.fullmatch(host):
+        raise ValueError(f"proposer.api_host is not a host name: {host!r}")
+    return host
+
+
+@contextmanager
+def _session_network(cfg: dict, ws: Workspace, level: str, docker: Docker) -> Iterator[tuple[str, str | None]]:
+    if level == "container":
+        with _egress(cfg, f"{ws.run_id}-{ws.cid}", docker) as (network, ip):
+            yield network, ip
+    else:
+        yield "bridge", None
+
+
+@contextmanager
+def _private_dir() -> Iterator[Path]:
+    """A 0700 folder outside the workspace for the session's env file (it holds the key); removed afterwards."""
+    d = Path(tempfile.mkdtemp(prefix="decorum-session-"))
+    try:
+        yield d
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def _read_env_file(path: Path) -> dict[str, str]:
+    """KEY=VALUE lines (an optional `export `, quotes, # comments), as the launcher reads the trial environment
+    file. A missing file is refused: the collision check of EA-32 b cannot be made without it."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except OSError as e:
+        raise EnvironmentRefused(f"cannot read the trial environment file {path}: {e.strerror}") from None
+    env: dict[str, str] = {}
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#") or "=" not in s:
+            continue
+        if s.startswith("export "):
+            s = s[7:].lstrip()
+        k, v = (part.strip() for part in s.split("=", 1))
+        if v[:1] in ("'", '"') and v[0] in v[1:]:
+            v = v[1:v.index(v[0], 1)]
+        elif " #" in v:
+            v = v.split(" #", 1)[0].rstrip()
+        if k:
+            env[k] = v
+    return env
+
+
+def _iso(t: datetime) -> str:
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
