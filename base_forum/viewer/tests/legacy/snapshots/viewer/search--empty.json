@@ -1,0 +1,9 @@
+{
+ "request": "/api/search?q=",
+ "status": 200,
+ "body": {
+  "q": "",
+  "hits": [],
+  "more": false
+ }
+}

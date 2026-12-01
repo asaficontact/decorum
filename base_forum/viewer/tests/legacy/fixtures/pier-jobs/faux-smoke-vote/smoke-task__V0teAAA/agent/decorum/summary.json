@@ -1,0 +1,215 @@
+{
+  "decorum_version": "0.1.0",
+  "mode": "vote",
+  "rulebook": {
+    "name": "base-0",
+    "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+    "visibility": "all",
+    "posting": "all",
+    "workspace": "shared",
+    "closing": "self",
+    "authority": "manager",
+    "budget": {
+      "usd_per_trial": 10,
+      "max_live_workers": 4,
+      "max_workers_total": 6,
+      "min_workers_total": 3,
+      "wall_clock_sec": 9000
+    },
+    "norms": ""
+  },
+  "models": {
+    "authority": "faux/authority",
+    "worker": "faux/worker",
+    "authority_thinking": "high",
+    "worker_thinking": "high"
+  },
+  "repo": "/app",
+  "started_at": "2026-12-01T00:17:46.641Z",
+  "ended_at": "2026-12-01T00:17:47.228Z",
+  "duration_sec": 0.6,
+  "end_reason": "vote_done",
+  "base_sha": "ac352c8a2bb3b63479005593753c4626062bc353",
+  "final_sha": "ac352c8a2bb3b63479005593753c4626062bc353",
+  "auto_committed": false,
+  "commit_policy": "leave",
+  "commits_undone": 0,
+  "cost_usd": 0.016596800000000002,
+  "tokens": {
+    "input": 15620,
+    "output": 220,
+    "cache_read": 5368,
+    "cache_write": 15623
+  },
+  "llm_calls": 11,
+  "authority_wakes": 0,
+  "agents": [
+    {
+      "name": "worker1",
+      "role": "worker",
+      "model": "faux/worker",
+      "thinking": "high",
+      "cwd": "/tmp/decorum-work/worktrees/worker1",
+      "branch": "decorum/worker1",
+      "session_file": "sessions/worker1/2026-12-01T00-17-46-853Z_01a22ef6-f765-737e-86c5-1d341e6a978c.jsonl",
+      "usage": {
+        "input": 4451,
+        "output": 51,
+        "cacheRead": 1498,
+        "cacheWrite": 4452,
+        "costUsd": 0.0047028,
+        "llmCalls": 3,
+        "compactions": 0
+      },
+      "assignment": {
+        "thread": "T1",
+        "persona": "",
+        "instructions": "Write smoke files.",
+        "status": "finished",
+        "summary": "Patch: 1 files (DECORUM_SMOKE_worker1.md), 188 bytes."
+      },
+      "errors": []
+    },
+    {
+      "name": "worker2",
+      "role": "worker",
+      "model": "faux/worker",
+      "thinking": "high",
+      "cwd": "/tmp/decorum-work/worktrees/worker2",
+      "branch": "decorum/worker2",
+      "session_file": "sessions/worker2/2026-12-01T00-17-46-856Z_01a22ef6-f768-737e-86c5-1d37c94b85ef.jsonl",
+      "usage": {
+        "input": 4451,
+        "output": 51,
+        "cacheRead": 1498,
+        "cacheWrite": 4452,
+        "costUsd": 0.0047028,
+        "llmCalls": 3,
+        "compactions": 0
+      },
+      "assignment": {
+        "thread": "T1",
+        "persona": "",
+        "instructions": "Write smoke files.",
+        "status": "finished",
+        "summary": "Patch: 1 files (DECORUM_SMOKE_worker2.md), 188 bytes."
+      },
+      "errors": []
+    },
+    {
+      "name": "worker3",
+      "role": "worker",
+      "model": "faux/worker",
+      "thinking": "high",
+      "cwd": "/tmp/decorum-work/worktrees/worker3",
+      "branch": "decorum/worker3",
+      "session_file": "sessions/worker3/2026-12-01T00-17-46-856Z_01a22ef6-f768-737e-86c5-1d38bd0d83f3.jsonl",
+      "usage": {
+        "input": 4451,
+        "output": 51,
+        "cacheRead": 1498,
+        "cacheWrite": 4452,
+        "costUsd": 0.0047028,
+        "llmCalls": 3,
+        "compactions": 0
+      },
+      "assignment": {
+        "thread": "T1",
+        "persona": "",
+        "instructions": "Write smoke files.",
+        "status": "finished",
+        "summary": "Patch: 1 files (DECORUM_SMOKE_worker3.md), 188 bytes."
+      },
+      "errors": []
+    },
+    {
+      "name": "aggregator",
+      "role": "aggregator",
+      "model": "faux/authority",
+      "thinking": "high",
+      "cwd": "/app",
+      "branch": null,
+      "session_file": "sessions/aggregator/2026-12-01T00-17-47-098Z_01a22ef6-f85a-737e-86c5-1d3a608398aa.jsonl",
+      "usage": {
+        "input": 2267,
+        "output": 67,
+        "cacheRead": 874,
+        "cacheWrite": 2267,
+        "costUsd": 0.0024884,
+        "llmCalls": 2,
+        "compactions": 0
+      },
+      "assignment": null,
+      "errors": []
+    }
+  ],
+  "forum": {
+    "threads": 2,
+    "posts": 1,
+    "assignments": 3,
+    "refusals": 0,
+    "events": 12
+  },
+  "refusals": [],
+  "evomas": {
+    "topology": "vote",
+    "agents_per_layer": 3,
+    "reserve": 0.15,
+    "layers": [
+      {
+        "role": "worker",
+        "kind": "coder",
+        "stopped": null,
+        "reports": [
+          {
+            "agent": "worker1",
+            "ok": true,
+            "report": "diff --git a/DECORUM_SMOKE_worker1.md b/DECORUM_SMOKE_worker1.md\nnew file mode 100644\nindex 0000000..e2e8593\n--- /dev/null\n+++ b/DECORUM_SMOKE_worker1.md\n@@ -0,0 +1 @@\n+written by worker1\n",
+            "patch_bytes": 188,
+            "files": [
+              "DECORUM_SMOKE_worker1.md"
+            ],
+            "error": null
+          },
+          {
+            "agent": "worker2",
+            "ok": true,
+            "report": "diff --git a/DECORUM_SMOKE_worker2.md b/DECORUM_SMOKE_worker2.md\nnew file mode 100644\nindex 0000000..6a5f59a\n--- /dev/null\n+++ b/DECORUM_SMOKE_worker2.md\n@@ -0,0 +1 @@\n+written by worker2\n",
+            "patch_bytes": 188,
+            "files": [
+              "DECORUM_SMOKE_worker2.md"
+            ],
+            "error": null
+          },
+          {
+            "agent": "worker3",
+            "ok": true,
+            "report": "diff --git a/DECORUM_SMOKE_worker3.md b/DECORUM_SMOKE_worker3.md\nnew file mode 100644\nindex 0000000..473c2bd\n--- /dev/null\n+++ b/DECORUM_SMOKE_worker3.md\n@@ -0,0 +1 @@\n+written by worker3\n",
+            "patch_bytes": 188,
+            "files": [
+              "DECORUM_SMOKE_worker3.md"
+            ],
+            "error": null
+          }
+        ]
+      }
+    ],
+    "aggregator": {
+      "ran": true,
+      "answer_chars": 252,
+      "error": null,
+      "patch_bytes": 188,
+      "patch_files": [
+        "DECORUM_SMOKE_worker1.md"
+      ],
+      "apply": {
+        "applied": true,
+        "method": "git apply",
+        "output": "git apply:"
+      },
+      "same_as": "worker1",
+      "retry": null
+    }
+  },
+  "errors": []
+}

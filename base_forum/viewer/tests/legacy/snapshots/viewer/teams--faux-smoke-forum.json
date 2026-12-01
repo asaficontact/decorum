@@ -1,0 +1,144 @@
+{
+ "request": "/api/teams?job=faux-smoke-forum",
+ "status": 200,
+ "body": {
+  "run": {
+   "job": "faux-smoke-forum",
+   "backend": "local",
+   "name": null,
+   "benchmark": "",
+   "mode": "forum",
+   "rulebook": "base-0",
+   "authority_model": "moonshotai/kimi-k2.7-code",
+   "worker_model": "moonshotai/kimi-k2.7-code",
+   "workers": null,
+   "dataset": {
+    "ref": "legacy-smoke@bcf08825cd17",
+    "slug": "legacy-smoke",
+    "name": "Legacy smoke",
+    "changed": false
+   },
+   "faux": true,
+   "started_at": "2026-12-01T00:17:44.898000+00:00",
+   "finished_at": "2026-12-01T00:17:45.083000+00:00",
+   "status": "finished",
+   "planned": 1,
+   "pending": 0,
+   "counts": {
+    "running": 0,
+    "passed": 1,
+    "not_passed": 0,
+    "ungraded": 0,
+    "failed": 0
+   },
+   "cost_usd": 0.0527,
+   "earlier": [],
+   "retry": {
+    "tasks": [],
+    "in_progress": false,
+    "log": null,
+    "command": "python3 <BASE_FORUM>/scripts/retry_failed.py <FIXTURES>/pier-jobs/faux-smoke-forum"
+   },
+   "task_ids": [
+    "smoke-task"
+   ]
+  },
+  "setup": {
+   "rulebook": {
+    "name": "base-0",
+    "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+    "visibility": "all",
+    "posting": "all",
+    "workspace": "shared",
+    "closing": "self",
+    "authority": "manager",
+    "budget": {
+     "usd_per_trial": 10,
+     "max_live_workers": 4,
+     "max_workers_total": 6,
+     "min_workers_total": 3,
+     "wall_clock_sec": 9000
+    },
+    "norms": ""
+   },
+   "models": {
+    "authority": "faux/authority",
+    "worker": "faux/worker",
+    "authority_thinking": "high",
+    "worker_thinking": "high"
+   },
+   "commit_policy": "leave"
+  },
+  "tasks": [
+   {
+    "trial": "smoke-task__Fo7rumA",
+    "task": "smoke-task",
+    "title": "Write the smoke files",
+    "repository": "example/smoke",
+    "status": "finished",
+    "reward": 1.0,
+    "tests": {},
+    "cost_usd": 0.0527,
+    "duration_sec": 0.2,
+    "problem": null,
+    "started_at": "2026-12-01T00:17:44.938Z",
+    "team": [
+     {
+      "worker": "w1",
+      "persona": "A careful writer.",
+      "thread": "T1",
+      "title": "Smoke files",
+      "posts": 1,
+      "sent_back": 0,
+      "finished": true,
+      "role": "implementer"
+     },
+     {
+      "worker": "w2",
+      "persona": "A terse writer.",
+      "thread": "T1",
+      "title": "Smoke files",
+      "posts": 1,
+      "sent_back": 0,
+      "finished": true,
+      "role": "implementer"
+     },
+     {
+      "worker": "w3",
+      "persona": "A quiet writer.",
+      "thread": "T1",
+      "title": "Smoke files",
+      "posts": 1,
+      "sent_back": 0,
+      "finished": true,
+      "role": "implementer"
+     }
+    ],
+    "threads": 1,
+    "posts_authority": 0,
+    "posts_workers": 3,
+    "sent_back": 0,
+    "refusals": 0,
+    "mentions": [],
+    "thread_list": [
+     {
+      "id": "T1",
+      "title": "Smoke files",
+      "kind": "implementation",
+      "opened_at": "2026-12-01T00:17:44.954Z",
+      "closed_at": "2026-12-01T00:17:45.033Z",
+      "last_at": "2026-12-01T00:17:44.972Z",
+      "posts": 3,
+      "sent_back": 0,
+      "workers": [
+       "w1",
+       "w2",
+       "w3"
+      ]
+     }
+    ],
+    "first_at": "2026-12-01T00:17:44.954Z"
+   }
+  ]
+ }
+}

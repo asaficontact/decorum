@@ -1,0 +1,345 @@
+{
+ "request": "/api/trial?job=faux-smoke-vote&trial=smoke-task__V0teAAA",
+ "status": 200,
+ "body": {
+  "trial": {
+   "job": "faux-smoke-vote",
+   "backend": "local",
+   "phase": null,
+   "sandboxes": {},
+   "trial": "smoke-task__V0teAAA",
+   "task": "smoke-task",
+   "title": "Write the smoke files",
+   "description": "Each agent writes and commits its own smoke file.",
+   "language": "markdown",
+   "repository": "example/smoke",
+   "status": "finished",
+   "started_at": "2026-12-01T00:17:46.678Z",
+   "ended_at": "2026-12-01T00:17:47.228Z",
+   "duration_sec": 0.6,
+   "cost_usd": 0.0166,
+   "reward": 1.0,
+   "graded_by": "pier",
+   "tests": {},
+   "replay": false,
+   "end_reason": "vote_done",
+   "mode": "vote",
+   "rulebook": "base-0",
+   "models": {
+    "authority": "faux/authority",
+    "worker": "faux/worker",
+    "authority_thinking": "high",
+    "worker_thinking": "high"
+   },
+   "evomas": {
+    "topology": "vote",
+    "workers": 3,
+    "patches": 3,
+    "applied": true,
+    "same_as": "worker1",
+    "recovered": null
+   },
+   "threads": 2,
+   "posts": 1,
+   "workers": 3,
+   "epoch": 0,
+   "problem": null
+  },
+  "instruction": "Write smoke files.\n",
+  "events": [
+   {
+    "kind": "thread_opened",
+    "thread": {
+     "id": "T1",
+     "title": "Workers",
+     "goal": "3 workers each solve the task alone, in their own copy of the repository.",
+     "owner": "aggregator",
+     "participants": [
+      "aggregator"
+     ],
+     "status": "open",
+     "openedAt": "2026-12-01T00:17:46.678Z"
+    },
+    "seq": 1,
+    "at": "2026-12-01T00:17:46.678Z"
+   },
+   {
+    "kind": "assigned",
+    "assignment": {
+     "id": "A1",
+     "thread": "T1",
+     "worker": "worker1",
+     "persona": "",
+     "instructions": "Write smoke files.",
+     "status": "working",
+     "assignedAt": "2026-12-01T00:17:46.725Z"
+    },
+    "seq": 2,
+    "at": "2026-12-01T00:17:46.725Z"
+   },
+   {
+    "kind": "assigned",
+    "assignment": {
+     "id": "A2",
+     "thread": "T1",
+     "worker": "worker2",
+     "persona": "",
+     "instructions": "Write smoke files.",
+     "status": "working",
+     "assignedAt": "2026-12-01T00:17:46.771Z"
+    },
+    "seq": 3,
+    "at": "2026-12-01T00:17:46.771Z"
+   },
+   {
+    "kind": "assigned",
+    "assignment": {
+     "id": "A3",
+     "thread": "T1",
+     "worker": "worker3",
+     "persona": "",
+     "instructions": "Write smoke files.",
+     "status": "working",
+     "assignedAt": "2026-12-01T00:17:46.845Z"
+    },
+    "seq": 4,
+    "at": "2026-12-01T00:17:46.845Z"
+   },
+   {
+    "kind": "finished",
+    "assignment": {
+     "id": "A1",
+     "thread": "T1",
+     "worker": "worker1",
+     "persona": "",
+     "instructions": "Write smoke files.",
+     "status": "finished",
+     "assignedAt": "2026-12-01T00:17:46.725Z",
+     "finishedAt": "2026-12-01T00:17:46.994Z",
+     "summary": "Patch: 1 files (DECORUM_SMOKE_worker1.md), 188 bytes."
+    },
+    "seq": 5,
+    "at": "2026-12-01T00:17:46.994Z"
+   },
+   {
+    "kind": "finished",
+    "assignment": {
+     "id": "A2",
+     "thread": "T1",
+     "worker": "worker2",
+     "persona": "",
+     "instructions": "Write smoke files.",
+     "status": "finished",
+     "assignedAt": "2026-12-01T00:17:46.771Z",
+     "finishedAt": "2026-12-01T00:17:47.046Z",
+     "summary": "Patch: 1 files (DECORUM_SMOKE_worker2.md), 188 bytes."
+    },
+    "seq": 6,
+    "at": "2026-12-01T00:17:47.046Z"
+   },
+   {
+    "kind": "finished",
+    "assignment": {
+     "id": "A3",
+     "thread": "T1",
+     "worker": "worker3",
+     "persona": "",
+     "instructions": "Write smoke files.",
+     "status": "finished",
+     "assignedAt": "2026-12-01T00:17:46.845Z",
+     "finishedAt": "2026-12-01T00:17:47.095Z",
+     "summary": "Patch: 1 files (DECORUM_SMOKE_worker3.md), 188 bytes."
+    },
+    "seq": 7,
+    "at": "2026-12-01T00:17:47.095Z"
+   },
+   {
+    "kind": "thread_closed",
+    "thread": {
+     "id": "T1",
+     "title": "Workers",
+     "goal": "3 workers each solve the task alone, in their own copy of the repository.",
+     "owner": "aggregator",
+     "participants": [
+      "aggregator",
+      "worker1",
+      "worker2",
+      "worker3"
+     ],
+     "status": "closed",
+     "openedAt": "2026-12-01T00:17:46.678Z",
+     "closedAt": "2026-12-01T00:17:47.095Z",
+     "closingSummary": "3 of 3 answered."
+    },
+    "seq": 8,
+    "at": "2026-12-01T00:17:47.095Z"
+   },
+   {
+    "kind": "thread_opened",
+    "thread": {
+     "id": "T2",
+     "title": "Final patch",
+     "goal": "aggregator reads every report and answers with the final patch.",
+     "owner": "aggregator",
+     "participants": [
+      "aggregator"
+     ],
+     "status": "open",
+     "openedAt": "2026-12-01T00:17:47.096Z"
+    },
+    "seq": 9,
+    "at": "2026-12-01T00:17:47.096Z"
+   },
+   {
+    "kind": "post",
+    "post": {
+     "id": "P1",
+     "thread": "T2",
+     "author": "aggregator",
+     "text": "The reports agree; worker1's patch is the cleanest.\n\n```diff\ndiff --git a/DECORUM_SMOKE_worker1.md b/DECORUM_SMOKE_worker1.md\nnew file mode 100644\nindex 0000000..e2e8593\n--- /dev/null\n+++ b/DECORUM_SMOKE_worker1.md\n@@ -0,0 +1 @@\n+written by worker1\n```",
+     "mentions": [],
+     "at": "2026-12-01T00:17:47.101Z"
+    },
+    "seq": 10,
+    "at": "2026-12-01T00:17:47.101Z"
+   },
+   {
+    "kind": "note",
+    "agent": "runtime",
+    "text": "Applied the final patch (1 files) with git apply; it is worker1's patch.",
+    "seq": 11,
+    "at": "2026-12-01T00:17:47.201Z"
+   },
+   {
+    "kind": "thread_closed",
+    "thread": {
+     "id": "T2",
+     "title": "Final patch",
+     "goal": "aggregator reads every report and answers with the final patch.",
+     "owner": "aggregator",
+     "participants": [
+      "aggregator"
+     ],
+     "status": "closed",
+     "openedAt": "2026-12-01T00:17:47.096Z",
+     "closedAt": "2026-12-01T00:17:47.201Z",
+     "closingSummary": "Applied the final patch (1 files) with git apply; it is worker1's patch."
+    },
+    "seq": 12,
+    "at": "2026-12-01T00:17:47.201Z"
+   }
+  ],
+  "next": 12,
+  "epoch": 0,
+  "agents": [
+   {
+    "name": "aggregator",
+    "role": "aggregator",
+    "model": "faux/authority",
+    "thread": null,
+    "persona": null,
+    "state": "finished",
+    "cost_usd": 0.0,
+    "calls": 2,
+    "actions": [
+     {
+      "tool": "ls",
+      "detail": ".",
+      "at": "2026-12-01T00:17:47.099Z",
+      "forum": false,
+      "result": ".git/ README.md",
+      "error": false
+     }
+    ],
+    "last_text": "The reports agree; worker1's patch is the cleanest. ```diff diff --git a/DECORUM_SMOKE_worker1.md b/DECORUM_SMOKE_worker1.md new file mode 100644 index 0000000..e2e8593 --- /dev/null +++ b/DECORUM_SMOKE_worker1.md @@ -0,0 +1 @@ +written by worker1 ```"
+   },
+   {
+    "name": "worker1",
+    "role": "worker",
+    "model": "faux/worker",
+    "thread": "T1",
+    "persona": "",
+    "state": "finished",
+    "cost_usd": 0.0,
+    "calls": 3,
+    "actions": [
+     {
+      "tool": "write",
+      "detail": "DECORUM_SMOKE_worker1.md",
+      "at": "2026-12-01T00:17:46.860Z",
+      "forum": false,
+      "result": "Successfully wrote to DECORUM_SMOKE_worker1.md",
+      "error": false
+     },
+     {
+      "tool": "bash",
+      "detail": "git add -A && git commit -qm 'worker1: smoke' && git log --oneline -1",
+      "at": "2026-12-01T00:17:46.867Z",
+      "forum": false,
+      "result": "810448d worker1: smoke",
+      "error": false
+     }
+    ],
+    "last_text": "Done: wrote DECORUM_SMOKE_worker1.md."
+   },
+   {
+    "name": "worker2",
+    "role": "worker",
+    "model": "faux/worker",
+    "thread": "T1",
+    "persona": "",
+    "state": "finished",
+    "cost_usd": 0.0,
+    "calls": 3,
+    "actions": [
+     {
+      "tool": "write",
+      "detail": "DECORUM_SMOKE_worker2.md",
+      "at": "2026-12-01T00:17:46.861Z",
+      "forum": false,
+      "result": "Successfully wrote to DECORUM_SMOKE_worker2.md",
+      "error": false
+     },
+     {
+      "tool": "bash",
+      "detail": "git add -A && git commit -qm 'worker2: smoke' && git log --oneline -1",
+      "at": "2026-12-01T00:17:46.868Z",
+      "forum": false,
+      "result": "6e7a5a7 worker2: smoke",
+      "error": false
+     }
+    ],
+    "last_text": "Done: wrote DECORUM_SMOKE_worker2.md."
+   },
+   {
+    "name": "worker3",
+    "role": "worker",
+    "model": "faux/worker",
+    "thread": "T1",
+    "persona": "",
+    "state": "finished",
+    "cost_usd": 0.0,
+    "calls": 3,
+    "actions": [
+     {
+      "tool": "write",
+      "detail": "DECORUM_SMOKE_worker3.md",
+      "at": "2026-12-01T00:17:46.861Z",
+      "forum": false,
+      "result": "Successfully wrote to DECORUM_SMOKE_worker3.md",
+      "error": false
+     },
+     {
+      "tool": "bash",
+      "detail": "git add -A && git commit -qm 'worker3: smoke' && git log --oneline -1",
+      "at": "2026-12-01T00:17:46.869Z",
+      "forum": false,
+      "result": "18db3ae worker3: smoke",
+      "error": false
+     }
+    ],
+    "last_text": "Done: wrote DECORUM_SMOKE_worker3.md."
+   }
+  ]
+ }
+}

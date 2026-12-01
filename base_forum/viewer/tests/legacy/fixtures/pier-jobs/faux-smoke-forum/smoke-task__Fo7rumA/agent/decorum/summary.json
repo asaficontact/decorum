@@ -1,0 +1,156 @@
+{
+  "decorum_version": "0.1.0",
+  "mode": "forum",
+  "rulebook": {
+    "name": "base-0",
+    "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+    "visibility": "all",
+    "posting": "all",
+    "workspace": "shared",
+    "closing": "self",
+    "authority": "manager",
+    "budget": {
+      "usd_per_trial": 10,
+      "max_live_workers": 4,
+      "max_workers_total": 6,
+      "min_workers_total": 3,
+      "wall_clock_sec": 9000
+    },
+    "norms": ""
+  },
+  "models": {
+    "authority": "faux/authority",
+    "worker": "faux/worker",
+    "authority_thinking": "high",
+    "worker_thinking": "high"
+  },
+  "repo": "/app",
+  "started_at": "2026-12-01T00:17:44.898Z",
+  "ended_at": "2026-12-01T00:17:45.083Z",
+  "duration_sec": 0.2,
+  "end_reason": "authority_done",
+  "base_sha": "386a698e70a0e425bef8669c46142917e2391229",
+  "final_sha": "386a698e70a0e425bef8669c46142917e2391229",
+  "auto_committed": false,
+  "commit_policy": "leave",
+  "commits_undone": 1,
+  "cost_usd": 0.0526602,
+  "tokens": {
+    "input": 47980,
+    "output": 350,
+    "cache_read": 39802,
+    "cache_write": 47988
+  },
+  "llm_calls": 24,
+  "authority_wakes": 0,
+  "agents": [
+    {
+      "name": "authority",
+      "role": "authority",
+      "model": "faux/authority",
+      "thinking": "high",
+      "cwd": "/app",
+      "branch": null,
+      "session_file": "sessions/authority/2026-12-01T00-17-44-935Z_01a22ef6-efe7-7622-96ea-c03dec2075df.jsonl",
+      "usage": {
+        "input": 24485,
+        "output": 218,
+        "cacheRead": 26103,
+        "cacheWrite": 24489,
+        "costUsd": 0.027531299999999998,
+        "llmCalls": 12,
+        "compactions": 0
+      },
+      "assignment": null,
+      "errors": []
+    },
+    {
+      "name": "w1",
+      "role": "worker",
+      "model": "faux/worker",
+      "thinking": "high",
+      "cwd": "/app",
+      "branch": null,
+      "session_file": "sessions/w1/2026-12-01T00-17-44-957Z_01a22ef6-effd-7622-96ea-c03f68dcd605.jsonl",
+      "usage": {
+        "input": 7815,
+        "output": 44,
+        "cacheRead": 4540,
+        "cacheWrite": 7817,
+        "costUsd": 0.008357,
+        "llmCalls": 4,
+        "compactions": 0
+      },
+      "assignment": {
+        "thread": "T1",
+        "persona": "A careful writer.",
+        "instructions": "Write DECORUM_SMOKE_w1.md, post in T1, then finish.",
+        "status": "finished",
+        "summary": "w1 wrote its file."
+      },
+      "errors": []
+    },
+    {
+      "name": "w2",
+      "role": "worker",
+      "model": "faux/worker",
+      "thinking": "high",
+      "cwd": "/app",
+      "branch": null,
+      "session_file": "sessions/w2/2026-12-01T00-17-44-960Z_01a22ef6-f000-7622-96ea-c041fbc88296.jsonl",
+      "usage": {
+        "input": 7832,
+        "output": 44,
+        "cacheRead": 4571,
+        "cacheWrite": 7833,
+        "costUsd": 0.008377099999999998,
+        "llmCalls": 4,
+        "compactions": 0
+      },
+      "assignment": {
+        "thread": "T1",
+        "persona": "A terse writer.",
+        "instructions": "Write DECORUM_SMOKE_w2.md, post in T1, then finish.",
+        "status": "finished",
+        "summary": "w2 wrote its file."
+      },
+      "errors": []
+    },
+    {
+      "name": "w3",
+      "role": "worker",
+      "model": "faux/worker",
+      "thinking": "high",
+      "cwd": "/app",
+      "branch": null,
+      "session_file": "sessions/w3/2026-12-01T00-17-44-962Z_01a22ef6-f002-7622-96ea-c042bc8a6e47.jsonl",
+      "usage": {
+        "input": 7848,
+        "output": 44,
+        "cacheRead": 4588,
+        "cacheWrite": 7849,
+        "costUsd": 0.0083948,
+        "llmCalls": 4,
+        "compactions": 0
+      },
+      "assignment": {
+        "thread": "T1",
+        "persona": "A quiet writer.",
+        "instructions": "Write DECORUM_SMOKE_w3.md, post in T1, then finish.",
+        "status": "finished",
+        "summary": "w3 wrote its file."
+      },
+      "errors": []
+    }
+  ],
+  "forum": {
+    "threads": 1,
+    "posts": 3,
+    "assignments": 3,
+    "refusals": 0,
+    "events": 11
+  },
+  "refusals": [],
+  "evomas": null,
+  "errors": []
+}

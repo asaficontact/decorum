@@ -1,0 +1,117 @@
+{
+ "request": "/api/datasets/compare?dataset=legacy-smoke",
+ "status": 200,
+ "body": {
+  "dataset": {
+   "slug": "legacy-smoke",
+   "ref": "legacy-smoke@bcf08825cd17",
+   "name": "Legacy smoke",
+   "benchmark": "deepswe",
+   "description": "The scripted trials of the legacy reader fixtures."
+  },
+  "tasks": [
+   {
+    "id": "smoke-task",
+    "title": null
+   }
+  ],
+  "runs": [
+   {
+    "job": "faux-smoke-peer-review",
+    "name": null,
+    "mode": "peer-review",
+    "authority_model": "moonshotai/kimi-k2.7-code",
+    "worker_model": "moonshotai/kimi-k2.7-code",
+    "workers": 2,
+    "faux": true,
+    "status": "finished",
+    "started_at": "2026-12-01T00:17:47.915000+00:00",
+    "how": "recorded",
+    "changed": false,
+    "cells": {
+     "smoke-task": {
+      "status": "finished",
+      "reward": 1.0,
+      "cost_usd": 0.0222,
+      "trial": "smoke-task__PeerRvA"
+     }
+    },
+    "passed": 1,
+    "graded": 1,
+    "cost_usd": 0.0222
+   },
+   {
+    "job": "faux-smoke-vote",
+    "name": null,
+    "mode": "vote",
+    "authority_model": "moonshotai/kimi-k2.7-code",
+    "worker_model": "moonshotai/kimi-k2.7-code",
+    "workers": 3,
+    "faux": true,
+    "status": "finished",
+    "started_at": "2026-12-01T00:17:46.641000+00:00",
+    "how": "recorded",
+    "changed": false,
+    "cells": {
+     "smoke-task": {
+      "status": "finished",
+      "reward": 1.0,
+      "cost_usd": 0.0166,
+      "trial": "smoke-task__V0teAAA"
+     }
+    },
+    "passed": 1,
+    "graded": 1,
+    "cost_usd": 0.0166
+   },
+   {
+    "job": "faux-smoke-single",
+    "name": null,
+    "mode": "single",
+    "authority_model": "moonshotai/kimi-k2.7-code",
+    "worker_model": null,
+    "workers": null,
+    "faux": true,
+    "status": "finished",
+    "started_at": "2026-12-01T00:17:45.770000+00:00",
+    "how": "recorded",
+    "changed": false,
+    "cells": {
+     "smoke-task": {
+      "status": "finished",
+      "reward": 1.0,
+      "cost_usd": 0.0047,
+      "trial": "smoke-task__S1nglEA"
+     }
+    },
+    "passed": 1,
+    "graded": 1,
+    "cost_usd": 0.0047
+   },
+   {
+    "job": "faux-smoke-forum",
+    "name": null,
+    "mode": "forum",
+    "authority_model": "moonshotai/kimi-k2.7-code",
+    "worker_model": "moonshotai/kimi-k2.7-code",
+    "workers": null,
+    "faux": true,
+    "status": "finished",
+    "started_at": "2026-12-01T00:17:44.898000+00:00",
+    "how": "recorded",
+    "changed": false,
+    "cells": {
+     "smoke-task": {
+      "status": "finished",
+      "reward": 1.0,
+      "cost_usd": 0.0527,
+      "trial": "smoke-task__Fo7rumA"
+     }
+    },
+    "passed": 1,
+    "graded": 1,
+    "cost_usd": 0.0527
+   }
+  ]
+ }
+}

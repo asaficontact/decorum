@@ -1,0 +1,7 @@
+display_title = "Write the smoke files"
+display_description = "Each agent writes and commits its own smoke file."
+language = "markdown"
+repository_url = "https://github.com/example/smoke"
+
+[agent]
+timeout_sec = 3000.0
