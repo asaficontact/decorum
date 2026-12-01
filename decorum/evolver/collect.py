@@ -1,0 +1,1194 @@
+#!/usr/bin/env python3
+"""The collector behind `evaluate.sh` (contracts/cli.md sections 5 to 7; E-15, E-15a, E-16).
+
+    collect.py evaluate <version> <dataset> [flags]     # what evaluate.sh runs: flags and exit codes in cli.md 5
+
+One call evaluates one version on one dataset file. Attempt k of the requested tasks is one launcher job
+(`local`: run_baseline.sh, `prime`: run_prime.py, `faux`: an in-process replay of the contract's fixture trials,
+cli.md 6); its `infra_error` trials are re-run in retry jobs, and a `--resume` launches only what is missing. The
+job folder is watched while the job runs; every trial that finishes is classified by the scoring rules of cli.md
+5.7 and `<out>/results.json` is rewritten atomically. Nothing is copied out of a trial folder.
+
+Exit codes: 0 complete, 3 stopped by a cap, 2 usage or environment error (also a refusal to combine), 1 crash.
+Standard library only; the content hashes come from `loop.hashes`.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import math
+import os
+import platform
+import re
+import secrets
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path, PurePosixPath
+
+from loop import dataset_file, hashes
+
+EVOLVER = Path(__file__).resolve().parent
+TREE = EVOLVER.parents[1]
+FIXTURES = EVOLVER / "contracts" / "fixtures"
+HOOKS = tuple(json.loads((EVOLVER / "contracts" / "hook-effects.json").read_text())["hooks"])
+
+USAGE = ("usage: evaluate.sh <version> <dataset> [--attempts n] [--tasks id,id,...|@file] "
+         "[--mode forum|single|vote|peer-review] [--backend local|prime|faux] [--rule-mode <entry>]... "
+         "[--concurrency n] [--max-cost-usd x] [--abort-after-invalid n] [--retry-infra n] [--resume] [--out dir] "
+         "[--no-manifest-write] [--allow-unlocked] [--dry-run]")
+VALUE_FLAGS = {"--attempts", "--tasks", "--mode", "--backend", "--rule-mode", "--concurrency", "--max-cost-usd",
+               "--abort-after-invalid", "--retry-infra", "--out"}
+SWITCHES = {"--resume", "--no-manifest-write", "--allow-unlocked", "--dry-run"}
+MODES = ("forum", "single", "vote", "peer-review")
+BACKENDS = ("local", "prime", "faux")
+DEFAULT_CONCURRENCY = {"local": 2, "prime": 10, "faux": 1}
+THINKING = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
+# The launcher's model and thinking defaults (B-8). A faux call records them (cli.md 5.3); a real call records
+# what it launched with until the job's config.json says what was used.
+LAUNCHER_DEFAULTS = {"AUTHORITY_MODEL": "moonshotai/kimi-k3", "WORKER_MODEL": "moonshotai/kimi-k2.7-code",
+                     "AUTHORITY_THINKING": "max", "WORKER_THINKING": "high"}
+VERSION_NAME = re.compile(r"v[0-9]{3}-[a-z0-9-]+|c-[a-z0-9-]+")
+RULE_KEY = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*")
+HEX64 = re.compile(r"[0-9a-f]{64}")
+JOB_NAME = re.compile(r"attempt-([1-9][0-9]*)(?:-(retry|resume)-([1-9][0-9]*))?")
+KERNEL_INFRA_REASONS = ("kernel_crash", "signal", "model_api")
+EFFECTS = ("allow", "refuse", "defer", "notify", "route")
+# A place holds a reward when its JSON value at this path is a number (layouts.md 9.4).
+REWARD_PLACES = (("regrade/reward.json", ("reward",), "regrade"),
+                 ("verifier/reward.json", ("reward",), "verifier"),
+                 ("result.json", ("verifier_result", "rewards", "reward"), "pier"))
+POLL_SEC = 2.0
+STOP_GRACE_SEC = 10.0  # the host sends SIGKILL 30 s after SIGTERM (02 EA-16); stop the launcher well before
+SCORING_RULES = """scoring rules (contracts/cli.md 5.7, E-16):
+  reward: regrade/reward.json, then verifier/reward.json, then result.json verifier_result.rewards.reward
+    (faux: the rewards file); a value other than 0 or 1 is logged and the next place is tried
+  validity, the first that holds: summary rule_errors > 0 -> rule_invalid; no kernel_exit.json, no summary.json
+    and a launcher failure -> infra_invalid/sandbox; kernel exit 2 -> config_error; summary missing or unparseable
+    -> no_summary; summary validity infra_invalid -> its infra_reason; no reward -> no_grade; otherwise valid
+  outcome: passed or failed (valid), invalid (rule_invalid: a fail, never retried), infra_error (not in the pass
+    rate; re-run under --retry-infra, only the last run scored, cost summed over every run)
+  pass rate per attempt: passed / (passed + failed + invalid); mean over the attempts with a rate"""
+
+
+class UsageError(Exception):
+    """Exit 2: bad arguments, a missing input, a refused kernel hash, a results folder this call cannot use."""
+
+
+class Refusal(UsageError):
+    """Exit 2 after a trial or job that cannot be combined with the call (cli.md 5.7): nothing more is written."""
+
+
+class Crash(Exception):
+    """Exit 1: the launcher could not start or ended without its trials."""
+
+
+class Terminated(Exception):
+    """SIGTERM, SIGINT or SIGHUP: stop the running launcher job, then exit 1."""
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def read_json(path: Path) -> object:
+    """The parsed file, or None when it is missing or does not parse."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def read_dict(path: Path) -> dict | None:
+    data = read_json(path)
+    return data if isinstance(data, dict) else None
+
+
+def is_number(x: object) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+def amount(x: object) -> float | None:
+    """x when it is a number >= 0 (a cost or a duration), else None."""
+    return x if is_number(x) and x >= 0 else None
+
+
+def write_json_atomic(path: Path, data: object, tmp_dir: Path | None = None) -> None:
+    """Write a whole file or nothing: a temporary file (in `tmp_dir`, default the file's folder), then rename."""
+    fd, tmp = tempfile.mkstemp(dir=tmp_dir or path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def add_costs(a: float | None, b: float | None) -> float | None:
+    return None if a is None and b is None else round((a or 0) + (b or 0), 10)
+
+
+class Log:
+    """The collector's log: standard error, and `<out>/evaluate.log` once the out folder exists."""
+
+    def __init__(self) -> None:
+        self.file = None
+
+    def open(self, path: Path) -> None:
+        self.file = path.open("a", encoding="utf-8")
+
+    def __call__(self, message: str) -> None:
+        line = f"{now()} {message}"
+        print(f"evaluate: {message}", file=sys.stderr, flush=True)
+        if self.file:
+            self.file.write(line + "\n")
+            self.file.flush()
+
+
+# ---------------------------------------------------------------------------------------------------- arguments
+
+
+@dataclass
+class Args:
+    version: str
+    dataset: str
+    values: dict[str, str]
+    rule_modes: list[str]
+    switches: set[str]
+
+
+def parse_args(argv: list[str]) -> Args:
+    """cli.md 1.2: any order; a value is the next argument; only --rule-mode may repeat; --flag=value is refused."""
+    values: dict[str, str] = {}
+    rule_modes: list[str] = []
+    switches: set[str] = set()
+    positional: list[str] = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in VALUE_FLAGS:
+            if i + 1 >= len(argv):
+                raise UsageError(f"{a} needs a value")
+            if a == "--rule-mode":
+                rule_modes.append(argv[i + 1])
+            elif a in values:
+                raise UsageError(f"{a} given twice")
+            else:
+                values[a] = argv[i + 1]
+            i += 2
+            continue
+        if a in SWITCHES:
+            if a in switches:
+                raise UsageError(f"{a} given twice")
+            switches.add(a)
+        elif a.startswith("-"):
+            raise UsageError(f"unknown flag {a}")
+        else:
+            positional.append(a)
+        i += 1
+    if len(positional) != 2:
+        raise UsageError("give exactly two arguments, <version> and <dataset>")
+    return Args(positional[0], positional[1], values, rule_modes, switches)
+
+
+def whole(args: Args, flag: str, default: int | None, minimum: int) -> int | None:
+    v = args.values.get(flag)
+    if v is None:
+        return default
+    if not re.fullmatch(r"[0-9]+", v) or int(v) < minimum:
+        raise UsageError(f"{flag} must be a whole number of at least {minimum}, got {v!r}")
+    return int(v)
+
+
+def choice(args: Args, flag: str, options: tuple[str, ...], default: str) -> str:
+    v = args.values.get(flag, default)
+    if v not in options:
+        raise UsageError(f"{flag} must be one of {', '.join(options)}, got {v!r}")
+    return v
+
+
+# ---------------------------------------------------------------------------------------------------- the call
+
+
+@dataclass
+class Call:
+    """Everything one evaluate.sh call is, after its arguments were checked (cli.md 5)."""
+
+    version_dir: Path
+    version: str
+    version_sha256: str
+    kernel_sha256: str
+    dataset: dataset_file.Dataset
+    tasks: list[str]
+    tasks_requested: list[str] | None
+    mode: str
+    backend: str
+    rule_entries: list[str]
+    rule_mode: str
+    rule_modes: dict[str, str]
+    concurrency: int
+    attempts: int
+    models: dict
+    thinking: dict
+    out: Path
+    retry_infra: int = 0
+    max_cost_usd: float | None = None
+    abort_after_invalid: int | None = None
+    unlocked: bool = False
+    resume: bool = False
+    manifest_write: bool = True
+    dry_run: bool = False
+    rewards: dict[str, list] = field(default_factory=dict)
+
+    @property
+    def results_path(self) -> Path:
+        return self.out / "results.json"
+
+    @property
+    def writes_score(self) -> bool:
+        return self.manifest_write and self.tasks_requested is None
+
+
+def resolve_version(arg: str) -> tuple[Path, str, list[str]]:
+    """The version folder, its name (cli.md 1.2) and its rule keys (the `rules/<key>.ts` files)."""
+    folder = (Path(arg) if "/" in arg else TREE / "decorum" / "versions" / arg).resolve()
+    if not folder.is_dir():
+        raise UsageError(f"no version folder at {folder}")
+    manifest = read_dict(folder / "manifest.json")
+    name = manifest.get("name") if manifest and isinstance(manifest.get("name"), str) else folder.name
+    if not VERSION_NAME.fullmatch(name):
+        raise UsageError(f"{folder}: version name {name!r} matches neither v[0-9]{{3}}-... nor c-...")
+    keys = sorted(p.name[:-3] for p in (folder / "rules").glob("*.ts") if not p.name.endswith(".test.ts"))
+    return folder, name, keys
+
+
+def requested_tasks(spec: str | None, dataset: dataset_file.Dataset) -> list[str] | None:
+    """--tasks id,id,... or @file (one id per line; blank lines and # lines ignored); duplicates dropped."""
+    if spec is None:
+        return None
+    if spec.startswith("@"):
+        try:
+            lines = Path(spec[1:]).read_text(encoding="utf-8").splitlines()
+        except OSError as e:
+            raise UsageError(f"--tasks {spec}: {e}") from None
+        ids = [s.strip() for s in lines if s.strip() and not s.strip().startswith("#")]
+    else:
+        ids = [s.strip() for s in spec.split(",")]
+    if not ids or any(not i for i in ids):
+        raise UsageError(f"--tasks {spec!r}: an empty task id")
+    unknown = [i for i in ids if i not in dataset.tasks]
+    if unknown:
+        raise UsageError(f"--tasks: not in {dataset.ref}: {', '.join(unknown)}")
+    return list(dict.fromkeys(ids))
+
+
+def rule_mode_of(entries: list[str], rule_keys: list[str], mode: str) -> tuple[str, dict[str, str]]:
+    """cli.md 5.2: the `rule_mode` and the `rule_modes` map of the given --rule-mode entries."""
+    describe: list[str] = []
+    for e in entries:
+        if e in ("all=enforce", "all=describe_only"):
+            continue
+        key, _, value = e.partition("=")
+        if value != "describe_only" or not RULE_KEY.fullmatch(key):
+            raise UsageError(f"--rule-mode {e!r}: give all=enforce, all=describe_only or <rule-key>=describe_only")
+        describe.append(key)
+    if "all=enforce" in entries and "all=describe_only" in entries:
+        raise UsageError("--rule-mode all=enforce and all=describe_only together")
+    if mode != "forum" and any(e != "all=enforce" for e in entries):
+        raise UsageError(f"--mode {mode} loads no rule: only --rule-mode all=enforce is accepted")
+    unknown = [k for k in describe if k not in rule_keys]
+    if unknown:
+        raise UsageError(f"--rule-mode: the version has no rule {', '.join(unknown)}")
+    if "all=describe_only" in entries:
+        return "describe_only", {k: "describe_only" for k in rule_keys}
+    if describe:
+        return "per_rule", {k: "describe_only" for k in dict.fromkeys(describe)}
+    return "enforce", {}
+
+
+def check_kernel_lock(kernel_sha256: str, allow_unlocked: bool) -> bool:
+    """cli.md 5.1 for a non-faux backend; returns `unlocked`."""
+    lock_path = EVOLVER / "kernel.lock"
+    if not lock_path.exists():
+        if not allow_unlocked:
+            raise UsageError(f"{lock_path} does not exist; a call without it needs --allow-unlocked")
+        return True
+    lock = read_dict(lock_path)
+    if lock is None or not isinstance(lock.get("kernel_sha256"), str):
+        raise UsageError(f"{lock_path} is unreadable")
+    if lock["kernel_sha256"] != kernel_sha256:
+        raise UsageError(f"refused: hash kernel of this tree is {kernel_sha256}, kernel.lock records "
+                         f"{lock['kernel_sha256']}")
+    return False
+
+
+def launch_models(backend: str, mode: str) -> tuple[dict, dict]:
+    """The models and thinking levels a call launches with (B-8); `member` is null under --mode single."""
+    def setting(name: str) -> str:
+        return (os.environ.get(name) if backend != "faux" else None) or LAUNCHER_DEFAULTS[name]
+
+    single = mode == "single"
+    thinking = {"manager": setting("AUTHORITY_THINKING"), "member": None if single else setting("WORKER_THINKING")}
+    for level in thinking.values():
+        if level is not None and level not in THINKING:
+            raise UsageError(f"thinking level {level!r} is not one of {', '.join(THINKING)}")
+    return ({"manager": setting("AUTHORITY_MODEL"), "member": None if single else setting("WORKER_MODEL")}, thinking)
+
+
+def load_rewards(call: Call) -> dict[str, list]:
+    """cli.md 6.2: the call's task -> entries map of DECORUM_FAUX_REWARDS (empty when unset: every reward 1)."""
+    name = os.environ.get("DECORUM_FAUX_REWARDS")
+    if not name:
+        return {}
+    data = read_json(Path(name))
+    where = f"DECORUM_FAUX_REWARDS {name}"
+    if not isinstance(data, dict):
+        raise UsageError(f"{where}: missing, not JSON, or not an object")
+    for key, tasks in data.items():
+        if key != "*" and not HEX64.fullmatch(key):
+            raise UsageError(f"{where}: top-level key {key!r} is neither a version hash nor \"*\"")
+        if not isinstance(tasks, dict):
+            raise UsageError(f"{where}: {key} must map task ids to lists")
+        for task, entries in tasks.items():
+            if not isinstance(entries, list):
+                raise UsageError(f"{where}: {key} / {task} must be a list, one entry per attempt")
+            for entry in entries:
+                check_reward_entry(entry, f"{where}: {key} / {task}")
+    chosen = data.get(call.version_sha256, data.get("*", {}))
+    if call.mode != "forum":
+        for task in call.tasks:
+            for entry in chosen.get(task, [])[:call.attempts]:
+                if entry == "rule_error" or (isinstance(entry, dict) and "activation" in entry):
+                    raise UsageError(f"{where}: {task}: a rule error or activation override on --mode {call.mode}, "
+                                     "which loads no rule")
+    return chosen
+
+
+def check_reward_entry(entry: object, where: str) -> None:
+    if entry in ("rule_error", "infra_error", "infra_error_once") or (type(entry) is int and entry in (0, 1)):
+        return
+    if not isinstance(entry, dict) or set(entry) - {"reward", "activation", "cost_usd"}:
+        raise UsageError(f"{where}: entry {entry!r} is not 1, 0, \"rule_error\", \"infra_error\", "
+                         "\"infra_error_once\" or {reward, activation?, cost_usd?}")
+    if not (type(entry.get("reward")) is int and entry["reward"] in (0, 1)):
+        raise UsageError(f"{where}: reward must be 0 or 1 in {entry!r}")
+    if "cost_usd" in entry and amount(entry["cost_usd"]) is None:
+        raise UsageError(f"{where}: cost_usd must be a number >= 0 in {entry!r}")
+    activation = entry.get("activation", [])
+    if not isinstance(activation, list):
+        raise UsageError(f"{where}: activation must be a list in {entry!r}")
+    for a in activation:
+        ok = (isinstance(a, dict) and set(a) == {"rule", "hook", "effect", "count"}
+              and isinstance(a["rule"], str) and RULE_KEY.fullmatch(a["rule"]) and a["hook"] in HOOKS
+              and a["effect"] in EFFECTS and type(a["count"]) is int and a["count"] >= 0)
+        if not ok:
+            raise UsageError(f"{where}: activation item {a!r} is not {{rule, hook, effect, count}}")
+
+
+def prepare_call(args: Args) -> Call:
+    """Check everything a call checks before it launches (cli.md 5.5) and build the Call."""
+    attempts = whole(args, "--attempts", 1, 1)
+    mode = choice(args, "--mode", MODES, "forum")
+    backend = choice(args, "--backend", BACKENDS, "local")
+    concurrency = whole(args, "--concurrency", DEFAULT_CONCURRENCY[backend], 1)
+    retry_infra = whole(args, "--retry-infra", 0, 0)
+    abort_after = whole(args, "--abort-after-invalid", None, 0)
+    max_cost = args.values.get("--max-cost-usd")
+    if max_cost is not None:
+        if not re.fullmatch(r"[0-9]+(\.[0-9]+)?", max_cost):
+            raise UsageError(f"--max-cost-usd must be a number of dollars >= 0, got {max_cost!r}")
+        max_cost = float(max_cost)
+    resume = "--resume" in args.switches
+    if resume and "--out" not in args.values:
+        raise UsageError("--resume needs --out")
+
+    version_dir, version, rule_keys = resolve_version(args.version)
+    try:
+        dataset = dataset_file.load(Path(args.dataset).resolve())
+    except dataset_file.DatasetError as e:
+        raise UsageError(str(e)) from None
+    tasks_requested = requested_tasks(args.values.get("--tasks"), dataset)
+    rule_mode, rule_modes = rule_mode_of(args.rule_modes, rule_keys, mode)
+    try:
+        version_sha256 = hashes.hash_version(version_dir)
+        kernel_sha256 = hashes.hash_kernel(TREE / "decorum")
+    except Exception as e:  # the reference implementation's HashError: a link or other non-regular file
+        raise UsageError(f"cannot hash: {e}") from None
+    unlocked = backend != "faux" and check_kernel_lock(kernel_sha256, "--allow-unlocked" in args.switches)
+    models, thinking = launch_models(backend, mode)
+    if "--out" in args.values:
+        out = Path(args.values["--out"]).resolve()
+    else:
+        out = EVOLVER / "results" / version / dataset.ref / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    if not resume and (out / "results.json").exists():
+        raise UsageError(f"{out} already holds a results.json (use another --out, or --resume)")
+    call = Call(version_dir=version_dir, version=version, version_sha256=version_sha256, kernel_sha256=kernel_sha256,
+                dataset=dataset, tasks=tasks_requested or list(dataset.tasks), tasks_requested=tasks_requested,
+                mode=mode, backend=backend, rule_entries=args.rule_modes, rule_mode=rule_mode, rule_modes=rule_modes,
+                concurrency=concurrency, attempts=attempts, models=models, thinking=thinking, out=out,
+                retry_infra=retry_infra, max_cost_usd=max_cost, abort_after_invalid=abort_after, unlocked=unlocked,
+                resume=resume, manifest_write="--no-manifest-write" not in args.switches,
+                dry_run="--dry-run" in args.switches)
+    if backend == "faux":
+        call.rewards = load_rewards(call)
+    if call.writes_score and not isinstance((read_dict(version_dir / "manifest.json") or {}).get("scores"), list):
+        raise UsageError(f"{version_dir}/manifest.json has no scores list to append to (or give --no-manifest-write)")
+    return call
+
+
+# ---------------------------------------------------------------------------------------------------- scoring
+
+
+@dataclass
+class Run:
+    """One run of one task: a finished trial folder, classified (cli.md 5.7)."""
+
+    task: str
+    trial_dir: Path
+    reward: int | None
+    grade_source: str | None
+    validity: str
+    infra_reason: str | None
+    rule_errors: int | None
+    end_reason: str | None
+    cost_usd: float | None
+    duration_sec: float | None
+    summary: dict | None
+
+    @property
+    def outcome(self) -> str:
+        if self.validity == "rule_invalid":
+            return "invalid"
+        if self.validity == "infra_invalid":
+            return "infra_error"
+        return "passed" if self.reward == 1 else "failed"
+
+    def as_trial(self) -> dict:
+        return {"task": self.task, "trial_dir": str(self.trial_dir), "reward": self.reward, "outcome": self.outcome,
+                "valid": self.validity == "valid", "validity": self.validity, "infra_reason": self.infra_reason,
+                "infra_retries": 0, "rule_errors": self.rule_errors, "end_reason": self.end_reason,
+                "cost_usd": self.cost_usd, "duration_sec": self.duration_sec, "grade_source": self.grade_source}
+
+
+def trial_task(trial: Path) -> str | None:
+    """The task id of a trial folder: the base name of config.json `task.path` (layouts.md 8.1)."""
+    task = (read_dict(trial / "config.json") or {}).get("task")
+    path = task.get("path") if isinstance(task, dict) else None
+    return PurePosixPath(path).name if isinstance(path, str) and path else None
+
+
+def reward_of(trial: Path, log: Log) -> tuple[int | None, str | None]:
+    """layouts.md 9.4: the first place holding a number; only 0 and 1 count, other numbers are logged."""
+    for rel, path, source in REWARD_PLACES:
+        x = read_json(trial / rel)
+        for key in path:
+            x = x.get(key) if isinstance(x, dict) else None
+        if is_number(x):
+            if x in (0, 1):
+                return int(x), source
+            log(f"{trial}: {rel} holds reward {x!r}, which is neither 0 nor 1; trying the next place")
+    return None, None
+
+
+def seconds_between(start: object, end: object) -> float | None:
+    try:
+        d = (datetime.fromisoformat(str(end)) - datetime.fromisoformat(str(start))).total_seconds()
+    except ValueError:
+        return None
+    return d if d >= 0 else None
+
+
+def score_run(trial: Path, task: str, mode: str, log: Log, grade: tuple[int | None, str | None] | None = None) -> Run:
+    """Classify one finished trial folder by the ordered checks of cli.md 5.7 (layouts.md 8.5 for the record).
+
+    `grade` is the faux backend's (reward, "faux"); otherwise the reward places are read. A trial without
+    result.json is only ever scored after its job ended, so a missing result.json means the job ended without it.
+    """
+    decorum = trial / "agent" / "decorum"
+    summary = read_dict(decorum / "summary.json")
+    kernel_exit = read_dict(decorum / "kernel_exit.json")
+    result = read_dict(trial / "result.json")
+    reward, source = grade if grade is not None else reward_of(trial, log)
+    rule_errors = None
+    if summary is not None:  # a comparison mode loads no rule: its rule_errors is 0 (cli.md 5.7)
+        n = summary.get("rule_errors")
+        rule_errors = n if mode == "forum" and type(n) is int and n >= 0 else 0
+    launcher_failed = not (trial / "result.json").exists() or (result or {}).get("exception_info") is not None
+    reason = None
+    if rule_errors:
+        validity = "rule_invalid"
+    elif not (decorum / "kernel_exit.json").exists() and not (decorum / "summary.json").exists() and launcher_failed:
+        validity, reason = "infra_invalid", "sandbox"
+    elif kernel_exit is not None and kernel_exit.get("exit_code") == 2:
+        validity, reason = "infra_invalid", "config_error"
+    elif summary is None:
+        validity, reason = "infra_invalid", "no_summary"
+    elif summary.get("validity") == "infra_invalid":
+        validity, reason = "infra_invalid", summary.get("infra_reason")
+        if reason not in KERNEL_INFRA_REASONS:
+            log(f"{trial}: summary.json infra_reason {reason!r} is not a kernel reason; recorded as no_summary")
+            reason = "no_summary"
+    elif reward is None:
+        validity, reason = "infra_invalid", "no_grade"
+    else:
+        validity = "valid"
+    agent_result = (result or {}).get("agent_result")
+    cost = amount((summary or {}).get("cost_usd"))
+    if cost is None and isinstance(agent_result, dict):
+        cost = amount(agent_result.get("cost_usd"))
+    duration = amount((summary or {}).get("duration_sec"))
+    if duration is None and result is not None:
+        duration = seconds_between(result.get("started_at"), result.get("finished_at"))
+    end_reason = (summary or {}).get("end_reason")
+    return Run(task=task, trial_dir=decorum, reward=reward, grade_source=source if reward is not None else None,
+               validity=validity, infra_reason=reason, rule_errors=rule_errors,
+               end_reason=end_reason if isinstance(end_reason, str) and end_reason else None,
+               cost_usd=cost, duration_sec=duration, summary=summary)
+
+
+def summary_models(summary: dict) -> tuple[dict, dict] | None:
+    """The models and thinking levels a summary names: schema 2 (manager, member) or schema 1 (authority, worker)."""
+    m = summary.get("models")
+    if not isinstance(m, dict):
+        return None
+    for lead, member in (("manager", "member"), ("authority", "worker")):
+        if lead in m:
+            return ({"manager": m.get(lead), "member": m.get(member)},
+                    {"manager": m.get(f"{lead}_thinking"), "member": m.get(f"{member}_thinking")})
+    return None
+
+
+def summarize(attempts: list[dict], tasks_requested: list[str] | None) -> dict:
+    """The `summary` block of results.json (cli.md 5.7)."""
+    rates = []
+    for a in attempts:
+        c = Counter(t["outcome"] for t in a["trials"])
+        scored = c["passed"] + c["failed"] + c["invalid"]
+        rates.append(c["passed"] / scored if scored else None)
+    known = [r for r in rates if r is not None]
+    trials = [t for a in attempts for t in a["trials"]]
+    by_task: dict[str, set[str]] = {}
+    for t in trials:
+        by_task.setdefault(t["task"], set()).add(t["outcome"])
+    flagged = [] if tasks_requested is not None else [
+        a["attempt"] for a in attempts
+        if a["trials"] and sum(t["outcome"] == "infra_error" for t in a["trials"]) > 0.1 * len(a["trials"])]
+    return {"pass_rate_per_attempt": rates,
+            "mean": sum(known) / len(known) if known else None,
+            "tasks_that_flipped": sum("passed" in s and bool(s & {"failed", "invalid"}) for s in by_task.values()),
+            "invalid": sum(t["outcome"] == "invalid" for t in trials),
+            "infra_errors": sum(t["outcome"] == "infra_error" for t in trials),
+            "cost_usd": round(sum(t["cost_usd"] or 0 for t in trials), 10),
+            "infra_flagged_attempts": flagged}
+
+
+# ---------------------------------------------------------------------------------------------------- job folders
+
+
+def job_order(name: str) -> tuple[int, int, int] | None:
+    """(attempt, 0 for a first or resume job else 1, retry number): the order a task's runs were made in."""
+    m = JOB_NAME.fullmatch(name)
+    if not m:
+        return None
+    return int(m[1]), int(m[2] == "retry"), int(m[3] or 0)
+
+
+def trial_folders(job_dir: Path) -> list[tuple[str, Path]]:
+    """(task, folder) of every trial folder of a job: a direct subfolder, not hidden, with config.json task.path."""
+    found = []
+    for p in sorted(job_dir.iterdir()) if job_dir.is_dir() else []:
+        if p.is_dir() and not p.name.startswith("."):
+            task = trial_task(p)
+            if task:
+                found.append((task, p))
+    return found
+
+
+def finished_trials(job_dir: Path, job_ended: bool) -> list[tuple[str, Path]]:
+    """Trial folders that hold a parseable result.json, and after a job's normal end every trial folder."""
+    return [(task, p) for task, p in trial_folders(job_dir) if job_ended or read_dict(p / "result.json") is not None]
+
+
+# ---------------------------------------------------------------------------------------------------- faux backend
+
+
+@dataclass
+class FauxSpec:
+    """One faux run: `valid`, `rule_error` (a copy of trial-rule-error/) or `infra` (no summary, no reward)."""
+
+    kind: str
+    reward: int | None
+    activation: list = field(default_factory=list)
+    cost_usd: float = 0
+
+
+def faux_spec(rewards: dict[str, list], task: str, attempt: int, retry: bool) -> FauxSpec:
+    """cli.md 6.2: entry `attempt` of the task's list, 1 when unlisted; `infra_error_once` is 1 in a retry job."""
+    entries = rewards.get(task, [])
+    entry = entries[attempt - 1] if attempt <= len(entries) else 1
+    if entry == "infra_error_once":
+        entry = 1 if retry else "infra_error"
+    if entry == "infra_error":
+        return FauxSpec("infra", None)
+    if entry == "rule_error":
+        return FauxSpec("rule_error", 0)
+    if isinstance(entry, dict):
+        return FauxSpec("valid", entry["reward"], entry.get("activation", []), entry.get("cost_usd", 0))
+    return FauxSpec("valid", entry)
+
+
+def comparison_summary(fixture: dict, call: Call, cost: float) -> dict:
+    """The schema 1 summary a single, vote or peer-review trial writes (TR-2, TR-7; cli.md 6.1)."""
+    return {"mode": call.mode, "valid": True, "validity": "valid", "infra_reason": None,
+            "end_reason": fixture["end_reason"], "cost_usd": cost, "duration_sec": fixture["duration_sec"],
+            "models": {"authority": call.models["manager"], "worker": call.models["member"],
+                       "authority_thinking": call.thinking["manager"], "worker_thinking": call.thinking["member"]}}
+
+
+def apply_activation(summary: dict, activation: list) -> None:
+    """Each item sets rules.<rule>.by_hook.<hook>.<effect> to count, creating what is absent (cli.md 6.2)."""
+    for a in activation:
+        rule = summary["rules"].setdefault(a["rule"], {"enforcement": "prevented", "chars": 0, "max_handler_ms": 0,
+                                                        "errors": 0, "probe_evaluations": 0, "by_hook": {}})
+        counts = rule["by_hook"].setdefault(a["hook"], {"evaluations": a["count"], **{e: 0 for e in EFFECTS},
+                                                        "errors": 0})
+        counts[a["effect"]] = a["count"]
+
+
+def write_faux_trial(job_dir: Path, task: str, spec: FauxSpec, call: Call) -> Path:
+    """Copy a fixture trial into the job folder as the trial of `task` (cli.md 6.1); the folder appears whole."""
+    name = f"{task[:32]}__{secrets.token_hex(4)[:7]}"
+    tmp = job_dir / f".{name}.tmp"
+    shutil.copytree(FIXTURES / ("trial-rule-error" if spec.kind == "rule_error" else "trial-decisions"), tmp)
+    task_path = str(PurePosixPath("/faux/tasks") / task)
+    config = read_dict(tmp / "config.json")
+    config["task"]["path"] = task_path
+    result = read_dict(tmp / "result.json")
+    result["task_name"] = task
+    result["config"]["task"]["path"] = task_path
+    result["agent_result"] = {"cost_usd": spec.cost_usd}
+    summary_path = tmp / "agent" / "decorum" / "summary.json"
+    if spec.kind == "infra":
+        summary_path.unlink()
+        (tmp / "verifier" / "reward.json").unlink()
+        result["verifier_result"] = None
+    else:
+        summary = read_dict(summary_path)
+        if call.mode == "forum":
+            summary["version"].update(name=call.version, sha256=call.version_sha256)
+            summary["kernel"]["sha256"] = call.kernel_sha256
+            summary.update(mode=call.mode, rule_mode=call.rule_mode, rule_modes=call.rule_modes, cost_usd=spec.cost_usd)
+            apply_activation(summary, spec.activation)
+        else:
+            summary = comparison_summary(summary, call, spec.cost_usd)
+        write_json_atomic(summary_path, summary)
+        reward = read_dict(tmp / "verifier" / "reward.json")
+        reward["reward"] = spec.reward
+        write_json_atomic(tmp / "verifier" / "reward.json", reward)
+        result["verifier_result"] = {"rewards": {"reward": spec.reward}}
+    write_json_atomic(tmp / "config.json", config)
+    write_json_atomic(tmp / "result.json", result)
+    final = job_dir / name
+    os.rename(tmp, final)
+    return final
+
+
+class FauxJob:
+    """A faux job folder `<out>/jobs/<job>/` laid out as a launcher job; one trial is written per `advance`."""
+
+    def __init__(self, call: Call, job_dir: Path, attempt: int, tasks: list[str]) -> None:
+        self.call, self.dir, self.attempt, self.queue = call, job_dir, attempt, list(tasks)
+        self.retry = "-retry-" in job_dir.name
+        self.killed = self.closed = False
+        self.started_at = now()
+        job_dir.mkdir(parents=True)
+        decorum = {"schema_version": 1, "version": call.version, "version_dir": str(call.version_dir),
+                   "version_sha256": call.version_sha256, "kernel_sha256": call.kernel_sha256, "mode": call.mode,
+                   "rule_mode": call.rule_mode, "rule_modes": call.rule_modes, "overrides": {},
+                   "dataset": call.dataset.ref, "tasks": tasks, "backend": "faux", "concurrency": call.concurrency,
+                   "models": call.models, "thinking": call.thinking, "host_arch": platform.machine() or "unknown",
+                   "pi_version": "faux", "task_images": {t: None for t in tasks}, "created_at": self.started_at}
+        write_json_atomic(job_dir / "config.json", {"backend": "faux", "job_name": job_dir.name, "decorum": decorum})
+
+    def running(self) -> bool:
+        return bool(self.queue) and not self.killed
+
+    def advance(self) -> None:
+        task = self.queue.pop(0)
+        write_faux_trial(self.dir, task, faux_spec(self.call.rewards, task, self.attempt, self.retry), self.call)
+
+    def stop(self) -> None:
+        if self.closed:
+            return
+        self.killed, self.closed = bool(self.queue), True
+        n = len(trial_folders(self.dir))
+        write_json_atomic(self.dir / "result.json", {"started_at": self.started_at, "finished_at": now(),
+                                                     "n_total_trials": n})
+
+
+# ---------------------------------------------------------------------------------------------------- launchers
+
+
+def launcher_argv(call: Call) -> list[str]:
+    """The entry point of cli.md 7.4."""
+    if call.backend == "local":
+        return [str(TREE / "base_forum" / "scripts" / "run_baseline.sh")]
+    python = os.environ.get("DECORUM_PRIME_PYTHON") or str(TREE / "base_forum" / ".venv-prime" / "bin" / "python")
+    return [python, str(TREE / "base_forum" / "scripts" / "run_prime.py")]
+
+
+def launcher_settings(call: Call, job: str, tasks: list[str]) -> dict[str, str]:
+    """The settings of cli.md 7.2 for one job, in the table's order, and MODE (7.4)."""
+    settings = {"VERSION": str(call.version_dir), "DATASET": str(call.dataset.path)}
+    if tasks != list(call.dataset.tasks):
+        settings["TASK_IDS"] = ",".join(tasks)
+    settings.update(CONCURRENCY=str(call.concurrency), RULE_MODE=" ".join(call.rule_entries) or "all=enforce",
+                    JOBS_DIR=str(call.out / "jobs"), JOB_NAME=job, MODE=call.mode)
+    return settings
+
+
+def launch_line(settings: dict[str, str], argv: list[str]) -> str:
+    return "launch: " + " ".join([f"{k}={shlex.quote(v)}" for k, v in settings.items()] + [shlex.quote(a) for a in argv])
+
+
+def launcher_env(settings: dict[str, str], dry_run: bool) -> dict[str, str]:
+    """The caller's environment, passed through, with only the launcher settings of this job set."""
+    env = {k: v for k, v in os.environ.items() if k not in ("TASK_IDS", "DRY_RUN")}
+    env.update(settings)
+    if dry_run:
+        env["DRY_RUN"] = "1"
+    return env
+
+
+class LauncherJob:
+    """A launcher process in its own process group, so the whole job can be ended (cli.md 5.4)."""
+
+    def __init__(self, argv: list[str], env: dict[str, str], job_dir: Path) -> None:
+        self.dir = job_dir
+        self.killed = False
+        try:
+            self.proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=2, stderr=2,
+                                         start_new_session=True)
+        except OSError as e:
+            raise Crash(f"the launcher cannot be started: {e}") from None
+
+    def running(self) -> bool:
+        return self.proc.poll() is None
+
+    def advance(self) -> None:
+        time.sleep(POLL_SEC)
+
+    def stop(self) -> None:
+        """End what is left of the job's process group: SIGTERM, then SIGKILL after the grace period."""
+        self.killed = self.killed or self.running()
+        deadline = time.monotonic() + STOP_GRACE_SEC
+        sig = signal.SIGTERM
+        while True:
+            try:
+                os.killpg(self.proc.pid, sig)
+            except ProcessLookupError:  # no process of the group is left
+                break
+            self.proc.poll()  # reap the leader, so a dead leader does not keep the group alive
+            if time.monotonic() >= deadline:
+                sig = signal.SIGKILL
+            elif sig == signal.SIGTERM:
+                sig = 0  # from now on only probe until the deadline
+            time.sleep(0.1)
+        self.proc.wait()
+
+
+# ---------------------------------------------------------------------------------------------------- one call
+
+
+class Evaluation:
+    """The state of one call: its results.json, kept in memory and rewritten after every change (cli.md 5.3)."""
+
+    def __init__(self, call: Call, log: Log) -> None:
+        self.call, self.log = call, log
+        self.jobs_dir = call.out / "jobs"
+        self.stopped: str | None = None
+        self.accounted: set[Path] = set()  # trial folders whose run is in results.json (or was replaced there)
+        self.checked_configs: set[Path] = set()
+        self.limits: object = None
+        self.models_known = False
+        self.results = {
+            "schema_version": 1, "complete": False, "stopped": None, "unlocked": call.unlocked,
+            "version": call.version, "version_sha256": call.version_sha256, "kernel_sha256": call.kernel_sha256,
+            "dataset": call.dataset.ref, "tasks_requested": call.tasks_requested, "mode": call.mode,
+            "rule_mode": call.rule_mode, "rule_modes": call.rule_modes, "backend": call.backend,
+            "concurrency": call.concurrency, "models": call.models, "thinking": call.thinking, "attempts": [],
+            "summary": summarize([], call.tasks_requested)}
+
+    # ------------------------------------------------------------------------------------------ results.json
+
+    def write(self) -> None:
+        if self.call.dry_run:
+            return
+        self.results["summary"] = summarize(self.results["attempts"], self.call.tasks_requested)
+        write_json_atomic(self.call.results_path, self.results)
+
+    def entry(self, attempt: int) -> dict | None:
+        return next((a for a in self.results["attempts"] if a["attempt"] == attempt), None)
+
+    def pending_retry(self, trial: dict) -> bool:
+        return trial["outcome"] == "infra_error" and trial["infra_retries"] < self.call.retry_infra
+
+    def record(self, attempt: int, run: Run) -> None:
+        """Add a run as the task's trial, or as the next run of an infra_error trial awaiting a retry."""
+        trials = self.entry(attempt)["trials"]
+        trial = run.as_trial()
+        old = next((t for t in trials if t["task"] == run.task), None)
+        if old is not None:
+            if not self.pending_retry(old):
+                self.log(f"{run.trial_dir.parents[1]}: task {run.task} of attempt {attempt} already has its final "
+                         "trial; this run is not scored")
+                return
+            trials.remove(old)
+            trial["infra_retries"] = old["infra_retries"] + 1
+            trial["cost_usd"] = add_costs(old["cost_usd"], trial["cost_usd"])
+        trials.append(trial)
+        self.log(f"attempt {attempt} {run.task}: {trial['outcome']}"
+                 + (f" ({run.infra_reason})" if run.infra_reason else "") + f", run {trial['infra_retries'] + 1}")
+
+    # ------------------------------------------------------------------------------------------ combining
+
+    def adopt_or_compare_models(self, models: dict, thinking: dict, where: str) -> None:
+        if not self.models_known:
+            self.results["models"], self.results["thinking"] = models, thinking
+            self.models_known = True
+        elif (models, thinking) != (self.results["models"], self.results["thinking"]):
+            raise Refusal(f"{where} names models {models} {thinking}, the call {self.results['models']} "
+                          f"{self.results['thinking']}: refused to combine")
+
+    def check_summary(self, summary: dict | None, where: str) -> None:
+        """Refuse a trial whose summary names other hashes, rule mode, models or limits than the call."""
+        if summary is None:
+            return
+        named = {key: summary[key] for key in ("rule_mode", "rule_modes") if key in summary}
+        for key, part in (("version_sha256", "version"), ("kernel_sha256", "kernel")):
+            if isinstance(summary.get(part), dict) and "sha256" in summary[part]:
+                named[key] = summary[part]["sha256"]
+        for key, value in named.items():
+            if value != self.results[key]:
+                raise Refusal(f"{where} names {key} {value!r}, the call {self.results[key]!r}: refused to combine")
+        models = summary_models(summary)
+        if models:
+            self.adopt_or_compare_models(*models, where)
+        limits = (summary.get("rulebook") or {}).get("limits") if isinstance(summary.get("rulebook"), dict) else None
+        if limits is not None:
+            if self.limits is None:
+                self.limits = limits
+            elif limits != self.limits:
+                raise Refusal(f"{where} has limits {limits}, earlier trials {self.limits}: refused to combine")
+
+    def check_job_config(self, job_dir: Path) -> None:
+        """The job's B-6 record, once the launcher wrote it, must name this call (layouts.md 9.3)."""
+        if job_dir in self.checked_configs:
+            return
+        decorum = (read_dict(job_dir / "config.json") or {}).get("decorum")
+        if not isinstance(decorum, dict):
+            return
+        self.checked_configs.add(job_dir)
+        for key in ("version_sha256", "kernel_sha256", "mode", "rule_mode", "rule_modes", "dataset"):
+            if decorum.get(key) != self.results[key]:
+                raise Refusal(f"job {job_dir.name} config.json names {key} {decorum.get(key)!r}, the call "
+                              f"{self.results[key]!r}: refused to combine")
+        self.adopt_or_compare_models(decorum.get("models"), decorum.get("thinking"), f"job {job_dir.name} config.json")
+
+    # ------------------------------------------------------------------------------------------ collecting
+
+    def collect(self, attempt: int, task: str, trial: Path) -> None:
+        self.accounted.add(trial)
+        if task not in self.call.tasks:
+            self.log(f"{trial}: task {task} is not a task of this call; not scored")
+            return
+        grade = None
+        if self.call.backend == "faux":
+            spec = faux_spec(self.call.rewards, task, attempt, "-retry-" in trial.parent.name)
+            grade = (spec.reward, "faux" if spec.reward is not None else None)
+        run = score_run(trial, task, self.call.mode, self.log, grade)
+        self.check_summary(run.summary, str(trial))
+        self.record(attempt, run)
+        self.write()
+        self.check_caps()
+
+    def sweep(self, attempt: int, job_dir: Path, job_ended: bool) -> list[str]:
+        """Collect every finished trial of a job not yet accounted for, in the call's task order."""
+        self.check_job_config(job_dir)
+        order = {t: i for i, t in enumerate(self.call.tasks)}
+        new = sorted(((t, p) for t, p in finished_trials(job_dir, job_ended) if p not in self.accounted),
+                     key=lambda tp: (order.get(tp[0], len(order)), tp[1].name))
+        for task, trial in new:
+            self.collect(attempt, task, trial)
+        return [t for t, _ in new]
+
+    def jobs_of(self, attempt: int) -> list[Path]:
+        """The job folders of an attempt in the order a task's runs were made in."""
+        jobs = [(job_order(p.name), p) for p in self.jobs_dir.iterdir()] if self.jobs_dir.is_dir() else []
+        return [p for o, p in sorted((o, p) for o, p in jobs if o and o[0] == attempt)]
+
+    def next_job_name(self, attempt: int, kind: str) -> str:
+        used = {job_order(p.name)[2] for p in self.jobs_of(attempt) if f"-{kind}-" in p.name}
+        return f"attempt-{attempt}-{kind}-{next(r for r in range(1, len(used) + 2) if r not in used)}"
+
+    def reconcile(self) -> None:
+        """--resume: account for the runs results.json holds, then collect the finished runs it lacks (cli.md 5.4)."""
+        self.models_known = any(a["trials"] for a in self.results["attempts"])
+        for a in self.results["attempts"]:
+            for t in a["trials"]:
+                self.check_summary(read_dict(Path(t["trial_dir"]) / "summary.json"), t["trial_dir"])
+            runs: dict[str, list[Path]] = {}
+            for job in self.jobs_of(a["attempt"]):
+                for task, p in finished_trials(job, job_ended=False):
+                    runs.setdefault(task, []).append(p)
+            recorded = {t["task"]: 1 + t["infra_retries"] for t in a["trials"]}
+            for task, paths in runs.items():
+                self.accounted.update(paths[:recorded.get(task, 0)])
+            for job in self.jobs_of(a["attempt"]):
+                self.sweep(a["attempt"], job, job_ended=False)
+
+    # ------------------------------------------------------------------------------------------ caps
+
+    def check_caps(self) -> bool:
+        """Set `stopped` once a cap is reached (cli.md 5.4); True when the call is stopped."""
+        if self.stopped is None:
+            c = self.call
+            trials = [t for a in self.results["attempts"] for t in a["trials"]]
+            bad = sum(t["outcome"] == "invalid" or (t["outcome"] == "infra_error" and not self.pending_retry(t))
+                      for t in trials)
+            if c.max_cost_usd is not None and summarize(self.results["attempts"], None)["cost_usd"] >= c.max_cost_usd:
+                self.stopped = "max_cost"
+            elif c.abort_after_invalid is not None and bad > c.abort_after_invalid:
+                self.stopped = "too_many_invalid"
+            if self.stopped:
+                self.log(f"stopped: {self.stopped}")
+        return self.stopped is not None
+
+    # ------------------------------------------------------------------------------------------ running
+
+    def plan(self, attempt: int, prime_resumed: bool) -> tuple[str, list[str], bool] | None:
+        """The next job of an attempt: (job name, tasks, prime resume?), or None when the attempt is complete."""
+        entry = self.entry(attempt)
+        if entry is None:
+            return f"attempt-{attempt}", self.call.tasks, False
+        have = {t["task"]: t for t in entry["trials"]}
+        missing = [t for t in self.call.tasks if t not in have]
+        if missing:
+            last = self.jobs_of(attempt)[-1:] if self.call.backend == "prime" and not prime_resumed else []
+            if last and (last[0] / "config.json").exists():
+                return last[0].name, missing, True
+            return self.next_job_name(attempt, "resume"), missing, False
+        pending = [t for t in self.call.tasks if self.pending_retry(have[t])]
+        if pending:
+            return self.next_job_name(attempt, "retry"), pending, False
+        return None
+
+    def start(self, attempt: int, job: str, tasks: list[str], prime_resume: bool) -> FauxJob | LauncherJob:
+        if self.entry(attempt) is None:
+            self.results["attempts"].append({"attempt": attempt, "job": job, "started_at": now(), "complete": False,
+                                             "trials": []})
+        self.write()
+        self.log(f"job {job}: attempt {attempt}, {len(tasks)} task(s)" + (" (Prime resume)" if prime_resume else ""))
+        job_dir = self.jobs_dir / job
+        if self.call.backend == "faux":
+            return FauxJob(self.call, job_dir, attempt, tasks)
+        if prime_resume:
+            return LauncherJob(launcher_argv(self.call) + ["--resume", str(job_dir)], launcher_env({}, dry_run=False),
+                               job_dir)
+        settings = launcher_settings(self.call, job, tasks)
+        return LauncherJob(launcher_argv(self.call), launcher_env(settings, dry_run=False), job_dir)
+
+    def watch(self, attempt: int, job: FauxJob | LauncherJob) -> list[str]:
+        """Collect a job's trials as they finish; end the job on a cap (cli.md 5.4). Returns the tasks collected."""
+        collected: list[str] = []
+        draining: set[Path] | None = None  # the trials that were running when the cost cap was reached
+        try:
+            while True:
+                running = job.running()
+                collected += self.sweep(attempt, job.dir, job_ended=not running and not job.killed)
+                if not running:
+                    return collected
+                if self.stopped == "max_cost" and draining is None:
+                    draining = {p for _, p in trial_folders(job.dir) if p not in self.accounted}
+                if self.stopped == "too_many_invalid" or (draining is not None and draining <= self.accounted):
+                    job.stop()
+                else:
+                    job.advance()
+        finally:
+            job.stop()
+
+    def run_attempt(self, attempt: int) -> None:
+        prime_resumed = False
+        while True:
+            planned = self.plan(attempt, prime_resumed)
+            if planned is None:
+                self.entry(attempt)["complete"] = True
+                self.write()
+                return
+            if self.check_caps():
+                return
+            name, tasks, prime_resume = planned
+            prime_resumed = prime_resumed or prime_resume
+            job = self.start(attempt, name, tasks, prime_resume)
+            collected = self.watch(attempt, job)
+            if self.stopped:
+                return
+            lost = [t for t in tasks if t not in collected]
+            if lost and not prime_resume:
+                raise Crash(f"job {name} ended without trials for {', '.join(lost)}")
+
+    def run(self) -> int:
+        c = self.call
+        if c.resume and c.results_path.exists():
+            if self.load_recorded():
+                return 0
+        c.out.mkdir(parents=True, exist_ok=True)
+        self.log.open(c.out / "evaluate.log")
+        self.log(f"evaluate {c.version} ({c.version_sha256[:12]}) on {c.dataset.ref}, backend {c.backend}, mode "
+                 f"{c.mode}, rule mode {c.rule_mode}, {c.attempts} attempt(s) of {len(c.tasks)} task(s); out {c.out}")
+        self.log(SCORING_RULES)
+        if c.resume and c.results_path.exists():
+            for stale in c.out.glob(".results.json.*.tmp"):
+                stale.unlink()
+            self.reconcile()
+        for attempt in range(1, c.attempts + 1):
+            self.run_attempt(attempt)
+            if self.stopped:
+                break
+        return self.finish()
+
+    def load_recorded(self) -> bool:
+        """--resume on a results.json: check it can be combined with this call; True when it is complete."""
+        c = self.call
+        recorded = read_dict(c.results_path)
+        if recorded is None or recorded.get("schema_version") != 1:
+            raise UsageError(f"{c.results_path} is not a results.json this call can resume")
+        for key in ("version_sha256", "kernel_sha256", "dataset", "mode", "rule_mode", "rule_modes", "backend",
+                    "tasks_requested"):
+            if recorded.get(key) != self.results[key]:
+                raise UsageError(f"--resume: {c.results_path} has {key} {recorded.get(key)!r}, this call "
+                                 f"{self.results[key]!r}")
+        if len(recorded.get("attempts", [])) > c.attempts:
+            raise UsageError(f"--resume: {c.results_path} has more attempts than --attempts {c.attempts}")
+        if recorded.get("complete"):
+            return True
+        self.results.update(attempts=recorded["attempts"], models=recorded["models"], thinking=recorded["thinking"],
+                            unlocked=recorded["unlocked"] or c.unlocked)
+        return False
+
+    def finish(self) -> int:
+        c = self.call
+        complete = (self.stopped is None and len(self.results["attempts"]) == c.attempts
+                    and all(a["complete"] for a in self.results["attempts"]))
+        self.results.update(complete=complete, stopped=self.stopped)
+        if complete and c.writes_score:
+            append_score(c, summarize(self.results["attempts"], c.tasks_requested))
+        self.write()
+        self.log(f"{'complete' if complete else 'stopped: ' + str(self.stopped)}; results {c.results_path}")
+        return 0 if complete else 3
+
+
+def append_score(call: Call, summary: dict) -> None:
+    """cli.md 5.6: append one `scores` entry to the version's manifest.json, atomically and under a lock.
+
+    The lock is on manifest.json itself; a writer that replaced the file meanwhile is detected by its inode. The
+    temporary file is written beside the version folder, never inside it (a version folder holds only V-1 entries).
+    An entry for the same results.json is never added twice, so a resumed finish is idempotent.
+    """
+    path = call.version_dir / "manifest.json"
+    entry = {"dataset": call.dataset.ref, "mode": call.mode, "rule_mode": call.rule_mode,
+             "rule_modes": call.rule_modes, "attempts": call.attempts, "pass_rates": summary["pass_rate_per_attempt"],
+             "mean": summary["mean"], "cost_usd": summary["cost_usd"], "results_path": str(call.results_path)}
+    while True:
+        with path.open("r", encoding="utf-8") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            if os.fstat(f.fileno()).st_ino != os.stat(path).st_ino:
+                continue
+            manifest = json.load(f)
+            if all(s.get("results_path") != entry["results_path"] for s in manifest["scores"]):
+                manifest["scores"].append(entry)
+                write_json_atomic(path, manifest, tmp_dir=call.version_dir.parent)
+            return
+
+
+# ---------------------------------------------------------------------------------------------------- dry run
+
+
+def dry_run(call: Call, log: Log) -> int:
+    """cli.md 5.5: print the launch of each job the call would start next, run the launcher's own dry run."""
+    ev = Evaluation(call, log)
+    if call.resume and call.results_path.exists():
+        if ev.load_recorded():
+            return 0
+        ev.reconcile()
+    for attempt in range(1, call.attempts + 1):
+        planned = ev.plan(attempt, prime_resumed=False)
+        if planned is None:
+            continue
+        job, tasks, prime_resume = planned
+        if call.backend == "faux":
+            print(f"launch: faux attempt={attempt} tasks={','.join(tasks)}", flush=True)
+            continue
+        if prime_resume:
+            argv, settings = launcher_argv(call) + ["--resume", str(call.out / "jobs" / job)], {}
+        else:
+            argv, settings = launcher_argv(call), launcher_settings(call, job, tasks)
+        print(launch_line(settings, argv), flush=True)
+        try:
+            rc = subprocess.run(argv, env=launcher_env(settings, dry_run=True), stdin=subprocess.DEVNULL).returncode
+        except OSError as e:
+            raise UsageError(f"the launcher cannot be started: {e}") from None
+        if rc != 0:
+            raise UsageError(f"the launcher's dry run of job {job} exited {rc}")
+    return 0
+
+
+# ---------------------------------------------------------------------------------------------------- main
+
+
+def evaluate(argv: list[str]) -> int:
+    log = Log()
+
+    def terminate(signum, _frame):
+        for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(s, signal.SIG_IGN)
+        raise Terminated(signal.Signals(signum).name)
+
+    previous = {s: signal.signal(s, terminate) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+    try:
+        call = prepare_call(parse_args(argv))
+        if call.dry_run:
+            return dry_run(call, log)
+        return Evaluation(call, log).run()
+    except UsageError as e:
+        log(str(e) if isinstance(e, Refusal) else f"{e}\n{USAGE}")
+        return 2
+    except (Crash, Terminated) as e:
+        log(f"crash: {e}" if isinstance(e, Crash) else f"terminated by {e}")
+        return 1
+    finally:
+        for s, handler in previous.items():
+            signal.signal(s, handler)
+
+
+def main(argv: list[str]) -> int:
+    if not argv or argv[0] != "evaluate":
+        print("usage: collect.py evaluate <version> <dataset> [flags]  (see evaluate.sh)", file=sys.stderr)
+        return 2
+    return evaluate(argv[1:])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
