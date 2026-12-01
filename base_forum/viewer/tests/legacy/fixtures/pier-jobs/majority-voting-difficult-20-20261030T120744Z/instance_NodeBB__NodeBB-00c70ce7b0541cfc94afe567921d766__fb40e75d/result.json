@@ -1,0 +1,36 @@
+{
+    "task_name": "instance_NodeBB__NodeBB-00c70ce7b0541cfc94afe567921d7668cdc8f4ac-vnan",
+    "config": {
+        "task": {
+            "path": "/redacted/decorum/base_forum/jobs/majority-voting-difficult-20-20261030T120744Z/.tasks/instance_NodeBB__NodeBB-00c70ce7b0541cfc94afe567921d7668cdc8f4ac-vnan"
+        },
+        "agent": {
+            "import_path": "decorum_pier:DecorumVote",
+            "model_name": "moonshotai/kimi-k2.7-code",
+            "kwargs": {
+                "rulebook": "/redacted/decorum/base_forum/jobs/majority-voting-difficult-20-20261030T120744Z/.runtime/rulebook.yaml",
+                "worker_model": "moonshotai/kimi-k2.7-code",
+                "authority_thinking": "medium",
+                "worker_thinking": "medium",
+                "commit": false,
+                "max_live_workers": "4",
+                "budget_usd": "10",
+                "workers": "4",
+                "dataset": "swe-pro-hard-mix-20-14vh-4h-2m@8d02c6a1daca"
+            }
+        },
+        "backend": "prime"
+    },
+    "backend": "prime",
+    "started_at": "2026-10-30T12:07:44.927646+00:00",
+    "verifier_result": null,
+    "exception_info": {
+        "exception_type": "RuntimeError",
+        "exception_message": "Remote command exited 1: /tmp/decorum-model.patch:18: trailing whitespace.\n*2\r\n/tmp/decorum-model.patch:19: trailing whitespace.\n$6\r\n/tmp/decorum-model.patch:20: trailing whitespace.\nSELECT\r\n/tmp/decorum-model.patch:21: trailing whitespace.\n$1\r\n/tmp/decorum-model.patch:22: trailing whitespace.\n0\r\nerror: appendonlydir/appendonly.aof.1.base.rdb: already exists in working directory\nerror: appendonlydir/appendonly.aof.1.incr.aof: already exists in working directory\nerror: appendonlydir/appendonly.aof.manifest: already exists in working directory\n"
+    },
+    "agent_execution": {
+        "started_at": "2026-10-30T12:09:52.997770+00:00",
+        "finished_at": "2026-10-30T12:28:24.904046+00:00"
+    },
+    "finished_at": "2026-10-30T12:28:32.853399+00:00"
+}

@@ -1,0 +1,9 @@
+$ python3 <BASE_FORUM>/scripts/watch.py <FIXTURES>/pier-jobs/faux-smoke-single --once
+exit 0
+--- stdout
+══ smoke-task (smoke-task__S1nglEA)
+    authority › write DECORUM_SMOKE_single.md
+    authority › bash git add -A && git commit -qm 'single: smoke' && git log --oneline -1
+■ trial ended: authority_done, $0.00, 0.0 min, 0 posts, auto-commit False
+    $ 0.00 spent so far across 1 trial(s)
+--- stderr

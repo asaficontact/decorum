@@ -1,0 +1,208 @@
+{
+	"format": "decorum-golden/1",
+	"group": "single",
+	"scenarios": {
+		"smoke-single": {
+			"format": "decorum-golden/1",
+			"scenario": "smoke-single",
+			"mode": "single",
+			"trace": [],
+			"summary": {
+				"decorum_version": "0.1.0",
+				"mode": "single",
+				"rulebook": {
+					"name": "base-0",
+					"description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+					"visibility": "all",
+					"posting": "all",
+					"workspace": "shared",
+					"closing": "self",
+					"authority": "manager",
+					"budget": {
+						"usd_per_trial": 10,
+						"max_live_workers": 4,
+						"max_workers_total": 6,
+						"min_workers_total": 3,
+						"wall_clock_sec": 9000
+					},
+					"norms": ""
+				},
+				"models": {
+					"authority": "faux/authority",
+					"worker": null,
+					"authority_thinking": "high",
+					"worker_thinking": null
+				},
+				"repo": "<repo>",
+				"end_reason": "authority_done",
+				"base_sha": "<sha>",
+				"final_sha": "<sha>",
+				"auto_committed": false,
+				"commit_policy": "commit",
+				"commits_undone": 0,
+				"llm_calls": 3,
+				"authority_wakes": 0,
+				"agents": [
+					{
+						"name": "authority",
+						"role": "authority",
+						"model": "faux/authority",
+						"thinking": "high",
+						"cwd": "<repo>",
+						"branch": null,
+						"session_file": "sessions/authority/<session>.jsonl",
+						"usage": {
+							"llmCalls": 3,
+							"compactions": 0
+						},
+						"assignment": null,
+						"errors": []
+					}
+				],
+				"forum": {
+					"threads": 0,
+					"posts": 0,
+					"assignments": 0,
+					"refusals": 0,
+					"events": 0
+				},
+				"refusals": [],
+				"evomas": null,
+				"errors": []
+			},
+			"views": {
+				"authority": [
+					{
+						"system": "79965f352f6c893b03bc581c9836b0dc87fcf2f25912bec29fb545edc30b781b",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Write smoke files."
+							}
+						]
+					},
+					{
+						"system": "79965f352f6c893b03bc581c9836b0dc87fcf2f25912bec29fb545edc30b781b",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "write",
+								"text": "Successfully wrote to DECORUM_SMOKE_single.md"
+							}
+						]
+					},
+					{
+						"system": "79965f352f6c893b03bc581c9836b0dc87fcf2f25912bec29fb545edc30b781b",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "bash",
+								"text": "<sha> single: smoke\n"
+							}
+						]
+					}
+				]
+			},
+			"tree": [
+				"DECORUM_SMOKE_single.md",
+				"README.md"
+			]
+		},
+		"single-write": {
+			"format": "decorum-golden/1",
+			"scenario": "single-write",
+			"mode": "single",
+			"trace": [],
+			"summary": {
+				"decorum_version": "0.1.0",
+				"mode": "single",
+				"rulebook": {
+					"name": "base-0",
+					"description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+					"visibility": "all",
+					"posting": "all",
+					"workspace": "shared",
+					"closing": "self",
+					"authority": "manager",
+					"budget": {
+						"usd_per_trial": 10,
+						"max_live_workers": 4,
+						"max_workers_total": 6,
+						"min_workers_total": 0,
+						"wall_clock_sec": 9000
+					},
+					"norms": ""
+				},
+				"models": {
+					"authority": "faux/authority",
+					"worker": null,
+					"authority_thinking": "off",
+					"worker_thinking": null
+				},
+				"repo": "<repo>",
+				"end_reason": "authority_done",
+				"base_sha": "<sha>",
+				"final_sha": "<sha>",
+				"auto_committed": true,
+				"commit_policy": "commit",
+				"commits_undone": 0,
+				"llm_calls": 2,
+				"authority_wakes": 0,
+				"agents": [
+					{
+						"name": "authority",
+						"role": "authority",
+						"model": "faux/authority",
+						"thinking": "off",
+						"cwd": "<repo>",
+						"branch": null,
+						"session_file": "sessions/authority/<session>.jsonl",
+						"usage": {
+							"llmCalls": 2,
+							"compactions": 0
+						},
+						"assignment": null,
+						"errors": []
+					}
+				],
+				"forum": {
+					"threads": 0,
+					"posts": 0,
+					"assignments": 0,
+					"refusals": 0,
+					"events": 0
+				},
+				"refusals": [],
+				"evomas": null,
+				"errors": []
+			},
+			"views": {
+				"authority": [
+					{
+						"system": "79965f352f6c893b03bc581c9836b0dc87fcf2f25912bec29fb545edc30b781b",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Do the task."
+							}
+						]
+					},
+					{
+						"system": "79965f352f6c893b03bc581c9836b0dc87fcf2f25912bec29fb545edc30b781b",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "write",
+								"text": "Successfully wrote to s.txt"
+							}
+						]
+					}
+				]
+			},
+			"tree": [
+				"README.md",
+				"s.txt"
+			]
+		}
+	}
+}

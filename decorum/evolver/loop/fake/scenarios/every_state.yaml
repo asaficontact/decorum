@@ -1,0 +1,13 @@
+# Q-E1-4 (07): one flagged round that visits every state: stage 0 fails on try 1 (fail_then_repair), the repair
+# passes, the drift trigger starts the parent re-run, a confirmation call is bought, the fresh pass runs.
+seed: 7
+label: local
+cost_usd: 1.0
+versions:
+  v000-base:
+    tasks:
+      instance_fixture__alpha-1111111111111111111111111111111111111111-v0000000000000000000000000000000000000000: {rewards: [0, 0, 0, 0, 0]}
+      instance_fixture__beta-2222222222222222222222222222222222222222-v0000000000000000000000000000000000000000: {rewards: [0, 0, 0, 0, 0]}
+proposer: {patch: broken, knobs: [fail_then_repair]}
+rounds:
+  - {stage0: [gate_failed, pass], full: drift, confirm: [instance_fixture__alpha-1111111111111111111111111111111111111111-v0000000000000000000000000000000000000000], outcome: flagged}

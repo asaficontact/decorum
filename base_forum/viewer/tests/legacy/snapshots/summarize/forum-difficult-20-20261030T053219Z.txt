@@ -1,0 +1,12 @@
+$ python3 <BASE_FORUM>/scripts/summarize.py <FIXTURES>/pier-jobs/forum-difficult-20-20261030T053219Z
+exit 0
+--- stdout
+task                                                                                                                      reward  graded_by  reference  cost_usd  agent_minutes  workers  threads  posts  refusals  end_reason      exception   
+instance_NodeBB__NodeBB-445b70deda20201b7d9a68f7224da751b3db728c-v4fbcfae8b15e4ce5d132c408bca69ebb9cf146ed                -       -          -          1.31      26.50          4        5        4      0         authority_done  RuntimeError
+instance_internetarchive__openlibrary-e8084193a895d8ee81200f49093389a3887479ce-ve8c8d62a2b60610a3c4631f5f23ed866bada9818  1.00    prime      -          0.39      6.40           4        5        4      0         authority_done  -           
+
+2 trials, 1 graded, 1 passed (100%)
+cost $1.70 total, $0.85 per trial; workers used in 2 of 2 trials
+1 task(s) have no graded attempt (1 failed); retry them with:
+  python3 <BASE_FORUM>/scripts/retry_failed.py <FIXTURES>/pier-jobs/forum-difficult-20-20261030T053219Z
+--- stderr

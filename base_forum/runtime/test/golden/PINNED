@@ -1,0 +1,4 @@
+# SHA-256 of the comparison-mode golden files, pinned at M0 (W0.6). Never re-recorded; golden.test.ts checks each hash.
+9455f94fed7096118c5fb6fa14d11aa1d4577d1c6ce5d02252d7b1ca58b8a462  single.golden.json
+ea82b8646e11864f10741ac754287a96577d3e6db74fbef5b4ea97f0f6ac8c52  vote.golden.json
+cf63a48e6498d0ed46f8674ce2dddae616501d5c632bd43879b1e04c0a61b91d  peer-review.golden.json

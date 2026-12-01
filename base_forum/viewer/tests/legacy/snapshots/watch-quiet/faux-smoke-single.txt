@@ -1,0 +1,6 @@
+$ python3 <BASE_FORUM>/scripts/watch.py <FIXTURES>/pier-jobs/faux-smoke-single --once --quiet
+exit 0
+--- stdout
+══ smoke-task (smoke-task__S1nglEA)
+■ trial ended: authority_done, $0.00, 0.0 min, 0 posts, auto-commit False
+--- stderr

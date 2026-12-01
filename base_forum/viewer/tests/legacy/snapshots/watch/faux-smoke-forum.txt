@@ -1,0 +1,33 @@
+$ python3 <BASE_FORUM>/scripts/watch.py <FIXTURES>/pier-jobs/faux-smoke-forum --once
+exit 0
+--- stdout
+══ smoke-task (smoke-task__Fo7rumA)
+▶ T1 opened by authority: Smoke files — Each worker writes its own smoke file.
+  + w1 joins T1 as A careful writer.
+      instructions: Write DECORUM_SMOKE_w1.md, post in T1, then finish.
+  + w2 joins T1 as A terse writer.
+      instructions: Write DECORUM_SMOKE_w2.md, post in T1, then finish.
+  + w3 joins T1 as A quiet writer.
+      instructions: Write DECORUM_SMOKE_w3.md, post in T1, then finish.
+  T1 w1: w1: wrote DECORUM_SMOKE_w1.md
+  ✓ w1 finished: w1 wrote its file.
+  T1 w2: w2: wrote DECORUM_SMOKE_w2.md
+  ✓ w2 finished: w2 wrote its file.
+  T1 w3: w3: wrote DECORUM_SMOKE_w3.md
+  ✓ w3 finished: w3 wrote its file.
+■ T1 closed: Both files written.
+    authority › grep {"pattern": "a", "limit": 1}
+    authority › find {"pattern": "*", "limit": 1}
+    authority › wait {"timeout_sec": 60}
+    authority › wait {"timeout_sec": 60}
+    authority › wait {"timeout_sec": 60}
+    authority › wait {"timeout_sec": 60}
+    authority › wait {"timeout_sec": 60}
+    authority › wait {"timeout_sec": 60}
+    authority › bash git add -A && git commit -qm 'authority: smoke' && git log --oneline -1
+    w1 › write DECORUM_SMOKE_w1.md
+    w2 › write DECORUM_SMOKE_w2.md
+    w3 › write DECORUM_SMOKE_w3.md
+■ trial ended: authority_done, $0.05, 0.0 min, 3 posts, auto-commit False
+    $ 0.00 spent so far across 1 trial(s)
+--- stderr
