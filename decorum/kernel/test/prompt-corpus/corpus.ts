@@ -11,14 +11,14 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { TrialState } from "../../src/enforce.ts";
+import type { TrialState } from "../../src/limits.ts";
 import { checkFinishTrial } from "../../src/enforce.ts";
 import type { Assignment, ForumEvent, Thread } from "../../src/forum.ts";
 import { Forum } from "../../src/forum.ts";
 import { authoritySystemPrompt, digest, WORKER_NUDGE, workerFirstPrompt, workerSystemPrompt } from "../../src/prompts.ts";
 import type { Rulebook } from "../../src/rulebook.ts";
 import { parseRulebook } from "../../src/rulebook.ts";
-import type { CommitPolicy } from "../../src/runtime.ts";
+import type { CommitPolicy } from "../../src/trial.ts";
 
 export const CORPUS_PATH = join(import.meta.dirname, "corpus.json");
 export const CORPUS_FORMAT = "decorum-prompt-corpus/1";

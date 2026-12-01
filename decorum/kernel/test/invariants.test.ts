@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { Context } from "@earendil-works/pi-ai";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
-import type { ForumRuntime } from "../src/runtime.ts";
+import type { ForumRuntime } from "../src/trial.ts";
 import { ManualScheduler } from "../src/scheduler.ts";
 import { call, runTrial, say } from "./helpers.ts";
 import "./isolate-git.ts";

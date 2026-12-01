@@ -11,7 +11,7 @@
 // `--pin` (M0 only) also adds the SHA-256 of each recorded comparison-mode file to PINNED; it refuses a group already
 // pinned, so it cannot be used to re-pin.
 
-import type { Mode } from "../../src/runtime.ts";
+import type { Mode } from "../../src/trial.ts";
 import { disposeCapture } from "./harness.ts";
 import { normalise } from "./normalise.ts";
 import { GROUPS, SCENARIOS } from "./scenarios.ts";

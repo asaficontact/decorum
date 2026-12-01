@@ -9,7 +9,7 @@ import { test } from "node:test";
 import type { Turn } from "./helpers.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import { call, gitOut, gitRepo, runTrial, say } from "./helpers.ts";
-import { applyPatch, cleanPatch, failedReport, layerEnds, readerPrompt, recountPatch, repoPathPattern, taskQuery, topologyLayers, workerInstruction } from "../src/evomas.ts";
+import { applyPatch, cleanPatch, failedReport, layerEnds, readerPrompt, recountPatch, repoPathPattern, taskQuery, topologyLayers, workerInstruction } from "../src/modes/evomas.ts";
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 

@@ -19,8 +19,8 @@ import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { registerFaux } from "./faux.ts";
 import { ModelSpecError, resolveModel } from "./models.ts";
 import { BASE_RULEBOOK, loadRulebook, RulebookError, withBudget } from "./rulebook.ts";
-import type { CommitPolicy, Mode, ThinkingLevel } from "./runtime.ts";
-import { ForumRuntime } from "./runtime.ts";
+import type { CommitPolicy, Mode, ThinkingLevel } from "./trial.ts";
+import { ForumRuntime } from "./trial.ts";
 
 const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const USAGE = `usage: decorum-forum run --instruction-file F --repo DIR --out DIR [--mode forum|single|vote|peer-review]

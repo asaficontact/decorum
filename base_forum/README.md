@@ -67,7 +67,7 @@ Inside, one Node process hosts every agent as a pi session:
 `MODE=vote` (Pier agent `DecorumVote`) and `MODE=peer-review` (`DecorumPeerReview`) run two systems of EvoMAS
 (amazon-science/EvoMAS, `mas_pools/swebench/majority_vote.yaml` and `peer_review.yaml`) on this runtime, so they
 differ from the forum only in how the team is organised. EvoMAS runs every system through one DAG executor, layer by
-layer; `decorum/kernel/src/evomas.ts` follows it:
+layer; `decorum/kernel/src/modes/evomas.ts` follows it:
 
 | | layers | then |
 |---|---|---|

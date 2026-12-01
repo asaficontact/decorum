@@ -19,7 +19,7 @@ import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { ForumEvent } from "../src/forum.ts";
-import type { Mode } from "../src/runtime.ts";
+import type { Mode } from "../src/trial.ts";
 import { gitRepo } from "./helpers.ts";
 import { compare, happensBefore } from "./golden/compare.ts";
 import type { Capture } from "./golden/harness.ts";

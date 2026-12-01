@@ -26,7 +26,7 @@
 //   workers have finished and raises the live cap to 8, so only the total cap refuses.
 
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import type { Mode } from "../../src/runtime.ts";
+import type { Mode } from "../../src/trial.ts";
 import type { Turn } from "../helpers.ts";
 import { call, say } from "../helpers.ts";
 import type { Capture, Jitter } from "./harness.ts";

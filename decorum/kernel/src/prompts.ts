@@ -9,7 +9,7 @@ import type { Assignment, ForumEvent, Thread } from "./forum.ts";
 import { formatEvent } from "./forum.ts";
 import type { Rulebook } from "./rulebook.ts";
 import { describeRules, workerRange } from "./rulebook.ts";
-import type { CommitPolicy } from "./runtime.ts";
+import type { CommitPolicy } from "./trial.ts";
 
 export const AUTHORITY = "authority";
 

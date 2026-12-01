@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Mode } from "../../src/runtime.ts";
+import type { Mode } from "../../src/trial.ts";
 import type { Golden } from "./normalise.ts";
 import { GOLDEN_FORMAT } from "./normalise.ts";
 

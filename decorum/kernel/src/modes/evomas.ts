@@ -17,13 +17,20 @@
 // answer (src/utils/output_cleaner.py, clean_swe_bench_output). Applying the cleaned patch starts as the SWE-bench
 // harness does (which graded EvoMAS's predictions) and goes further: an aggregator's hand-written diff often miscounts
 // its hunks, so the counts are retaken from the hunks, and a patch that still does not apply goes back to the
-// aggregator once with git's error (runtime.ts). Both depart from EvoMAS on purpose.
+// aggregator once with git's error (layeredTrial, below). Both depart from EvoMAS on purpose.
 
 import { execFileSync } from "node:child_process";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { git } from "./workspace.ts";
+import { createAgent, runPrompt } from "../agents.ts";
+import { EVOMAS_DIR, WORKTREES_DIR } from "../constants.ts";
+import { state } from "../limits.ts";
+import { maxLiveWorkers } from "../options.ts";
+import type { TimerHandle } from "../scheduler.ts";
+import { errorText, log } from "../trace.ts";
+import type { EvomasSummary, ForumRuntime } from "../trial.ts";
+import { createIsolatedWorkspace, git } from "../workspace.ts";
 
 export const AGGREGATOR = "aggregator";
 
@@ -391,4 +398,281 @@ export function applyPatch(repo: string, patchFile: string): ApplyResult {
 	} finally {
 		rmSync(recounted, { force: true });
 	}
+}
+
+// ---------- the trial: layer by layer (moved from runtime.ts unchanged) ----------
+
+/**
+ * One EvoMAS system, layer by layer, as its DAG executor runs it (evomas.ts). Coding agents each get the
+ * instruction alone, as the single agent does, each in its own worktree branched from the base (the instruction
+ * names that worktree where it names the checkout, and a call that touches the shared checkout is refused); what
+ * each leaves there is its patch. Readers work in the checkout with read-only tools, get EvoMAS's task query with
+ * every earlier report, and answer. The aggregator is the last reader; its answer is cleaned to a diff and applied
+ * to the checkout, which is what is graded. (EvoMAS ran SWE-bench agents one after another and showed each the
+ * reports of the agents before it in its own layer; that leak is not copied: an agent sees the layers before its own.)
+ */
+export async function layeredTrial(rt: ForumRuntime, baseSha: string): Promise<string> {
+	const topology = rt.o.mode as Topology;
+	const n = rt.o.agentsPerLayer;
+	const layers = topologyLayers(topology, n);
+	const dir = join(rt.o.outDir, EVOMAS_DIR);
+	mkdirSync(dir, { recursive: true });
+	const e: EvomasSummary = {
+		topology,
+		agents_per_layer: n,
+		reserve: rt.o.aggregatorReserve,
+		layers: layers.map((l) => ({ role: l.role, kind: l.kind, stopped: null, reports: [] })),
+		aggregator: { ran: false, answer_chars: 0, error: null, patch_bytes: 0, patch_files: [], apply: null, same_as: null, retry: null },
+	};
+	rt.evomas = e;
+	const ends = layerEnds(layers, rt.o.aggregatorReserve, rt.rulebook.budget.wall_clock_sec);
+	const reports: AgentReport[] = [];
+
+	for (let li = 0; li < layers.length && !rt.stopped; li++) {
+		const layer = layers[li]!;
+		const title = `${layer.role[0]!.toUpperCase()}${layer.role.slice(1)}s`;
+		const thread = rt.forum.openThread(AGGREGATOR, title, layerGoal(topology, layer));
+		const names = Array.from({ length: layer.count }, (_, i) => `${layer.role}${i + 1}`);
+		const done = await runLayer(rt, li, ends[li]!, async () => {
+			const out = new Map<string, AgentReport>();
+			const queue = [...names];
+			// coding agents at most max_live_workers at once; readers all at once, as EvoMAS runs a layer
+			const lanes = layer.kind === "coder" ? Math.max(1, Math.min(layer.count, maxLiveWorkers(rt.rulebook))) : layer.count;
+			await Promise.all(
+				Array.from({ length: lanes }, async () => {
+					for (let name = queue.shift(); name; name = queue.shift()) {
+						out.set(name, layer.kind === "coder" ? await coderAgent(rt, name, layer.role, thread.id, baseSha, dir) : await readerAgent(rt, name, layer.role, thread.id, reports, dir));
+					}
+				}),
+			);
+			return names.map((name) => out.get(name)!);
+		});
+		e.layers[li]!.reports = done.reports;
+		e.layers[li]!.stopped = done.stopped;
+		reports.push(...done.reports);
+		rt.forum.closeThread(thread.id, `${done.reports.filter((r) => r.ok).length} of ${names.length} answered${done.stopped ? `; stopped: ${done.stopped}` : ""}.`);
+	}
+	if (rt.stopped) return rt.stopped;
+
+	// The aggregator: the last reader. Its answer is the trial's patch.
+	const thread = rt.forum.openThread(AGGREGATOR, "Final patch", `${AGGREGATOR} reads every report and answers with the final patch.`);
+	let answer = "";
+	const done = await runLayer(rt, layers.length, 1, async () => {
+		const warn = warnBeforeWallClock(rt);
+		try {
+			const r = await readerAgent(rt, AGGREGATOR, AGGREGATOR, thread.id, reports, dir);
+			answer = rt.agents.get(AGGREGATOR)?.answer ?? "";
+			return [r];
+		} finally {
+			if (warn) rt.scheduler.clearTimeout(warn);
+		}
+	});
+	e.aggregator.ran = true;
+	e.aggregator.answer_chars = answer.length;
+	if (!answer.trim()) e.aggregator.error = done.reports[0]?.error ?? EMPTY_ANSWER;
+	let outcome = applyFinal(rt, answer, reports, dir);
+	// A patch that does not apply goes back to the aggregator once, with what git said (not in EvoMAS).
+	const a = rt.agents.get(AGGREGATOR);
+	if (e.aggregator.apply && !e.aggregator.apply.applied && a && !rt.stopped) {
+		const prompt = retryPrompt(rt.o.repo, e.aggregator.apply.output);
+		writeFileSync(join(dir, `${AGGREGATOR}_retry_prompt.md`), prompt);
+		rt.forum.note("runtime", outcome);
+		log(rt, `${AGGREGATOR}'s patch did not apply; asking it once to correct it`);
+		const first = { answer_chars: answer.length, patch_bytes: e.aggregator.patch_bytes, patch_files: e.aggregator.patch_files, apply: e.aggregator.apply };
+		let again = "";
+		await runLayer(rt, layers.length, 1, async () => {
+			const warn = warnBeforeWallClock(rt);
+			try {
+				a.finished = false;
+				a.answer = "";
+				a.loop = runPrompt(rt, a, prompt);
+				await a.loop;
+			} finally {
+				a.loop = null;
+				a.finished = true;
+				if (warn) rt.scheduler.clearTimeout(warn);
+			}
+			again = a.answer;
+			return [];
+		});
+		writeFileSync(join(dir, `${AGGREGATOR}_retry_answer.md`), again);
+		e.aggregator.retry = { first, answer_chars: again.length };
+		if (again.trim()) {
+			answer = again;
+			e.aggregator.answer_chars = again.length;
+			outcome = applyFinal(rt, again, reports, dir);
+		} else outcome = `${AGGREGATOR} gave no corrected patch${rt.stopped ? ` (${rt.stopReason})` : ""}; the first patch did not apply.`;
+	}
+	rt.forum.note("runtime", outcome);
+	log(rt, outcome.split("\n")[0]!);
+	rt.forum.closeThread(thread.id, outcome.split("\n")[0]!);
+	const word = topology.replace("-", "_");
+	return e.aggregator.apply?.applied ? `${word}_done` : `${word}_no_patch`;
+}
+
+/** Clean the aggregator's answer to the final patch and apply it to the checkout; the outcome, for the forum. */
+export function applyFinal(rt: ForumRuntime, answer: string, reports: AgentReport[], dir: string): string {
+	const e = rt.evomas!;
+	const patch = cleanPatch(answer);
+	const patchFile = join(dir, "final.patch");
+	writeFileSync(patchFile, patch);
+	e.aggregator.patch_bytes = Buffer.byteLength(patch);
+	e.aggregator.patch_files = patchFiles(patch);
+	e.aggregator.same_as = patch.trim() ? (reports.find((r) => r.ok && cleanPatch(r.report).trim() === patch.trim())?.agent ?? null) : null;
+	e.aggregator.apply = null;
+	if (!patch) return e.aggregator.error ? `${AGGREGATOR} failed: ${e.aggregator.error}` : `${AGGREGATOR}'s answer holds no diff; nothing to apply.`;
+	const r = applyPatch(rt.o.repo, patchFile);
+	e.aggregator.apply = r;
+	return r.applied
+		? `Applied the final patch (${e.aggregator.patch_files.length} files) with ${r.method}${e.aggregator.same_as ? `; it is ${e.aggregator.same_as}'s patch` : "; it is no earlier agent's patch"}.`
+		: `The final patch did not apply:\n${r.output}`;
+}
+
+/** Tell the aggregator, once, shortly before the wall clock ends the trial, to answer now: a cut-off aggregator leaves no patch. */
+export function warnBeforeWallClock(rt: ForumRuntime): TimerHandle | null {
+	const wall = rt.rulebook.budget.wall_clock_sec;
+	if (wall === null) return null;
+	const at = rt.startedAtMs + (wall - AGGREGATOR_WARN_SEC) * 1000 - rt.o.now();
+	return rt.scheduler.setTimeout(() => {
+		const a = rt.agents.get(AGGREGATOR);
+		if (!a?.running) return;
+		log(rt, `${AGGREGATOR} warned: ${AGGREGATOR_WARN_SEC} s of the wall clock left`);
+		a.session.steer(timeWarning(AGGREGATOR_WARN_SEC)).catch((err: unknown) => a.errors.push(`steer failed: ${errorText(err)}`));
+	}, Math.max(0, at));
+}
+
+/** Run one layer until it is done or its share of the budget (`end`, a share of the trial's) is spent. */
+export async function runLayer(rt: ForumRuntime, index: number, end: number, run: () => Promise<AgentReport[]>): Promise<{ reports: AgentReport[]; stopped: string | null }> {
+	rt.layer = { index, end, stopped: null };
+	// a layer that starts with its share already spent (the layers before it overran) does not start at all
+	checkLayerShare(rt);
+	const wall = rt.rulebook.budget.wall_clock_sec;
+	const atMs = wall === null || end >= 1 ? null : rt.startedAtMs + wall * end * 1000 - rt.o.now();
+	const timer =
+		atMs === null ? null : rt.scheduler.setTimeout(() => stopLayer(rt, `this layer's share of the wall clock (${Math.round(wall! * end)} s of ${wall} s) is spent; the rest is kept for the layers after it.`), Math.max(0, atMs));
+	try {
+		const reports = await run();
+		return { reports, stopped: rt.layer.stopped };
+	} finally {
+		if (timer) rt.scheduler.clearTimeout(timer);
+		rt.layer = null;
+	}
+}
+
+/** A coding agent, start to finish; its report is its patch, or EvoMAS's error line when it made none. */
+export async function coderAgent(rt: ForumRuntime, name: string, role: string, threadId: string, baseSha: string, dir: string): Promise<AgentReport> {
+	const before = rt.stopped ? rt.stopReason : rt.layer?.stopped;
+	if (before) return notStarted(rt, name, before);
+	const ws = createIsolatedWorkspace(rt.o.repo, join(rt.o.workDir, WORKTREES_DIR), name);
+	const instruction = workerInstruction(rt.o.instruction, rt.o.repo, ws.dir);
+	rt.forum.assign(threadId, name, "", instruction);
+	rt.totalWorkers++;
+	const a = await createAgent(rt, { name, role, cwd: ws.dir, branch: ws.branch, model: rt.o.workerModel, thinking: rt.o.workerThinking, appendPrompt: "", customTools: () => [], linked: ws.linked });
+	// the layer may have been stopped while the agent was being created; it then never starts its turn
+	const late = rt.stopped ? rt.stopReason : rt.layer?.stopped;
+	if (late) {
+		a.finished = true;
+		rt.forum.finish(name, "stopped", `Not started: ${late}`);
+		return notStarted(rt, name, late);
+	}
+	log(rt, `${name} started in ${ws.dir}`);
+	a.loop = runPrompt(rt, a, instruction);
+	await a.loop;
+	a.loop = null;
+	a.finished = true;
+	const p = worktreePatch(ws.dir, baseSha);
+	writeFileSync(join(dir, `${name}.patch`), p.patch);
+	const error = p.patch ? null : (p.error ?? a.errors.at(-1) ?? "No output generated");
+	if (p.patch) rt.forum.finish(name, "finished", `Patch: ${p.files.length} files (${p.files.join(", ")}), ${Buffer.byteLength(p.patch)} bytes.`);
+	else rt.forum.finish(name, "stopped", `No patch: ${error}`);
+	log(rt, `${name} done: ${p.patch ? `${p.files.length} files changed` : `no patch (${error})`}`);
+	return { agent: name, ok: !!p.patch, report: p.patch || failedReport(name, error!), patch_bytes: Buffer.byteLength(p.patch), files: p.files, error };
+}
+
+/** A reader: EvoMAS's task query with every earlier report, read-only tools, and its answer as its report. */
+export async function readerAgent(rt: ForumRuntime, name: string, role: string, threadId: string, earlier: AgentReport[], dir: string): Promise<AgentReport> {
+	const before = rt.stopped ? rt.stopReason : rt.layer?.stopped;
+	if (before) return notStarted(rt, name, before);
+	const prompt = readerPrompt(rt.o.repo, rt.o.instanceId, rt.o.instruction, earlier);
+	writeFileSync(join(dir, `${name}_prompt.md`), prompt);
+	// the aggregator leads the trial and is not one of a layer's agents; every other reader is assigned in its layer
+	if (name !== AGGREGATOR) rt.forum.assign(threadId, name, readerPersona(role), `EvoMAS's task query with the ${earlier.length} reports before it.`);
+	const lead = name === AGGREGATOR;
+	const a = await createAgent(rt, {
+		name,
+		role,
+		cwd: rt.o.repo,
+		model: lead ? rt.o.authorityModel : rt.o.workerModel,
+		thinking: lead ? rt.o.authorityThinking : rt.o.workerThinking,
+		appendPrompt: "",
+		customTools: () => [],
+		tools: ["read", "grep", "find", "ls"],
+	});
+	const late = rt.stopped ? rt.stopReason : rt.layer?.stopped;
+	if (late) {
+		a.finished = true;
+		if (!lead) rt.forum.finish(name, "stopped", `Not started: ${late}`);
+		return notStarted(rt, name, late);
+	}
+	log(rt, `${name} started with ${earlier.filter((r) => r.ok).length} of ${earlier.length} reports`);
+	a.loop = runPrompt(rt, a, prompt);
+	await a.loop;
+	a.loop = null;
+	a.finished = true;
+	// a reader stopped mid-turn may hold half an answer: it is reported as stopped, not passed on as an answer
+	const answer = a.cutShort ? "" : a.answer;
+	writeFileSync(join(dir, `${name}_answer.md`), a.answer);
+	const error = answer.trim() ? null : a.cutShort ? `stopped: ${rt.layer?.stopped ?? rt.stopReason}` : (a.errors.at(-1) ?? EMPTY_ANSWER);
+	const patch = cleanPatch(answer);
+	if (!lead) {
+		if (answer.trim()) rt.forum.post(threadId, name, answer);
+		rt.forum.finish(name, answer.trim() ? "finished" : "stopped", answer.trim() ? (patch ? `Answered with a patch: ${patchFiles(patch).length} files.` : "Answered without a diff.") : `No answer: ${error}`);
+	} else if (answer.trim()) rt.forum.post(threadId, name, answer);
+	log(rt, `${name} done: ${answer.trim() ? `${answer.length} characters${patch ? `, a patch of ${patchFiles(patch).length} files` : ", no diff"}` : `no answer (${error})`}`);
+	return { agent: name, ok: !!answer.trim(), report: answer.trim() ? answer : failedReport(name, error!), patch_bytes: Buffer.byteLength(patch), files: patchFiles(patch), error };
+}
+
+export function notStarted(rt: ForumRuntime, name: string, why: string): AgentReport {
+	const error = `not started: ${why}`;
+	rt.forum.note("runtime", `${name} was not started: ${why}`);
+	return { agent: name, ok: false, report: failedReport(name, error), patch_bytes: 0, files: [], error };
+}
+
+/** True once the current layer has been stopped; stops it now if it has spent its share of the dollars. */
+export function checkLayerShare(rt: ForumRuntime): boolean {
+	const usd = rt.rulebook.budget.usd_per_trial;
+	if (rt.layer && !rt.layer.stopped && usd !== null && rt.layer.end < 1) {
+		const cost = state(rt).costUsd;
+		if (cost >= usd * rt.layer.end) stopLayer(rt, `$${cost.toFixed(2)} of the $${usd} budget is spent, this layer's share; the rest is kept for the layers after it.`);
+	}
+	return !!rt.layer?.stopped;
+}
+
+/** End the current layer: its running agents are stopped, and what each has done so far is its report. */
+export function stopLayer(rt: ForumRuntime, reason: string): void {
+	if (!rt.layer || rt.layer.stopped) return;
+	rt.layer.stopped = reason;
+	rt.forum.note("runtime", `Layer stopped: ${reason}`);
+	log(rt, `layer stopped: ${reason}`);
+	for (const a of rt.agents.values()) {
+		if (!a.loop || a.role === "authority") continue;
+		a.session.clearQueue();
+		if (a.running) {
+			a.cutShort = true;
+			a.session.abort().catch(() => undefined);
+		}
+	}
+}
+
+function patchFiles(patch: string): string[] {
+	return [...patch.matchAll(/^diff --git a\/(\S+) b\//gm)].map((m) => m[1]!);
+}
+
+function layerGoal(topology: Topology, layer: LayerSpec): string {
+	if (layer.kind === "coder") return `${layer.count} ${layer.role}s each solve the task alone, in their own copy of the repository.`;
+	return `${layer.count} ${layer.role}s each read the task and every report before them, and answer with a patch (EvoMAS's ${topology} ${layer.role}s).`;
+}
+
+function readerPersona(role: string): string {
+	return `EvoMAS ${role}: reads the task and every earlier report, may read the code but not change it, and answers with a patch.`;
 }
