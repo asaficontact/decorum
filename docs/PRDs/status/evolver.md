@@ -10,7 +10,7 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
 | Updated | 2026-12-01 |
 | Branch base | `phase1-contracts` (`1fa23a9`) |
 | Last tag | `evolver-e3` (also `evolver-e1`, `evolver-e2`) |
-| In progress | Final integration (`evolver/integrate`: E4 and E5 part 2 into the loop, E7/E8 command wiring, E2/E3 review follow-ups) |
+| In progress | Confirmation review of the final-review fixes; combined suite on `evolver/main` |
 | Next | Merge the integration; final review of the whole branch; tags `evolver-e4`, `evolver-e5`; full `test_all.sh`; PR `evolver/main` -> `main` |
 | Phase 1 tags seen | `phase1-contracts`, `phase1-m0`, `phase1-m1`, `phase1-m3` (merged into `evolver/main`) |
 
@@ -65,6 +65,18 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
   Merged: the stop-file follow-up (collect.py), the E7/E8 free commands (setup-check, order gates, hand-over,
   audit, pre-flight), the E3 review fixes (stale infra attempt after resume, fsync, held-out leak test end to end).
 
+- 2026-12-01: final integration merged (E4 and E5 into the loop: real workspace and proposer at PROPOSE/REPAIR,
+  diff guard → `void:evidence_modified`, isolation gate at init and before every paid state; the loop over the real
+  `evaluate.sh` on faux; Q-E2-12 reaches all 32 outcomes). Contract PR #21 merged by phase 1 and merged in. Final
+  reviews: E4-in-the-loop GO; E5, E7/E8 and an adversarial whole-lifecycle run (~95 SIGKILLs) NO-GO on: finished
+  finalist/test calls uncharged after a host kill (P0), the stop-file fallback killing trials running at the cap
+  with today's STOP-ignoring launcher, a setup run able to bypass the order gate, signature dates unchecked,
+  layout/start-up gaps, and two checkouts sharing a workspace. All fixed on four branches (`fix-finalists`,
+  `fix-loop`, `fix-collect`, `fix-e7`), merged; confirmation review running.
+- Known limit until `phase1-m4` brings STOP support to `run_baseline.sh`: with a launcher that ignores `<job>/STOP`
+  and tasks still queued, a trial started after the cost cap is ended with the job and re-run by `--resume`
+  (overrun about `concurrency ×` one trial); trials running at the cap always finish and are recorded.
+
 ## Decisions made where the docs are silent
 
 1. Import convention for the loop package (above). Recorded in `loop/__init__.py`.
@@ -80,6 +92,18 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
 7. 05 XP-4 (whole split assignments ordered by SHA-256) is followed over the shorter wording of 02 §5.13.
 8. A proposer launch failure (EA-32 h: the CLI never reached its first event) records no proposer spend entry,
    unless its log holds a cost, which is then charged (EA-25 forbids recording 0, not recording nothing).
+10. `preregistration.md` is read at `docs/PRDs/phase-2-evolver/preregistration.md` in the run's tree; a paid run
+   below `container` needs the owner's acceptance line already at `init`.
+11. `void:evidence_modified` exits 2 without setting `state.stop` (like `workspace_failed`); its outcome is durable
+   across a host kill. Every handover refusal exits 2.
+12. Workspaces are owned by their run folder (owner marker; Docker names carry a hash of the run folder), so two
+   checkouts with runs of the same name never share one.
+13. One `--resume` per evaluate call, counted by exits (a host kill during the resume continues it); the drift
+   trigger runs only when a round reaches G2.6; a broken sentinel call's partial trials are not collected;
+   `readjudicate` is strictly read-only.
+14. A finished call found on resume (rounds, noise, finalists, test) is charged exactly once; `audit` checks every
+   `results.json` of the run against the ledger.
+15. Returned model ids that are a subset of the baseline and of what the call requested are not a model change.
 9. Isolation: host-side git always uses a host-owned git dir outside the workspace; any nested `.git` in the child
    is a G0.2 finding; `container_open_net` fails closed and is refused for paid rounds until a real-CLI check shows
    the CLI sandbox starts inside the container. Paid rounds need `container`.
