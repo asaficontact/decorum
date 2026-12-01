@@ -42,7 +42,7 @@ this is the owner's open decision (phase 1 O-5, Evolver O-E3).
 | 7 | [`07-evolver-interface.md`](07-evolver-interface.md) | What the Evolver may edit and read, the check gate, the guides, the dry-run exercise, the `evaluate.sh` contract, the splits, the comparison rulebooks |
 
 Files the work itself adds to this folder: `baseline-test-counts.md` (M0), `spike-rule-sandbox.md` (M1),
-`baseline-results.md` (started in M6b with the frozen hashes, completed in M7).
+`viewer-checklist.md` (M5, Q-M5-7), `baseline-results.md` (started in M6b with the frozen hashes, completed in M7).
 
 ## Requirement and test ids
 
