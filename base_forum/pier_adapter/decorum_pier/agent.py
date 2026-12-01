@@ -9,14 +9,19 @@ the task apart, each in its own worktree; in peer review N reviewers and then N 
 and an aggregator (the -m model) writes the final patch.
 
     pier run -p deep-swe/tasks --agent-import-path decorum_pier:DecorumForum \\
-        -m moonshotai/kimi-k3 --ak worker_model=moonshotai/kimi-k2.7-code --ak version=v000-base0
+        -m moonshotai/kimi-k3 --ak worker_model=moonshotai/kimi-k2.7-code --ak version=v000-base
     pier run -p ... --agent-import-path decorum_pier:DecorumVote \\
         -m moonshotai/kimi-k2.7-code --ak worker_model=moonshotai/kimi-k2.7-code --ak workers=5
     pier run -p ... --agent-import-path decorum_pier:DecorumPeerReview \\
         -m moonshotai/kimi-k2.7-code --ak worker_model=moonshotai/kimi-k2.7-code --ak workers=6
 
 The kwarg ``version`` (phase 1 B-2; decorum/evolver/contracts/cli.md section 7.2) is a version name under
-``decorum/versions/`` or the path of a version folder; default ``v000-base0`` until M4.
+``decorum/versions/`` or the path of a version folder; default ``v000-base`` (from M4; ``v000-base0`` before). The kwarg
+``rule_mode`` (W4.24, cli.md 7.2) is one or more space-separated entries ``all=enforce``, ``all=describe_only`` or
+``<rule-key>=describe_only``; the kernel command gets one ``--rule-mode <entry>`` per entry. The worker range and
+spend-cap kwargs (``min_workers``, ``max_workers``, ``max_live_workers``, ``budget_usd``) become the kernel's
+``--set`` overrides ``forum.team.min``, ``forum.team.max``, ``forum.team.max_live`` and ``limits.usd_per_trial``
+(R-25, B-5).
 
 Build-time install (network open): Node and the runtime's npm dependencies, pinned by the kernel's
 package-lock.json. Setup (network closed): the kernel's source tree, ``prompts/`` and the version folder are uploaded
@@ -34,6 +39,7 @@ import gzip
 import json
 import math
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -60,7 +66,12 @@ RUNTIME_DIR = DECORUM_DIR / "kernel"
 # Version folders by name (B-2): decorum/versions/<name>/.
 VERSIONS_DIR = DECORUM_DIR / "versions"
 # The version a trial runs when the kwarg `version` is not given (cli.md 7.2): v000-base0 until M4, then v000-base.
-DEFAULT_VERSION = "v000-base0"
+DEFAULT_VERSION = "v000-base"
+# The version the Prime runner still runs (its W3.4/W4.14/W4.24 parts are deferred): it passes the legacy kwarg
+# `rulebook` with base-0's bytes and snapshots this folder. Gone with v000-base0 at M4 integration.
+PRIME_LEGACY_VERSION = "v000-base0"
+# A rule key (contracts/layouts.md 2.2) and the rule-mode entries the launcher accepts (cli.md 5.2, 7.2).
+RULE_KEY_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")
 BASE_FORUM_DIR = Path(os.environ.get("DECORUM_BASE_FORUM_DIR", DECORUM_ROOT / "base_forum"))
 # Only for the legacy `rulebook` kwarg the Prime runner still passes (W3.4 deferred); see _resolve_rulebook.
 RULEBOOKS_DIR = BASE_FORUM_DIR / "rulebooks"
@@ -116,7 +127,7 @@ def stage_tree(stage: Path, decorum_dir: Path = DECORUM_DIR, version_dir: Path |
     if (decorum_dir / "prompts").is_dir():
         shutil.copytree(decorum_dir / "prompts", stage / "prompts", ignore=ignore, dirs_exist_ok=True)
     if version_dir is None:
-        for candidate in (decorum_dir / "version", decorum_dir / "versions" / DEFAULT_VERSION):
+        for candidate in (decorum_dir / "version", decorum_dir / "versions" / DEFAULT_VERSION, decorum_dir / "versions" / PRIME_LEGACY_VERSION):
             if candidate.is_dir():
                 version_dir = candidate
                 break
@@ -226,6 +237,48 @@ def _resolve_rulebook(value: str) -> Path:
     raise ValueError(f"No rulebook {value!r}: give a name ({', '.join(known)}) or a path to a YAML file")
 
 
+def version_rule_keys(version_dir: Path) -> list[str]:
+    """The rule keys of a version folder: its ``rules/<key>.ts`` files, test files excluded (R-9, R-16)."""
+    rules = Path(version_dir) / "rules"
+    if not rules.is_dir():
+        return []
+    return sorted(p.name[:-3] for p in rules.iterdir() if p.name.endswith(".ts") and not p.name.endswith(".test.ts"))
+
+
+def parse_rule_mode(value: str | list[str] | None, mode: str, version_dir: Path | None = None) -> list[str]:
+    """The rule-mode entries of the kwarg ``rule_mode`` (cli.md 5.2, 7.2): space-separated ``all=enforce``,
+    ``all=describe_only`` or ``<rule-key>=describe_only``; empty means ``all=enforce`` (no entry). A malformed entry,
+    ``all=enforce`` with ``all=describe_only``, a rule key the version does not have, or anything but ``all=enforce``
+    outside forum mode is a ValueError."""
+    entries = value.split() if isinstance(value, str) else [str(e) for e in (value or [])]
+    alls: set[str] = set()
+    keys = version_rule_keys(version_dir) if version_dir is not None else None
+    for e in entries:
+        target, _, m = e.partition("=")
+        if target == "all" and m in ("enforce", "describe_only"):
+            alls.add(m)
+        elif target != "all" and RULE_KEY_RE.match(target) and m == "describe_only":
+            if keys is not None and target not in keys:
+                raise ValueError(f"rule_mode: the version has no rule {target!r} (its rules: {', '.join(keys)})")
+        else:
+            raise ValueError(f"rule_mode: {e!r} is not all=enforce, all=describe_only or <rule-key>=describe_only")
+    if len(alls) > 1:
+        raise ValueError("rule_mode: all=enforce and all=describe_only cannot be combined")
+    if mode != "forum" and any(e != "all=enforce" for e in entries):
+        raise ValueError(f"rule_mode: {mode} mode loads no rule; only all=enforce is accepted")
+    return entries
+
+
+def rule_modes_record(entries: list[str], version_dir: Path) -> dict[str, Any]:
+    """``rule_mode`` and ``rule_modes`` as summary.json and the job config record them (TR-5, B-6)."""
+    if "all=describe_only" in entries:
+        return {"rule_mode": "describe_only", "rule_modes": {k: "describe_only" for k in version_rule_keys(version_dir)}}
+    keys = sorted({e.split("=", 1)[0] for e in entries if not e.startswith("all=")})
+    if not keys:
+        return {"rule_mode": "enforce", "rule_modes": {}}
+    return {"rule_mode": "per_rule", "rule_modes": {k: "describe_only" for k in keys}}
+
+
 class DecorumForum(BaseInstalledAgent):
     """The Decorum base forum: an authority agent that opens threads and assigns workers."""
 
@@ -248,6 +301,7 @@ class DecorumForum(BaseInstalledAgent):
         max_workers: int | str | None = None,
         max_live_workers: int | str | None = None,
         budget_usd: float | str | None = None,
+        rule_mode: str | list[str] | None = None,
         workers: int | str | None = None,
         aggregator_reserve: float | str | None = None,
         dataset: str | None = None,
@@ -257,6 +311,10 @@ class DecorumForum(BaseInstalledAgent):
         self.worker_model = worker_model
         # The version folder (B-2): a name under decorum/versions/ or a directory path. (Pier's own `version` kwarg,
         # the agent's version, is not used by this adapter: version() reports the kernel package's.)
+        if version in (None, "") and rulebook not in (None, ""):
+            # The Prime runner (pre-M3 layout, deferred): no version kwarg, base-0's rulebook. It snapshots
+            # PRIME_LEGACY_VERSION, so the trial is that version, whose rulebook the check below compares.
+            version = PRIME_LEGACY_VERSION
         self.version_dir = resolve_version(DEFAULT_VERSION if version in (None, "") else version)
         self.version_name = version_name(self.version_dir)
         # The version's rulebook. The kwarg `rulebook` is replaced by `version` (B-2, cli.md 7.2). Only the Prime
@@ -285,14 +343,14 @@ class DecorumForum(BaseInstalledAgent):
         self.wall_clock_sec = None if wall_clock_sec in (None, "", "none") else float(wall_clock_sec)
         if self.wall_clock_sec is not None and self.wall_clock_sec <= 0:
             raise ValueError(f"wall_clock_sec must be positive; got {wall_clock_sec!r}")
-        # A run started from the viewer sets the rulebook's worker range and spend cap per task; the runtime checks them
-        # as it checks a rulebook file (min <= max, whole numbers).
+        # A run started from the viewer sets the rulebook's worker range and spend cap per task: the kernel's --set
+        # overrides (R-25, B-5), which it checks as it checks the rulebook file (min <= max, whole numbers).
         self.budget_flags: list[str] = []
-        for name, value, flag, whole in (
-            ("min_workers", min_workers, "--min-workers", True),
-            ("max_workers", max_workers, "--max-workers", True),
-            ("max_live_workers", max_live_workers, "--max-live-workers", True),
-            ("budget_usd", budget_usd, "--budget-usd", False),
+        for name, value, key, whole in (
+            ("min_workers", min_workers, "forum.team.min", True),
+            ("max_workers", max_workers, "forum.team.max", True),
+            ("max_live_workers", max_live_workers, "forum.team.max_live", True),
+            ("budget_usd", budget_usd, "limits.usd_per_trial", False),
         ):
             if value in (None, "", "none"):
                 continue
@@ -304,7 +362,9 @@ class DecorumForum(BaseInstalledAgent):
                 raise ValueError(f"{name} must be a number; got {value!r}")
             if number < 0 or (whole and not number.is_integer()):
                 raise ValueError(f"{name} must be a {'whole ' if whole else ''}number >= 0; got {value!r}")
-            self.budget_flags += [flag, str(int(number)) if whole or number.is_integer() else repr(number)]
+            self.budget_flags += ["--set", f"{key}={int(number) if whole or number.is_integer() else repr(number)}"]
+        # The rule mode (W4.24): its entries, checked for form here and against the version's rules by the kernel.
+        self.rule_modes = parse_rule_mode(rule_mode, self.MODE, self.version_dir)
         # Vote and peer review: the agents in each layer (default: the runtime's, 5 and 6), and the share of the
         # dollars and the clock kept for the read-only layers after the coding agents (default 0.15 and 0.45).
         self.workers: int | None = None
@@ -458,7 +518,7 @@ done
 
     def _check_command(self) -> str:
         """The setup check of the uploaded version (B-2): ``main.ts rulebook check --version-dir`` (its rules load
-        through the sandbox and its rulebook.yaml fits them; the full schema check comes with M4)."""
+        through the sandbox, its rulebook.yaml passes R-17 to R-22 with the kernel options, its role cards parse)."""
         return shlex.join([f"{OPT}/node/bin/node", f"{KERNEL}/src/main.ts", "rulebook", "check", "--version-dir", REMOTE_VERSION])
 
     def _version_metadata(self) -> dict[str, Any]:
@@ -496,6 +556,8 @@ done
         if self.wall_clock_sec is not None:
             args += ["--wall-clock-sec", str(int(self.wall_clock_sec))]
         args += self.budget_flags
+        for entry in self.rule_modes:
+            args += ["--rule-mode", entry]
         if self.faux:
             args += ["--faux", self.faux]
         else:
@@ -558,7 +620,7 @@ done
 
     def populate_context_post_run(self, context: AgentContext) -> None:
         # The version and the hashes are recorded whether or not the kernel finished.
-        meta = {**self._version_metadata(), "dataset": self.dataset}
+        meta = {**self._version_metadata(), **rule_modes_record(self.rule_modes, self.version_dir), "dataset": self.dataset}
         context.metadata = {**(context.metadata or {}), "decorum": meta}
         out = self.logs_dir / "decorum"
         summary_path = out / "summary.json"
@@ -608,10 +670,37 @@ class DecorumPeerReview(DecorumForum):
 
 
 def _context_metadata(summary: dict[str, Any]) -> dict[str, Any]:
+    """What the trial's metadata records of its summary.json: schema 2 (forum mode from M4, TR-5) or schema 1 (the
+    comparison modes, and forum trials from before M4)."""
+    if summary.get("schema_version") == 2:
+        members = summary.get("members") or []
+        plan = summary.get("plan") or {}
+        return {
+            "schema_version": 2,
+            "mode": summary.get("mode"),
+            "rulebook": (summary.get("rulebook") or {}).get("name"),
+            "version_name": (summary.get("version") or {}).get("name"),
+            "end_reason": summary.get("end_reason"),
+            "valid": summary.get("valid"),
+            "validity": summary.get("validity"),
+            "infra_reason": summary.get("infra_reason"),
+            "rule_mode": summary.get("rule_mode"),
+            "rule_modes": summary.get("rule_modes"),
+            "rulebook_overrides": summary.get("rulebook_overrides"),
+            "members": len(members),
+            "peak_live_members": summary.get("peak_live_members"),
+            "tasks": len(plan.get("tasks") or []),
+            "plan_revision": plan.get("revision"),
+            "rule_errors": summary.get("rule_errors"),
+            "requests": summary.get("requests"),
+            "manager_wakes": summary.get("manager_wakes"),
+        }
     return {
         "mode": summary.get("mode"),
         "rulebook": (summary.get("rulebook") or {}).get("name"),
         "end_reason": summary.get("end_reason"),
+        "valid": summary.get("valid"),
+        "validity": summary.get("validity"),
         "auto_committed": summary.get("auto_committed"),
         "workers": sum(1 for a in summary.get("agents", []) if a.get("role") not in (None, "authority", "aggregator")),
         "forum": summary.get("forum"),

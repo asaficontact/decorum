@@ -1,7 +1,7 @@
 """The launcher contract of run_baseline.sh (decorum/evolver/contracts/cli.md section 7; phase 1 W3.5, W3.8, W3.9,
 Q-M3-5, Q-M3-9, and the Evolver team's R-E-1): VERSION (a name or a folder path; RULEBOOK refused naming VERSION),
 TASK_IDS with DATASET (a name or a dataset file path), the job folder that must not exist, the line
-`job: <absolute path>`, RULE_MODE refused until W4.24, CONCURRENCY, a dry run that needs no Pier, no Docker, no clone
+`job: <absolute path>`, RULE_MODE (W4.24, Q-M4-25), CONCURRENCY, a dry run that needs no Pier, no Docker, no clone
 and no env file, and the job config's `decorum` record (B-6, layouts.md 9.3).
 
 No Docker, no network, no key: Pier, Docker and git are stand-ins on PATH that record any call.
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -28,32 +29,123 @@ import retry_failed as rf  # noqa: E402
 ROOT = SCRIPTS.parents[1]
 CONTRACTS = ROOT / "decorum" / "evolver" / "contracts"
 BASE0 = ROOT / "decorum" / "versions" / "v000-base0"
+BASE = ROOT / "decorum" / "versions" / "v000-base"
 
 RUN_BASELINE = SCRIPTS / "run_baseline.sh"
 IDS = ["a-1", "b-2", "c-3"]
 # what the script runs besides bash builtins, before a dry run's exit
 TOOLS = ["dirname", "awk", "mktemp", "rm", "date", "basename", "sed", "head"]
 TRIPWIRE = '#!/bin/sh\necho "$(basename "$0") $*" >> "{marker}"\nexit 1\n'
-# A stand-in Pier that does what `pier run` does to the job folder: it makes $JOBS_DIR/$JOB_NAME and writes its job
-# config.json (from the command line), unless FAKE_PIER_NO_CONFIG is set; it exits FAKE_PIER_EXIT (default 0).
-FAKE_PIER = """#!{python}
-import json, os, sys
+# A stand-in for the Pier package, loaded by the real entry point (base_forum/pier_adapter/decorum_pier/launch.py) through
+# DECORUM_PIER_PYTHON. Its `pier.cli.main:app` does what `pier run` does to the job folder: it records the call, makes
+# $JOBS_DIR/$JOB_NAME and writes its job config.json (from the command line), unless FAKE_PIER_NO_CONFIG is set. With
+# FAKE_PIER_TRIALS set it also runs the job's trials as Pier 0.3.1 does: every trial queued at once in one TaskGroup
+# (`Job._run_trials_with_queue`), `TrialQueue._run_trial` holding a Semaphore(-n) around `_execute_trial_with_retries`,
+# which makes the trial folder (config.json with task.path), sleeps FAKE_TRIAL_SEC and writes result.json with its start
+# and end times; the trial that is the FAKE_STOP_ON_START-th to start creates <job>/STOP (a caller reacting to it). It
+# exits FAKE_PIER_EXIT (default 0). FAKE_PIER_DROP names a hooked method (Class.method) the fake Pier lacks.
+FAKE_PIER_FILES = {
+    "datacurve_pier-{version}.dist-info/METADATA": "Metadata-Version: 2.1\nName: datacurve-pier\nVersion: {version}\n",
+    "pier/__init__.py": "",
+    "pier/cli/__init__.py": "",
+    "pier/trial/__init__.py": "",
+    "pier/_drop.py": """import os
+def drop(cls):
+    owner, _, attr = os.environ.get("FAKE_PIER_DROP", "").partition(".")
+    if owner == cls.__name__ and hasattr(cls, attr):
+        delattr(cls, attr)
+""",
+    "pier/trial/queue.py": """import asyncio
+from pier._drop import drop
+class TrialQueue:
+    def __init__(self, n_concurrent):
+        self._n_concurrent = n_concurrent
+        self._semaphore = asyncio.Semaphore(n_concurrent)
+    async def _execute_trial_with_retries(self, trial_config):
+        return await trial_config.run()
+    async def _run_trial(self, trial_config):
+        async with self._semaphore:
+            return await self._execute_trial_with_retries(trial_config)
+    def submit_batch(self, configs):
+        return [self._run_trial(c) for c in configs]
+drop(TrialQueue)
+""",
+    "pier/job.py": """import asyncio, json, os, time
 from pathlib import Path
-a = sys.argv[1:]
-with open({marker!r}, "a") as f:
-    f.write("pier " + " ".join(a) + "\\n")
-val = lambda flag: a[a.index(flag) + 1]
-job = Path(val("-o")) / val("--job-name")
-job.mkdir(parents=True)
-if not os.environ.get("FAKE_PIER_NO_CONFIG"):
-    kwargs = dict(a[i + 1].split("=", 1) for i, x in enumerate(a) if x == "--ak")
+from types import SimpleNamespace
+from pier._drop import drop
+from pier.trial.queue import TrialQueue
+class TrialConfig:
+    starts = 0
+    def __init__(self, job_dir, task_path):
+        self.job_dir, self.task, self.trial_name = job_dir, SimpleNamespace(path=task_path), ""
+    async def run(self):
+        TrialConfig.starts += 1
+        start = time.time()
+        trial = self.job_dir / (self.task.path.name[:32] + "__fake" + str(TrialConfig.starts))
+        trial.mkdir()
+        (trial / "config.json").write_text(json.dumps({"task": {"path": str(self.task.path)}}))
+        if os.environ.get("FAKE_STOP_ON_START") == str(TrialConfig.starts):
+            (self.job_dir / "STOP").write_text("")
+        await asyncio.sleep(float(os.environ.get("FAKE_TRIAL_SEC", "0.2")))
+        result = {"task_name": self.task.path.name, "started": start, "finished": time.time()}
+        (trial / "result.json").write_text(json.dumps(result))
+        return result
+class Job:
+    def __init__(self, job_dir, task_paths, n_concurrent):
+        self._job_dir = job_dir
+        self._trial_queue = TrialQueue(n_concurrent)
+        self._trial_configs = [TrialConfig(job_dir, p) for p in task_paths]
+        self._remaining_trial_configs = list(self._trial_configs)
+    @property
+    def job_dir(self):
+        return self._job_dir
+    async def _run_trials_with_queue(self, loading_progress, loading_progress_task, running_progress=None):
+        coros = self._trial_queue.submit_batch(self._remaining_trial_configs)
+        async with asyncio.TaskGroup() as tg:
+            tasks = [tg.create_task(coro) for coro in coros]
+        return [t.result() for t in tasks]
+    async def run(self):
+        results = await self._run_trials_with_queue(None, None)
+        (self.job_dir / "result.json").write_text(json.dumps(
+            {"n_total_trials": len(self._trial_configs), "trial_results": results}))
+        return results
+drop(Job)
+""",
+    "pier/cli/main.py": """import asyncio, json, os, sys
+from pathlib import Path
+from pier.job import Job
+def app(args, prog_name=None):
+    a = list(args)
+    with open({marker!r}, "a") as f:
+        f.write("pier " + " ".join(a) + "\\n")
+    val = lambda flag: a[a.index(flag) + 1]
+    job = Path(val("-o")) / val("--job-name")
+    job.mkdir(parents=True)
     ids = [a[i + 1] for i, x in enumerate(a) if x == "-i"]
-    cfg = {{"job_name": val("--job-name"), "jobs_dir": val("-o"), "n_attempts": 1, "n_concurrent_trials": int(val("-n")),
-           "agents": [{{"import_path": val("--agent-import-path"), "model_name": val("-m"), "kwargs": kwargs}}],
-           "datasets": [{{"path": val("-p"), "task_names": ids}}]}}
-    (job / "config.json").write_text(json.dumps(cfg, indent=4))
-sys.exit(int(os.environ.get("FAKE_PIER_EXIT", "0")))
-"""
+    if not os.environ.get("FAKE_PIER_NO_CONFIG"):
+        kwargs = dict(a[i + 1].split("=", 1) for i, x in enumerate(a) if x == "--ak")
+        cfg = {{"job_name": val("--job-name"), "jobs_dir": val("-o"), "n_attempts": 1, "n_concurrent_trials": int(val("-n")),
+               "agents": [{{"import_path": val("--agent-import-path"), "model_name": val("-m"), "kwargs": kwargs}}],
+               "datasets": [{{"path": val("-p"), "task_names": ids}}]}}
+        (job / "config.json").write_text(json.dumps(cfg, indent=4))
+    if os.environ.get("FAKE_PIER_TRIALS"):
+        asyncio.run(Job(job, [Path(val("-p")) / i for i in ids], int(val("-n"))).run())
+    sys.exit(int(os.environ.get("FAKE_PIER_EXIT", "0")))
+""",
+}
+
+
+def fake_pier(folder: Path, marker: Path, version: str = "0.3.1") -> Path:
+    """The stand-in Pier package (FAKE_PIER_FILES) in `folder`, and a Python that loads it first (DECORUM_PIER_PYTHON)."""
+    for rel, body in FAKE_PIER_FILES.items():
+        path = folder / "site" / rel.format(version=version)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body.format(marker=str(marker), version=version) if "{marker" in body or "{version" in body else body)
+    python = folder / "pier-python"
+    python.write_text(f'#!/bin/sh\nPYTHONPATH={shlex.quote(str(folder / "site"))} exec {shlex.quote(sys.executable)} "$@"\n')
+    python.chmod(0o755)
+    return python
 
 
 def dataset_file(folder: Path, slug: str = "fixture-2", tasks: list[str] = IDS, **extra) -> Path:
@@ -86,11 +178,11 @@ def tripwire_bin(tmp_path: Path, ok: tuple[str, ...] = ()) -> tuple[Path, Path]:
     for tool in ("pier", "docker", "git"):
         body = TRIPWIRE.format(marker=marker)
         if tool in ok:
-            body = body.replace("exit 1", "exit 0")
-            if tool == "pier":  # make the job folder and config.json Pier would make (-o <dir> --job-name <name>)
-                body = FAKE_PIER.format(python=sys.executable, marker=str(marker))
+            body = "#!/bin/sh\nexit 0\n" if tool == "pier" else body.replace("exit 1", "exit 0")
         (b / tool).write_text(body)
         (b / tool).chmod(0o755)
+    if "pier" in ok:  # the entry point runs in a Python whose Pier makes the job folder and config.json
+        fake_pier(tmp_path / "fakepier", marker)
     return b, marker
 
 
@@ -105,14 +197,19 @@ def launch(tmp_path: Path, bin_dir: Path, path_tail: str = ":/usr/bin:/bin", **e
         "JOBS_DIR": str(tmp_path / "out" / "jobs"),
         # the job record hashes with the kernel's hash.ts (a real launch only)
         "DECORUM_NODE": shutil.which("node") or "",
+        "DECORUM_PIER_PYTHON": str(tmp_path / "fakepier" / "pier-python"),
         **env,
     }
     return subprocess.run(["/bin/bash", str(RUN_BASELINE)], env=full, capture_output=True, text=True, cwd=tmp_path, timeout=60)
 
 
+PIER_LAUNCH = ROOT / "base_forum" / "pier_adapter" / "pier-launch"
+
+
 def pier_line(stdout: str) -> list[str]:
-    [line] = [ln for ln in stdout.splitlines() if ln.startswith("pier run ")]
-    return line.split()
+    """The printed command that starts Pier: the adapter's entry point and the arguments of `pier run` (cli.md 7.2)."""
+    [line] = [ln for ln in stdout.splitlines() if ln.startswith(f"{PIER_LAUNCH} run ")]
+    return shlex.split(line)  # the launcher prints it shell-quoted (printf %q)
 
 
 def job_lines(stdout: str) -> list[str]:
@@ -144,7 +241,7 @@ def test_dry_run_needs_no_pier_docker_git_or_env_file(tmp_path: Path) -> None:
     assert cmd[cmd.index("-n") + 1] == "4"
     assert cmd[cmd.index("-o") + 1] == str(jobs) and cmd[cmd.index("--job-name") + 1] == "attempt-1"
     assert f"dataset=fixture-2@{D.content_hash('deepswe', IDS)}" in cmd
-    assert "--ak" in cmd and not any(a.startswith("rule_mode=") for a in cmd), "no rule mode kwarg before W4.24"
+    assert "rule_mode=all=enforce" in cmd, "the rule mode kwarg carries the entries as given (W4.24)"
     assert "not fetched yet" in r.stderr
     assert not jobs.exists(), "a dry run creates no job folder"
 
@@ -191,8 +288,11 @@ REFUSALS = [
     ({"TASK_IDS": "a-1, b-2", "DATASET": "{ds}"}, "no spaces"),
     ({"TASK_IDS": "a-1,,b-2", "DATASET": "{ds}"}, "no spaces"),
     ({"TASK_IDS": "a-1,a-1", "DATASET": "{ds}"}, "names task a-1 twice"),
-    ({"RULE_MODE": "task.close=describe_only"}, "RULE_MODE 'task.close=describe_only' is not supported yet"),
-    ({"RULE_MODE": "all=describe_only"}, "only empty or all=enforce"),
+    ({"RULE_MODE": "task.nope=describe_only"}, "RULE_MODE: version v000-base has no rule 'task.nope'"),
+    ({"RULE_MODE": "all=silent"}, "RULE_MODE: 'all=silent' is not all=enforce, all=describe_only or <rule-key>=describe_only"),
+    ({"RULE_MODE": "task.close=enforce"}, "is not all=enforce, all=describe_only or <rule-key>=describe_only"),
+    ({"RULE_MODE": "all=enforce all=describe_only"}, "cannot be combined"),
+    ({"RULE_MODE": "task.close=describe_only", "MODE": "single"}, "mode single loads no rule; only all=enforce"),
     ({"CONCURRENCY": "0"}, "CONCURRENCY must be a whole number of at least 1"),
     ({"CONCURRENCY": "two"}, "CONCURRENCY must be"),
     ({"JOB_NAME": "bad/name"}, "JOB_NAME must match"),
@@ -223,7 +323,7 @@ def test_the_launchers_own_checks_exit_2_before_anything_runs(tmp_path: Path, en
     assert r.returncode == 2, (r.stdout, r.stderr)
     assert message in r.stderr
     assert not marker.exists(), "refused before Pier, Docker or git"
-    assert "pier run" not in r.stdout
+    assert "pier-launch run" not in r.stdout
 
 
 def test_a_real_launch_prints_the_job_and_a_second_into_the_same_folder_exits_2(tmp_path: Path) -> None:
@@ -286,7 +386,7 @@ def node_hash(*args: str) -> str:
 
 
 def test_dry_run_prints_the_version_and_keeps_the_model_settings_names(tmp_path: Path) -> None:
-    """Q-M3-5: the printed command carries the version (default v000-base0), launches nothing; the model and thinking
+    """Q-M3-5: the printed command carries the version (default v000-base from M4), launches nothing; the model and thinking
     settings keep their names (B-8)."""
     b, marker = tripwire_bin(tmp_path)
     env = {"AUTHORITY_MODEL": "openrouter/a/b", "WORKER_MODEL": "moonshotai/w", "AUTHORITY_THINKING": "low",
@@ -296,12 +396,13 @@ def test_dry_run_prints_the_version_and_keeps_the_model_settings_names(tmp_path:
     assert not marker.exists() and not (tmp_path / "out").exists()
     cmd = pier_line(r.stdout)
     kw = kwargs_of(cmd)
-    assert kw["version"] == "v000-base0" and "rulebook" not in kw
+    assert kw["version"] == "v000-base" and "rulebook" not in kw
     assert cmd[cmd.index("-m") + 1] == "openrouter/a/b"
     assert (kw["worker_model"], kw["authority_thinking"], kw["worker_thinking"]) == ("moonshotai/w", "low", "minimal")
     [job] = job_lines(r.stdout)
-    assert job.startswith(f"job: {tmp_path / 'out' / 'jobs'}/deepswe-forum-v000-base0-"), "the version names the job"
-    assert f"version v000-base0 ({BASE0})" in r.stdout
+    assert job.startswith(f"job: {tmp_path / 'out' / 'jobs'}/deepswe-forum-v000-base-"), "the version names the job"
+    assert f"version v000-base ({BASE})" in r.stdout
+    assert 'rule mode: {"rule_mode": "enforce", "rule_modes": {}}' in r.stdout
 
 
 def test_version_is_a_name_or_a_folder_path(tmp_path: Path) -> None:
@@ -339,8 +440,8 @@ def test_a_real_launch_adds_the_decorum_record_to_the_job_config(tmp_path: Path)
     jsonschema.Draft202012Validator(job_config_schema()).validate(cfg)
     d = cfg["decorum"]
     assert set(d) == set(json.loads((CONTRACTS / "fixtures" / "job-config.json").read_text())["decorum"]), "the fixture's shape"
-    assert (d["version"], d["version_dir"]) == ("v000-base0", str(BASE0))
-    assert d["version_sha256"] == node_hash("version", str(BASE0)) and d["kernel_sha256"] == node_hash("kernel")
+    assert (d["version"], d["version_dir"]) == ("v000-base", str(BASE))
+    assert d["version_sha256"] == node_hash("version", str(BASE)) and d["kernel_sha256"] == node_hash("kernel")
     assert (d["mode"], d["rule_mode"], d["rule_modes"], d["backend"]) == ("forum", "enforce", {}, "local")
     assert d["overrides"] == {"forum.team.min": 2, "forum.team.max": 5, "forum.team.max_live": 3, "limits.usd_per_trial": 7.5}
     assert d["dataset"] == f"fixture-2@{D.content_hash('deepswe', IDS)}"
@@ -352,7 +453,7 @@ def test_a_real_launch_adds_the_decorum_record_to_the_job_config(tmp_path: Path)
         (ROOT / "decorum/kernel/package-lock.json").read_text())["packages"]["node_modules/@earendil-works/pi-coding-agent"]["version"]
     assert d["created_at"].endswith("Z")
     # Pier's own config is untouched
-    assert cfg["agents"][0]["kwargs"]["version"] == "v000-base0" and cfg["n_concurrent_trials"] == 3
+    assert cfg["agents"][0]["kwargs"]["version"] == "v000-base" and cfg["n_concurrent_trials"] == 3
     assert cfg["datasets"][0]["task_names"] == ["c-3", "a-1"]
     # B-7: a job launched with VERSION is not a pre-phase-1 job
     assert not rf.is_pre_phase1(cfg)
@@ -391,4 +492,155 @@ def test_a_real_launch_without_node_exits_2_before_pier(tmp_path: Path) -> None:
     r = launch(tmp_path, b, FAUX="smoke", DATASET=str(dataset_file(tmp_path / "splits")), TASK_IDS="a-1",
                DEEPSWE_DIR=str(task_root(tmp_path)), JOB_NAME="x", DECORUM_NODE="", path_tail=f":{tools}")
     assert r.returncode == 2 and "node is not on PATH" in r.stderr
-    assert "pier run" not in r.stdout and not any(c.startswith("pier") for c in marker.read_text().splitlines())
+    assert "pier-launch run" not in r.stdout and not any(c.startswith("pier") for c in marker.read_text().splitlines())
+
+
+# ---------------------------------------------------------------- W4.24 rule mode (Q-M4-25)
+
+RULE_MODE_CASES = [
+    ("", "enforce", {}),
+    ("all=enforce", "enforce", {}),
+    ("task.close=describe_only thread.join=describe_only", "per_rule", {"task.close": "describe_only", "thread.join": "describe_only"}),
+    ("all=enforce task.close=describe_only", "per_rule", {"task.close": "describe_only"}),
+]
+
+
+@pytest.mark.parametrize("value,mode,modes", RULE_MODE_CASES)
+def test_q_m4_25_a_dry_run_prints_the_rule_mode_entries_and_its_record(tmp_path: Path, value: str, mode: str, modes: dict) -> None:
+    b, marker = tripwire_bin(tmp_path)
+    r = launch(tmp_path, b, DRY_RUN="1", N_TASKS="1", RULE_MODE=value)
+    assert r.returncode == 0, r.stderr
+    assert not marker.exists()
+    kw = kwargs_of(pier_line(r.stdout))
+    assert kw.get("rule_mode") == (value or None), "one --ak rule_mode with the entries as given; none when unset"
+    assert "rule mode: " + json.dumps({"rule_mode": mode, "rule_modes": modes}) in r.stdout
+
+
+def test_q_m4_25_all_describe_only_maps_every_rule_key_of_the_version(tmp_path: Path) -> None:
+    b, _ = tripwire_bin(tmp_path)
+    r = launch(tmp_path, b, DRY_RUN="1", N_TASKS="1", RULE_MODE="all=describe_only")
+    assert r.returncode == 0, r.stderr
+    line = next(x for x in r.stdout.splitlines() if x.startswith("rule mode: "))
+    rec = json.loads(line.removeprefix("rule mode: "))
+    keys = sorted(p.name[:-3] for p in (BASE / "rules").iterdir() if p.name.endswith(".ts") and not p.name.endswith(".test.ts"))
+    assert rec == {"rule_mode": "describe_only", "rule_modes": {k: "describe_only" for k in keys}} and len(keys) == 19
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_q_m4_25_a_real_launch_records_rule_mode_and_rule_modes_in_the_job_config(tmp_path: Path) -> None:
+    b, _ = tripwire_bin(tmp_path, ok=("pier", "docker"))
+    ds = dataset_file(tmp_path / "splits")
+    r = launch(tmp_path, b, DATASET=str(ds), TASK_IDS="a-1", JOB_NAME="attempt-1", FAUX="smoke", DEEPSWE_DIR=str(task_root(tmp_path)),
+               RULE_MODE="task.close=describe_only thread.join=describe_only")
+    assert r.returncode == 0, r.stderr
+    cfg = json.loads((tmp_path / "out" / "jobs" / "attempt-1" / "config.json").read_text())
+    assert cfg["decorum"]["rule_mode"] == "per_rule"
+    assert cfg["decorum"]["rule_modes"] == {"task.close": "describe_only", "thread.join": "describe_only"}
+    assert cfg["agents"][0]["kwargs"]["rule_mode"] == "task.close=describe_only thread.join=describe_only"
+
+
+# ---------------------------------------------------------------- W3.9 the stop file (cli.md 7.5, R-E-2)
+
+
+def stop_launch(tmp_path: Path, n: int, concurrency: int, **env: str) -> tuple[subprocess.CompletedProcess, Path]:
+    """A real launch of the first n fixture tasks through the entry point and the stand-in Pier, trials run."""
+    tmp_path.mkdir(exist_ok=True)
+    b, _ = tripwire_bin(tmp_path, ok=("pier", "docker"))
+    tsv = tmp_path / "t.tsv"
+    tsv.write_text("task\n" + "\n".join(IDS[:n]) + "\n")
+    r = launch(tmp_path, b, FAUX="smoke", TASKS=str(tsv), DEEPSWE_DIR=str(task_root(tmp_path)), JOB_NAME="attempt-1",
+               CONCURRENCY=str(concurrency), FAKE_PIER_TRIALS="1", DECORUM_STOP_GAP_SEC=env.pop("gap", "0.3"), **env)
+    return r, tmp_path / "out" / "jobs" / "attempt-1"
+
+
+def trials(job: Path) -> dict[str, dict]:
+    """task id -> the trial's result.json, for every trial folder of the job (layouts.md 8.1)."""
+    out = {}
+    for d in job.iterdir():
+        if (d / "config.json").is_file() and d.is_dir():
+            out[Path(json.loads((d / "config.json").read_text())["task"]["path"]).name] = json.loads((d / "result.json").read_text())
+    return out
+
+
+def stopped_lines(stdout: str) -> list[str]:
+    return [ln for ln in stdout.splitlines() if ln.startswith("stopped: ")]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_a_stop_file_keeps_the_remaining_tasks_from_starting_and_exits_3(tmp_path: Path) -> None:
+    """Concurrency 1: the caller creates STOP while the first trial runs; that trial finishes, no other trial folder is
+    made, the launcher prints the stopped line (job order) before its summary and exits 3; the job record is added."""
+    r, job = stop_launch(tmp_path, 3, 1, FAKE_STOP_ON_START="1")
+    assert r.returncode == 3, (r.stdout, r.stderr)
+    assert stopped_lines(r.stdout) == ["stopped: 2 task(s) not started: b-2,c-3"]
+    assert list(trials(job)) == ["a-1"] and "finished" in trials(job)["a-1"], "the running trial ran to its end"
+    assert (job / "STOP").is_file()
+    cfg = json.loads((job / "config.json").read_text())
+    assert cfg["decorum"]["tasks"] == IDS, "decorum.tasks still lists every task"
+    result = json.loads((job / "result.json").read_text())
+    assert result["n_total_trials"] == 3 and [t["task_name"] for t in result["trial_results"]] == ["a-1"], \
+        "the tasks not started are dropped from Pier's results"
+    out = r.stdout
+    assert out.index("stopped: ") > out.index("job: ") and "pier exited" not in out
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_a_stop_file_lets_the_first_concurrency_starts_run(tmp_path: Path) -> None:
+    """Concurrency 2: the second start is one of the first CONCURRENCY and creates STOP; both run, the third is kept."""
+    r, job = stop_launch(tmp_path, 3, 2, FAKE_STOP_ON_START="2")
+    assert r.returncode == 3, (r.stdout, r.stderr)
+    assert stopped_lines(r.stdout) == ["stopped: 1 task(s) not started: c-3"]
+    assert sorted(trials(job)) == ["a-1", "b-2"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@pytest.mark.parametrize("pier_exit", ["0", "1"])
+def test_a_stop_file_created_after_every_start_changes_nothing(tmp_path: Path, pier_exit: str) -> None:
+    r, job = stop_launch(tmp_path, 3, 3, FAKE_STOP_ON_START="3", FAKE_PIER_EXIT=pier_exit)
+    assert r.returncode == int(pier_exit), (r.stdout, r.stderr)
+    assert stopped_lines(r.stdout) == []
+    assert sorted(trials(job)) == IDS and (job / "STOP").is_file()
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_a_refill_start_waits_the_gap_after_the_last_trial_end(tmp_path: Path) -> None:
+    """Every start after the first CONCURRENCY waits DECORUM_STOP_GAP_SEC (default 10 s) after the last trial end."""
+    r, job = stop_launch(tmp_path, 2, 1, gap="1.0", FAKE_TRIAL_SEC="0.1")
+    assert r.returncode == 0, (r.stdout, r.stderr)
+    t = trials(job)
+    assert t["b-2"]["started"] - t["a-1"]["finished"] >= 1.0
+    # the first CONCURRENCY starts do not wait
+    r, job = stop_launch(tmp_path / "c2", 2, 2, gap="5")
+    assert r.returncode == 0, (r.stdout, r.stderr)
+    t = trials(job)
+    assert abs(t["b-2"]["started"] - t["a-1"]["started"]) < 2
+
+
+@pytest.mark.parametrize("drop", ["TrialQueue._run_trial", "TrialQueue._execute_trial_with_retries",
+                                  "Job._run_trials_with_queue", "version"])
+def test_a_pier_without_the_hooked_internals_exits_2_before_launching(tmp_path: Path, drop: str) -> None:
+    b, marker = tripwire_bin(tmp_path, ok=("pier", "docker"))
+    if drop == "version":
+        fake_pier(tmp_path / "fakepier", marker, version="0.3.2")
+    r = launch(tmp_path, b, FAUX="smoke", N_TASKS="1", DEEPSWE_DIR=str(task_root(tmp_path)), JOB_NAME="x",
+               FAKE_PIER_DROP=drop)
+    assert r.returncode == 2, (r.stdout, r.stderr)
+    assert ("0.3.2" if drop == "version" else drop.split(".")[1]) in r.stderr
+    assert "pier-launch run" not in r.stdout and not (tmp_path / "out" / "jobs" / "x").exists()
+    assert not marker.exists() or not any(c.startswith("pier ") for c in marker.read_text().splitlines()), "Pier never started"
+    # the entry point itself refuses too, before Pier's app runs
+    p = subprocess.run([str(PIER_LAUNCH), "run", "-o", str(tmp_path), "--job-name", "y"], capture_output=True, text=True,
+                       env={**os.environ, "DECORUM_PIER_PYTHON": str(tmp_path / "fakepier" / "pier-python"),
+                            "FAKE_PIER_DROP": drop})
+    assert p.returncode == 2 and p.stderr.startswith("pier-launch: ") and not (tmp_path / "y").exists()
+
+
+def test_the_installed_pier_is_the_pinned_one_with_the_hooks_and_the_gap_defaults_to_10_s() -> None:
+    """The real Pier of this environment (the adapter's pinned dependency) passes the entry point's check."""
+    from decorum_pier import launch as L
+
+    assert L.check() is None, L.check()
+    assert L.gap_sec({}) == 10.0 and L.gap_sec({L.GAP_ENV: "0.5"}) == 0.5
+    p = subprocess.run([str(PIER_LAUNCH), "--check"], capture_output=True, text=True,
+                       env={**os.environ, "DECORUM_PIER_PYTHON": sys.executable})
+    assert p.returncode == 0, p.stderr

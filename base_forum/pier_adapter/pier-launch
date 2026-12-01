@@ -1,0 +1,20 @@
+#!/bin/bash
+# Start Pier through decorum_pier/launch.py (the stop file, decorum/evolver/contracts/cli.md section 7.5) with Pier's
+# own Python, so the adapter and Pier load in one process:
+#
+#   base_forum/pier_adapter/pier-launch run <the arguments of `pier run`>
+#   base_forum/pier_adapter/pier-launch --check     # exit 2 if the installed Pier is not the pinned one
+#
+# Pier's Python is DECORUM_PIER_PYTHON, else the interpreter on the first line of the `pier` command on PATH (what
+# `uv tool install datacurve-pier==0.3.1 --with-editable base_forum/pier_adapter` installs).
+set -euo pipefail
+
+py="${DECORUM_PIER_PYTHON:-}"
+if [ -z "$py" ]; then
+  pier="$(command -v pier)" || { echo "pier-launch: pier is not installed (base_forum/README.md)" >&2; exit 2; }
+  first="$(head -n 1 "$pier")"
+  case "$first" in '#!'/*) py="${first#\#!}" ;; esac
+  case "$py" in *' '*) py="" ;; esac   # an `env` line names no interpreter path
+fi
+[ -n "$py" ] && [ -x "$py" ] || { echo "pier-launch: cannot find the Python Pier runs in: set DECORUM_PIER_PYTHON" >&2; exit 2; }
+exec "$py" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/decorum_pier/launch.py" "$@"
