@@ -7,25 +7,25 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
 
 | Field | Value |
 |---|---|
-| Updated | 2026-11-30 |
+| Updated | 2026-12-01 |
 | Branch base | `phase1-contracts` (`1fa23a9`) |
-| Last tag | none yet (first: `evolver-e1`) |
-| In progress | E1 (loop core), and ahead of it, in parallel on their own branches: E2 decision code (pure), E3 digest, E4 workspace/proposer (no paid session), E5 `evaluate.sh`/collector/splits |
-| Next | E1 review and tag; then E2 wiring + simulation + MDE, E3/E5 loop-level tests |
-| Phase 1 tags seen | `phase1-contracts` |
+| Last tag | `evolver-e1` |
+| In progress | E2 wiring + E3 end-to-end (`evolver/e2-wiring`); acceptance simulation (`evolver/e2-sim`); E4 round-2 fixes; E9 review fixes; E7/E8 free preparation (`evolver/e8-prep`: run configs, pre-registration template, runbook) |
+| Next | Tags `evolver-e2`, `-e3`; then E5 part 2 (loop over `evaluate.sh`/faux) and E4 integration; tags `-e4`, `-e5`; PR `evolver/main` -> `main` |
+| Phase 1 tags seen | `phase1-contracts`, `phase1-m0` |
 
 ## Milestones
 
 | Milestone | State | Tag | Runnable | Evaluator verdict |
 |---|---|---|---|---|
-| E1 archive, fake backend, loop skeleton | fixing review findings (`evolver/e1-loop`) | | | NO-GO round 1 (pause handled as crash, allocate gap, hold after fresh retries, STOP in noise) |
-| E2 selection, gates, acceptance, simulation | pure code done (`evolver/e2-gates` `fefbaf1`, 199 tests); wiring, simulation, MDE after E1 | | | pure code: GO (coverage + adversarial) |
-| E3 evidence | standalone part done (`evolver/e3-digest` `c5eaa0b`, 59 tests); end-to-end tests after E1 | | | GO (round 3) |
-| E4 workspace, real proposer | fixing review findings (`evolver/e4-workspace`); Q-E4-10 live 19/19 at `container`; paid Q-E4-8 written, not run | | | GO (coverage + adversarial), P1 fixes in progress |
-| E5 `evaluate.sh`, collector, splits | standalone part done (`evolver/e5-evaluate` `b2f38f9`, 122 tests); the loop over faux (WE5.7) at integration | | | GO (round 2; round-3 fixes verified by orchestrator) |
+| E1 archive, fake backend, loop skeleton | merged (PR #14) | `evolver-e1` | `init`, `run`, `noise`, `status`, `raise-cap`, `release-hold` on fakes; kill anywhere and resume | GO round 2 (32-run kill fuzz clean) |
+| E2 selection, gates, acceptance, simulation | pure code merged (PR #15); wiring and simulation building | | | pure code: GO (coverage + adversarial) |
+| E3 evidence | standalone part merged (PR #16); end-to-end tests with the E2 wiring | | | GO (round 3) |
+| E4 workspace, real proposer | round-2 fixes (`evolver/e4-workspace`): cost forgery, PATH_MAX trees, host disk/memory limits; paid Q-E4-8 written, not run | | | GO coverage + adversarial x2 (no P0) |
+| E5 `evaluate.sh`, collector, splits | standalone part merged (PR #20); loop over faux (WE5.7) next | | `evaluate.sh --backend faux`, dry runs | GO (round 2) |
 | E6 real trials | waits for `phase1-m4` | | | |
 | E7 real gate, setup check | waits for `phase1-m6a` | | | |
-| E8, E9 | E9 free code building (`evolver/e9-finalists`: finalists, statistics, report, MDE); paid steps only on the owner's go-ahead | | | |
+| E8, E9 | E9 code: review fixes (`evolver/e9-finalists`); E8 free preparation (`evolver/e8-prep`); paid steps only on the owner's go-ahead | | | E9: NO-GO round 1 (base-won wording, model_changed hold, Q-E2-22 criterion) |
 
 ## Work log
 
@@ -37,6 +37,26 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
 - 2026-11-30: E2 (pure functions), E3 and E5 started alongside E1 rather than after it: they touch different files
   and need only the schemas of `02` and the frozen contracts. Their loop-level tests run after E1 merges. Tags
   stay in milestone order.
+
+- 2026-12-01: E1 merged and tagged `evolver-e1`; E2, E3, E5 standalone parts merged (PRs #15, #16, #20).
+  `main` (phase 1 M0) merged in.
+- 2026-12-01: the machine froze under the load of many parallel agents (load average about 150, Docker, a
+  near-full disk) and two agents were cut off; their work resumed from their worktrees. Agents now run Docker one
+  at a time, cap simulations at 4 workers and run the full suite once per work item.
+- 2026-12-01: phase 1 notices read and applied: P1-N1 (Prime deferred: paid runs use `--backend local`; the Prime
+  dry-launch test carries `needs_prime`, deselected until Prime support lands), P1-N2 (generated references
+  deferred), P1-N3 (the owner chose the **pilot protocol**; the run configurations follow WE8.1's pilot values).
+  Phase 1 answered R-E-1 to R-E-5 (accepted, R-E-3 deferred with Prime); R-E-2 comes as a `contract/launcher-stop`
+  PR for the Evolver lead's approval.
+
+- 2026-12-01: contract PR #21 (phase 1; `cli.md` 7.2 dry-run scope for R-E-1, new 7.5 stop file `<job>/STOP` for
+  R-E-2) reviewed and approved with `APPROVED (Evolver lead)`. Follow-up for the Evolver: `collect.py` creates
+  `<job>/STOP` on `--max-cost-usd` for `--backend local` instead of ending the job, polls at least every 5 s,
+  treats the launcher's exit 3 as expected; tested with the stub launcher before `phase1-m3`.
+- 2026-12-01: the E4 author found that its own work-in-progress descendant tracker counted processes with an
+  unknown parent as part of the session, so the host could SIGKILL unrelated processes of the operator; this very
+  likely contributed to the machine crash of 2026-11-30. Fixed in `df3b944` (tracked parent and start time only;
+  the host, its ancestors and pid 1 never killed); a third review is checking every kill path.
 
 ## Decisions made where the docs are silent
 
@@ -85,6 +105,23 @@ Each: id, date, file, evidence. Found while building E5 (`evolver/e5-evaluate`, 
   The October hard set (`base_forum/tasks/datasets/swe-pro-hard-mix-20-14vh-4h-2m.json`) is excluded. The
   `collaborators-10` set (`base_forum/analysis/swebenchpro-10-20261028`) was also run during development on 28
   October. Exclude it too? Recommendation: yes (it is the conservative reading of XP-3; `--dev-tasks` takes it).
+
+- **O-2** (2026-12-01): after `release-hold` the recorded model baseline stays the one of the first paid call
+  (02 EA-46, 05 XP-44), so a lasting model change sets the `model_changed` hold again on the next call and the
+  run cannot go on under a new model. Keep that (recommended: a model change means a new run), or re-baseline on
+  release and record old and new ids?
+- **O-3** (2026-12-01, before signature 2): calibration of the test interval. With 05's percentile bootstrap on 30
+  tasks, 7.3% of intervals exclude zero when there is no effect (full design; pilot 5.8%), above 07 Q-E2-22's 6%.
+  Options: amend 07 to the measured figure, or adopt a better-calibrated interval in 05 (bootstrap-t or a
+  sqrt(n/(n-1)) inflation). Details: `docs/PRDs/status/handover/owner-decision-mde-calibration.md`.
+- **O-4** (2026-12-01): the pilot is set to `stop.max_rounds: 3` (P1-N3 "3 rounds"); 05 §17 speaks of 3 full
+  passes. Keep 3 rounds (recommended, as you stated it), or 6 rounds with 3 full passes?
+- **O-5** (2026-12-01): the pilot has no `c-hand` test arm, yet XP-42 and E8's entry still freeze and canary
+  `c-hand` before round 1 (about $5). Still wanted? Recommendation: yes, it is cheap and keeps the arm available.
+- **O-6** (2026-12-01, before `init`): the proposer model, its prices, the container image and the API host
+  (01 O-E2). Without `proposer.prices` every session is charged the $10 fallback.
+- **O-7** (2026-12-01): the first paid step, Q-E4-8 (one real proposer session in the container, hard cap $10),
+  awaits your approval; command in `docs/PRDs/status/handover/runbook-paid-steps.md`.
 
 ## Paid steps awaiting approval
 
