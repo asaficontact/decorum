@@ -1,6 +1,6 @@
 # Phase 1 status
 
-Updated 2026-12-01.
+Updated 2026-12-01 (evening). Tags pushed: `phase1-m0`, `phase1-m1`, `phase1-m3` (all merged to `main`). M4 in progress on `phase1/m4` (six parallel streams); target: base-1 runnable end to end by 2026-12-02.
 
 ## Milestones
 | Milestone | State | Tag |
