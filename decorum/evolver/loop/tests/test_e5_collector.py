@@ -6,18 +6,20 @@ tests replay whole job folders through the collector, as a `--resume` does.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
 from e5_support import (FIXTURE_KERNEL, TASK_A, TASK_B, edit_json, load, make_call, place_trial,
                         validate_results)
 
-from conftest import FIXTURES, LOOP_FIXTURES
+from conftest import FIXTURES, LOOP_FIXTURES, REPO_ROOT
 
 import collect
-from loop import hashes
+from loop import dataset_file, hashes
 
 LOG = collect.Log()
 
@@ -102,6 +104,13 @@ def test_q_e5_2_rule_error_with_reward_1_is_invalid_and_a_fail(job, tmp_path):
     attempt = {"attempt": 1, "trials": [r.as_trial()]}
     s = collect.summarize([attempt], None)
     assert s["pass_rate_per_attempt"] == [0.0] and s["invalid"] == 1
+
+
+def test_q_e5_2_a_rule_errors_that_is_not_a_count_reads_as_no_summary(job):
+    t = place_trial(job, "trial-decisions")
+    edit_json(t / "agent" / "decorum" / "summary.json", lambda d: d.update(rule_errors="1"))
+    r = score(t)
+    assert (r.validity, r.infra_reason, r.rule_errors, r.summary) == ("infra_invalid", "no_summary", None, None)
 
 
 def test_q_e5_2_rule_errors_are_0_in_a_comparison_mode(job):
@@ -256,3 +265,13 @@ def test_q_e5_2_resume_finds_a_lost_retry_run_after_a_sandbox_run_without_result
     assert [(t["task"], t["outcome"], t["infra_retries"]) for t in r["attempts"][0]["trials"]] == [
         (TASK_A, "passed", 0), (TASK_B, "passed", 1)]
     assert sorted(p.name for p in (out / "jobs").iterdir()) == ["attempt-1", "attempt-1-retry-1"]
+
+
+def test_q_e5_2_content_hash_equals_datasets_py(monkeypatch):
+    """loop.dataset_file.content_hash is phase 1's datasets.content_hash (layouts.md 6.2), read-only import."""
+    spec = importlib.util.spec_from_file_location("p1_datasets", REPO_ROOT / "base_forum" / "scripts" / "datasets.py")
+    p1 = importlib.util.module_from_spec(spec)
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)  # no __pycache__ in phase 1's folder
+    spec.loader.exec_module(p1)
+    for bench, tasks in (("swebenchpro", [TASK_A, TASK_B]), ("deepswe", ["x"]), ("swebenchpro", [TASK_B, TASK_A])):
+        assert dataset_file.content_hash(bench, tasks) == p1.content_hash(bench, tasks)

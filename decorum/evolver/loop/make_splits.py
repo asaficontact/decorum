@@ -23,8 +23,9 @@ verifier. Every draw orders candidates by SHA-256 of `<seed>:<candidate>` (no ra
    in SHA-256 order of the task id.
 
 Writes `<out-dir>/evolve-20.json`, `validation-20.json`, `test-30.json` (dataset files of layouts.md 6, tasks in id
-order, written as `datasets.py save` writes: atomically, never over an existing file or name) and then
-`<out-dir>/splits.lock.json` (02 section 5.13). Exit 0 on success, 2 on any refusal. Standard library only.
+order, in the form `datasets.py save --tasks` writes them, never over an existing file) and
+`<out-dir>/splits.lock.json` (02 section 5.13), all four or none. Exit 0 on success, 2 on any refusal. Standard
+library only.
 """
 
 if __package__ in (None, ""):  # run as a script: import as the `loop` package, not from loop/ itself
@@ -40,6 +41,7 @@ import hashlib
 import itertools
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -164,25 +166,37 @@ def build(seed: str, bench: Dataset, smoke: Dataset, dev: list[Dataset], env_fau
     return Plan(splits=splits, repositories=dict(sorted(repositories.items())), exclusions=exclusions)
 
 
-def write_new(path: Path, data: dict) -> None:
-    """Write a file that must not exist, atomically (as datasets.py save does): a name is never saved twice."""
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", suffix=".json")
+def publish(out_dir: Path, files: dict[str, dict]) -> None:
+    """Write every file or none (as datasets.py save writes one: JSON, 2-space indent, never over an existing file).
+
+    All files are written into a hidden staging folder inside `out_dir`, then each is hard-linked into place; a
+    failure removes the files already placed, so a failed run can simply be run again.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(dir=out_dir, prefix=".make_splits-"))
+    placed: list[Path] = []
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, ensure_ascii=False)
-            f.write("\n")
-        os.link(tmp, path)
-    except FileExistsError:
-        raise DatasetError(f"{path} already exists") from None
+        for name, data in files.items():
+            (staging / name).write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        for name in files:
+            os.link(staging / name, out_dir / name)
+            placed.append(out_dir / name)
+    except BaseException as e:
+        for f in placed:
+            f.unlink()
+        if isinstance(e, OSError):
+            raise DatasetError(f"cannot write the splits into {out_dir}: {e}") from None
+        raise
     finally:
-        os.unlink(tmp)
+        shutil.rmtree(staging)
 
 
 def dataset_record(name: str, bench: Dataset, tasks: list[str], split: str) -> dict:
     """A dataset file of layouts.md 6.1, its metadata taken from the whole-benchmark file (layouts.md 7)."""
     return {"schema_version": 1, "name": name, "benchmark": bench.benchmark,
-            "description": f"The {split.upper()} split of {bench.ref} (phase 2 05 section 2).",
-            "how": "decorum/evolver/loop/make_splits.py; seed string and repository assignment in splits.lock.json",
+            "description": f"The {split.upper()} split of {bench.ref} (phase 2 05 section 2); built by "
+                           "decorum/evolver/loop/make_splits.py, whose seed and assignment are in splits.lock.json.",
+            "how": "",  # what `datasets.py save --tasks` writes, so the file is the one save would write
             "created_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(), "tasks": tasks,
             "hash": dataset_file.content_hash(bench.benchmark, tasks),
             "task_meta": {t: dict(bench.task_meta[t]) for t in tasks}}
@@ -220,18 +234,16 @@ def main(argv: list[str]) -> int:
         for tasks in plan.splits.values():
             for t in tasks:
                 dataset_file.task_text(bench.benchmark, t)  # XP-5: every task resolves to its text
-        commit = script_commit()
-        a.out_dir.mkdir(parents=True, exist_ok=True)
-        lock_splits = {}
-        for split, slug, _ in SPLITS:
-            record = dataset_record(slug, bench, plan.splits[split], split)
-            write_new(a.out_dir / f"{slug}.json", record)
-            lock_splits[split] = {"name": slug, "hash": record["hash"], "tasks": len(record["tasks"])}
-            print(f"saved {a.out_dir / (slug + '.json')}: {slug}@{record['hash']}, {len(record['tasks'])} tasks")
-        lock = {"dataset_revision": a.dataset_revision, "seed_string": a.seed, "script_commit": commit,
+        records = {slug: dataset_record(slug, bench, plan.splits[split], split) for split, slug, _ in SPLITS}
+        lock = {"dataset_revision": a.dataset_revision, "seed_string": a.seed, "script_commit": script_commit(),
                 "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "repositories": plan.repositories, "splits": lock_splits, "exclusions": plan.exclusions}
-        write_new(a.out_dir / LOCK, lock)
+                "repositories": plan.repositories,
+                "splits": {split: {"name": slug, "hash": records[slug]["hash"], "tasks": len(records[slug]["tasks"])}
+                           for split, slug, _ in SPLITS},
+                "exclusions": plan.exclusions}
+        publish(a.out_dir, {**{f"{slug}.json": r for slug, r in records.items()}, LOCK: lock})
+        for slug, r in records.items():
+            print(f"saved {a.out_dir / (slug + '.json')}: {slug}@{r['hash']}, {len(r['tasks'])} tasks")
         print(f"saved {a.out_dir / LOCK}")
     except DatasetError as e:
         print(f"make_splits: {e}", file=sys.stderr)

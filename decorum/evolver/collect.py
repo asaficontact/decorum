@@ -68,6 +68,7 @@ REWARD_PLACES = (("regrade/reward.json", ("reward",), "regrade"),
                  ("verifier/reward.json", ("reward",), "verifier"),
                  ("result.json", ("verifier_result", "rewards", "reward"), "pier"))
 POLL_SEC = 1.0
+SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)  # end the call: stop the launcher job, then exit 1
 STOP_GRACE_SEC = 10.0  # the host sends SIGKILL 30 s after SIGTERM (02 EA-16); stop the launcher well before
 SCORING_RULES = """scoring rules (contracts/cli.md 5.7, E-16):
   reward: regrade/reward.json, then verifier/reward.json, then result.json verifier_result.rewards.reward
@@ -156,6 +157,11 @@ class Log:
         if self.file:
             self.file.write(line + "\n")
             self.file.flush()
+
+    def close(self) -> None:
+        if self.file:
+            self.file.close()
+            self.file = None
 
 
 # ---------------------------------------------------------------------------------------------------- arguments
@@ -522,10 +528,13 @@ def score_run(trial: Path, task: str, mode: str, log: Log, grade: tuple[int | No
     kernel_exit = read_dict(decorum / "kernel_exit.json")
     result = read_dict(trial / "result.json")
     reward, source = grade if grade is not None else reward_of(trial, log)
-    rule_errors = None
-    if summary is not None:  # a comparison mode loads no rule: its rule_errors is 0 (cli.md 5.7)
-        n = summary.get("rule_errors")
-        rule_errors = n if mode == "forum" and type(n) is int and n >= 0 else 0
+    if mode == "forum" and summary is not None and not (type(summary.get("rule_errors")) is int
+                                                        and summary["rule_errors"] >= 0):
+        log(f"{trial}: summary.json rule_errors {summary.get('rule_errors')!r} is not a count; read as unparseable")
+        summary = None
+    rule_errors = None  # null without a parseable summary; 0 in a comparison mode, which loads no rule (cli.md 5.7)
+    if summary is not None:
+        rule_errors = summary["rule_errors"] if mode == "forum" else 0
     launcher_failed = not (trial / "result.json").exists() or (result or {}).get("exception_info") is not None
     reason = None
     if rule_errors:
@@ -765,26 +774,72 @@ def launch_line(settings: dict[str, str], argv: list[str]) -> str:
     return "launch: " + " ".join(words)
 
 
+# Launcher variables a caller's environment must not carry into a job: BACKEND=prime would turn a local job into a
+# paid Prime run, TASKS / N_TASKS / RULEBOOK would contradict DATASET and VERSION, PRIME_RESUME would resume another
+# job. evaluate.sh sets the settings of cli.md 7.2 itself (TASK_IDS and DRY_RUN only when a job needs them).
+UNSET_FOR_LAUNCHER = ("BACKEND", "TASKS", "N_TASKS", "RULEBOOK", "PRIME_RESUME", "TASK_IDS", "DRY_RUN")
+
+
 def launcher_env(settings: dict[str, str], dry_run: bool) -> dict[str, str]:
-    """The caller's environment, passed through, with only the launcher settings of this job set."""
-    env = {k: v for k, v in os.environ.items() if k not in ("TASK_IDS", "DRY_RUN")}
+    """The caller's environment, passed through, with the launcher settings of this job set and nothing else."""
+    env = {k: v for k, v in os.environ.items() if k not in UNSET_FOR_LAUNCHER}
     env.update(settings)
     if dry_run:
         env["DRY_RUN"] = "1"
     return env
 
 
-class LauncherJob:
-    """A launcher process in its own process group, so the whole job can be ended (cli.md 5.4)."""
+def signal_group(pgid: int, sig: int, leader: subprocess.Popen | None = None) -> bool:
+    """Send `sig` (0: probe) to a process group; False when no live process of it is left."""
+    if leader is not None:
+        leader.poll()  # reap our own leader first: a zombie keeps the group id in use
+    try:
+        os.killpg(pgid, sig)
+    except ProcessLookupError:
+        return False
+    except PermissionError:  # macOS answers EPERM for a group that holds only zombies
+        return False
+    return True
 
-    def __init__(self, argv: list[str], env: dict[str, str], job_dir: Path) -> None:
-        self.dir = job_dir
+
+def end_group(pgid: int, leader: subprocess.Popen | None = None) -> None:
+    """SIGTERM a process group, SIGKILL what is left after the grace period; signals to us wait until it is done."""
+    signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
+    try:
+        if signal_group(pgid, signal.SIGTERM, leader):
+            deadline = time.monotonic() + STOP_GRACE_SEC
+            while time.monotonic() < deadline and signal_group(pgid, 0, leader):
+                time.sleep(0.1)
+            while signal_group(pgid, signal.SIGKILL, leader):
+                time.sleep(0.05)
+        if leader is not None:
+            leader.wait()
+    finally:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
+
+
+def process_start(pid: int) -> str | None:
+    """When a process started (`ps -o lstart`), to tell it from a later process that reuses its pid; None if gone."""
+    r = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True)
+    return r.stdout.strip() or None
+
+
+class LauncherJob:
+    """A launcher process in its own process group, so the whole job can be ended (cli.md 5.4).
+
+    While it runs, `<out>/launcher.json` names its group (pid and start time), so a `--resume` after this process
+    was killed outright can end a launcher that outlived it before collecting (`end_orphan_launcher`).
+    """
+
+    def __init__(self, argv: list[str], env: dict[str, str], job_dir: Path, record: Path) -> None:
+        self.dir, self.record = job_dir, record
         self.killed = False
         try:
             self.proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=2, stderr=2,
                                          start_new_session=True)
         except OSError as e:
             raise Crash(f"the launcher cannot be started: {e}") from None
+        write_json_atomic(record, {"pgid": self.proc.pid, "started": process_start(self.proc.pid)})
 
     def running(self) -> bool:
         return self.proc.poll() is None
@@ -793,22 +848,31 @@ class LauncherJob:
         time.sleep(POLL_SEC)
 
     def stop(self) -> None:
-        """End what is left of the job's process group: SIGTERM, then SIGKILL after the grace period."""
+        """End what is left of the job's process group."""
         self.killed = self.killed or self.running()
-        deadline = time.monotonic() + STOP_GRACE_SEC
-        sig = signal.SIGTERM
-        while True:
-            try:
-                os.killpg(self.proc.pid, sig)
-            except ProcessLookupError:  # no process of the group is left
-                break
-            self.proc.poll()  # reap the leader, so a dead leader does not keep the group alive
-            if time.monotonic() >= deadline:
-                sig = signal.SIGKILL
-            elif sig == signal.SIGTERM:
-                sig = 0  # from now on only probe until the deadline
-            time.sleep(0.1)
-        self.proc.wait()
+        end_group(self.proc.pid, self.proc)
+        self.record.unlink(missing_ok=True)
+
+
+def end_orphan_launcher(out: Path, log: Log, dry_run: bool) -> None:
+    """--resume: a launcher group recorded in `<out>/launcher.json` that is still alive is ended (a dry run refuses).
+
+    The group is ours when its leader still runs with the recorded start time, or when no process has the leader's
+    pid any more (a group id is a pid that cannot be reused while the group exists); a leader pid that now belongs
+    to a process with another start time means our group is gone.
+    """
+    record = read_dict(out / "launcher.json")
+    if record is None:
+        return
+    pgid, started = record.get("pgid"), process_start(record.get("pgid"))
+    if (started is None or started == record.get("started")) and signal_group(pgid, 0):
+        if dry_run:
+            raise UsageError(f"the launcher of an earlier call (process group {pgid}) is still running; "
+                             "a --resume without --dry-run ends it")
+        log(f"ending the launcher of an earlier call that is still running (process group {pgid})")
+        end_group(pgid)
+    if not dry_run:
+        (out / "launcher.json").unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------------------------------------------- one call
@@ -848,7 +912,11 @@ class Evaluation:
         return trial["outcome"] == "infra_error" and trial["infra_retries"] < self.call.retry_infra
 
     def record(self, attempt: int, run: Run) -> None:
-        """Add a run as the task's trial, or as the next run of an infra_error trial awaiting a retry."""
+        """Add a run as the task's trial, or as the next run of an infra_error trial awaiting a retry.
+
+        A retry run replaces the earlier run's entry: that entry is removed and the new one appended, so `trials`
+        stays in the order the trials finished (cli.md 5.3), with `infra_retries` counted and the costs summed.
+        """
         trials = self.entry(attempt)["trials"]
         trial = run.as_trial()
         old = next((t for t in trials if t["task"] == run.task), None)
@@ -1016,11 +1084,12 @@ class Evaluation:
         job_dir = self.jobs_dir / job
         if self.call.backend == "faux":
             return FauxJob(self.call, job_dir, attempt, tasks)
+        record = self.call.out / "launcher.json"
         if prime_resume:
             return LauncherJob(launcher_argv(self.call) + ["--resume", str(job_dir)], launcher_env({}, dry_run=False),
-                               job_dir)
+                               job_dir, record)
         settings = launcher_settings(self.call, job, tasks)
-        return LauncherJob(launcher_argv(self.call), launcher_env(settings, dry_run=False), job_dir)
+        return LauncherJob(launcher_argv(self.call), launcher_env(settings, dry_run=False), job_dir, record)
 
     def watch(self, attempt: int, job: FauxJob | LauncherJob) -> list[str]:
         """Collect a job's trials as they finish; end the job on a cap (cli.md 5.4). Returns the tasks collected."""
@@ -1071,6 +1140,8 @@ class Evaluation:
         self.log(f"evaluate {c.version} ({c.version_sha256[:12]}) on {c.dataset.ref}, backend {c.backend}, mode "
                  f"{c.mode}, rule mode {c.rule_mode}, {c.attempts} attempt(s) of {len(c.tasks)} task(s); out {c.out}")
         self.log(SCORING_RULES)
+        if c.resume:
+            end_orphan_launcher(c.out, self.log, dry_run=False)
         if c.resume and c.results_path.exists():
             for stale in c.out.glob(".results.json.*.tmp"):
                 stale.unlink()
@@ -1141,6 +1212,8 @@ def append_score(call: Call, summary: dict) -> None:
 def dry_run(call: Call, log: Log) -> int:
     """cli.md 5.5: print the launch of each job the call would start next, run the launcher's own dry run."""
     ev = Evaluation(call, log)
+    if call.resume:
+        end_orphan_launcher(call.out, log, dry_run=True)
     if call.resume and call.results_path.exists():
         if ev.load_recorded():
             return 0
@@ -1174,11 +1247,11 @@ def evaluate(argv: list[str]) -> int:
     log = Log()
 
     def terminate(signum, _frame):
-        for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        for s in SIGNALS:
             signal.signal(s, signal.SIG_IGN)
         raise Terminated(signal.Signals(signum).name)
 
-    previous = {s: signal.signal(s, terminate) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+    previous = {s: signal.signal(s, terminate) for s in SIGNALS}
     try:
         call = prepare_call(parse_args(argv))
         if call.dry_run:
@@ -1194,6 +1267,7 @@ def evaluate(argv: list[str]) -> int:
         log(f"crash:\n{traceback.format_exc()}")
         return 1
     finally:
+        log.close()
         for s, handler in previous.items():
             signal.signal(s, handler)
 

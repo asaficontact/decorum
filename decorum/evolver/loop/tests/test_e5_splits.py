@@ -19,7 +19,7 @@ import jsonschema
 import pytest
 from e5_support import load
 
-from conftest import CONTRACTS, EVOLVER, REPO_ROOT
+from conftest import CONTRACTS, EVOLVER, REPO_ROOT, normalise_timestamps
 
 from loop import dataset_file, make_splits
 
@@ -199,12 +199,47 @@ def test_q_e5_4_refusals_exit_2(bench):
     assert p.returncode == 2 and "instruction text" in p.stderr and not (bench["tmp"] / "o4").exists()
 
 
+@pytest.mark.parametrize("change", [lambda m: m.pop("patch_lines"), lambda m: m.update(repo="no-slash"),
+                                    lambda m: m.update(language="Python"), lambda m: m.update(patch_lines=-1),
+                                    lambda m: m.update(extra=1)])
+def test_q_e5_4_task_meta_is_checked_as_layouts_6_3_says(bench, change):
+    data = load(bench["bench"])
+    change(data["task_meta"][data["tasks"][0]])
+    bench["bench"].write_text(json.dumps(data))
+    p = run_splits(bench, bench["tmp"] / "splits")
+    assert p.returncode == 2 and "task_meta of" in p.stderr and "Traceback" not in p.stderr
+
+
+def test_q_e5_4_a_failed_write_leaves_nothing_and_can_be_run_again(bench, monkeypatch):
+    out = bench["tmp"] / "splits"
+    argv = ["--seed", SEED, "--dataset-revision", "synthetic-1", "--env-faults", str(bench["faults_file"]),
+            "--benchmark", str(bench["bench"]), "--smoke", str(bench["smoke"]), "--dev-tasks", str(bench["dev"]),
+            "--out-dir", str(out)]
+    monkeypatch.setenv("SWEPRO_DIR", str(bench["swepro"]))
+    link, calls = make_splits.os.link, []
+
+    def failing_link(src, dst):
+        calls.append(dst)
+        if len(calls) == 4:  # the lock, after the three split files
+            raise OSError(28, "No space left on device")
+        link(src, dst)
+
+    monkeypatch.setattr(make_splits.os, "link", failing_link)
+    assert make_splits.main(argv) == 2
+    assert list(out.iterdir()) == []  # neither a split file nor the staging folder is left
+    monkeypatch.setattr(make_splits.os, "link", link)
+    assert make_splits.main(argv) == 0
+    assert sorted(p.name for p in out.iterdir()) == ["evolve-20.json", "splits.lock.json", "test-30.json",
+                                                     "validation-20.json"]
+
+
 def test_q_e5_4_splits_are_git_ignored_and_no_result_file_is_an_input():
     for name in ("evolve-20.json", "validation-20.json", "test-30.json", "splits.lock.json"):
         r = subprocess.run(["git", "-C", str(REPO_ROOT), "check-ignore", "-q", f"decorum/evolver/splits/{name}"])
         assert r.returncode == 0, name
     help_text = subprocess.run([sys.executable, str(SCRIPT), "--help"], capture_output=True, text=True).stdout
-    assert set(re.findall(r"--[a-z][a-z-]+", help_text)) == {"--help", "--seed", "--dataset-revision", "--env-faults",
+    options = help_text[help_text.index("options:"):]
+    assert set(re.findall(r"--[a-z][a-z-]+", options)) == {"--help", "--seed", "--dataset-revision", "--env-faults",
                                                              "--benchmark", "--smoke", "--dev-tasks", "--out-dir"}
 
 
@@ -222,10 +257,10 @@ def test_q_e5_4_real_benchmark_and_datasets_py_save(tmp_path):
     smoke = dataset_file.load(REPO_ROOT / "base_forum" / "tasks" / "datasets" / "ansible-smoke.json")
     assert not set(smoke.tasks) & {t for ts in tasks.values() for t in ts}
     saved = tmp_path / "saved"
-    p = subprocess.run([sys.executable, str(REPO_ROOT / "base_forum" / "scripts" / "datasets.py"), "save", "--name",
-                        "evolve-20", "--benchmark", "swebenchpro", "--tasks", *tasks["evolve"], "--dir", str(saved)],
-                       capture_output=True, text=True)
-    assert p.returncode == 0, p.stderr
-    ours, theirs = load(out / "evolve-20.json"), load(saved / "evolve-20.json")
-    for key in ("schema_version", "name", "benchmark", "tasks", "hash", "task_meta"):
-        assert ours[key] == theirs[key], key
+    for slug, ids in ((s, tasks[k]) for k, (s, _) in SPLITS.items()):  # the files save --dir would write, byte for byte
+        ours = out / f"{slug}.json"
+        p = subprocess.run([sys.executable, str(REPO_ROOT / "base_forum" / "scripts" / "datasets.py"), "save",
+                            "--name", slug, "--benchmark", "swebenchpro", "--tasks", *ids, "--description",
+                            load(ours)["description"], "--dir", str(saved)], capture_output=True, text=True)
+        assert p.returncode == 0, p.stderr
+        assert normalise_timestamps(ours.read_text()) == normalise_timestamps((saved / f"{slug}.json").read_text())

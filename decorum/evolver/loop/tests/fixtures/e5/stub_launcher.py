@@ -6,7 +6,8 @@ Installed into a stub tree (`e5_support.stub_tree`) as `base_forum/scripts/run_b
 it prints `job: <path>`, refuses an existing job folder, and writes one trial folder per task (a copy of a contract
 fixture trial whose summary names the tree's hashes, as a real trial would). Test knobs (environment):
 
-    STUB_CALLS   a file: one JSON line per invocation (argv and the launcher settings it received)
+    STUB_CALLS   a file: one JSON line per invocation (script name, argv, the launcher settings it received and any
+                 of BACKEND, TASKS, N_TASKS, RULEBOOK, PRIME_RESUME that reached it)
     STUB_DELAY   seconds to wait before each trial (default 0)
     STUB_PIDS    a file: the pid of every process this launcher starts (itself and one sleeping child)
     STUB_SKIP    comma-separated task ids for which no trial folder is written (a launcher that loses trials)
@@ -69,7 +70,10 @@ def main(argv: list[str]) -> int:
     settings = {k: os.environ[k] for k in SETTINGS if k in os.environ}
     if os.environ.get("STUB_CALLS"):
         with open(os.environ["STUB_CALLS"], "a") as f:
-            f.write(json.dumps({"argv": argv, "settings": settings}) + "\n")
+            leaked = {k: os.environ[k] for k in ("BACKEND", "TASKS", "N_TASKS", "RULEBOOK", "PRIME_RESUME")
+                      if k in os.environ}
+            f.write(json.dumps({"script": Path(__file__).name, "argv": argv, "settings": settings,
+                                "leaked": leaked}) + "\n")
     if argv[:1] == ["--resume"]:
         job = Path(argv[1])
         record = json.loads((job / "config.json").read_text())

@@ -19,6 +19,8 @@ TREE = Path(__file__).resolve().parents[3]
 BENCHMARKS = ("swebenchpro", "deepswe")
 TASK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,254}")
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")
+REPO = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
+LANGUAGE = re.compile(r"[a-z][a-z0-9+#-]*")
 # Pier 0.3.1 `strip_canary`: leading canary lines, then the blank lines after them (layouts.md section 7).
 _CANARY = re.compile(r"^(<!--.*canary.*-->|#.*canary.*)$", re.IGNORECASE)
 
@@ -70,8 +72,15 @@ def load(path: str | os.PathLike) -> Dataset:
         raise DatasetError(f"{p}: tasks must be a non-empty list of unique task ids")
     if data.get("hash") != content_hash(benchmark, tasks):
         raise DatasetError(f"{p}: stored hash {data.get('hash')!r} is not the content hash of its tasks")
-    if not isinstance(meta, dict) or set(meta) != set(tasks) or not all(isinstance(m, dict) for m in meta.values()):
+    if not isinstance(meta, dict) or set(meta) != set(tasks):
         raise DatasetError(f"{p}: task_meta must hold exactly one entry per task id")
+    for t, m in meta.items():
+        if not (isinstance(m, dict) and set(m) == {"repo", "language", "patch_lines"}
+                and isinstance(m["repo"], str) and REPO.fullmatch(m["repo"])
+                and isinstance(m["language"], str) and LANGUAGE.fullmatch(m["language"])
+                and type(m["patch_lines"]) is int and m["patch_lines"] >= 0):
+            raise DatasetError(f"{p}: task_meta of {t} is not {{repo: owner/name, language, patch_lines >= 0}} "
+                               "(layouts.md 6.3)")
     return Dataset(path=p, slug=p.stem, name=str(data.get("name", "")), benchmark=benchmark, tasks=tuple(tasks),
                    hash=data["hash"], task_meta=meta)
 

@@ -39,6 +39,8 @@ decorum/evolver/evaluate.sh <version> <dataset file> [--attempts n] [--tasks id,
 - Caps: `--max-cost-usd x` starts no further trial once the recorded cost reaches x (`0` launches nothing);
   `--abort-after-invalid n` stops once more than n trials are `invalid` or `infra_error`. Both exit 3.
 - `--retry-infra n` re-runs an `infra_error` trial up to n times (only the last run is scored; its cost is the sum).
+  While a call runs, an `infra_error` trial is recorded as soon as it finishes; its retry run replaces it (the
+  earlier entry is removed and the new one appended, since trials are listed in the order they finished).
 - `--resume --out <dir>` finishes a call that crashed or was stopped: it collects every trial that finished, runs
   only the missing ones and never re-runs a finished trial.
 - `--dry-run` checks everything, prints one `launch:` line per job, runs the launcher's own dry run, and writes
@@ -73,7 +75,9 @@ decorum/evolver/evaluate.sh v000-base decorum/evolver/splits/evolve-20.json --ba
 The out folder (default `decorum/evolver/results/<version>/<slug>@<hash>/<UTC time>/`, or `--out`) holds
 `results.json`, `evaluate.log` (the collector's log; it states the scoring rules) and `jobs/<job>/`, the launcher's
 job folders: `attempt-<k>`, `attempt-<k>-retry-<r>` for a retry round, `attempt-<k>-resume-<r>` for a resume. The
-collector copies nothing out of a trial folder. Without `--no-manifest-write`, a complete call on a whole dataset
+collector copies nothing out of a trial folder. While a `local` or `prime` job runs, `launcher.json` names the
+launcher's process group, so that a `--resume` after `evaluate.sh` itself was killed outright ends a launcher that
+outlived it before collecting (a `--resume --dry-run` refuses instead); it is removed when the job ends. Without `--no-manifest-write`, a complete call on a whole dataset
 (no `--tasks`) also appends one entry to the version's `manifest.json` `scores`.
 
 ### `results.json`
@@ -148,3 +152,21 @@ once the full gate has passed on its own copy. What follows tells you what is me
 - What decides whether your change is kept is in the host's gates (canary, full pass, confirmation); what you can
   influence is that your rules do not throw, that the decision you named in your check plan really appears in
   the traces, and that the version solves tasks.
+
+---
+
+## Known limitations (filed with phase 1 as R-E-2)
+
+`cli.md` 5.4 says that once `--max-cost-usd` is reached no further trial starts and the running trials finish. A
+launcher job runs a whole attempt and has no way to be told "start nothing new", so on `local` and `prime`
+`evaluate.sh` notes the trials running when the cap is reached, waits until they have finished and been
+collected, then ends the job's process group (exit 3, `stopped: "max_cost"`). Two consequences:
+
+1. A trial the launcher started after that moment is killed when the group is ended; whatever it spent is not
+   recorded in `results.json` (it has no `result.json`; a `--resume` runs it again).
+2. If a launcher creates its trial folders before it starts the trials (rather than when each trial starts),
+   those folders count as "running" when the cap is reached, and the job drains past the cap until they finish.
+
+The faux backend writes one trial at a time and stops exactly. A launcher setting to stop starting trials would
+remove both limitations.
+

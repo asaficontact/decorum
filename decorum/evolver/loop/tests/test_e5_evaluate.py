@@ -223,6 +223,25 @@ def test_q_e5_1_single_mode_writes_a_comparison_summary(faux, tmp_path, monkeypa
         assert (t["outcome"], t["rule_errors"]) == ("passed", 0)
 
 
+def test_q_e5_1_faux_summaries_validate_against_trace_schema_2(faux, tmp_path, monkeypatch):
+    """Activation overrides that create a rule and a hook keep the summary inside the TR-5 schema."""
+    rewards = tmp_path / "rewards.json"
+    rewards.write_text(json.dumps({"*": {TASK_A: [{"reward": 1, "cost_usd": 0.25, "activation": [
+        {"rule": "new.rule", "hook": "thread.close", "effect": "notify", "count": 3},
+        {"rule": "task.verify", "hook": "plan.amend", "effect": "defer", "count": 1}]}], TASK_B: ["rule_error"]}}))
+    monkeypatch.setenv("DECORUM_FAUX_REWARDS", str(rewards))
+    assert faux(copy_version(tmp_path, "v000-base"), "--no-manifest-write") == 0
+    trace = load(EVOLVER.parent / "kernel" / "test" / "trace.schema.json")
+    validator = jsonschema.Draft202012Validator({"$defs": trace["$defs"], "$ref": "#/$defs/summary"})
+    r = faux.results()
+    for t in r["attempts"][0]["trials"]:
+        validator.validate(load(Path(t["trial_dir"]) / "summary.json"))
+    s = load(Path(r["attempts"][0]["trials"][0]["trial_dir"]) / "summary.json")
+    assert s["rules"]["new.rule"]["by_hook"]["thread.close"] == {"evaluations": 3, "allow": 0, "refuse": 0,
+                                                                  "defer": 0, "notify": 3, "route": 0, "errors": 0}
+    assert s["rules"]["task.verify"]["by_hook"]["plan.amend"]["defer"] == 1 and s["cost_usd"] == 0.25
+
+
 def test_q_e5_1_rule_error_on_a_comparison_mode_exits_2(faux, tmp_path):
     assert faux(copy_version(tmp_path), "--mode", "vote") == 2  # the v900 entries hold "rule_error" and an override
 

@@ -14,6 +14,7 @@ import shlex
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -135,6 +136,68 @@ def test_q_e5_5_a_launcher_that_loses_trials_is_a_crash_and_resume_runs_only_the
 # ------------------------------------------------------------------------------------------- Q-E5-6 kill and resume
 
 
+def test_q_e5_5_launcher_variables_of_the_caller_never_reach_the_job(tree, tmp_path):
+    """BACKEND=prime must not turn a local job into a Prime run; TASKS, N_TASKS, RULEBOOK, PRIME_RESUME are dropped."""
+    out = tmp_path / "out"
+    leaked = {"BACKEND": "prime", "TASKS": "x.tsv", "N_TASKS": "1", "RULEBOOK": "base-0", "PRIME_RESUME": "/x"}
+    p = evaluate_sh(evaluate_in(tree), copy_version(tmp_path), FIXTURE_2, "--backend", "local", "--allow-unlocked",
+                    "--no-manifest-write", "--out", out, env=stub_env(tmp_path, **leaked))
+    assert p.returncode == 0, p.stderr
+    p = evaluate_sh(evaluate_in(tree), copy_version(tmp_path / "dry"), FIXTURE_2, "--backend", "local",
+                    "--allow-unlocked", "--dry-run", env=stub_env(tmp_path, **leaked))
+    assert p.returncode == 0, p.stderr
+    calls = stub_calls(tmp_path)
+    assert [(c["script"], c["leaked"]) for c in calls] == [("run_baseline.sh", {})] * 2
+
+
+@pytest.mark.parametrize("cap, stopped, sandbox, first", [
+    (["--max-cost-usd", "0.01"], "max_cost", "", "passed"),  # the first trial costs 0.05296
+    (["--abort-after-invalid", "0"], "too_many_invalid", TASK_A, "infra_error")])
+def test_q_e5_6_a_cap_ends_a_local_job_and_exits_3(tree, tmp_path, cap, stopped, sandbox, first):
+    """Both caps on a real backend: the launcher group is ended, results.json says why, exit 3."""
+    out, pids = tmp_path / "out", tmp_path / "pids"
+    p = evaluate_sh(evaluate_in(tree), copy_version(tmp_path), FIXTURE_2, "--backend", "local", "--allow-unlocked",
+                    "--no-manifest-write", "--out", out, *cap,
+                    env=stub_env(tmp_path, STUB_DELAY="2", STUB_PIDS=str(pids), STUB_SANDBOX=sandbox))
+    assert p.returncode == 3, p.stderr
+    r = load(out / "results.json")
+    validate_results(r)
+    assert (r["stopped"], r["complete"]) == (stopped, False)
+    assert outcomes(r) == [(1, TASK_A, first, 0)]  # TASK_B was never started
+    started = [int(x) for x in pids.read_text().split()]
+    wait_for(lambda: not any(alive(pid) for pid in started), timeout=10)
+    assert not (out / "launcher.json").exists()
+
+
+def test_q_e5_6_sigkill_then_resume_ends_the_orphaned_launcher_first(tree, tmp_path):
+    """evaluate.sh killed outright leaves its launcher running; --resume ends that group before collecting."""
+    v900 = copy_version(tmp_path)
+    out, pids = tmp_path / "out", tmp_path / "pids"
+    common = [str(v900), str(FIXTURE_2), "--backend", "local", "--allow-unlocked", "--no-manifest-write", "--out",
+              str(out)]
+    proc = subprocess.Popen([str(evaluate_in(tree)), *common],
+                            env=stub_env(tmp_path, STUB_DELAY="3", STUB_PIDS=str(pids)),
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    wait_for(lambda: pids.exists() and (out / "launcher.json").exists())
+    proc.kill()
+    proc.wait()
+    started = [int(x) for x in pids.read_text().split()]
+    assert any(alive(pid) for pid in started)  # the launcher outlived evaluate.sh
+    p = evaluate_sh(evaluate_in(tree), *common, "--resume", "--dry-run", env=stub_env(tmp_path))
+    assert p.returncode == 2 and "still running" in p.stderr
+    p = evaluate_sh(evaluate_in(tree), *common, "--resume", env=stub_env(tmp_path))
+    assert p.returncode == 0, p.stderr
+    assert not any(alive(pid) for pid in started)
+    r = load(out / "results.json")
+    validate_results(r)
+    assert sorted(t for _, t, _, _ in outcomes(r)) == sorted([TASK_A, TASK_B])
+    runs = [p for job in (out / "jobs").iterdir() for p in job.iterdir() if p.is_dir() and not p.name.startswith(".")]
+    assert len(runs) == 2  # no task ran twice
+    time.sleep(4)  # had the orphan survived, it would have written its next trial by now
+    assert len([p for job in (out / "jobs").iterdir() for p in job.iterdir()
+                if p.is_dir() and not p.name.startswith(".")]) == 2
+
+
 def test_q_e5_6_sigterm_ends_the_launcher_group_and_resume_finishes(tree, tmp_path):
     v900 = copy_version(tmp_path)
     out = tmp_path / "out"
@@ -155,6 +218,49 @@ def test_q_e5_6_sigterm_ends_the_launcher_group_and_resume_finishes(tree, tmp_pa
     assert p.returncode == 0, p.stderr
     assert outcomes(load(out / "results.json")) == [(1, TASK_A, "passed", 0), (1, TASK_B, "passed", 0)]
     assert trial_count(out / "jobs" / "attempt-1") == 1 and trial_count(out / "jobs" / "attempt-1-resume-1") == 1
+
+
+def test_q_e5_6_a_signal_during_the_stop_waits_until_the_group_is_ended(monkeypatch):
+    """SIGTERM arriving while a job is being ended cannot cut the SIGKILL escalation short."""
+    import collect
+
+    monkeypatch.setattr(collect, "STOP_GRACE_SEC", 0.5)
+    group = subprocess.Popen(["sh", "-c", "trap '' TERM; sleep 60 & wait"], start_new_session=True)
+    time.sleep(0.3)
+
+    class Interrupted(Exception):
+        pass
+
+    def handler(_signum, _frame):
+        raise Interrupted
+
+    previous = signal.signal(signal.SIGTERM, handler)
+    main = threading.main_thread().ident
+    threading.Timer(0.2, signal.pthread_kill, (main, signal.SIGTERM)).start()
+    try:
+        with pytest.raises(Interrupted):
+            collect.end_group(group.pid, group)  # ignores SIGTERM: ended by SIGKILL after the grace period
+            time.sleep(2)  # the held-back signal is delivered once end_group is done
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    assert group.returncode == -signal.SIGKILL and not collect.signal_group(group.pid, 0)
+
+
+def test_q_e5_6_the_log_file_is_closed_when_a_call_ends(tmp_path, monkeypatch):
+    import collect
+
+    logs = []
+
+    class RecordingLog(collect.Log):
+        def __init__(self) -> None:
+            super().__init__()
+            logs.append(self)
+
+    monkeypatch.setattr(collect, "Log", RecordingLog)
+    monkeypatch.delenv("DECORUM_FAUX_REWARDS", raising=False)
+    assert collect.evaluate([str(copy_version(tmp_path)), str(FIXTURE_2), "--backend", "faux", "--no-manifest-write",
+                             "--out", str(tmp_path / "out")]) == 0
+    assert logs and logs[0].file is None and (tmp_path / "out" / "evaluate.log").read_text()
 
 
 KILLER = r"""
@@ -261,9 +367,11 @@ def real_dry_launch(tmp_path: Path, backend: str, version: str, rule_mode: str, 
     dataset = REPO_ROOT / "base_forum" / "tasks" / "datasets" / "collaborators-10.json"
     a, b = load(dataset)["tasks"][:2]
     out = tmp_path / "out"
+    # Prime runs under the interpreter phase 1 documents (base_forum/README.md, Prime setup: base_forum/.venv-prime,
+    # the evaluate.sh default), which has run_prime.py's dependencies; set DECORUM_PRIME_PYTHON to use another one.
     p = evaluate_sh(EVOLVER / "evaluate.sh", version, dataset, "--backend", backend, "--tasks", f"{a},{b}",
                     "--concurrency", concurrency, "--rule-mode", rule_mode, "--allow-unlocked", "--dry-run", "--out",
-                    out, env=clean_env(DECORUM_PRIME_PYTHON=sys.executable))
+                    out, env=clean_env())
     assert p.returncode == 0, p.stderr
     launches = [line for line in p.stdout.splitlines() if line.startswith("launch: ")]
     version_dir = REPO_ROOT / "decorum" / "versions" / version

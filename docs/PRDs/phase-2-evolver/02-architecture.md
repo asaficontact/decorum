@@ -655,7 +655,7 @@ hashes are copied into `preregistration.md`.
 
 | Field | Meaning |
 |---|---|
-| `dataset_revision`, `seed_string`, `script_commit`, `created_at` | What built the splits. The draw orders repositories by SHA-256 of the fixed `seed_string` and the repository name; the string is recorded in `preregistration.md` (D12, P10) |
+| `dataset_revision`, `seed_string`, `script_commit`, `created_at` | What built the splits. The draw follows `05` XP-4: whole repository assignments, then tasks, are ordered by SHA-256 of the fixed `seed_string` and the candidate; the string is recorded in `preregistration.md` (D12, P10) |
 | `repositories { <repo>: { split, language, tasks } }` | The repository assignment; `tasks` is a count |
 | `splits { evolve, validation, test: { name, hash, tasks } }` | Dataset slug in `name` (the split file's stem, not the human name), the 12-character content hash, task count; the ref is `<name>@<hash>` (`contracts/layouts.md` section 6.2) |
 | `exclusions[]` | `{ what, from, reason, count }`, one per row of XP-3 |
