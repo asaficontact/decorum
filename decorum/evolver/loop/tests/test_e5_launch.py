@@ -499,6 +499,7 @@ def test_q_e5_5b_dry_launch_with_a_per_rule_mode(tmp_path):
 
 
 @pytest.mark.needs_m3
+@pytest.mark.needs_prime
 def test_q_e5_7_dry_launch_through_run_prime(tmp_path):
     stdout, (a, b) = real_dry_launch(tmp_path, "prime", "v000-base0", "all=enforce", 10)
     plan = json.loads(next(x for x in stdout.splitlines() if x.startswith("plan: "))[len("plan: "):])
