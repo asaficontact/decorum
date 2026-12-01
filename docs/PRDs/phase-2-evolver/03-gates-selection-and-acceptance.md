@@ -467,20 +467,32 @@ Every candidate is kept in the archive with its evidence, whatever the outcome, 
 
 ## 8. Simulated operating characteristics
 
-No figure for this acceptance rule has been reproduced yet. The design review simulated an earlier form of the
-rule; its figures are quoted here only as **design-review simulation, not reproduced**:
+**Figures (E2, Q-E2-13).** `loop/tests/sim/acceptance.py` ran the rule as written above, through the real
+`select.py` and `gates.py`, with `FakeBackend` in its memory mode as the outcome source; seed 20261201, 20,000
+rounds per scenario and candidate, `reference_model.yaml` and `loop/tests/sim/acceptance.yaml` as checked in,
+`signature_rate` 1.0. The report is `loop/tests/sim/reports/acceptance.json`. Share of candidates flagged, with
+the 95% Monte Carlo interval (Wilson; the standard error is at most 0.35 points):
 
-| Scenario (design-review simulation, not reproduced) | Flagged |
-|---|---|
-| No effect (false accept) | about 11% |
-| True 2-task fix (power) | about 58% |
-| True 3-task fix (power) | about 73% |
-| Harmful | about 2% |
+| Candidate (E2 simulation, seed 20261201, 20,000 rounds per cell) | A: base, 5 noise passes | B: pilot base, 3 noise passes | C: second-generation parent |
+|---|---|---|---|
+| `null` (false accept) | 2.2% [2.0, 2.4] | 5.9% [5.6, 6.2] | 0.3% [0.2, 0.4] |
+| `fix-2` (power) | 55.4% [54.7, 56.1] | 56.5% [55.8, 57.1] | 40.1% [39.4, 40.8] |
+| `fix-3` (power) | 79.0% [78.5, 79.6] | 73.7% [73.0, 74.3] | 58.4% [57.7, 59.0] |
+| `harm-2` | 0.4% [0.4, 0.5] | 1.2% [1.1, 1.4] | 0.1% [0.0, 0.1] |
+| `trade` | 13.4% [12.9, 13.9] | 12.5% [12.0, 12.9] | 7.7% [7.4, 8.1] |
 
-They must not be used as properties of the rule as written above: since that simulation the rule gained CP-7,
-the pooled "never" (CLS-6), treatment sentinels (SENT-3), the signature in the confirmation trial (ACC-4), late
-losses (G3.3) and the fresh-only score (SC-1). The figures E2 obtains **replace** these four numbers in every
-document; until then every document quotes them only with the label above (D10).
+No null false accept exceeds 15% (SIM-5): the highest is 5.9%, in the pilot. The report also gives, per cell,
+the share rejected by each condition (CP-7 rejects none: the simulated plan satisfies it by construction, SIM-1),
+the mean spend per round (28 to 46 trials besides the noise run), the drift trigger with no drift present (0.6%
+of rounds in A, 1.2% in B, 1.9% in C, all through 2 flips) and the figures with `drift_flips` 1 and 3 (no figure
+moves by more than 1.6 points). Modelled as follows where this section is silent: each round is the parent's
+first round as a parent (sentinel cursor 0, empty drift window, so the rate trigger, which needs 9 trials, cannot
+fire); the model has no infra or rule errors, so no void outcome occurs; the five effects of a round share the
+parent and its noise run (common random numbers); in C the parent is the first `fix-2` candidate of the base that
+the rule flags in a scenario A round, and the effects act on tasks it did not change (`sf-02`, `sf-03`, `fl-02`).
+
+The design review simulated an earlier form of the rule (about 11% false accept, 58% and 73% power, 2% for a
+harmful change). Those figures are replaced by the table above and are not a target (SIM-3).
 
 **The reference model (D10).** `loop/tests/sim/reference_model.yaml` is created by the Evolver team in work item
 WE2.10 with these design-review parameters:

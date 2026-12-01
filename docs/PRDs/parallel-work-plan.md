@@ -308,7 +308,9 @@ about $15). The pilot is planned at about $525 with a hard cap of $600, plus the
   about 17 to 21 by an independent check with the pre-registered two-sided bootstrap; as computed in step E2
   with the real analysis code, about 18 and 21 points with sparse fixes and about 13 and 16 with diffuse effects.
 - What can honestly be reported on 13 December: the design, the frozen contracts, phase 1's progress, the
-  design-review simulation figures labelled "not reproduced", and the Evolver's fake rounds. No measured
+  Evolver's acceptance-simulation figures (E2, seed 20261201, 20,000 rounds per cell: false accept 2.2%, pilot
+  5.9%; power 55.4% and 79.0% for a 2-task and a 3-task fix), the design-review simulation figures that remain
+  labelled "not reproduced", and the Evolver's fake rounds. No measured
   effect.
 - Decision for the project owner (phase 1 open item O-5; Evolver O-E1 and O-E3): which phase 1 cuts to take,
   full protocol or pilot, and whether to change scope so that a result can exist by 13 December. It is needed
