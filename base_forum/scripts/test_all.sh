@@ -20,6 +20,7 @@
 #   viewer-node  base_forum/viewer node --test
 #   contracts    the contract tests of MC (Q-MC-1): decorum/evolver/contracts/tests
 #   evolver      the Evolver's free tests: decorum/evolver/loop/tests (Q-E0-1 to Q-E0-4 from E0 on)
+#   gate         the version scripts and the check gate in temporary trees (W6.4): decorum/evolver/tests
 #
 # Tools: node and npm on PATH (the runtime's own engines field gives the version); uv on PATH (Python suites run in
 # uv-managed environments with pytest, jsonschema and pyyaml). TypeScript comes from DECORUM_NODE_MODULES, else the
@@ -27,7 +28,7 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-ALL_SUITES=(runtime typecheck adapter scripts viewer-py viewer-node contracts evolver)
+ALL_SUITES=(runtime typecheck adapter scripts viewer-py viewer-node contracts evolver gate)
 PY_TEST_DEPS=(--with pytest --with jsonschema --with pyyaml)
 
 if [ "${1:-}" = --list ]; then printf '%s\n' "${ALL_SUITES[@]}"; exit 0; fi
@@ -141,6 +142,8 @@ for suite in "${SUITES[@]}"; do
     evolver)
       pytest_suite evolver "$ROOT" uv run --no-project "${PY_TEST_DEPS[@]}" -- decorum/evolver/loop/tests \
         -m "$(evolver_markers)" ;;
+    gate)
+      pytest_suite gate "$ROOT" uv run --no-project "${PY_TEST_DEPS[@]}" -- decorum/evolver/tests ;;
   esac
 done
 

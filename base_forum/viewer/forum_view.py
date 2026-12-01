@@ -43,6 +43,7 @@ try:
     import run_prime
 except ImportError:
     run_prime = None
+import trace_schema  # which trace schema a trial wrote, and its schema 2 fold (W5.1)
 ATTEMPTS = ".attempts"
 DEFAULT_JOBS = HERE.parent / "jobs"
 CATALOG_DIR = HERE.parent / "tasks" / "catalog"
@@ -102,7 +103,7 @@ FORUM_TOOLS = {
     "list_threads",
     "wait",
     "merge_worker",
-}
+} | trace_schema.FORUM_TOOLS_2  # schema 2's forum tools (P1 04 section 1); schema 1 sessions never call the new ones
 STALE_SEC = (
     600  # a trial with no new bytes for this long and no summary is shown as "stalled"
 )
@@ -211,6 +212,8 @@ class SessionState:
                     or args.get("path")
                     or args.get("pattern")
                     or args.get("thread")
+                    or args.get("task")  # schema 2's task and request tools (no schema 1 tool takes these)
+                    or args.get("request")
                     or ""
                 )
                 act = {
@@ -398,7 +401,7 @@ class TrialState:
                 "The runtime reported: "
                 + "; ".join(str(x) for x in summary["errors"])[:280]
             )
-        return {
+        ov = {
             "job": job,
             "backend": "prime" if cloud else "local",
             "phase": (cloud or {}).get("phase"),
@@ -433,9 +436,18 @@ class TrialState:
             "epoch": self.epoch,
             "problem": problem,
         }
+        if self.schema(summary) == trace_schema.SCHEMA_2:
+            ov.update(_overview2(self, summary))
+        return ov
+
+    def schema(self, summary: dict | None = None) -> int | None:
+        """The trace schema this trial wrote (trace_schema.detect): 2 from M4, 1 before; None before any file."""
+        return trace_schema.detect(self.events, summary if summary is not None else _read_json(self.dec / "summary.json"))
 
     def detail(self, job: str, since: int) -> dict:
         ov = self.overview(job)
+        if ov.get("schema") == trace_schema.SCHEMA_2:
+            return _detail2(self, ov, since)
         finished = {}
         assigned = {}
         for e in self.events:
@@ -842,6 +854,8 @@ class Store:
             for t in r["trials"]:
                 if t["task"] in want:
                     cells[t["task"]] = {"status": t["status"], "reward": t["reward"], "cost_usd": t["cost_usd"], "trial": t["trial"]}
+                    if t.get("schema") == trace_schema.SCHEMA_2:  # a schema 2 trial says whether it counts (TR-3)
+                        cells[t["task"]].update(valid=t.get("valid"), validity=t.get("validity"))
             graded = [c for c in cells.values() if c["reward"] is not None]
             rows.append(
                 {
@@ -860,6 +874,7 @@ class Store:
                     "passed": sum(1 for c in graded if c["reward"] >= 1),
                     "graded": len(graded),
                     "cost_usd": round(sum(c["cost_usd"] or 0 for c in cells.values()), 4),
+                    **({"invalid": sum(1 for c in cells.values() if c.get("valid") is False)} if "invalid" in r else {}),
                 }
             )
         titles = {t["id"]: t.get("title") for cat in (self._catalog or {}).values() for t in cat["tasks"]}
@@ -1311,6 +1326,9 @@ class Store:
                         "models": summary.get("models"),
                         "commit_policy": summary.get("commit_policy"),
                     }
+                    if summary.get("schema_version") == 2:  # schema 2 (TR-5): the version and the rule mode too
+                        setup.update(schema=2, version=summary.get("version"), rule_mode=summary.get("rule_mode"),
+                                     rule_modes=summary.get("rule_modes"))  # fmt: skip
                 rows.append(
                     {
                         **{
@@ -1364,6 +1382,13 @@ class Store:
                 for t in [*r["trials"], *r["earlier"]]:
                     st = self.trials.get((r["job"], t["trial"]))
                     if st is None:
+                        continue
+                    if st.schema() == trace_schema.SCHEMA_2:
+                        for row in search_rows2(st):
+                            if row["text"] and all(w in row["text"].lower() for w in words):
+                                hits.append({"job": r["job"], "run": r["name"] or r["job"], "trial": t["trial"],
+                                             "task": t["task"], "title": t["title"],
+                                             "earlier": t.get("superseded", False), **row, "text": row["text"][:600]})  # fmt: skip
                         continue
                     titles, roles = {}, {}
                     for e in st.events:
@@ -1562,6 +1587,10 @@ class Store:
                         "earlier": self._earlier(job, earlier),
                         "retry": retry,
                         "task_ids": task_names or sorted({t["task"] for t in trials}),
+                        # schema 2 (W5.2): how many trials are invalid (rule_invalid or infra_invalid); their reward
+                        # still counts above, as graded, and the trial says why it is invalid
+                        **({"invalid": sum(1 for t in trials if t.get("valid") is False)}
+                           if any(t.get("schema") == trace_schema.SCHEMA_2 for t in trials) else {}),
                     }
                 )
             runs += self._starting_runs({r["job"] for r in runs})
@@ -1605,6 +1634,8 @@ def kind_of(title: str, goal: str = "") -> str:
 
 
 def team_of(st: TrialState) -> dict:
+    if st.schema() == trace_schema.SCHEMA_2:
+        return team_of2(st)
     titles, workers, posts_by, finished_at = {}, {}, {}, {}
     threads: dict[str, dict] = {}
     edges: dict[tuple[str, str], int] = {}
@@ -1681,6 +1712,228 @@ def team_of(st: TrialState) -> dict:
         "thread_list": list(threads.values()),
         "first_at": st.events[0].get("at") if st.events else None,
     }
+
+
+# ---------- schema 2 trials (trace schema 2, from M4; W5.2) ----------
+# A schema 1 trial never reaches the functions below: its overview, detail, team and search rows are built as before.
+
+LEAD_2 = "manager"
+
+
+def _fold2(st: TrialState, summary: dict | None = None) -> tuple[dict, dict]:
+    summary = summary if summary is not None else (_read_json(st.dec / "summary.json") or {})
+    return trace_schema.fold(st.events, summary), summary
+
+
+def _overview2(st: TrialState, summary: dict | None) -> dict:
+    """What a schema 2 trial adds to its overview: validity, rule mode, the plan's size, decisions, requests."""
+    f, s = _fold2(st, summary or {})
+    tasks = f["plan"]["tasks"]
+    refusals = sum(1 for d in f["decisions"] if d["effect"] == "refuse")
+    out = {
+        "schema": trace_schema.SCHEMA_2,
+        **f["validity"],
+        "rule_errors": len(f["rule_errors"]),
+        "refusals": refusals,
+        "deferrals": len(f["decisions"]) - refusals,
+        "requests": len(f["requests"]),
+        "plan_tasks": len(tasks),
+        "tasks_closed": sum(1 for t in tasks if t["state"] == "closed"),
+        "workers": sum(1 for m in f["members"] if m["spawned"]),
+        "mode": s.get("mode") or "forum",
+    }
+    started = f["started"] or {}
+    if not s:  # still running: trial_started names the version and the rulebook
+        if isinstance(started.get("version"), dict) and _version_name({"version": started["version"]}):
+            out["version"] = started["version"]["name"]
+        if isinstance(started.get("rulebook"), dict) and isinstance(started["rulebook"].get("name"), str):
+            out["rulebook"] = started["rulebook"]["name"]
+    return out
+
+
+def _member_state(m: dict, s: SessionState | None, f: dict, ov: dict, finished: bool) -> str:
+    """A member's state: summary.json's when the trial ended; while it runs, waiting (in `wait`), idle (every task it
+    holds is closed or cancelled), working, or unspawned."""
+    if finished and m.get("state"):
+        return m["state"]
+    if not m.get("spawned"):
+        return "unspawned"
+    if ov["status"] != "running":
+        return "stopped"
+    if s and s.waiting:
+        return "waiting"
+    mine = [t for t in f["plan"]["tasks"] if t["id"] in m.get("tasks", [])]
+    return "idle" if mine and all(t["state"] in ("closed", "cancelled") for t in mine) else "working"
+
+
+def _detail2(st: TrialState, ov: dict, since: int) -> dict:
+    """A schema 2 trial: the manager and its members with their role cards, the plan, threads with their types,
+    decisions by rule, requests, rule errors, validity and the rule mode, beside the events."""
+    f, summary = _fold2(st)
+    finished = bool(summary)
+    models = summary.get("models") if isinstance(summary.get("models"), dict) else {}
+    members = {m["name"]: m for m in f["members"]}
+    tasks = {t["id"]: t for t in f["plan"]["tasks"]}
+    agents = []
+    for name in [LEAD_2, *members, *[n for n in st.sessions if n != LEAD_2 and n not in members]]:
+        s = st.sessions.get(name)
+        m = members.get(name)
+        if name == LEAD_2:
+            usage = (summary.get("manager") or {}).get("usage") or {}
+            state = "finished" if ov["status"] != "running" else "waiting" if s and s.waiting else "working"
+            role, role_card, mine, model = "manager", None, [], models.get("manager")
+        else:
+            m = m or {"name": name, "spawned": True, "tasks": [], "role_card": None, "persona": None}
+            usage = m.get("usage") or {}
+            state = _member_state(m, s, f, ov, finished)
+            role, role_card, mine, model = "member", m.get("role_card"), list(m.get("tasks") or []), models.get("member")
+        threads = [tasks[t]["thread"] for t in mine if t in tasks and tasks[t]["thread"]]
+        agents.append(
+            {
+                "name": name,
+                "role": role,
+                "role_card": role_card,
+                "persona": (m or {}).get("persona") or role_card,
+                "tasks": mine,
+                "thread": threads[0] if threads else None,
+                "model": (s.model if s and s.model else None) or model,
+                "state": state,
+                "cost_usd": round(s.cost if s else float(usage.get("costUsd") or 0.0), 4),
+                "calls": s.calls if s else int(usage.get("llmCalls") or 0),
+                "actions": s.actions if s else [],
+                "last_text": s.last_text if s else "",
+            }
+        )
+    rulebook = (f["started"] or {}).get("rulebook") or summary.get("rulebook") or {}
+    return {
+        "trial": ov,
+        "instruction": task_info(st.path).get("instruction"),
+        "events": st.events[since:],
+        "next": len(st.events),
+        "epoch": st.epoch,
+        "agents": agents,
+        "schema": trace_schema.SCHEMA_2,
+        "plan": f["plan"],
+        "threads": f["threads"],
+        "decisions": f["decisions"],
+        "decisions_by_rule": f["decisions_by_rule"],
+        "notifications": f["notifications"],
+        "requests": f["requests"],
+        "rule_errors": f["rule_errors"],
+        "validity": f["validity"],
+        "rulebook": rulebook if isinstance(rulebook, dict) else {},
+        "unknown_kinds": sorted({str(e.get("kind")) for e in f["unknown"]}),
+    }
+
+
+def team_of2(st: TrialState) -> dict:
+    """A schema 2 trial's team for the run's team analysis and Insights: each member with its role card (a declared
+    role, not a guess), its tasks and thread, its posts and how often its tasks were reopened (sent back)."""
+    f, summary = _fold2(st)
+    tasks = {t["id"]: t for t in f["plan"]["tasks"]}
+    threads: dict[str, dict] = {}
+    for th in f["threads"]:
+        threads[th["id"]] = {
+            "id": th["id"],
+            "title": th.get("title") or "",
+            "type": th.get("type"),
+            "kind": kind_of(th.get("title") or "", th.get("goal") or ""),
+            "opened_at": th.get("opened_at"),
+            "closed_at": th.get("closed_at"),
+            "last_at": th.get("opened_at"),
+            "posts": 0,
+            "sent_back": 0,
+            "workers": [p for p in th.get("participants") or [] if p != LEAD_2],
+        }
+    workers: dict[str, dict] = {}
+    for m in f["members"]:
+        if not m["spawned"]:
+            continue
+        mine = [tasks[t] for t in m["tasks"] if t in tasks]
+        thread = next((t["thread"] for t in mine if t["thread"]), None)
+        workers[m["name"]] = {
+            "worker": m["name"],
+            "persona": m.get("persona") or m.get("role_card") or "",
+            "role": m.get("role_card") or "member",
+            "role_card": m.get("role_card"),
+            "tasks": [t["id"] for t in mine],
+            "thread": thread,
+            "title": threads.get(thread, {}).get("title", ""),
+            "posts": 0,
+            "sent_back": 0,
+            "finished": bool(mine) and all(t["state"] in ("closed", "cancelled") for t in mine),
+        }
+    posts_by: dict[str, int] = {}
+    edges: dict[tuple[str, str], int] = {}
+    for e in st.events:
+        k = e.get("kind")
+        if k == "post" and isinstance(e.get("post"), dict):
+            post = e["post"]
+            who = post.get("author", "")
+            posts_by[who] = posts_by.get(who, 0) + 1
+            if who in workers:
+                workers[who]["posts"] += 1
+            th = threads.get(post.get("thread"))
+            if th:
+                th["posts"] += 1
+                th["last_at"] = e.get("at")
+            for m in post.get("mentions") or []:
+                edges[(who, m)] = edges.get((who, m), 0) + 1
+        elif k == "task_reopened":  # the manager sends work back by reopening its task (P1 04 1.3)
+            t = tasks.get(e.get("task"))
+            if t and t["owner"] in workers:
+                workers[t["owner"]]["sent_back"] += 1
+            if t and t["thread"] in threads:
+                threads[t["thread"]]["sent_back"] += 1
+    team = list(workers.values())
+    refusals = sum(1 for d in f["decisions"] if d["effect"] == "refuse")
+    return {
+        "team": team,
+        "threads": len(threads),
+        "posts_authority": posts_by.get(LEAD_2, 0),
+        "posts_workers": sum(v for k, v in posts_by.items() if k != LEAD_2),
+        "sent_back": sum(w["sent_back"] for w in team),
+        "refusals": refusals,
+        "mentions": [{"from": a, "to": b, "n": n} for (a, b), n in edges.items()],
+        "thread_list": list(threads.values()),
+        "first_at": st.events[0].get("at") if st.events else None,
+        "schema": trace_schema.SCHEMA_2,
+        "lead": LEAD_2,
+        "deferrals": len(f["decisions"]) - refusals,
+        "decisions_by_rule": f["decisions_by_rule"],
+        "requests": len(f["requests"]),
+        "rule_errors": len(f["rule_errors"]),
+        "plan_tasks": len(tasks),
+        "tasks_closed": sum(1 for t in tasks.values() if t["state"] == "closed"),
+        **{k: f["validity"][k] for k in ("valid", "validity", "rule_mode")},
+    }
+
+
+def search_rows2(st: TrialState) -> list[dict]:
+    """The searchable text of a schema 2 trial: posts, task close reports (summary and evidence), and the rulebook's
+    refusal reasons and deferral questions."""
+    f, _ = _fold2(st)
+    titles = {th["id"]: th.get("title") or "" for th in f["threads"]}
+    cards = {m["name"]: m.get("role_card") or "member" for m in f["members"]}
+    role = lambda who: LEAD_2 if who == LEAD_2 else cards.get(who, "")  # noqa: E731
+    rows = []
+    for e in st.events:
+        k = e.get("kind")
+        if k == "post" and isinstance(e.get("post"), dict):
+            p = e["post"]
+            rows.append({"at": e.get("at"), "kind": "post", "author": p.get("author", ""), "thread": p.get("thread"),
+                         "text": p.get("text", "")})  # fmt: skip
+        elif k == "task_closed":
+            rows.append({"at": e.get("at"), "kind": "task report", "author": e.get("by"), "thread": e.get("thread"),
+                         "text": f"{e.get('summary') or ''} {e.get('evidence') or ''}"})  # fmt: skip
+        elif k == "decision":
+            rows.append({"at": e.get("at"), "kind": "refusal" if e.get("effect") == "refuse" else "deferral",
+                         "author": e.get("member") or trace_schema.actor_of(e), "thread": e.get("thread"),
+                         "text": f"{e.get('rule')}: {e.get('reason') or ''}"})  # fmt: skip
+    for r in rows:
+        r["role"] = role(r["author"])
+        r["thread_title"] = titles.get(r["thread"], "")
+    return rows
 
 
 def launch_run(env: dict[str, str], log: Path) -> subprocess.Popen:
