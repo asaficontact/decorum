@@ -18,14 +18,14 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
 
 | Milestone | State | Tag | Runnable | Evaluator verdict |
 |---|---|---|---|---|
-| E1 archive, fake backend, loop skeleton | building (`evolver/e1-loop`) | | | |
+| E1 archive, fake backend, loop skeleton | fixing review findings (`evolver/e1-loop`) | | | NO-GO round 1 (pause handled as crash, allocate gap, hold after fresh retries, STOP in noise) |
 | E2 selection, gates, acceptance, simulation | pure code done (`evolver/e2-gates` `fefbaf1`, 199 tests); wiring, simulation, MDE after E1 | | | pure code: GO (coverage + adversarial) |
 | E3 evidence | standalone part done (`evolver/e3-digest` `c5eaa0b`, 59 tests); end-to-end tests after E1 | | | GO (round 3) |
-| E4 workspace, real proposer | done (`evolver/e4-workspace` `68fed59`); Q-E4-10 live 19/19 at `container`; paid Q-E4-8 written, not run | | | in review (coverage + adversarial) |
-| E5 `evaluate.sh`, collector, splits | fixing review findings (`evolver/e5-evaluate`); the loop over faux (WE5.7) after E1 | | | NO-GO round 1 (cap stop on macOS, orphaned launcher) |
+| E4 workspace, real proposer | fixing review findings (`evolver/e4-workspace`); Q-E4-10 live 19/19 at `container`; paid Q-E4-8 written, not run | | | GO (coverage + adversarial), P1 fixes in progress |
+| E5 `evaluate.sh`, collector, splits | standalone part done (`evolver/e5-evaluate` `b2f38f9`, 122 tests); the loop over faux (WE5.7) at integration | | | GO (round 2; round-3 fixes verified by orchestrator) |
 | E6 real trials | waits for `phase1-m4` | | | |
 | E7 real gate, setup check | waits for `phase1-m6a` | | | |
-| E8, E9 | free preparation after E5; paid steps only on the owner's go-ahead | | | |
+| E8, E9 | E9 free code building (`evolver/e9-finalists`: finalists, statistics, report, MDE); paid steps only on the owner's go-ahead | | | |
 
 ## Work log
 
@@ -51,6 +51,11 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
 6. Path scrub (04 EP-43): the trial folder becomes `<trial>`, other host prefixes `<host>`; a prefix is scrubbed
    unless a letter or digit follows it.
 7. 05 XP-4 (whole split assignments ordered by SHA-256) is followed over the shorter wording of 02 §5.13.
+8. A proposer launch failure (EA-32 h: the CLI never reached its first event) records no proposer spend entry,
+   unless its log holds a cost, which is then charged (EA-25 forbids recording 0, not recording nothing).
+9. Isolation: host-side git always uses a host-owned git dir outside the workspace; any nested `.git` in the child
+   is a G0.2 finding; `container_open_net` fails closed and is refused for paid rounds until a real-CLI check shows
+   the CLI sandbox starts inside the container. Paid rounds need `container`.
 
 ## Known issues
 
