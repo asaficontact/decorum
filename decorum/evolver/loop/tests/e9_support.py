@@ -1,143 +1,71 @@
 """Shared set-up of the E9 tests (07 section 3, E9): a run whose rounds have stopped, built on the E1 fakes, and
-`E9Backend`, a test backend for the VALIDATION and TEST calls.
+`backend_for`, the one fake backend (`loop/fake/backend.py`) scripted for the VALIDATION and TEST calls.
 
-`loop/fake/backend.py` runs one attempt per task (it raises on `--attempts N` > 1, the form of every call of the
-noise run and the rounds) and records neither the mode nor the rule modes. VALIDATION and TEST calls use
-`--attempts 2` or `3` and per-arm rule modes (05 XP-17, XP-22), so these tests drive `finalists.py` through this
-minimal backend instead; it lives here, not in `fake/` (see the E9 report).
-
-Outcomes are a table keyed by the call's out folder name (the finalist id under `finalists/validation/`, the arm
-name under `finalists/test/`), then by task (or "*" for every other task): a string with one character per
-attempt, `1` pass, `0` fail, `E` rule error (scored fail), `I` infra error (not scored), `-` no trial at all.
+Outcomes are given per call by its out folder name (the finalist id under `finalists/validation/`, the arm name
+under `finalists/test/`), then by task (or "*"): one character per attempt, `1` pass, `0` fail, `E` rule error
+(scored fail), `I` infra error (not scored), `-` no trial (the fake's `outcomes` call knob). Every other call
+passes every task.
 """
 
 from __future__ import annotations
 
-import hashlib
-import json
 import shutil
 from pathlib import Path
 
 from e1_support import TASKS, Env, config, ready, scenario
 from loop import evolve, hashes
 from loop.archive import Archive, read_json, write_json_atomic
-from loop.backend import Backend, EvalRequest, EvalResult
+from loop.fake.backend import FakeBackend
+from loop.fake.scenario import Scenario
 
-MODELS = {"manager": "moonshotai/kimi-k3", "member": "moonshotai/kimi-k2.7-code"}
-THINKING = {"manager": "max", "member": "high"}
 VALIDITY = {"1": ("passed", "valid", 1), "0": ("failed", "valid", 0), "E": ("invalid", "rule_invalid", 0),
             "I": ("infra_error", "infra_invalid", None)}
+ARMS = ("winner", "base", "winner-describe", "base-describe", "c-hand", "c-star", "c-open", "single")
 
 
-class E9Backend(Backend):
-    """VALIDATION and TEST calls in process. Records each call's command line (as the host builds it) in launch
-    order. Knobs: `outcomes` (see the module docstring), `cost_usd` per trial, `crash_once` (out names whose first
-    run exits 1 with `complete: false`), `unlocked` (out names whose results carry `unlocked: true`), `summary`
-    (a function (out name, task, attempt) -> summary.json content, or None)."""
+def _out_key(name: str) -> str:
+    return f"finalists/test/{name}" if name in ARMS else f"finalists/validation/{name}"
 
-    takes_lock = False
 
-    def __init__(self, run_dir: Path, *, kernel_sha256: str, harness_commit: str, outcomes: dict | None = None,
-                 cost_usd: float = 0.0, crash_once: tuple = (), unlocked: tuple = (), summary=None,
-                 concurrency_total: int = 5, models: dict | None = None, models_for: dict | None = None):
-        super().__init__(run_dir, label="faux", kernel_sha256=kernel_sha256, harness_commit=harness_commit,
-                         retry_infra=1, concurrency_total=concurrency_total, lock_path="/nonexistent/lock",
-                         evaluate_sh=Path("decorum/evolver/evaluate.sh"))
-        self.outcomes = outcomes or {}
-        self.cost_usd = cost_usd
-        self.crash_once = set(crash_once)
-        self.unlocked = set(unlocked)
-        self.summary = summary
-        self.models = models or MODELS
-        self.models_for = models_for or {}  # out name -> models written to that call's results.json
-        self.commands: list[list[str]] = []
-        self.requests: list[EvalRequest] = []
-        self._runs: dict[str, int] = {}
+def backend_for(env: Env, *, outcomes: dict | None = None, cost_usd: float = 0.0, crash_once: tuple = (),
+                unlocked: tuple = (), models_for: dict | None = None, activation_on: dict | None = None,
+                models_returned: list | None = None, concurrency_total: int = 5) -> FakeBackend:
+    """The fake backend of the run, scripted per call: `outcomes` (see the module docstring), `crash_once` (calls
+    whose first run stops after 3 trials with exit 1), `unlocked` (calls whose results carry `unlocked: true`),
+    `models_for` (the `models` of a call's results.json), `activation_on` (call -> activation written into every
+    trial's summary.json), `models_returned` (the fake's knob: model ids of the fingerprint of call index n)."""
+    names = set(outcomes or {}) | set(crash_once) | set(unlocked) | set(models_for or {}) | set(activation_on or {})
+    names |= set(ARMS) | {f"c{i:03d}" for i in range(10)}
+    calls = {}
+    for name in sorted(names):
+        knobs: dict = {"outcomes": (outcomes or {}).get(name) or {"*": "1"}}
+        if name in crash_once:
+            knobs.update(crash_after_trials=3, exit_code=1, fail_runs=1)
+        if name in unlocked:
+            knobs["bad_results"] = "unlocked"
+        if name in (models_for or {}):
+            knobs["models"] = models_for[name]
+        if name in (activation_on or {}):
+            knobs["activation_on"] = [[t, a, activation_on[name]] for t in TASKS for a in range(1, 10)]
+        calls[_out_key(name)] = knobs
+    data = {"seed": 7, "label": "faux", "cost_usd": cost_usd, "calls": calls}
+    if models_returned:
+        data["models_returned"] = models_returned
+    st = env.state()
+    return FakeBackend(Scenario(data), env.run_dir, kernel_sha256=st["kernel_sha256"],
+                       harness_commit=st["harness_commit"], retry_infra=1, concurrency_total=concurrency_total,
+                       lock_path=str(env.root / "host-lock" / "evaluate.lock"))
 
-    def code(self, out_name: str, task: str, attempt: int) -> str:
-        table = self.outcomes.get(out_name, {})
-        pattern = table.get(task, table.get("*", "1" * 9))
-        return pattern[attempt - 1] if attempt <= len(pattern) else pattern[-1]
 
-    def _launch(self, req: EvalRequest, on_progress) -> tuple[int | None, bool]:
-        self.commands.append(self.command(req))
-        self.requests.append(req)
-        name = req.out.name
-        runs = self._runs.get(name, 0)
-        self._runs[name] = runs + 1
-        dataset = json.loads(req.dataset.read_text())
-        rule_modes = dict(getattr(req, "rule_modes", (("all", "enforce"),)))
-        mode = getattr(req, "mode", "forum")
-        if rule_modes == {"all": "enforce"}:
-            rule_mode, modes_map = "enforce", {}
-        elif rule_modes.get("all") == "describe_only":
-            keys = sorted(p.name[:-3] for p in (req.version_dir / "rules").glob("*.ts")
-                          if not p.name.endswith(".test.ts"))
-            rule_mode, modes_map = "describe_only", {k: "describe_only" for k in keys}
-        else:
-            rule_mode, modes_map = "per_rule", dict(rule_modes)
-        models = dict(self.models_for.get(name, self.models))
-        if mode != "forum":
-            models = {"manager": models["manager"], "member": None}
-        results = {"schema_version": 1, "complete": False, "stopped": None, "unlocked": name in self.unlocked,
-                   "version": read_json(req.version_dir / "manifest.json")["name"],
-                   "version_sha256": hashes.hash_version(req.version_dir), "kernel_sha256": self.kernel_sha256,
-                   "dataset": f"{req.dataset.stem}@{dataset['hash']}", "tasks_requested": None, "mode": mode,
-                   "rule_mode": rule_mode, "rule_modes": modes_map, "backend": self.label,
-                   "concurrency": req.concurrency, "models": models, "thinking": dict(THINKING), "attempts": [],
-                   "summary": {}}
-        crash = name in self.crash_once and runs == 0
-        spent = 0.0
-        exit_code = 0
-        for attempt in range(1, req.attempts + 1):
-            entry = {"attempt": attempt, "job": f"attempt-{attempt}", "started_at": "2026-12-20T10:00:00Z",
-                     "complete": True, "trials": []}
-            results["attempts"].append(entry)
-            for task in dataset["tasks"]:
-                code = self.code(name, task, attempt)
-                if code == "-":
-                    continue
-                if spent >= req.max_cost_usd and self.cost_usd > 0:
-                    results["stopped"] = "max_cost"
-                    exit_code = 3
-                    break
-                outcome, validity, reward = VALIDITY[code]
-                suffix = hashlib.sha256(f"{req.out}|{attempt}|{task}".encode()).hexdigest()[:7]
-                trial_dir = req.out / "jobs" / f"attempt-{attempt}" / f"{task[:24]}__{suffix}" / "agent" / "decorum"
-                trial_dir.mkdir(parents=True, exist_ok=True)
-                if self.summary is not None and code != "I":
-                    content = self.summary(name, task, attempt)
-                    if content is not None:
-                        write_json_atomic(trial_dir / "summary.json", content)
-                entry["trials"].append({
-                    "task": task, "trial_dir": str(trial_dir), "reward": reward, "outcome": outcome,
-                    "valid": validity == "valid", "validity": validity,
-                    "infra_reason": "no_summary" if code == "I" else None, "infra_retries": 1 if code == "I" else 0,
-                    "rule_errors": None if code == "I" else int(code == "E"),
-                    "end_reason": None if code == "I" else "manager_done", "cost_usd": self.cost_usd,
-                    "duration_sec": None if code == "I" else 570.0, "grade_source": None if code == "I" else "faux"})
-                spent += self.cost_usd
-                if crash and attempt == 1 and len(entry["trials"]) == 3:
-                    break
-            if exit_code or (crash and attempt == 1):
-                entry["complete"] = False
-                break
-        results["summary"] = {"pass_rate_per_attempt": [], "mean": None, "tasks_that_flipped": 0, "invalid": 0,
-                              "infra_errors": 0, "cost_usd": round(spent, 4), "infra_flagged_attempts": []}
-        if crash:
-            exit_code = 1
-        results["complete"] = exit_code == 0
-        req.out.mkdir(parents=True, exist_ok=True)
-        write_json_atomic(req.out / "results.json", results)
-        if on_progress is not None and exit_code == 0:
-            on_progress(req, json.loads(json.dumps(results)))
-        return exit_code, False
+def started(env: Env, prefix: str) -> list[str]:
+    """The calls under `finalists/<prefix>/` in the order the host started them (its `call` log lines)."""
+    return [Path(e["out"]).name for e in env.log() if e["event"] == "call" and (e["out"] or "").startswith(
+        f"finalists/{prefix}/")]
 
-    def models_returned(self, result: EvalResult) -> set[str]:
-        return set(self.models.values()) - {None}
 
-    def dry_run(self, req: EvalRequest) -> int:
-        return 0
+def lines(backend: FakeBackend, prefix: str) -> dict[str, list[str]]:
+    """Out name -> the command line of the last call under `finalists/<prefix>/`."""
+    return {Path(c["out"]).name: c["command"] for c in backend.calls if c["out"].startswith(f"finalists/{prefix}/")}
 
 
 # ------------------------------------------------------------------------------------------- the stopped run
@@ -231,11 +159,6 @@ def stopped_run(root: Path, monkeypatch, *, cfg_overrides: dict | None = None, b
     env = ready(root, monkeypatch, cfg=config(root, **(cfg_overrides or {})), scen=scen)
     add_c_hand(env)
     return env
-
-
-def backend_for(env: Env, **kw) -> E9Backend:
-    st = env.state()
-    return E9Backend(env.run_dir, kernel_sha256=st["kernel_sha256"], harness_commit=st["harness_commit"], **kw)
 
 
 class Args:

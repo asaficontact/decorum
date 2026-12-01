@@ -64,6 +64,8 @@ class EvalRequest:
     attempts: int = 1
     resume: bool = False
     models_baseline: tuple[str, ...] = ()
+    mode: str = "forum"  # --mode (cli.md 5.2); `single` only for the optional test arm (05 XP-22)
+    rule_modes: tuple[tuple[str, str], ...] = (("all", "enforce"),)  # one --rule-mode <key>=<mode> per entry
 
 
 Progress = Callable[[EvalRequest, dict], None]  # called with each readable results.json while a call runs
@@ -272,11 +274,15 @@ class Backend:
 
     # ----------------------------------------------------------------------------------------- evaluate.sh
     def command(self, req: EvalRequest) -> list[str]:
-        """The `evaluate.sh` command line of 02 section 6.3: the common flags and the call's own."""
-        cmd = [str(self.evaluate_sh), str(req.version_dir), str(req.dataset), "--mode", "forum",
-               "--rule-mode", "all=enforce", "--backend", self.label, "--retry-infra", str(self.retry_infra),
-               "--no-manifest-write", "--max-cost-usd", f"{req.max_cost_usd:.4f}", "--out", str(req.out),
-               "--attempts", str(req.attempts), "--concurrency", str(req.concurrency)]
+        """The `evaluate.sh` command line of 02 section 6.3: the common flags and the call's own. The mode and
+        the rule modes are the request's: `forum` and `all=enforce` for every call of the noise run and the
+        rounds; VALIDATION and TEST calls name theirs (05 XP-22, 02 section 6.6), one `--rule-mode` per entry."""
+        cmd = [str(self.evaluate_sh), str(req.version_dir), str(req.dataset), "--mode", req.mode]
+        for key, mode in req.rule_modes:
+            cmd += ["--rule-mode", f"{key}={mode}"]
+        cmd += ["--backend", self.label, "--retry-infra", str(self.retry_infra),
+                "--no-manifest-write", "--max-cost-usd", f"{req.max_cost_usd:.4f}", "--out", str(req.out),
+                "--attempts", str(req.attempts), "--concurrency", str(req.concurrency)]
         if req.tasks is not None:
             cmd += ["--tasks", ",".join(req.tasks)]
         if req.abort_after_invalid is not None:
@@ -295,16 +301,28 @@ class Backend:
 
     def evaluate_pair(self, a: EvalRequest, b: EvalRequest,
                       on_progress: Progress | None = None) -> tuple[EvalResult, EvalResult]:
-        """EA-29: two calls started together under one lock window; the host waits for both, and an early stop of
-        one does not stop the other. Their concurrency values may add up to at most the total cap (EA-52)."""
-        if a.concurrency + b.concurrency > self.concurrency_total:
-            raise ValueError(f"concurrency {a.concurrency} + {b.concurrency} exceeds {self.concurrency_total}")
-        with self._window(), ThreadPoolExecutor(max_workers=2) as pool:
-            futures = [pool.submit(self._evaluate, req, on_progress) for req in (a, b)]
-            first, second = (f.result() for f in futures)
-        self._record(first)
-        self._record(second)
+        """EA-29: the two calls of a stage 2 window (`evaluate_window` with two calls)."""
+        first, second = self.evaluate_window([a, b], on_progress)
         return first, second
+
+    def evaluate_window(self, requests: list[EvalRequest] | tuple[EvalRequest, ...],
+                        on_progress: Progress | None = None) -> list[EvalResult]:
+        """One evaluation window (EA-28, EA-29; 05 XP-21): the host lock once, every call started together in the
+        given order, the host waits for all; an early stop of one does not stop another. Their concurrency values
+        may add up to at most the total cap (EA-52). One fingerprint line per call, in the given order."""
+        requests = list(requests)
+        if not requests:
+            return []
+        total = sum(r.concurrency for r in requests)
+        if total > self.concurrency_total:
+            raise ValueError(f"concurrency {' + '.join(str(r.concurrency) for r in requests)} exceeds "
+                             f"{self.concurrency_total}")
+        with self._window(), ThreadPoolExecutor(max_workers=len(requests)) as pool:
+            futures = [pool.submit(self._evaluate, req, on_progress) for req in requests]
+            results = [f.result() for f in futures]
+        for result in results:
+            self._record(result)
+        return results
 
     def read(self, req: EvalRequest) -> EvalResult:
         """The results of a call that already ended (a resume after the call), without calling again."""
@@ -378,6 +396,15 @@ class Backend:
     def fault_point(self, name: str) -> None:
         """A named point of the host's work; the fake backend kills the host here when its scenario says so
         (`kill_host_at`, 02 section 6.5). Real backends do nothing."""
+
+
+def trial_models(trial_dir: str | Path) -> set[str]:
+    """The distinct `<provider>/<model>` ids of the assistant messages in one trial's session files (the per-trial
+    form of `Backend.models_returned`; 05 section 14 reports a model change per pass)."""
+    found: set[str] = set()
+    for session in Path(trial_dir).glob("sessions/*/*.jsonl"):
+        found |= _session_models(session)
+    return found
 
 
 def _session_models(path: Path) -> set[str]:
