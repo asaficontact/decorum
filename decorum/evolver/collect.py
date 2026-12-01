@@ -757,6 +757,32 @@ def run_kernel_trial(decorum: Path, task: str, call: Call, log: Log | None) -> N
         (decorum / "summary.json").unlink(missing_ok=True)
     else:
         write_json_atomic(decorum / "kernel_exit.json", {"exit_code": code})
+    relabel_sessions(decorum, call)
+
+
+def relabel_sessions(decorum: Path, call: Call) -> None:
+    """The scripted agents answer as `faux/<script>`; their assistant messages in the session files are relabelled
+    with the call's models (the manager's session with the manager model, every other with the member model), as
+    `summary.json` `models` is (cli.md 6.1: the trial and results.json agree). So the model ids the host reads from
+    the sessions (02 EA-46, the hold `model_changed`) are the same whether a faux trial is the scripted trial or a
+    fixture copy (a `"rule_error"` entry)."""
+    for session in decorum.glob("sessions/*/*.jsonl"):
+        spec = call.models["manager"] if session.parent.name == "manager" else \
+            (call.models["member"] or call.models["manager"])
+        provider, _, model = spec.partition("/")
+        lines = []
+        for line in session.read_text(encoding="utf-8").splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                lines.append(line)
+                continue
+            message = event.get("message") if isinstance(event, dict) and event.get("type") == "message" else None
+            if isinstance(message, dict) and message.get("role") == "assistant" and message.get("provider") == "faux":
+                message.update(provider=provider, model=model)
+                line = json.dumps(event, separators=(",", ":"))
+            lines.append(line)
+        session.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def comparison_summary(fixture: dict, call: Call, cost: float) -> dict:

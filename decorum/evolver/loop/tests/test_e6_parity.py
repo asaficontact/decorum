@@ -109,3 +109,32 @@ def test_q_e6_6_parity_of_fake_and_faux_on_the_kernel_s_scripted_trial(fake_run,
     jobs = list((faux.run_dir / "host").glob("c*/eval/*/jobs/*/config.json"))
     assert jobs and all(json.loads(p.read_text())["faux_trial"] == "kernel" for p in jobs)
     compare(fake_run, faux)
+
+
+def test_the_rewards_builder_maps_each_fake_trial_kind_and_refuses_what_has_no_faux_form():
+    """`loop/fake/rewards.py`: a fake call's trials as rewards-file entries (cli.md 6.2), or NotEquivalent."""
+    from loop.fake.rewards import NotEquivalent, call_rewards
+    from loop.fake.scenario import Scenario
+
+    a, b, c, d = TASKS[:4]
+    act = {"rule": "task.verify", "hook": "task.close", "effect": "refuse", "count": 1}
+    scen = Scenario({"seed": 1, "label": "faux", "versions": {"*": {"activation": act},
+                                                              "v001-r1": {"tasks": {b: {"activation": None}, d: {"rewards": [1, 0]}}}},
+                     "calls": {"host/c001/eval/full-1": {"rule_error_on": [[a, 1]], "infra_error_on": [[b, 1, 1],
+                                                                                                        [c, 1, 2]]}}})
+    sha = "f" * 64
+    got = call_rewards(scen, "v001-r1", sha, "/run/host/c001/eval/full-1", [a, b, c, d], retry_infra=1)
+    assert got == {sha: {a: ["rule_error"], b: ["infra_error_once"], c: ["infra_error"],
+                         d: [{"reward": 1, "activation": [act]}]}}
+    assert call_rewards(scen, "v001-r1", sha, "/run/host/c001/eval/full-2", [d])[sha][d] == \
+        [{"reward": 0, "activation": [act]}]  # rewards[n - 1] for the call `<stage>-<n>`
+    for knobs in ({"crash_after_trials": 1}, {"zero_cost_on": [[a, 1]]}, {"outcomes": {"*": "-"}}):
+        bad = Scenario({"label": "faux", "calls": {"full-1": knobs}})
+        with pytest.raises(NotEquivalent):
+            call_rewards(bad, "v001-r1", sha, "/run/host/c001/eval/full-1", [a])
+    with pytest.raises(NotEquivalent):  # an infra error then a failed run: "infra_error_once" re-runs as a pass
+        call_rewards(Scenario({"label": "faux", "versions": {"*": {"p_pass": 0}},
+                               "calls": {"full-1": {"infra_error_on": [[a, 1, 1]]}}}),
+                     "v001-r1", sha, "/run/host/c001/eval/full-1", [a], retry_infra=1)
+    with pytest.raises(NotEquivalent):
+        call_rewards(Scenario({"label": "local"}), "v001-r1", sha, "/run/full-1", [a])

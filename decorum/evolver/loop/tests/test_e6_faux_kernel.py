@@ -24,6 +24,7 @@ from conftest import EVOLVER, FIXTURES
 
 import collect
 from loop import gates, hashes
+from loop.backend import _session_models
 
 pytestmark = pytest.mark.needs_m4
 
@@ -89,6 +90,8 @@ def test_q_e6_2_the_trial_is_the_kernel_s_scripted_trial_and_the_hashes_are_main
     assert s["models"] == {"manager": r["models"]["manager"], "member": r["models"]["member"],
                            "manager_thinking": r["thinking"]["manager"], "member_thinking": r["thinking"]["member"]}
     jsonschema.Draft202012Validator({"$defs": TRACE["$defs"], "$ref": "#/$defs/summary"}).validate(s)
+    sessions = list(Path(trial["trial_dir"]).glob("sessions/*/*.jsonl"))
+    assert sessions and set().union(*map(_session_models, sessions)) == set(r["models"].values())  # relabelled
 
 
 def test_q_e6_2_a_rule_that_throws_under_its_set_value_gives_rule_invalid(faux, tmp_path):
