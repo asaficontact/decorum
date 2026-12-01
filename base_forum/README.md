@@ -461,11 +461,14 @@ base_forum/.venv-prime/bin/python base_forum/scripts/run_prime.py --regrade base
 `--regrade` grades finished trials again from their saved `model.patch`, in a fresh verifier sandbox with no keys,
 without a new solution attempt; it writes `<trial>/regrade/` (`reward.json`, which readers take over the original,
 the verifier logs, `regrade.json`) and never changes the trial's `result.json` or `verifier/`. With `DRY_RUN=1` it
-lists what it would grade. The verifier applies the patch with `git apply --binary`; a new file of the patch that the
-clean environment has already made itself (Redis's `appendonlydir/` under `/app`, for example) is excluded and named
-in `prime.json` and `result.json` as `verifier_apply.excluded`. Images are imported up to `PRIME_IMAGE_BUILDS` (default
-10) at once, a build that ends `FAILED` is imported once more, and the image cache is one file per user,
-`~/.cache/decorum/prime-images.json` (`PRIME_IMAGE_CACHE`), shared by every `JOBS_DIR`; an older
+lists what it would grade; a regrade/ left by a failed regrade is moved to `<trial>/.regrade-old/` first. The verifier
+applies the patch with `git apply --binary`. A new file of the patch that the clean environment already has is
+excluded only when nothing of the agent's is lost: its content is identical (same blob id), or it is a runtime
+artifact (`appendonlydir/**`, `*.rdb`, `*.aof`, `dump.rdb`); any other such file fails the apply. The excluded paths
+are in `prime.json` and `result.json` as `verifier_apply` (`excluded`, `identical`, `allowlisted`). Images are
+imported up to `PRIME_IMAGE_BUILDS` (default 10) at once, a build that ends `FAILED` is imported once more under a new
+tag, and the image cache is one file per user, `~/.cache/decorum/prime-images.json` (`PRIME_IMAGE_CACHE`), shared by
+every `JOBS_DIR`, with the images in use pinned beside it so no job evicts an image another still needs; an older
 `.prime-images.json` beside `JOBS_DIR` is read in once.
 
 The task folders are read from `SWEPRO_DIR` (default `base_forum/.swebench-pro`; a git worktree can point it at the

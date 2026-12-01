@@ -1408,7 +1408,8 @@ def test_verifier_apply_excludes_new_files_the_clean_environment_already_made(tm
     job, env = plan(tmp_path)
     client = LocalGit(clean, patch)
     applied = asyncio.run(rp.Coordinator(job, client, None, env).apply_patch("sandbox", patch))
-    assert applied == {"excluded": ["appendonlydir/appendonly.aof.1.incr.aof", "redis data/dump [1].rdb"]}
+    assert applied == {"excluded": ["appendonlydir/appendonly.aof.1.incr.aof", "redis data/dump [1].rdb"],
+                       "identical": [], "allowlisted": ["appendonlydir/appendonly.aof.1.incr.aof", "redis data/dump [1].rdb"]}
     assert (clean / "old.txt").read_text() == "fixed\n" and (clean / "new.txt").read_text() == "solution\n"
     assert (clean / "redis data/dump [1].rdb").read_bytes() == b"verifier-time redis bytes\n"
     assert "--check" in client.commands[0]
@@ -1418,7 +1419,8 @@ def test_verifier_apply_without_conflict_applies_everything(tmp_path):
     clean, patch = agent_patch(tmp_path)
     job, env = plan(tmp_path)
     applied = asyncio.run(rp.Coordinator(job, LocalGit(clean, patch), None, env).apply_patch("sandbox", patch))
-    assert applied == {"excluded": []} and (clean / "appendonlydir/appendonly.aof.1.incr.aof").exists()
+    assert applied == {"excluded": [], "identical": [], "allowlisted": []}
+    assert (clean / "appendonlydir/appendonly.aof.1.incr.aof").exists()
 
 
 def test_any_other_apply_error_still_fails(tmp_path):
@@ -1451,9 +1453,10 @@ def test_excluded_paths_are_recorded_in_prime_json_and_result_json(tmp_path):
     run(job, env, client)
     trial = visible_trials(job)[0]
     assert any("git apply --binary --exclude=appendonlydir/a.aof /tmp/decorum-model.patch" in c for c in client.commands)
-    assert rp.read_json(trial / "prime.json")["verifier_apply"] == {"excluded": ["appendonlydir/a.aof"]}
+    record = {"excluded": ["appendonlydir/a.aof"], "identical": [], "allowlisted": ["appendonlydir/a.aof"]}
+    assert rp.read_json(trial / "prime.json")["verifier_apply"] == record
     result = rp.read_json(trial / "result.json")
-    assert result["verifier_apply"] == {"excluded": ["appendonlydir/a.aof"]} and result["verifier_result"]["rewards"]["reward"] == 1
+    assert result["verifier_apply"] == record and result["verifier_result"]["rewards"]["reward"] == 1
 
 
 def failed_grading_trial(tmp_path):
@@ -1621,3 +1624,181 @@ def test_a_failed_image_build_is_imported_once_more_and_recorded(tmp_path, monke
     with pytest.raises(RuntimeError, match="failed 2 times.*build-2 FAILED: no message"):
         asyncio.run(rp.Coordinator(job, FakePrime(), images, env, poll=0).image("ghcr.io/org/other:tag", trial=folder, state=state))
     assert state["image_builds"][0]["error_message"] == "layer pull failed" and len(images.calls) == 2
+
+
+# ---------------------------------------------------------------------------------------------------- review of the live-pass fixes
+
+
+def image_shipped_patch(tmp_path, edit):
+    """An image whose /app holds an untracked, non-ignored file (config/local.json): `git add -A` puts it in the
+    patch as a new file, edited by the agent or not."""
+    import subprocess
+    work = tmp_path / "work"
+    git = git_repo(work)
+    (work / "old.txt").write_text("old\n")
+    git("add", "-A"); git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    clean = tmp_path / "clean"
+    subprocess.run(["git", "clone", "-q", str(work), str(clean)], check=True)
+    for repo in (work, clean):  # shipped in the image, so in both
+        (repo / "config").mkdir()
+        (repo / "config/local.json").write_text('{"port": 1}\n')
+    if edit:
+        (work / "config/local.json").write_text('{"port": 2}\n')  # the agent's fix lives here
+    (work / "old.txt").write_text("fixed\n")
+    patch = tmp_path / "model.patch"
+    subprocess.run(["bash", "-c", f"git read-tree {base} && git add -A && git diff --cached --binary {base} > {shlex.quote(str(patch))}"],
+                   cwd=work, env={**os.environ, "GIT_INDEX_FILE": str(tmp_path / "index")}, check=True)
+    return clean, patch
+
+
+def test_an_edited_image_shipped_file_fails_the_apply_instead_of_being_dropped(tmp_path):
+    clean, patch = image_shipped_patch(tmp_path, edit=True)
+    job, env = plan(tmp_path)
+    with pytest.raises(RuntimeError, match="config/local.json is in the patch with other content"):
+        asyncio.run(rp.Coordinator(job, LocalGit(clean, patch), None, env).apply_patch("sandbox", patch))
+    assert (clean / "old.txt").read_text() == "old\n" and (clean / "config/local.json").read_text() == '{"port": 1}\n'
+
+
+def test_an_unedited_image_shipped_file_is_excluded_as_identical(tmp_path):
+    clean, patch = image_shipped_patch(tmp_path, edit=False)
+    job, env = plan(tmp_path)
+    applied = asyncio.run(rp.Coordinator(job, LocalGit(clean, patch), None, env).apply_patch("sandbox", patch))
+    assert applied == {"excluded": ["config/local.json"], "identical": ["config/local.json"], "allowlisted": []}
+    assert (clean / "old.txt").read_text() == "fixed\n"
+
+
+def test_runtime_artifact_allowlist():
+    assert all(rp.runtime_artifact(p) for p in ["appendonlydir/appendonly.aof.manifest", "a/appendonlydir/x", "dump.rdb", "data/x.rdb", "y.aof"])
+    assert not any(rp.runtime_artifact(p) for p in ["config/local.json", "appendonlydir", "src/aof.py", "rdb/x.txt"])
+
+
+def test_a_new_regrade_clears_the_output_of_a_failed_one(tmp_path, monkeypatch):
+    job, env, trial = failed_grading_trial(tmp_path)
+    stale = trial / "regrade/verifier"
+    stale.mkdir(parents=True)
+    (stale / "reward.txt").write_text("0")  # same size as the new "1": a resumed tail would never fetch it
+    (stale / "output.json").write_text(json.dumps({"tests": [{"name": "target", "status": "FAILED"}]}))
+    rp.save(trial / "regrade/prime.json", {"sandboxes": {"verifier": {"id": "sb-old", "deleted": False}}, "jobs": {}})
+    client = FakePrime()
+    client.files["sb-old"] = {}
+    monkeypatch.setattr(rp, "prime_clients", fake_clients(client))
+    assert asyncio.run(rp.regrade_async(rp.regrade_targets([trial]), env, poll=0)) == 0
+    assert rp.read_json(trial / "regrade/reward.json")["reward"] == 1
+    assert "sb-old" in client.deleted, "the failed regrade's sandbox is deleted before its record moves"
+    (archived,) = (trial / ".regrade-old").iterdir()
+    assert (archived / "verifier/reward.txt").read_text() == "0"
+
+
+def test_a_second_regrade_of_the_same_trial_waits_for_nothing_and_writes_nothing(tmp_path, monkeypatch):
+    import fcntl
+    job, env, trial = failed_grading_trial(tmp_path)
+    client = FakePrime()
+    monkeypatch.setattr(rp, "prime_clients", fake_clients(client))
+    with (trial / ".regrade.lock").open("w") as held:  # the first regrade, still running
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        summary = asyncio.run(rp.Coordinator(job, client, None, env, poll=0).regrade_trial(trial))
+    assert "another regrade" in summary["exception_info"]["exception_message"]
+    assert not (trial / "regrade").exists() and not client.requests
+
+
+def test_a_bad_image_builds_value_exits_before_any_job_folder_and_dry_run_reports_it(tmp_path, monkeypatch, capsys):
+    with pytest.raises(ValueError, match="PRIME_IMAGE_BUILDS"):
+        plan(tmp_path, PRIME_IMAGE_BUILDS="50")
+    assert not (tmp_path / "jobs/prime-test").exists()
+    root = tmp_path / "source/v2/tasks"
+    env = {"DRY_RUN": "1", "SWEPRO_DIR": str(root.parents[1]), "DATASET": str(write_dataset(tmp_path, ["instance_task0"])),
+           "FAUX": "smoke", "JOBS_DIR": str(tmp_path / "jobs"), "JOB_NAME": "dry", "PRIME_IMAGE_BUILDS": "12"}
+    assert run_main(monkeypatch, env) == 0
+    assert json.loads(capsys.readouterr().out.splitlines()[1].removeprefix("plan: "))["image_builds"] == 12
+    with pytest.raises(ValueError, match="PRIME_IMAGE_BUILDS"):
+        run_main(monkeypatch, {**env, "PRIME_IMAGE_BUILDS": "0"})
+
+
+def eviction_setup(tmp_path, monkeypatch):
+    """A full image quota of two: an unused ready image another JOBS_DIR may still need, and a new import."""
+    import hashlib
+    from prime_sandboxes import APIError
+    job, env = plan(tmp_path)
+    unused = "prime/account/decorum-" + "b" * 24 + ":v1"
+    other = "prime/account/decorum-" + "c" * 24 + ":v1"
+    prefix = hashlib.sha256(env["PRIME_API_KEY"].encode()).hexdigest()[:16] + ":personal:"
+    rp.save(Path(env["PRIME_IMAGE_CACHE"]), {prefix + "unused": {"image": unused, "source": "unused", "ready": True},
+                                            prefix + "other": {"image": other, "source": "other", "ready": True}})
+    class Images:
+        def __init__(self): self.refs = {unused, other}; self.deleted = []; self.client = self
+        async def transfer_image(self, source, **kw):
+            if len(self.refs) >= 2:
+                raise APIError("HTTP 429: Image limit exceeded. Personal has 2 images and this source build would exceed the maximum of 2.")
+            image = "prime/account/" + kw["image_name"] + ":" + kw["image_tag"]; self.refs.add(image)
+            return NS(full_image_path=image, build_id="new")
+        async def list(self, **kw):
+            return NS(total_count=len(self.refs), data=[NS(display_ref=r, image_name=r.split("/")[-1].split(":")[0], image_tag=r.split(":")[-1]) for r in self.refs])
+        async def request(self, method, path, **kw):
+            ref = "prime/account/" + path.split("/")[-2] + ":" + path.split("/")[-1]; self.refs.remove(ref); self.deleted.append(ref)
+            return {}
+        async def get_build_status(self, build):
+            return {"status": "COMPLETED"}
+    async def no_delay(*a):
+        pass
+    monkeypatch.setattr(rp, "pinned_source", lambda s: s)
+    monkeypatch.setattr(rp.asyncio, "sleep", no_delay)
+    client = FakePrime()
+    async def fleet(**kw):
+        return NS(total=0, sandboxes=[])
+    client.list = fleet
+    return job, env, Images(), client, unused, other
+
+
+def test_an_image_another_jobs_dir_has_pinned_is_never_evicted(tmp_path, monkeypatch):
+    import socket
+    import time as clock
+    job, env, images, client, unused, other = eviction_setup(tmp_path, monkeypatch)
+    pins = {"elsewhere:1:x:/evolver/jobs/attempt-1/t1": {"image": unused, "host": socket.gethostname(), "pid": os.getpid(),
+                                                         "folder": "/evolver/jobs/attempt-1/t1", "heartbeat": clock.time()},
+            "stale:dead": {"image": other, "host": socket.gethostname(), "pid": 2 ** 22 + 12345,
+                           "folder": "/gone", "heartbeat": clock.time()},
+            "stale:old": {"image": other, "host": "another-host", "pid": 1, "folder": "/old", "heartbeat": clock.time() - 10_000}}
+    c = rp.Coordinator(job, client, images, env, poll=0)
+    rp.save(c.pins_file, pins)
+    asyncio.run(c.image("ghcr.io/org/new:tag"))
+    assert images.deleted == [other], "the pinned image stays; the image whose pins expired goes"
+    assert unused in images.refs
+
+
+def test_image_pins_follow_a_trial_and_its_regrade(tmp_path, monkeypatch):
+    monkeypatch.setattr(rp, "pinned_source", lambda s: s)
+    job, env = plan(tmp_path)
+    c = rp.Coordinator(job, FakePrime(), ready_images(), env, poll=0)
+    folder = tmp_path / "trial"
+    folder.mkdir()
+    image = asyncio.run(c.image("ghcr.io/org/a:tag", trial=folder, state={}))
+    pins = rp.read_json(c.pins_file)
+    (pin,) = pins.values()
+    assert pin["image"] == image and pin["pid"] == os.getpid() and pin["folder"] == str(folder)
+    before = pin["heartbeat"]
+    asyncio.run(c.refresh_pins())
+    assert rp.read_json(c.pins_file)[next(iter(pins))]["heartbeat"] >= before
+    asyncio.run(c.unpin([folder]))
+    assert rp.read_json(c.pins_file) == {} and not c.pinned
+    # a pin for a direct image reference is never written (no shared-cache file touched)
+    assert asyncio.run(c.image("prime/test/base:v1", trial=folder, state={})) == "prime/test/base:v1" and not c.pinned
+
+
+def test_a_rebuild_after_a_failed_build_uses_a_new_tag_and_the_recorded_path(tmp_path, monkeypatch):
+    monkeypatch.setattr(rp, "pinned_source", lambda s: s)
+    job, env = plan(tmp_path)
+    class Images:
+        def __init__(self): self.tags = []
+        async def transfer_image(self, source, **kw):
+            self.tags.append(kw["image_tag"])
+            return NS(full_image_path=f"prime/account/{kw['image_name']}:{kw['image_tag']}", build_id=f"build-{len(self.tags)}")
+        async def get_build_status(self, build):
+            return {"status": "FAILED" if build == "build-1" else "COMPLETED"}
+    images = Images()
+    c = rp.Coordinator(job, FakePrime(), images, env, poll=0)
+    image = asyncio.run(c.image("ghcr.io/org/web:tag"))
+    assert images.tags == ["v1", "v1-r1"] and image.endswith(":v1-r1")
+    (entry,) = rp.read_json(c.image_cache).values()
+    assert entry["tag"] == "v1-r1" and entry["image"] == image and entry["ready"]
+    assert asyncio.run(c.image("ghcr.io/org/web:tag")) == image and images.tags == ["v1", "v1-r1"], "lookup uses the recorded path"
