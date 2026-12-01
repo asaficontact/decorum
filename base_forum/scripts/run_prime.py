@@ -3,6 +3,7 @@
 
     base_forum/.venv-prime/bin/python base_forum/scripts/run_prime.py            # a new job (settings below)
     base_forum/.venv-prime/bin/python base_forum/scripts/run_prime.py --resume <job folder>
+    base_forum/.venv-prime/bin/python base_forum/scripts/run_prime.py --regrade <job>/<trial> [...]   # verifier only
 
 Uses the same installer, version folder, setup check, kernel command, pi models file and final-diff record as the
 local Pier adapter (base_forum/pier_adapter/decorum_pier/agent.py). State and incremental traces use the existing
@@ -24,6 +25,8 @@ Settings (environment variables, the names of run_baseline.sh; decorum/evolver/c
   SWEPRO_DIR [base_forum/.swebench-pro]   the SWE-bench Pro task folders (v2/tasks)
   PRIME_API_KEY, PRIME_TEAM_ID, PRIME_REGION   from the environment or ENV_FILE [base_forum/.env]; a real launch
                         checks the key with one read-only call before it makes the job folder
+  PRIME_IMAGE_BUILDS [10]   image imports at once (1 to 30)
+  PRIME_IMAGE_CACHE [~/.cache/decorum/prime-images.json]   the image cache, shared by every JOBS_DIR
   PRIME_KEEP_ON_INTERRUPT=1   when the Prime API stays unreachable past MONITOR_PATIENCE_SEC, keep that trial's
                         sandboxes and write no result (for --resume) instead of deleting them
 
@@ -47,6 +50,7 @@ import re
 import shlex
 import shutil
 import signal
+import socket
 import sys
 import tempfile
 import time
@@ -89,6 +93,16 @@ DELETE_ATTEMPTS = 6
 # Trial folders not started yet live here, out of a reader's view (cli.md 7.5: a task not started has no trial
 # folder); each moves to <job>/<trial> when it starts, as Pier creates a trial folder when it starts the trial.
 QUEUED_DIR = ".queued"
+# Image imports at once (PRIME_IMAGE_BUILDS), and the one per-user image cache (PRIME_IMAGE_CACHE), shared by every
+# JOBS_DIR so an image already on Prime is never imported again; the cache's lock file sits beside it.
+DEFAULT_IMAGE_BUILDS = 10
+DEFAULT_IMAGE_CACHE = Path.home() / ".cache" / "decorum" / "prime-images.json"
+# Images in use: each process pins, in a file beside the shared cache and under its lock, every image its trials and
+# regrades still need (until their last sandbox is gone); an eviction never takes a pinned image. A pin expires when
+# its process is gone (same host) or its heartbeat is older than PIN_STALE_SEC.
+PIN_REFRESH_SEC = 60.0
+PIN_STALE_SEC = 900.0
+IMAGE_IMPORT_ATTEMPTS = 2  # a build that ends FAILED or CANCELLED is imported once more before the trial fails
 TASK_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 # Binary chunks avoid corrupting UTF-8 when a stream splits a code point. Pull
@@ -281,6 +295,7 @@ def prepare(e):
     if mode not in AGENT_CLASSES:
         raise ValueError("MODE must be forum, single, vote or peer-review")
     rule_entries = agent.parse_rule_mode(e.get("RULE_MODE") or "", mode, version_dir)
+    builds = image_builds(e)
     dataset = selected_dataset(e)
     dataset_ref = None
     if dataset:
@@ -306,7 +321,7 @@ def prepare(e):
     single = mode == "single"
     return {"e": e, "job": job, "name": name, "concurrency": concurrency, "mode": mode, "version_dir": version_dir,
             "version_name": version_name, "rule_entries": rule_entries,
-            "rule_record": agent.rule_modes_record(rule_entries, version_dir),
+            "rule_record": agent.rule_modes_record(rule_entries, version_dir), "image_builds": builds,
             "dataset": dataset, "dataset_ref": dataset_ref, "tasks": tasks, "agent": ag, "credentials": keys,
             "models": {"manager": ag["model_name"], "member": None if single else ag["kwargs"]["worker_model"]},
             "thinking": {"manager": ag["kwargs"]["authority_thinking"],
@@ -353,7 +368,8 @@ def dry_run(e):
             "rule_mode": p["rule_record"]["rule_mode"], "rule_modes": p["rule_record"]["rule_modes"],
             "job": str(p["job"]), "mode": p["mode"], "models": p["models"], "thinking": p["thinking"],
             "credentials": credentials, **hashes, "snapshot_files": len(files),
-            "pi_models_file": bool(agent.pi_models_json([m for m in p["models"].values() if m]))}
+            "pi_models_file": bool(agent.pi_models_json([m for m in p["models"].values() if m])),
+            "image_builds": p["image_builds"]}
     print("plan: " + json.dumps(plan), flush=True)
     return 0
 
@@ -451,6 +467,37 @@ def kernel_wrapper(command, out=OUT, pid_file=PID_FILE):
             f"printf '{{\"exit_code\": %d}}\\n' \"$rc\" > {q(out + '/kernel_exit.json')}; exit \"$rc\"")
 
 
+def direct_image(source):
+    """Docker Hub and existing Prime references are used as they are: no import, no cache entry."""
+    return source.startswith("prime/") or not source.split("/")[0].count(".")
+
+
+def pid_alive(pid):
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return False
+    except (PermissionError, ValueError, TypeError, OverflowError):
+        return True
+    return True
+
+
+def live_pins(pins, clock=None):
+    """The pins that still hold: heartbeat within PIN_STALE_SEC, and on this host a process that still runs."""
+    clock = time.time() if clock is None else clock
+    host = socket.gethostname()
+    return {k: v for k, v in pins.items() if isinstance(v, dict) and clock - float(v.get("heartbeat") or 0) < PIN_STALE_SEC
+            and (v.get("host") != host or pid_alive(v.get("pid")))}
+
+
+def image_builds(e):
+    """PRIME_IMAGE_BUILDS: image imports at once, a whole number from 1 to MAX_CONCURRENCY (default 10)."""
+    builds = str(e.get("PRIME_IMAGE_BUILDS") or DEFAULT_IMAGE_BUILDS).strip()
+    if not builds.isdigit() or not 1 <= int(builds) <= MAX_CONCURRENCY:
+        raise ValueError(f"PRIME_IMAGE_BUILDS must be a whole number from 1 to {MAX_CONCURRENCY}, got {builds!r}")
+    return int(builds)
+
+
 def transient(exc):
     """A Prime API failure worth retrying: a connection or timeout error, a 5xx, 408, 409, 425 or 429; never an auth,
     payment or other 4xx error."""
@@ -484,6 +531,53 @@ async def preflight(e):
             if value and (key.endswith("_KEY") or key.endswith("_TOKEN")):
                 msg = msg.replace(value, "[redacted]")
         raise ValueError(f"the Prime API check failed ({type(exc).__name__}: {msg[:500]}){hint}; no job folder was created") from None
+
+
+def patch_new_files(patch: bytes):
+    """The paths a git patch creates (`new file mode`), as git names them in its messages (unquoted), each with the
+    blob id of its new content (the `index 0000000..<id>` line; full with --binary), or None."""
+    paths, current, new = {}, None, False
+    for raw in patch.split(b"\n"):
+        line = raw.decode("utf-8", "surrogateescape")
+        if line.startswith("diff --git "):
+            current, new = git_header_path(line[len("diff --git "):]), False
+        elif line.startswith("new file mode") and current:
+            new = True
+            paths[current] = None
+        elif new and current and line.startswith("index "):
+            m = re.match(r"index 0+\.\.([0-9a-f]+)", line)
+            paths[current] = m[1] if m else None
+    return paths
+
+
+# Files a service in the task image writes under /app while tests run (Redis persistence): a new file of the patch
+# at one of these paths, that the clean verifier has already made, is the environment's, not the agent's work.
+RUNTIME_ARTIFACTS = ("appendonlydir/**", "*.rdb", "*.aof", "dump.rdb")
+
+
+def runtime_artifact(path):
+    parts = PurePosixPath(path).parts
+    name = parts[-1] if parts else ""
+    return "appendonlydir" in parts[:-1] or name == "dump.rdb" or name.endswith((".rdb", ".aof"))
+
+
+def git_header_path(rest):
+    """The b/ path of a `diff --git a/<p> b/<p>` header; C-quoted paths ("a/...") are unquoted; spaces allowed."""
+    if rest.startswith('"'):
+        parts = re.findall(r'"((?:[^"\\]|\\.)*)"', rest)
+        if len(parts) == 2:
+            import codecs
+            raw = codecs.escape_decode(parts[1].encode("utf-8", "surrogateescape"))[0]
+            return raw.decode("utf-8", "surrogateescape").removeprefix("b/")
+        return None
+    # unquoted: "a/<p> b/<p>" with the same <p> twice
+    if rest.startswith("a/") and (len(rest) - 3) % 2 == 0:
+        half = (len(rest) - 3) // 2
+        a, b = rest[2:2 + half], rest[2 + half + 3:]
+        if rest[2 + half:2 + half + 3] == " b/" and a == b:
+            return b
+    m = re.search(r" b/(.*)$", rest)
+    return m[1] if m else None
 
 
 def seconds(start, end):
@@ -542,10 +636,15 @@ class Coordinator:
         self.job, self.client, self.images, self.env, self.poll = Path(job), client, images, e, poll
         self.cfg = read_json(self.job / "config.json")
         self.build_lock = asyncio.Lock()
-        self.builds = asyncio.Semaphore(3)
+        self.builds = asyncio.Semaphore(image_builds(e))
         # Verifications at once: never fewer than the trials, so a finished batch does not queue for grading.
         self.grades = asyncio.Semaphore(max(5, int(self.cfg.get("n_concurrent_trials") or 1)))
-        self.image_cache = self.job.parent / ".prime-images.json"
+        self.image_cache = Path(e.get("PRIME_IMAGE_CACHE") or DEFAULT_IMAGE_CACHE).expanduser()
+        self.pins_file = self.image_cache.with_name(self.image_cache.stem + ".pins.json")
+        self.pin_owner = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+        self.pinned = set()  # folders (trial or regrade) this process has pinned an image for
+        # The cache from before it was shared: next to JOBS_DIR. Its entries are taken into the shared cache once.
+        self.legacy_image_cache = self.job.parent / ".prime-images.json"
         self.cancelled = False
         self.monitoring_interrupted = False
         self.image_limit = None
@@ -569,22 +668,103 @@ class Coordinator:
             raise Cancelled("Run cancelled; no new solution attempt was started")
 
     @asynccontextmanager
-    async def lease(self, name):
-        with (self.job.parent / name).open("a") as lock:
+    async def lease(self, name, *, cancellable=True, timeout=None):
+        """An exclusive lock across processes: a lock file by name beside JOBS_DIR, or an absolute path. A cleanup
+        lease (cancellable=False) also works after an abort, and gives up (TimeoutError) after `timeout` seconds."""
+        path = Path(name) if Path(name).is_absolute() else self.job.parent / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        until = None if timeout is None else time.monotonic() + timeout
+        with path.open("a") as lock:
             while True:
-                self.check_cancel()
+                if cancellable:
+                    self.check_cancel()
                 try:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     break
                 except BlockingIOError:
-                    await asyncio.sleep(self.poll)
+                    if until is not None and time.monotonic() > until:
+                        raise TimeoutError(f"{path} stayed locked") from None
+                    await asyncio.sleep(self.poll or 0.01)
             try:
                 yield
             finally:
                 fcntl.flock(lock, fcntl.LOCK_UN)
 
+    def image_lock(self):
+        return self.image_cache.with_name(self.image_cache.name + ".lock")
+
+    def read_image_cache(self):
+        """The shared image cache, under its lock. The legacy cache beside JOBS_DIR is merged in once (its entries
+        that the shared cache lacks), so images imported before the cache was shared are reused, and an entry later
+        evicted from the shared cache is not brought back."""
+        cache = read_json(self.image_cache) or {}
+        legacy = self.legacy_image_cache
+        if legacy.resolve() != self.image_cache.resolve() and legacy.is_file():
+            marker = self.image_cache.with_name(self.image_cache.name + ".imported")
+            imported = (read_json(marker) or {}).get("files", [])
+            if str(legacy.resolve()) not in imported:
+                old = read_json(legacy) or {}
+                added = {k: v for k, v in old.items() if k not in cache and isinstance(v, dict) and v.get("image")}
+                if added:
+                    cache.update(added)
+                    save(self.image_cache, cache)
+                save(marker, {"files": imported + [str(legacy.resolve())]})
+        return cache
+
+    def write_pin(self, folder, image):
+        """Pin `image` for `folder` (a trial or a regrade). The caller holds the image lock."""
+        pins = read_json(self.pins_file) or {}
+        pins = {**live_pins(pins), f"{self.pin_owner}:{folder}": {
+            "image": image, "host": socket.gethostname(), "pid": os.getpid(), "job": str(self.job),
+            "folder": str(folder), "heartbeat": time.time()}}
+        save(self.pins_file, pins)
+        self.pinned.add(str(folder))
+
+    async def pin(self, folder, image):
+        async with self.build_lock, self.lease(self.image_lock()):
+            self.write_pin(folder, image)
+
+    async def unpin(self, folders=None):
+        """Drop this process's pins (of `folders`, or all). Works after an abort; best effort (a pin left behind
+        expires with its process)."""
+        mine = {str(f) for f in (folders if folders is not None else self.pinned)} & self.pinned
+        if not mine:
+            return
+        try:
+            async with self.build_lock, self.lease(self.image_lock(), cancellable=False, timeout=5):
+                pins = read_json(self.pins_file) or {}
+                pins = {k: v for k, v in live_pins(pins).items() if not (k.startswith(self.pin_owner + ":") and
+                                                                         v.get("folder") in mine)}
+                save(self.pins_file, pins)
+                self.pinned -= mine
+        except (OSError, TimeoutError):
+            pass
+
+    async def refresh_pins(self):
+        if not self.pinned:
+            return
+        try:
+            async with self.build_lock, self.lease(self.image_lock(), cancellable=False, timeout=30):
+                pins = read_json(self.pins_file) or {}
+                for k, v in pins.items():
+                    if k.startswith(self.pin_owner + ":"):
+                        v["heartbeat"] = time.time()
+                save(self.pins_file, pins)
+        except (OSError, TimeoutError):
+            pass
+
+    async def pin_keeper(self):
+        while True:
+            await asyncio.sleep(PIN_REFRESH_SEC)
+            await self.refresh_pins()
+
+    def note_build(self, trial, state, record):
+        if trial is not None and state is not None:
+            state.setdefault("image_builds", []).append(record)
+            save(trial / "prime.json", state)
+
     async def image(self, source, *, trial=None, state=None):
-        if source.startswith("prime/") or not source.split("/")[0].count("."):
+        if direct_image(source):
             return source  # Docker Hub and existing Prime references work directly.
         # Serialize cache writes in this coordinator. Deterministic destinations avoid
         # producing a different image name when another run imports the same source.
@@ -592,58 +772,76 @@ class Coordinator:
         account = hashlib.sha256(self.env["PRIME_API_KEY"].encode()).hexdigest()[:16]
         key = account + ":" + (self.cfg["prime"].get("team_id") or "personal") + ":" + source
         async with self.builds:
-            while True:
-                self.check_cancel()
-                async with self.build_lock, self.lease(".prime-images.lock"):
-                    cache = read_json(self.image_cache) or {}
-                    if key not in cache:
-                        room = self.image_limit is None or await self.image_room(cache, account + ":" + (self.cfg["prime"].get("team_id") or "personal") + ":")
-                        if room:
-                            name = "decorum-" + hashlib.sha256(source.encode()).hexdigest()[:24]
-                            try:
-                                response = await self.images.transfer_image(source, image_name=name, image_tag="v1",
-                                    team_id=self.cfg["prime"].get("team_id"), platform="linux/amd64")
-                            except Exception as exc:
-                                match = re.search(r"Image limit exceeded.*maximum of (\d+)", str(exc), re.I)
-                                if not match:
-                                    raise
-                                # A storage quota is admission control, not a failed
-                                # solver attempt. Wait for an unused image slot.
-                                self.image_limit = int(match.group(1))
-                            else:
-                                cache[key] = {"source": source, "image": response.full_image_path,
-                                              "build_id": response.build_id, "imported_at": now()}
-                                save(self.image_cache, cache)
-                    if key in cache:
-                        entry = cache[key]
-                        if trial is not None and state is not None:
-                            state["image_preparing"] = entry["image"]
-                            save(trial / "prime.json", state)
-                        break
-                # Never hold the cache lock while waiting: completed builds and
-                # agent/verifier cleanup must be able to release their image pins.
-                await asyncio.sleep(max(self.poll, 5))
-            if not entry.get("ready"):
+            for attempt in range(1, IMAGE_IMPORT_ATTEMPTS + 1):
+                while True:
+                    self.check_cancel()
+                    async with self.build_lock, self.lease(self.image_lock()):
+                        cache = self.read_image_cache()
+                        if key not in cache:
+                            room = self.image_limit is None or await self.image_room(cache, account + ":" + (self.cfg["prime"].get("team_id") or "personal") + ":")
+                            if room:
+                                name = "decorum-" + hashlib.sha256(source.encode()).hexdigest()[:24]
+                                # a re-import after a failed build never reuses the failed build's name:tag
+                                tag = "v1" if attempt == 1 else f"v1-r{attempt - 1}"
+                                try:
+                                    response = await self.images.transfer_image(source, image_name=name, image_tag=tag,
+                                        team_id=self.cfg["prime"].get("team_id"), platform="linux/amd64")
+                                except Exception as exc:
+                                    match = re.search(r"Image limit exceeded.*maximum of (\d+)", str(exc), re.I)
+                                    if not match:
+                                        raise
+                                    # A storage quota is admission control, not a failed
+                                    # solver attempt. Wait for an unused image slot.
+                                    self.image_limit = int(match.group(1))
+                                else:
+                                    cache[key] = {"source": source, "image": response.full_image_path, "tag": tag,
+                                                  "build_id": response.build_id, "imported_at": now()}
+                                    save(self.image_cache, cache)
+                        if key in cache:
+                            entry = cache[key]
+                            if trial is not None:
+                                self.write_pin(trial, entry["image"])  # under the lock: no eviction in between
+                            if trial is not None and state is not None:
+                                state["image_preparing"] = entry["image"]
+                                save(trial / "prime.json", state)
+                            break
+                    # Never hold the cache lock while waiting: completed builds and
+                    # agent/verifier cleanup must be able to release their image pins.
+                    await asyncio.sleep(max(self.poll, 5))
+                if entry.get("ready"):
+                    return entry["image"]
                 # Image import returns before the VM artifact is built. Never try
                 # to provision from a queued image or count build time as agent time.
                 async with asyncio.timeout(2700):
                     while True:
                         self.check_cancel()
                         status = await self.images.get_build_status(entry["build_id"])
-                        if status.get("status") == "COMPLETED":
+                        if status.get("status") in {"COMPLETED", "FAILED", "CANCELLED"}:
                             break
-                        if status.get("status") in {"FAILED", "CANCELLED"}:
-                            raise RuntimeError("Prime image preparation failed: " + str(status.get("errorMessage") or status.get("status")))
                         await asyncio.sleep(self.poll or 0)
-                async with self.build_lock, self.lease(".prime-images.lock"):
-                    cache = read_json(self.image_cache) or {}
-                    cache[key] = {**entry, "ready": True}
-                    save(self.image_cache, cache)
-            return entry["image"]
+                record = {"build_id": entry["build_id"], "image": entry["image"], "tag": entry.get("tag"),
+                          "status": status.get("status"),
+                          "error_message": status.get("errorMessage"), "attempt": attempt, "at": now()}
+                self.note_build(trial, state, record)
+                async with self.build_lock, self.lease(self.image_lock()):
+                    cache = self.read_image_cache()
+                    if status.get("status") == "COMPLETED":
+                        cache[key] = {**entry, "ready": True}
+                        save(self.image_cache, cache)
+                        if trial is not None:
+                            self.write_pin(trial, entry["image"])
+                        return entry["image"]
+                    # A failed build is forgotten (only this one: another process may have imported anew).
+                    if (cache.get(key) or {}).get("build_id") == entry["build_id"]:
+                        del cache[key]
+                        save(self.image_cache, cache)
+            raise RuntimeError(f"Prime image preparation failed {IMAGE_IMPORT_ATTEMPTS} times for {source}: build "
+                               f"{record['build_id']} {record['status']}: {record['error_message'] or 'no message'}")
 
     async def image_room(self, cache, prefix):
-        """Reclaim only our unused, reproducible cache images under the cache lock."""
-        protected = set()
+        """Reclaim only our unused, reproducible cache images under the cache lock. Never an image a live pin holds
+        (any process, any JOBS_DIR)."""
+        protected = {v.get("image") for v in live_pins(read_json(self.pins_file) or {}).values()}
         for p in self.job.parent.glob("*/*/prime.json"):
             state = read_json(p) or {}
             if not (p.parent / "result.json").exists() or any(not s.get("deleted") for s in state.get("sandboxes", {}).values()):
@@ -739,12 +937,17 @@ class Coordinator:
         if role not in state["sandboxes"]:
             spec = {"cpu_cores": resources.get("cpus", 1), "memory_gb": resources.get("memory_mb", 4096) / 1024,
                     "disk_size_gb": resources.get("storage_mb", 10240) / 1024}
-            labels = ["decorum", self.job.name, trial.name, role] + ([self.job_label()] if self.job_label() else [])
-            request = CreateSandboxRequest(name=f"decorum-{self.job.name[-20:]}-{trial.name[-8:]}-{role}",
+            # A regrade's folder is <trial>/regrade: it is named by its trial, and its attempt id keeps each regrade's
+            # idempotency key apart from the trial's own verifier and from earlier regrades.
+            owner = trial.parent.name if trial.parent != self.job else trial.name
+            key = f"{self.job.resolve()}:{trial.name}:{role}" if trial.parent == self.job else \
+                f"{self.job.resolve()}:{owner}:{trial.name}:{role}:{state.get('attempt_id', '')}"
+            labels = ["decorum", self.job.name, owner, role] + ([self.job_label()] if self.job_label() else [])
+            request = CreateSandboxRequest(name=f"decorum-{self.job.name[-20:]}-{owner[-8:]}-{role}",
                 docker_image=image, arch="amd64", **spec,
                 timeout_minutes=120, secrets=secrets or {}, labels=labels,
                 team_id=self.cfg["prime"].get("team_id"), region=self.cfg["prime"].get("region"),
-                idempotency_key=hashlib.sha256(f"{self.job.resolve()}:{trial.name}:{role}".encode()).hexdigest())
+                idempotency_key=hashlib.sha256(key.encode()).hexdigest())
             while True:
                 async with self.lease(".prime-capacity.lock"):
                     fleet = await self.client.list(team_id=self.cfg["prime"].get("team_id"),
@@ -910,6 +1113,75 @@ class Coordinator:
             state["final_diff_error"] = self.redact(str(exc))
         save(trial / "prime.json", state)
 
+    async def apply_patch(self, sandbox, patch):
+        """`git apply --binary` of the saved patch in the clean verifier sandbox.
+
+        The patch is `git add -A` of the agent's /app, so it also holds files the environment wrote there. A new
+        file of the patch that the clean verifier already has is excluded only when nothing of the agent's is lost:
+        its content is identical (the patch's blob id equals `git hash-object` of the verifier's file), or it is a
+        runtime artifact (RUNTIME_ARTIFACTS: Redis's appendonlydir/, *.rdb, *.aof). Any other "already exists" path,
+        e.g. an untracked file shipped in the image that the agent edited, and any other apply error fail the apply.
+        Returns {"excluded": [...], "identical": [...], "allowlisted": [...]}."""
+        remote = "/tmp/decorum-model.patch"
+        r = await self.client.execute_command(sandbox, f"cd /app && git apply --binary --check {remote}",
+                                              timeout=300, user="root")
+        if not r.exit_code:
+            await self.checked(sandbox, f"cd /app && git apply --binary {remote}")
+            return {"excluded": [], "identical": [], "allowlisted": []}
+        failure = RuntimeError(f"Remote command exited {r.exit_code}: {(r.stderr or '')[-1200:]}")
+        new_files = patch_new_files(Path(patch).read_bytes())
+        existing, other = [], []
+        for line in (r.stderr or "").splitlines():
+            m = re.fullmatch(r"error: (.+): already exists in working directory", line.strip())
+            path = m and (git_header_path(f'"a/x" "b/{m[1][1:-1]}"') if m[1].startswith('"') else m[1])
+            if path and path in new_files:
+                existing.append(path)
+            elif line.startswith(("error:", "fatal:")):
+                other.append(line)
+        if other or not existing:
+            raise failure
+        existing = sorted(set(existing))
+        allowlisted = [p for p in existing if runtime_artifact(p)]
+        rest = [p for p in existing if p not in allowlisted]
+        identical = []
+        if rest:
+            ids = (await self.checked(sandbox, "cd /app && git hash-object -- " + " ".join(shlex.quote(p) for p in rest))).split()
+            if len(ids) != len(rest):
+                raise failure
+            for path, blob in zip(rest, ids):
+                want = new_files.get(path)
+                if not want or not blob.startswith(want):
+                    raise RuntimeError(f"{failure}; {path} is in the patch with other content than the clean "
+                                       "environment's: it is not excluded, so the agent's change is never dropped")
+                identical.append(path)
+        excluded = sorted(identical + allowlisted)
+        excludes = " ".join(shlex.quote("--exclude=" + re.sub(r"([*?\[\\])", r"\\\1", p)) for p in excluded)
+        await self.checked(sandbox, f"cd /app && git apply --binary {excludes} {remote}")
+        return {"excluded": excluded, "identical": identical, "allowlisted": allowlisted}
+
+    async def run_verifier(self, folder, state, task, tc, image, patch):
+        """The clean verifier of one patch: a fresh sandbox with the network open and no keys, the patch applied
+        (apply_patch), the task's tests run; logs in <folder>/verifier, state in <folder>/prime.json. Returns the
+        apply record."""
+        resources = tc["environment"]
+        sandbox = await self.sandbox(folder, state, "verifier", image, resources)
+        if "verifier" not in state["jobs"]:
+            await self.network(sandbox, ["*"])
+            await self.client.upload_file(sandbox, "/tmp/decorum-model.patch", str(patch))
+            # A solver may legitimately make no changes. Evaluate the
+            # baseline in that case instead of failing git apply on an empty diff.
+            applied = {"excluded": [], "identical": [], "allowlisted": []}
+            if Path(patch).stat().st_size:
+                applied = await self.apply_patch(sandbox, patch)
+            state["verifier_apply"] = applied
+            save(folder / "prime.json", state)
+            await self.upload_tree(sandbox, task / "tests", "/tests")
+            await self.checked(sandbox, "mkdir -p /logs/verifier && chmod -R a+rX /tests")
+        await self.run_background(folder, state, "verifier", sandbox,
+            "bash /tests/test.sh > /logs/verifier/test-stdout.txt 2>&1", tc["verifier"]["timeout_sec"],
+            "/logs/verifier", folder / "verifier")
+        return state.get("verifier_apply") or {"excluded": []}
+
     def check_snapshot(self, runtime_dir):
         if package_hash(runtime_dir) != self.cfg["runtime_sha256"]:
             raise RuntimeError("Runtime snapshot changed; refusing to run different code")
@@ -970,6 +1242,8 @@ class Coordinator:
                             raise ValueError(f"Missing credential: {key}")
                         model_env[key] = self.env[key]
             phase("preparing image")
+            if state.get("image") and not direct_image(resources["docker_image"]):
+                await self.pin(trial, state["image"])  # a resumed trial still needs its image
             image = state.get("image") or await self.image(resources["docker_image"], trial=trial, state=state)
             state["image"] = image
             if not state.get("patch_saved"):
@@ -1013,19 +1287,8 @@ class Coordinator:
             async with self.grades:
                 self.check_cancel()
                 phase("verifying")
-                sandbox = await self.sandbox(trial, state, "verifier", image, resources)
-                if "verifier" not in state["jobs"]:
-                    await self.network(sandbox, ["*"])
-                    await self.client.upload_file(sandbox, "/tmp/decorum-model.patch", str(trial / "model.patch"))
-                    # A solver may legitimately make no changes. Evaluate the
-                    # baseline in that case instead of failing git apply on an empty diff.
-                    if (trial / "model.patch").stat().st_size:
-                        await self.checked(sandbox, "cd /app && git apply --binary /tmp/decorum-model.patch")
-                    await self.upload_tree(sandbox, task / "tests", "/tests")
-                    await self.checked(sandbox, "mkdir -p /logs/verifier && chmod -R a+rX /tests")
-                await self.run_background(trial, state, "verifier", sandbox,
-                    "bash /tests/test.sh > /logs/verifier/test-stdout.txt 2>&1", tc["verifier"]["timeout_sec"],
-                    "/logs/verifier", trial / "verifier")
+                applied = await self.run_verifier(trial, state, task, tc, image, trial / "model.patch")
+                result["verifier_apply"] = applied
                 result["verifier"] = {k: state["jobs"]["verifier"][k] for k in ["started_at", "finished_at"]}
                 reward, counts = verified_reward(task, trial / "verifier")
                 result["verifier_result"] = {"rewards": {"reward": reward}}
@@ -1102,8 +1365,130 @@ class Coordinator:
                         result[field] = {k: timing[k] for k in ["started_at", "finished_at"]}
                 result["finished_at"] = now()
                 save(trial / "result.json", result)
+                if not self.aborted:  # on abort the pins expire with the process; never wait on build_lock then
+                    await self.unpin([trial])  # its sandboxes are gone: the image may be evicted again
             if late is not None:
                 raise late
+
+    async def regrade_trial(self, trial):
+        """Grade a finished trial again (--regrade): its saved model.patch on its task snapshot, in a fresh verifier
+        sandbox with the same apply and verified_reward. Everything goes to <trial>/regrade/ (reward.json, the
+        verifier logs, prime.json, regrade.json); the trial's result.json and verifier/ are never touched.
+
+        The trial's regrade lock (<trial>/.regrade.lock) is taken before anything is written, so two regrades of one
+        trial never share a record. A regrade/ left by an earlier failed regrade (no reward.json) is moved to
+        <trial>/.regrade-old/<time>/ first, after a last delete of any sandbox it still lists, so no stale log offset
+        or reward file is reused."""
+        cfg = read_json(trial / "config.json")
+        task = Path(cfg["task"]["path"])
+        summary = {"trial": trial.name, "task": task.name, "started_at": now(), "reward": None, "exception_info": None}
+        lock = (trial / ".regrade.lock").open("w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            lock.close()
+            summary["exception_info"] = {"exception_type": "RuntimeError",
+                                         "exception_message": "another regrade of this trial is running"}
+            return summary
+        try:
+            return await self._regrade_locked(trial, task, summary)
+        finally:
+            lock.close()
+
+    async def _regrade_locked(self, trial, task, summary):
+        out = trial / "regrade"
+        if (out / "reward.json").exists():
+            summary["exception_info"] = {"exception_type": "RuntimeError", "exception_message": "already regraded"}
+            return summary
+        if out.exists():
+            old = read_json(out / "prime.json") or {}
+            for role, item in (old.get("sandboxes") or {}).items():
+                if item.get("id") and not item.get("deleted"):
+                    try:
+                        await self.delete_retrying(out, old, role)
+                    except Exception as exc:
+                        summary.setdefault("earlier_cleanup_errors", []).append(self.redact(repr(exc)))
+            archive = trial / ".regrade-old" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+            archive.parent.mkdir(exist_ok=True)
+            out.rename(archive)
+        out.mkdir()
+        original = read_json(trial / "prime.json") or {}
+        patch = trial / "model.patch"
+        state = {"phase": "queued", "attempt_id": uuid.uuid4().hex, "started_at": summary["started_at"],
+                 "sandboxes": {}, "jobs": {}, "task_sha256": original.get("task_sha256"),
+                 "patch_sha256": hashlib.sha256(patch.read_bytes()).hexdigest()}
+        summary["patch_sha256"] = state["patch_sha256"]
+        save(out / "prime.json", state)
+        aborted = False
+        try:
+            if package_hash(task) != original.get("task_sha256"):
+                raise RuntimeError("Task snapshot changed; refusing to grade against different tests")
+            tc = tomllib.loads((task / "task.toml").read_text())
+            state["phase"] = "preparing image"
+            image = await self.image(tc["environment"]["docker_image"], trial=out, state=state)
+            state["image"] = image
+            state["phase"] = "verifying"
+            save(out / "prime.json", state)
+            applied = await self.run_verifier(out, state, task, tc, image, patch)
+            reward, counts = verified_reward(task, out / "verifier")
+            save(out / "reward.json", {"reward": reward, "graded_by": "prime-regrade", **counts,
+                                       "verifier_apply": applied, "regraded_at": now()})
+            summary.update(reward=reward, verifier_apply=applied)
+            state["phase"] = "finished"
+        except asyncio.CancelledError:
+            aborted = True
+            summary["exception_info"] = {"exception_type": "CancelledError",
+                                         "exception_message": f"run_prime.py received {self.aborted or 'a cancellation'}"}
+            state["phase"] = "aborted"
+            raise
+        except Exception as exc:
+            summary["exception_info"] = {"exception_type": type(exc).__name__, "exception_message": self.redact(str(exc))}
+            state["phase"] = "failed"
+        finally:
+            try:
+                if aborted or self.aborted:
+                    await asyncio.wait_for(self.delete(out, state, "verifier", reason="abort"), self.left())
+                else:
+                    await self.delete_retrying(out, state, "verifier")
+            except (Exception, asyncio.CancelledError) as exc:
+                state.setdefault("cleanup_errors", []).append(self.redact(repr(exc)))
+            save(out / "prime.json", state)
+            summary["finished_at"] = now()
+            save(out / "regrade.json", summary)
+            if not self.aborted:
+                await self.unpin([out])
+        return summary
+
+    async def regrade(self, trials):
+        """--regrade of some trials of this job, all at once. Returns 0 when every regrade produced a reward, 2
+        otherwise (ABORT_EXIT after a SIGTERM / SIGINT, every regrade sandbox deleted first)."""
+        self.worker_tasks = [asyncio.create_task(self.regrade_trial(t)) for t in trials]
+        if self.aborted:
+            for task in self.worker_tasks:
+                task.cancel()
+        keeper = self.pin_keeper_task = asyncio.create_task(self.pin_keeper())
+        try:
+            outcomes = await asyncio.gather(*self.worker_tasks, return_exceptions=True)
+        finally:
+            keeper.cancel()
+            await asyncio.gather(keeper, return_exceptions=True)
+            await self.unpin()
+        if self.aborted:
+            record = await self.abort_cleanup()
+            print(f"aborted by {self.aborted}: {sum(record['sandboxes'].values())} of {len(record['sandboxes'])} "
+                  "sandbox(es) of this job deleted", file=sys.stderr, flush=True)
+            return ABORT_EXIT
+        code = 0
+        for trial, outcome in zip(trials, outcomes):
+            if isinstance(outcome, BaseException) or outcome.get("reward") is None:
+                info = outcome if isinstance(outcome, BaseException) else outcome.get("exception_info")
+                print(f"regrade failed: {trial}: {info}", flush=True)
+                code = FAIL_EXIT
+            else:
+                excluded = outcome.get("verifier_apply", {}).get("excluded") or []
+                print(f"regraded: {trial}: reward {outcome['reward']}"
+                      + (f" (excluded from the patch: {', '.join(excluded)})" if excluded else ""), flush=True)
+        return code
 
     def redact(self, text, *, limit=3000):
         for key, value in self.env.items():
@@ -1125,10 +1510,14 @@ class Coordinator:
                 team_id=self.cfg["prime"].get("team_id"), labels=[self.job_label()], exclude_terminated=True, per_page=100))
         for task in self.worker_tasks:
             task.cancel()
+        keeper = getattr(self, "pin_keeper_task", None)
+        if keeper is not None:  # its refresh can hold build_lock for up to 30 s; the abort cleanup must not wait on it
+            keeper.cancel()
 
     def started_sandboxes(self):
-        """(trial folder, prime.json state) of every started trial."""
-        return [(p.parent, read_json(p) or {}) for p in sorted(self.job.glob("*/prime.json"))]
+        """(folder, prime.json state) of every started trial and of every regrade."""
+        paths = sorted(self.job.glob("*/prime.json")) + sorted(self.job.glob("*/regrade/prime.json"))
+        return [(p.parent, read_json(p) or {}) for p in paths]
 
     async def abort_cleanup(self):
         """After an abort, within its deadline: wait for creates in flight (their ids get recorded), then delete every
@@ -1246,6 +1635,7 @@ class Coordinator:
                     heartbeat()
             heartbeat()
             monitor = asyncio.create_task(keep_alive())
+            keeper = self.pin_keeper_task = asyncio.create_task(self.pin_keeper())
             code = 0
             abort_record = None
             try:
@@ -1324,7 +1714,10 @@ class Coordinator:
                 return code
             finally:
                 monitor.cancel()
-                await asyncio.gather(monitor, return_exceptions=True)
+                keeper.cancel()
+                await asyncio.gather(monitor, keeper, return_exceptions=True)
+                if not (self.monitoring_interrupted and self.keep_on_interrupt):
+                    await self.unpin()  # a kept sandbox keeps its pin until this process is gone
                 heartbeat(exited=True)
 
 
@@ -1380,6 +1773,63 @@ def verified_reward(task, verifier):
                     "p2p_total": len(groups["pass_to_pass"]), "p2p_passed": len(groups["pass_to_pass"] & passed)}
 
 
+def regrade_targets(paths):
+    """The trials --regrade names, checked: a trial folder of a Prime job, finished (result.json), with its saved
+    model.patch and task snapshot, and not regraded yet. Returns [(job, trial)]."""
+    out = []
+    for raw in paths:
+        trial = Path(raw).resolve()
+        job = trial.parent
+        cfg = read_json(trial / "config.json") or {}
+        if (read_json(job / "config.json") or {}).get("backend") != "prime" or not (cfg.get("task") or {}).get("path"):
+            raise ValueError(f"{trial} is not a trial folder of a Prime job")
+        if not (trial / "result.json").exists():
+            raise ValueError(f"{trial} has not finished (no result.json); resume its job instead")
+        if not (trial / "model.patch").is_file():
+            raise ValueError(f"{trial} has no saved model.patch: there is nothing to grade")
+        if not (Path(cfg["task"]["path"]) / "task.toml").is_file():
+            raise ValueError(f"{trial}: its task snapshot {cfg['task']['path']} is missing")
+        if (trial / "regrade" / "reward.json").exists():
+            raise ValueError(f"{trial} is already regraded ({trial / 'regrade/reward.json'}); move regrade/ away to grade it again")
+        if any(t == trial for _, t in out):
+            raise ValueError(f"{trial} is named twice")
+        out.append((job, trial))
+    if not out:
+        raise ValueError("--regrade needs at least one trial folder")
+    return out
+
+
+def dry_run_regrade(targets):
+    """DRY_RUN=1 with --regrade: what would be graded again; no Prime call."""
+    for job, trial in targets:
+        result = read_json(trial / "result.json") or {}
+        print("regrade: " + json.dumps({"job": str(job), "trial": trial.name,
+                                        "task": Path(read_json(trial / "config.json")["task"]["path"]).name,
+                                        "patch_bytes": (trial / "model.patch").stat().st_size,
+                                        "original_reward": ((result.get("verifier_result") or {}).get("rewards") or {}).get("reward"),
+                                        "original_exception": (result.get("exception_info") or {}).get("exception_type")}),
+              flush=True)
+    return 0
+
+
+async def regrade_async(targets, e, *, poll=POLL):
+    code = 0
+    async with prime_clients(e) as (client, images):
+        loop = asyncio.get_running_loop()
+        for job in dict.fromkeys(j for j, _ in targets):
+            coordinator = Coordinator(job, client, images, e, poll=poll)
+            for sig in [signal.SIGINT, signal.SIGTERM]:
+                loop.add_signal_handler(sig, coordinator.abort, sig.name)
+            try:
+                code = max(code, await coordinator.regrade([t for j, t in targets if j == job]))
+            finally:
+                for sig in [signal.SIGINT, signal.SIGTERM]:
+                    loop.remove_signal_handler(sig)
+            if coordinator.aborted:
+                return ABORT_EXIT
+    return code
+
+
 @asynccontextmanager
 async def prime_clients(e):
     """The Prime SDK clients (sandboxes, images). Tests replace this; nothing else in this file talks to Prime."""
@@ -1408,11 +1858,23 @@ async def main_async(job, e, *, poll=POLL):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--resume", type=Path)
+    parser.add_argument("--regrade", type=Path, nargs="+", metavar="TRIAL",
+                        help="grade these finished trials again from their saved model.patch, into <trial>/regrade/")
     parser.add_argument("--recover-unstarted-images", action="store_true", help="Explicitly requeue only image-quota failures that never started an agent; requires --resume")
     args = parser.parse_args(argv)
     if args.recover_unstarted_images and not args.resume:
         parser.error("--recover-unstarted-images requires --resume")
     e = settings()
+    if args.regrade:
+        if args.resume:
+            parser.error("--regrade and --resume do not go together")
+        targets = regrade_targets(args.regrade)
+        if e.get("DRY_RUN"):
+            return dry_run_regrade(targets)
+        if not e.get("PRIME_API_KEY"):
+            raise ValueError("PRIME_API_KEY is not configured")
+        asyncio.run(preflight(e))
+        return asyncio.run(regrade_async(targets, e))
     if e.get("DRY_RUN"):
         return dry_run_resume(args.resume) if args.resume else dry_run(e)
     if not e.get("PRIME_API_KEY"):
