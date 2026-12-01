@@ -24,6 +24,7 @@
 						},
 						"rulebook": {
 							"name": "base-1",
+							"description": "Manager-led forum with a plan of tasks, a general thread and work threads. The manager plans, assigns and verifies and does not edit files; members own tasks.",
 							"limits": {
 								"usd_per_trial": 10,
 								"wall_clock_sec": 9000
@@ -94,7 +95,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "general"
+						"thread_type": "general",
+						"task": null
 					}
 				},
 				{
@@ -120,7 +122,8 @@
 							"name": "manager",
 							"role": "manager"
 						},
-						"thread_type": "work"
+						"thread_type": "work",
+						"task": null
 					}
 				},
 				{
@@ -146,7 +149,8 @@
 							"name": "manager",
 							"role": "manager"
 						},
-						"thread_type": "work"
+						"thread_type": "work",
+						"task": null
 					}
 				},
 				{
@@ -172,7 +176,8 @@
 							"name": "manager",
 							"role": "manager"
 						},
-						"thread_type": "work"
+						"thread_type": "work",
+						"task": null
 					}
 				},
 				{
@@ -298,7 +303,10 @@
 						"actor": {
 							"name": "manager",
 							"role": "manager"
-						}
+						},
+						"task": null,
+						"thread": null,
+						"thread_type": null
 					}
 				},
 				{
@@ -362,7 +370,9 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"task": "K1"
+						"task": "K1",
+						"thread": "T:manager:2",
+						"thread_type": "work"
 					}
 				},
 				{
@@ -376,7 +386,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "general"
+						"thread_type": "general",
+						"task": null
 					}
 				},
 				{
@@ -390,7 +401,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "work"
+						"thread_type": "work",
+						"task": null
 					}
 				},
 				{
@@ -420,7 +432,9 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"task": "K2"
+						"task": "K2",
+						"thread": "T:manager:3",
+						"thread_type": "work"
 					}
 				},
 				{
@@ -434,7 +448,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "general"
+						"thread_type": "general",
+						"task": null
 					}
 				},
 				{
@@ -448,7 +463,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "work"
+						"thread_type": "work",
+						"task": null
 					}
 				},
 				{
@@ -478,7 +494,9 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"task": "K3"
+						"task": "K3",
+						"thread": "T:manager:4",
+						"thread_type": "work"
 					}
 				},
 				{
@@ -492,7 +510,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "general"
+						"thread_type": "general",
+						"task": null
 					}
 				},
 				{
@@ -506,7 +525,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "work"
+						"thread_type": "work",
+						"task": null
 					}
 				},
 				{
@@ -540,7 +560,8 @@
 							"role": "member"
 						},
 						"thread": "T:manager:2",
-						"thread_type": "work"
+						"thread_type": "work",
+						"task": null
 					}
 				},
 				{
@@ -576,7 +597,8 @@
 							"role": "member"
 						},
 						"thread": "T:manager:4",
-						"thread_type": "work"
+						"thread_type": "work",
+						"task": null
 					}
 				},
 				{
@@ -612,7 +634,8 @@
 							"role": "member"
 						},
 						"thread": "T:manager:3",
-						"thread_type": "work"
+						"thread_type": "work",
+						"task": null
 					}
 				},
 				{
@@ -655,7 +678,8 @@
 							"name": "manager",
 							"role": "manager"
 						},
-						"thread_type": "work"
+						"thread_type": "work",
+						"task": null
 					}
 				},
 				{
@@ -682,7 +706,8 @@
 							"name": "manager",
 							"role": "manager"
 						},
-						"thread_type": "work"
+						"thread_type": "work",
+						"task": null
 					}
 				},
 				{
@@ -709,7 +734,8 @@
 							"name": "manager",
 							"role": "manager"
 						},
-						"thread_type": "work"
+						"thread_type": "work",
+						"task": null
 					}
 				}
 			],
@@ -750,6 +776,7 @@
 				},
 				"rulebook": {
 					"name": "base-1",
+					"description": "Manager-led forum with a plan of tasks, a general thread and work threads. The manager plans, assigns and verifies and does not edit files; members own tasks.",
 					"limits": {
 						"usd_per_trial": 10,
 						"wall_clock_sec": 9000
@@ -1421,6 +1448,7 @@
 						},
 						"rulebook": {
 							"name": "base-1",
+							"description": "Manager-led forum with a plan of tasks, a general thread and work threads. The manager plans, assigns and verifies and does not edit files; members own tasks. (set for this run: forum.team.min=0)",
 							"limits": {
 								"usd_per_trial": 10,
 								"wall_clock_sec": 9000
@@ -1491,7 +1519,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "general"
+						"thread_type": "general",
+						"task": null
 					}
 				},
 				{
@@ -1555,7 +1584,10 @@
 						"actor": {
 							"name": "manager",
 							"role": "manager"
-						}
+						},
+						"task": null,
+						"thread": null,
+						"thread_type": null
 					}
 				},
 				{
@@ -1603,7 +1635,9 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"task": "K1"
+						"task": "K1",
+						"thread": null,
+						"thread_type": null
 					}
 				},
 				{
@@ -1617,7 +1651,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "general"
+						"thread_type": "general",
+						"task": null
 					}
 				},
 				{
@@ -1647,7 +1682,9 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"task": "K2"
+						"task": "K2",
+						"thread": null,
+						"thread_type": null
 					}
 				},
 				{
@@ -1661,7 +1698,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "general"
+						"thread_type": "general",
+						"task": null
 					}
 				},
 				{
@@ -1695,7 +1733,8 @@
 							"role": "member"
 						},
 						"thread": "T:manager:1",
-						"thread_type": "general"
+						"thread_type": "general",
+						"task": null
 					}
 				},
 				{
@@ -1752,7 +1791,8 @@
 							"role": "member"
 						},
 						"thread": "T:manager:1",
-						"thread_type": "general"
+						"thread_type": "general",
+						"task": null
 					}
 				},
 				{
@@ -1830,6 +1870,7 @@
 				},
 				"rulebook": {
 					"name": "base-1",
+					"description": "Manager-led forum with a plan of tasks, a general thread and work threads. The manager plans, assigns and verifies and does not edit files; members own tasks. (set for this run: forum.team.min=0)",
 					"limits": {
 						"usd_per_trial": 10,
 						"wall_clock_sec": 9000
@@ -2388,6 +2429,7 @@
 						},
 						"rulebook": {
 							"name": "base-1",
+							"description": "Manager-led forum with a plan of tasks, a general thread and work threads. The manager plans, assigns and verifies and does not edit files; members own tasks. (set for this run: forum.team.min=0)",
 							"limits": {
 								"usd_per_trial": 10,
 								"wall_clock_sec": 9000
@@ -2458,7 +2500,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "general"
+						"thread_type": "general",
+						"task": null
 					}
 				},
 				{
@@ -2524,7 +2567,10 @@
 						"actor": {
 							"name": "manager",
 							"role": "manager"
-						}
+						},
+						"task": null,
+						"thread": null,
+						"thread_type": null
 					}
 				},
 				{
@@ -2556,7 +2602,9 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"task": "K1"
+						"task": "K1",
+						"thread": null,
+						"thread_type": null
 					}
 				},
 				{
@@ -2570,7 +2618,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "general"
+						"thread_type": "general",
+						"task": null
 					}
 				},
 				{
@@ -2641,6 +2690,7 @@
 				},
 				"rulebook": {
 					"name": "base-1",
+					"description": "Manager-led forum with a plan of tasks, a general thread and work threads. The manager plans, assigns and verifies and does not edit files; members own tasks. (set for this run: forum.team.min=0)",
 					"limits": {
 						"usd_per_trial": 10,
 						"wall_clock_sec": 9000
@@ -3144,6 +3194,7 @@
 						},
 						"rulebook": {
 							"name": "base-1",
+							"description": "Manager-led forum with a plan of tasks, a general thread and work threads. The manager plans, assigns and verifies and does not edit files; members own tasks.",
 							"limits": {
 								"usd_per_trial": 10,
 								"wall_clock_sec": 9000
@@ -3214,7 +3265,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "general"
+						"thread_type": "general",
+						"task": null
 					}
 				},
 				{
@@ -3326,7 +3378,10 @@
 						"actor": {
 							"name": "manager",
 							"role": "manager"
-						}
+						},
+						"task": null,
+						"thread": null,
+						"thread_type": null
 					}
 				},
 				{
@@ -3390,7 +3445,9 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"task": "K1"
+						"task": "K1",
+						"thread": null,
+						"thread_type": null
 					}
 				},
 				{
@@ -3404,7 +3461,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "general"
+						"thread_type": "general",
+						"task": null
 					}
 				},
 				{
@@ -3434,7 +3492,9 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"task": "K2"
+						"task": "K2",
+						"thread": null,
+						"thread_type": null
 					}
 				},
 				{
@@ -3448,7 +3508,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "general"
+						"thread_type": "general",
+						"task": null
 					}
 				},
 				{
@@ -3478,7 +3539,9 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"task": "K3"
+						"task": "K3",
+						"thread": null,
+						"thread_type": null
 					}
 				},
 				{
@@ -3492,7 +3555,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "general"
+						"thread_type": "general",
+						"task": null
 					}
 				},
 				{
@@ -3595,6 +3659,7 @@
 				},
 				"rulebook": {
 					"name": "base-1",
+					"description": "Manager-led forum with a plan of tasks, a general thread and work threads. The manager plans, assigns and verifies and does not edit files; members own tasks.",
 					"limits": {
 						"usd_per_trial": 10,
 						"wall_clock_sec": 9000
@@ -4196,6 +4261,7 @@
 						},
 						"rulebook": {
 							"name": "base-1",
+							"description": "Manager-led forum with a plan of tasks, a general thread and work threads. The manager plans, assigns and verifies and does not edit files; members own tasks.",
 							"limits": {
 								"usd_per_trial": 10,
 								"wall_clock_sec": 9000
@@ -4266,7 +4332,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "general"
+						"thread_type": "general",
+						"task": null
 					}
 				},
 				{
@@ -4382,6 +4449,7 @@
 				},
 				"rulebook": {
 					"name": "base-1",
+					"description": "Manager-led forum with a plan of tasks, a general thread and work threads. The manager plans, assigns and verifies and does not edit files; members own tasks.",
 					"limits": {
 						"usd_per_trial": 10,
 						"wall_clock_sec": 9000
@@ -4831,6 +4899,7 @@
 						},
 						"rulebook": {
 							"name": "base-1",
+							"description": "Manager-led forum with a plan of tasks, a general thread and work threads. The manager plans, assigns and verifies and does not edit files; members own tasks. (set for this run: forum.team.min=0, forum.task.close=evidence)",
 							"limits": {
 								"usd_per_trial": 10,
 								"wall_clock_sec": 9000
@@ -4901,7 +4970,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "general"
+						"thread_type": "general",
+						"task": null
 					}
 				},
 				{
@@ -4942,7 +5012,10 @@
 						"actor": {
 							"name": "manager",
 							"role": "manager"
-						}
+						},
+						"task": null,
+						"thread": null,
+						"thread_type": null
 					}
 				},
 				{
@@ -4974,7 +5047,9 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"task": "K1"
+						"task": "K1",
+						"thread": null,
+						"thread_type": null
 					}
 				},
 				{
@@ -4988,7 +5063,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "general"
+						"thread_type": "general",
+						"task": null
 					}
 				},
 				{
@@ -5084,6 +5160,7 @@
 				},
 				"rulebook": {
 					"name": "base-1",
+					"description": "Manager-led forum with a plan of tasks, a general thread and work threads. The manager plans, assigns and verifies and does not edit files; members own tasks. (set for this run: forum.team.min=0, forum.task.close=evidence)",
 					"limits": {
 						"usd_per_trial": 10,
 						"wall_clock_sec": 9000
@@ -5588,6 +5665,7 @@
 						},
 						"rulebook": {
 							"name": "base-1",
+							"description": "Manager-led forum with a plan of tasks, a general thread and work threads. The manager plans, assigns and verifies and does not edit files; members own tasks. (set for this run: forum.team.min=0, forum.task.close=manager)",
 							"limits": {
 								"usd_per_trial": 10,
 								"wall_clock_sec": 9000
@@ -5658,7 +5736,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "general"
+						"thread_type": "general",
+						"task": null
 					}
 				},
 				{
@@ -5699,7 +5778,10 @@
 						"actor": {
 							"name": "manager",
 							"role": "manager"
-						}
+						},
+						"task": null,
+						"thread": null,
+						"thread_type": null
 					}
 				},
 				{
@@ -5731,7 +5813,9 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"task": "K1"
+						"task": "K1",
+						"thread": null,
+						"thread_type": null
 					}
 				},
 				{
@@ -5745,7 +5829,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "general"
+						"thread_type": "general",
+						"task": null
 					}
 				},
 				{
@@ -5878,6 +5963,7 @@
 				},
 				"rulebook": {
 					"name": "base-1",
+					"description": "Manager-led forum with a plan of tasks, a general thread and work threads. The manager plans, assigns and verifies and does not edit files; members own tasks. (set for this run: forum.team.min=0, forum.task.close=manager)",
 					"limits": {
 						"usd_per_trial": 10,
 						"wall_clock_sec": 9000
@@ -6381,6 +6467,7 @@
 						},
 						"rulebook": {
 							"name": "base-1",
+							"description": "Manager-led forum with a plan of tasks, a general thread and work threads. The manager plans, assigns and verifies and does not edit files; members own tasks. (set for this run: forum.team.min=0, forum.team.max_live=1)",
 							"limits": {
 								"usd_per_trial": 10,
 								"wall_clock_sec": 9000
@@ -6451,7 +6538,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "general"
+						"thread_type": "general",
+						"task": null
 					}
 				},
 				{
@@ -6515,7 +6603,10 @@
 						"actor": {
 							"name": "manager",
 							"role": "manager"
-						}
+						},
+						"task": null,
+						"thread": null,
+						"thread_type": null
 					}
 				},
 				{
@@ -6588,7 +6679,9 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"task": "K1"
+						"task": "K1",
+						"thread": null,
+						"thread_type": null
 					}
 				},
 				{
@@ -6602,7 +6695,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "general"
+						"thread_type": "general",
+						"task": null
 					}
 				},
 				{
@@ -6648,7 +6742,9 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"task": "K2"
+						"task": "K2",
+						"thread": null,
+						"thread_type": null
 					}
 				},
 				{
@@ -6662,7 +6758,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "general"
+						"thread_type": "general",
+						"task": null
 					}
 				},
 				{
@@ -6733,6 +6830,7 @@
 				},
 				"rulebook": {
 					"name": "base-1",
+					"description": "Manager-led forum with a plan of tasks, a general thread and work threads. The manager plans, assigns and verifies and does not edit files; members own tasks. (set for this run: forum.team.min=0, forum.team.max_live=1)",
 					"limits": {
 						"usd_per_trial": 10,
 						"wall_clock_sec": 9000
@@ -7282,6 +7380,7 @@
 						},
 						"rulebook": {
 							"name": "base-1",
+							"description": "Manager-led forum with a plan of tasks, a general thread and work threads. The manager plans, assigns and verifies and does not edit files; members own tasks. (set for this run: forum.team.min=0)",
 							"limits": {
 								"usd_per_trial": 10,
 								"wall_clock_sec": 9000
@@ -7352,7 +7451,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "general"
+						"thread_type": "general",
+						"task": null
 					}
 				},
 				{
@@ -7393,7 +7493,10 @@
 						"actor": {
 							"name": "manager",
 							"role": "manager"
-						}
+						},
+						"task": null,
+						"thread": null,
+						"thread_type": null
 					}
 				},
 				{
@@ -7425,7 +7528,9 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"task": "K1"
+						"task": "K1",
+						"thread": null,
+						"thread_type": null
 					}
 				},
 				{
@@ -7439,7 +7544,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "general"
+						"thread_type": "general",
+						"task": null
 					}
 				},
 				{
@@ -7509,6 +7615,7 @@
 				},
 				"rulebook": {
 					"name": "base-1",
+					"description": "Manager-led forum with a plan of tasks, a general thread and work threads. The manager plans, assigns and verifies and does not edit files; members own tasks. (set for this run: forum.team.min=0)",
 					"limits": {
 						"usd_per_trial": 10,
 						"wall_clock_sec": 9000
@@ -8003,6 +8110,7 @@
 						},
 						"rulebook": {
 							"name": "base-1",
+							"description": "Manager-led forum with a plan of tasks, a general thread and work threads. The manager plans, assigns and verifies and does not edit files; members own tasks. (set for this run: forum.team.min=0)",
 							"limits": {
 								"usd_per_trial": 10,
 								"wall_clock_sec": 9000
@@ -8073,7 +8181,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "general"
+						"thread_type": "general",
+						"task": null
 					}
 				},
 				{
@@ -8114,7 +8223,10 @@
 						"actor": {
 							"name": "manager",
 							"role": "manager"
-						}
+						},
+						"task": null,
+						"thread": null,
+						"thread_type": null
 					}
 				},
 				{
@@ -8146,7 +8258,9 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"task": "K1"
+						"task": "K1",
+						"thread": null,
+						"thread_type": null
 					}
 				},
 				{
@@ -8160,7 +8274,8 @@
 							"name": "kernel",
 							"role": "kernel"
 						},
-						"thread_type": "general"
+						"thread_type": "general",
+						"task": null
 					}
 				},
 				{
@@ -8231,6 +8346,7 @@
 				},
 				"rulebook": {
 					"name": "base-1",
+					"description": "Manager-led forum with a plan of tasks, a general thread and work threads. The manager plans, assigns and verifies and does not edit files; members own tasks. (set for this run: forum.team.min=0)",
 					"limits": {
 						"usd_per_trial": 10,
 						"wall_clock_sec": 9000
