@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { checkBudget, checkFinish, checkPost, checkRead, checkSpawn } from "../src/enforce.ts";
-import type { TrialState } from "../src/enforce.ts";
+import { checkBudget } from "../src/limits.ts";
+import type { TrialState } from "../src/limits.ts";
 import { Forum, ForumError } from "../src/forum.ts";
 import { BASE_RULEBOOK, describeRules, loadRulebook, parseRulebook, RulebookError, withBudget } from "../src/rulebook.ts";
 import { tempDir } from "./helpers.ts";
@@ -48,28 +48,6 @@ test("budget: dollars and wall clock stop the trial", () => {
 	const t = checkBudget(BASE_RULEBOOK, { ...s, costUsd: 0, nowMs: 9000 * 1000 });
 	assert.equal(!t.ok && t.rule, "budget.wall_clock_sec");
 	assert.deepEqual(checkBudget(BASE_RULEBOOK, { ...s, costUsd: 9.99 }), { ok: true });
-});
-
-test("budget: live and total worker caps", () => {
-	const rb = parseRulebook("budget:\n  max_live_workers: 2\n  max_workers_total: 3\n");
-	const s: TrialState = { costUsd: 0, startedAtMs: 0, nowMs: 0, liveWorkers: 1, totalWorkers: 1 };
-	assert.deepEqual(checkSpawn(rb, s, 1), { ok: true });
-	const live = checkSpawn(rb, s, 2);
-	assert.equal(!live.ok && live.rule, "budget.max_live_workers");
-	const total = checkSpawn(rb, { ...s, liveWorkers: 0, totalWorkers: 3 }, 1);
-	assert.equal(!total.ok && total.rule, "budget.max_workers_total");
-});
-
-test("visibility, posting and closing follow their values", () => {
-	const open = BASE_RULEBOOK;
-	const closed = parseRulebook("visibility: participants\nposting: participants\nclosing: evidence\n");
-	assert.deepEqual(checkRead(open, "w1", ["authority"]), { ok: true });
-	assert.equal(checkRead(closed, "w1", ["authority"]).ok, false);
-	assert.deepEqual(checkRead(closed, "w1", ["authority", "w1"]), { ok: true });
-	assert.equal(checkPost(closed, "w2", ["authority", "w1"]).ok, false);
-	assert.deepEqual(checkFinish(open, undefined), { ok: true });
-	assert.equal(checkFinish(closed, "ok").ok, false);
-	assert.deepEqual(checkFinish(closed, "pytest -q tests/test_x.py: 12 passed in 0.4s"), { ok: true });
 });
 
 test("describeRules says what is enforced, and the norms when there are any", () => {

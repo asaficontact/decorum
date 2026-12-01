@@ -18,19 +18,22 @@ import { createAgent, modelId } from "./agents.ts";
 import { FORUM_LOG_FILE, MANAGER_WAKES_MAX, SUMMARY_FILE, VERSION, WORK_DIR_DEFAULT, WORKER_NUDGES_MAX } from "./constants.ts";
 import { route, wait } from "./delivery.ts";
 import { Forum } from "./forum.ts";
-import type { Decision } from "./limits.ts";
+import type { RaisedHook, HookFields, Outcome, RecordAt } from "./hooks.ts";
+import { forumHookHost, HookBus, loadRules } from "./hooks.ts";
 import { startWallTimer, stop, stopAll } from "./limits.ts";
 import { authorityLoop } from "./manager_loop.ts";
 import type { AgentReport, ApplyResult, LayerSpec, Topology } from "./modes/evomas.ts";
 import { DEFAULT_AGENTS, DEFAULT_RESERVE, layeredTrial } from "./modes/evomas.ts";
 import { AUTHORITY, authoritySystemPrompt } from "./prompts.ts";
+import type { RulebookView, ToolCallRecord } from "./api.ts";
 import type { Rulebook } from "./rulebook.ts";
+import { legacyRulebookView } from "./rulebook.ts";
 import type { Scheduler, TimerHandle } from "./scheduler.ts";
 import { realScheduler } from "./scheduler.ts";
 import { assignWorkers, authorityTools, mergeWorker } from "./tools/manager.ts";
 import { finishWorker } from "./tools/member.ts";
 import type { ForumHost, WorkerSpec } from "./tools/shared.ts";
-import { overview, refuse } from "./tools/shared.ts";
+import { overview } from "./tools/shared.ts";
 import { buildSummary, errorText, log } from "./trace.ts";
 import { commitAll, headSha, prepareGit, removeStaleIndexLock, resetToBase } from "./workspace.ts";
 
@@ -152,6 +155,14 @@ export class ForumRuntime implements ForumHost {
 	// trace, tools/*, modes/evomas) read and change it through the runtime they are handed.
 	readonly forum: Forum;
 	readonly rulebook: Rulebook;
+	/** The rulebook as the rules read it (S-10): the legacy rulebook with the effective wall clock. */
+	readonly rulebookView: RulebookView;
+	/** Forum mode: the rules of the version folder, loaded at trial start (hooks.ts). Null in the other modes (K-6). */
+	readonly hooks: HookBus | null;
+	/** Forum mode: each agent's tool calls the `tool.call` hook allowed, oldest first (S-10b). */
+	readonly toolCalls = new Map<string, ToolCallRecord[]>();
+	/** Tool calls recorded and still running, by pi's tool call id. */
+	readonly pendingToolCalls = new Map<string, ToolCallRecord>();
 	readonly o: Required<Omit<RuntimeOptions, "workDir" | "log" | "now" | "scheduler">> & { workDir: string; now: () => number; log: (line: string) => void };
 	/** Every timer the runtime sets goes through this. */
 	readonly scheduler: Scheduler;
@@ -191,6 +202,9 @@ export class ForumRuntime implements ForumHost {
 		const ruleWall = opts.rulebook.budget.wall_clock_sec;
 		const wall = opts.wallClockSec !== undefined ? (ruleWall === null ? opts.wallClockSec : Math.min(ruleWall, opts.wallClockSec)) : ruleWall;
 		this.rulebook = { ...opts.rulebook, budget: { ...opts.rulebook.budget, wall_clock_sec: wall } };
+		this.rulebookView = legacyRulebookView(this.rulebook);
+		// Trial start: the rules load before anything is written; a broken rule file is a configuration error (exit 2, R-16).
+		this.hooks = opts.mode === "forum" ? new HookBus(loadRules(), forumHookHost(this)) : null;
 		this.scheduler = scheduler;
 		this.startedAtMs = now();
 		mkdirSync(opts.outDir, { recursive: true });
@@ -281,8 +295,15 @@ export class ForumRuntime implements ForumHost {
 		return overview(this, agent);
 	}
 
-	refuse(agent: string, tool: string, d: Exclude<Decision, { ok: true }>): never {
-		return refuse(this, agent, tool, d);
+	/** A real raise on the trial's hook bus (hooks.ts). Forum mode only: the other modes raise no hooks (K-6). */
+	raise<H extends RaisedHook>(hook: H, fields: HookFields<H>, at: RecordAt): Outcome<H> {
+		return this.bus().raise(hook, fields, at);
+	}
+
+	/** The trial's hook bus; throws outside forum mode, where no rule is loaded. */
+	bus(): HookBus {
+		if (this.hooks === null) throw new Error(`no hook is raised in ${this.o.mode} mode (K-6)`);
+		return this.hooks;
 	}
 
 	/** Stop the trial (limits.ts). */

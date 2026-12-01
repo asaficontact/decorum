@@ -6,9 +6,8 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { createAgent } from "../agents.ts";
 import { WORKER_NAME_RE, WORKTREES_DIR } from "../constants.ts";
-import { checkSpawn } from "../enforce.ts";
 import { ForumError } from "../forum.ts";
-import { state } from "../limits.ts";
+import { actorOf } from "../hooks.ts";
 import { workerLoop } from "../member_loop.ts";
 import { workspaceOption } from "../options.ts";
 import { AUTHORITY, workerFirstPrompt, workerSystemPrompt } from "../prompts.ts";
@@ -17,7 +16,7 @@ import type { ForumRuntime } from "../trial.ts";
 import { commitAll, createIsolatedWorkspace, mergeBranch } from "../workspace.ts";
 import { workerTools } from "./member.ts";
 import type { ForumHost, WorkerSpec } from "./shared.ts";
-import { refuse, text, threadTools } from "./shared.ts";
+import { text, threadTools, throwIfRefused } from "./shared.ts";
 
 export function authorityTools(host: ForumHost, agent: string): ToolDefinition[] {
 	const openThread = defineTool({
@@ -91,8 +90,9 @@ export async function assignWorkersNow(rt: ForumRuntime, by: string, threadId: s
 	const thread = rt.forum.thread(threadId);
 	if (thread.status === "closed") throw new ForumError(`Thread ${threadId} is closed.`);
 	if (!specs.length) throw new ForumError("Give at least one worker.");
-	const d = checkSpawn(rt.rulebook, state(rt), specs.length);
-	if (!d.ok) refuse(rt, by, "assign_workers", d);
+	// member.spawn once per batch, before the names are resolved (H-8): `members` carry provisional names.
+	const members = specs.map((spec, i) => ({ name: spec.name?.trim().toLowerCase() || `w${rt.totalWorkers + i + 1}`, role_card: null, persona: spec.persona }));
+	throwIfRefused(rt.raise("member.spawn", { actor: actorOf(by), thread: null, task: null, members, count: specs.length, cause: "assign_workers" }, { agent: by, tool: "assign_workers" }));
 	const names: string[] = [];
 	for (const spec of specs) {
 		let name = spec.name?.trim().toLowerCase();

@@ -12,9 +12,22 @@
 // in a test and in the kernel. Do not reference module-level values, imports or Date here; a test loads
 // every function of this part into a bare context to keep it that way.
 //
-// The kernel's state-view builder (W1.5: trial state -> StateData) is added to this file in part 2.
+// The kernel's state-view builder (W1.5: trial state -> StateData) is part 2, at the end of this file.
 
-import type { EffectConstructors, StateView, PostMeta, ToolCallRecord, EffectRecord } from "./api.ts";
+import type {
+	DecisionView,
+	EffectConstructors,
+	EffectRecord,
+	MemberState,
+	MemberView,
+	PostMeta,
+	RulebookView,
+	StateView,
+	ThreadView,
+	ToolCallRecord,
+	UsageView,
+} from "./api.ts";
+import { LEGACY_THREAD_TYPE, STATE_HISTORY_MAX } from "./constants.ts";
 
 /**
  * The plain data behind a state view: the fields of StateView plus the histories its helpers read
@@ -151,3 +164,147 @@ export function stateViewFromData(data: StateData, parseTime: (iso: string) => n
 // =========================================================================================================
 // Part 2 (W1.5): the kernel's state-view builder (trial state -> StateData). Not self-contained.
 // =========================================================================================================
+//
+// `buildStateData` turns a snapshot of the trial into the plain StateData every rule receives (hooks.ts
+// serialises it once per raise, and only when an active rule handles the hook). The snapshot is structural
+// (StateSource) so this module imports no runtime module: testing.ts imports state.ts and must type-check with
+// no node_modules (no pi, no yaml). hooks.ts builds the snapshot from the ForumRuntime.
+//
+// What M1 fills (03 section 4): clock, manager, limits (the effective wall clock: the tighter of the rulebook's
+// and the benchmark's), members (one per worker assigned so far), threads with post counts, post metadata,
+// usage (trial and per agent), decisions, tool-call history, and the rulebook (the legacy rulebook as a view).
+// What has nothing behind it before M4 is present and empty: plan, requests, usage.by_task, effects; every
+// member's current_task, role_card, tasks_done, tasks_touched and files_touched.
+
+/** A worker as the state builder needs it (the kernel's AgentHandle satisfies this). */
+export interface StateAgent {
+	readonly role: string;
+	/** Set while its loop runs (a live worker, today's `liveWorkers`). */
+	readonly loop: unknown;
+	/** Set while it is inside the `wait` tool. */
+	readonly waiting: unknown;
+	readonly nudges: number;
+	readonly usage: { readonly costUsd: number; readonly llmCalls: number };
+}
+
+/** The trial as the state builder reads it. Plain data and the forum's own records (forum.ts shapes). */
+export interface StateSource {
+	readonly nowMs: number;
+	readonly startedAtMs: number;
+	/** The manager's agent name (`authority` until M4). */
+	readonly manager: string;
+	/** The rulebook view (S-10); its limits are the effective ones. */
+	readonly rulebook: RulebookView;
+	readonly threads: readonly {
+		readonly id: string;
+		readonly title: string;
+		readonly goal: string;
+		readonly owner: string;
+		readonly participants: readonly string[];
+		readonly status: "open" | "closed";
+		readonly openedAt: string;
+	}[];
+	/** A thread's posts, oldest first. */
+	posts(threadId: string): readonly { readonly id: string; readonly author: string; readonly text: string; readonly mentions: readonly string[]; readonly at: string }[];
+	/** Every assignment, in order (forum.assignments()). */
+	readonly assignments: readonly { readonly worker: string; readonly persona: string; readonly status: string; readonly assignedAt: string }[];
+	/** Agent name to agent, the manager included. */
+	readonly agents: ReadonlyMap<string, StateAgent>;
+	/** The last non-allow decisions, oldest first. */
+	readonly decisions: readonly DecisionView[];
+	/** Agent name to its tool calls, oldest first. */
+	readonly toolCalls: ReadonlyMap<string, readonly ToolCallRecord[]>;
+}
+
+const lastN = <T>(list: readonly T[]): T[] => list.slice(Math.max(0, list.length - STATE_HISTORY_MAX));
+const iso = (ms: number): string => new Date(ms).toISOString();
+
+/**
+ * A member's state from the runtime (03 section 4): assigned but no session yet -> `unspawned` (counts in the
+ * total, not live); a running loop -> `working`, or `waiting` inside `wait` (both live); otherwise `stopped` when
+ * its assignment was stopped, else `idle`. Live members are exactly today's `liveWorkers()`, and the number of
+ * members is today's `totalWorkers`.
+ */
+export function memberState(agent: StateAgent | undefined, assignmentStatus: string): MemberState {
+	if (agent === undefined) return "unspawned";
+	if (agent.loop) return agent.waiting ? "waiting" : "working";
+	return assignmentStatus === "stopped" ? "stopped" : "idle";
+}
+
+/** The plain StateData of the trial now (S-1 to S-10c; see the part 2 header for what M1 fills). */
+export function buildStateData(src: StateSource): StateData {
+	const elapsed = Math.max(0, (src.nowMs - src.startedAtMs) / 1000);
+	let spent = 0;
+	for (const a of src.agents.values()) spent += a.usage.costUsd;
+	const { usd_per_trial, wall_clock_sec } = src.rulebook.limits;
+	const members: { [name: string]: MemberView } = {};
+	const lastAssignment = new Map<string, { readonly persona: string; readonly status: string; readonly assignedAt: string }>();
+	for (const a of src.assignments) lastAssignment.set(a.worker, a);
+	for (const [name, a] of lastAssignment) {
+		const agent = src.agents.get(name);
+		members[name] = {
+			name,
+			role_card: null,
+			persona: a.persona,
+			state: memberState(agent, a.status),
+			current_task: null,
+			tasks_done: [],
+			tasks_touched: [],
+			files_touched: [],
+			spawned_at: agent === undefined ? null : a.assignedAt,
+			last_active_at: null,
+			idle_turns: agent?.nudges ?? 0,
+		};
+	}
+	const threads: { [id: string]: ThreadView } = {};
+	const posts: { [id: string]: { id: string; author: string; at: string; kind: "note"; mentions: string[]; chars: number }[] } = {};
+	for (const t of src.threads) {
+		const all = src.posts(t.id);
+		const postsBy: { [author: string]: number } = {};
+		for (const p of all) postsBy[p.author] = (postsBy[p.author] ?? 0) + 1;
+		threads[t.id] = {
+			id: t.id,
+			type: LEGACY_THREAD_TYPE,
+			title: t.title,
+			goal: t.goal,
+			owner: t.owner,
+			participants: [...t.participants],
+			tasks: [],
+			status: t.status,
+			posts: all.length,
+			posts_by: postsBy,
+			last_post_at: all.length > 0 ? all[all.length - 1]!.at : null,
+			opened_at: t.openedAt,
+		};
+		posts[t.id] = lastN(all).map((p) => ({ id: p.id, author: p.author, at: p.at, kind: "note" as const, mentions: [...p.mentions], chars: p.text.length }));
+	}
+	const byMember: { [name: string]: UsageView } = {};
+	let calls = 0;
+	for (const [name, a] of src.agents) {
+		byMember[name] = { usd: a.usage.costUsd, llm_calls: a.usage.llmCalls, elapsed_sec: 0 };
+		calls += a.usage.llmCalls;
+	}
+	const toolCalls: { [name: string]: ToolCallRecord[] } = {};
+	for (const [name, list] of src.toolCalls) toolCalls[name] = lastN(list);
+	return {
+		clock: { now: iso(src.nowMs), started_at: iso(src.startedAtMs), elapsed_sec: elapsed },
+		manager: src.manager,
+		limits: {
+			usd_per_trial,
+			wall_clock_sec,
+			spent_usd: spent,
+			remaining_usd: usd_per_trial === null ? null : Math.max(0, usd_per_trial - spent),
+			remaining_sec: wall_clock_sec === null ? null : Math.max(0, wall_clock_sec - elapsed),
+		},
+		plan: { revision: 0, submitted: false, tasks: {} },
+		members,
+		threads,
+		usage: { trial: { usd: spent, llm_calls: calls, elapsed_sec: elapsed }, by_member: byMember, by_task: {} },
+		requests: [],
+		decisions: lastN(src.decisions),
+		rulebook: src.rulebook,
+		posts,
+		tool_calls: toolCalls,
+		effects: {},
+	};
+}

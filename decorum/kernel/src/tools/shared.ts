@@ -1,17 +1,16 @@
 // The forum's tools, as pi custom tools: what the authority's and the workers' tools share (tools/manager.ts,
-// tools/member.ts hold the rest). Each one checks its rule (enforce.ts) before acting and, when it
-// refuses, logs the refusal in the forum and throws, so the agent sees the reason as the tool's error.
+// tools/member.ts hold the rest). Each one raises its hook (hooks.ts) before acting; when the rules refuse, the
+// bus logs the refusal in the forum and the tool throws, so the agent sees the reason as the tool's error.
 
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { workerStatusLine } from "../agents.ts";
 import { WAIT_DEFAULT_SEC, WAIT_MAX_SEC, WAIT_MIN_SEC } from "../constants.ts";
-import type { Decision } from "../enforce.ts";
-import { checkPost, checkRead } from "../enforce.ts";
 import type { Forum } from "../forum.ts";
-import { ForumError } from "../forum.ts";
-import { stop } from "../limits.ts";
+import { ForumError, mentionsIn } from "../forum.ts";
+import type { HookFields, Outcome, RaisedHook, RecordAt } from "../hooks.ts";
+import { actorOf, refusalText, threadRef } from "../hooks.ts";
 import type { Rulebook } from "../rulebook.ts";
 import type { ForumRuntime } from "../trial.ts";
 
@@ -30,13 +29,15 @@ export interface ForumHost {
 	finishWorker(agent: string, summary: string, evidence: string | undefined): string;
 	mergeWorker(worker: string): string;
 	overview(agent: string): string;
-	refuse(agent: string, tool: string, d: Exclude<Decision, { ok: true }>): never;
+	/** A real raise on the trial's hook bus (hooks.ts): a refusal is logged there. */
+	raise<H extends RaisedHook>(hook: H, fields: HookFields<H>, at: RecordAt): Outcome<H>;
 }
 
 export const text = (t: string) => ({ content: [{ type: "text" as const, text: t }], details: {} });
 
-export function guard(host: ForumHost, agent: string, tool: string, d: Decision): void {
-	if (!d.ok) host.refuse(agent, tool, d);
+/** Throws the refusal of an outcome as the tool's error (the bus has logged it). */
+export function throwIfRefused(outcome: Outcome): void {
+	if (outcome.effect === "refuse") throw new ForumError(refusalText(outcome));
 }
 
 export function threadTools(host: ForumHost, agent: string): ToolDefinition[] {
@@ -50,7 +51,9 @@ export function threadTools(host: ForumHost, agent: string): ToolDefinition[] {
 		}),
 		execute: async (_id, p) => {
 			const t = host.forum.thread(p.thread);
-			guard(host, agent, "post", checkPost(host.rulebook, agent, t.participants));
+			throwIfRefused(
+				host.raise("thread.post", { actor: actorOf(agent), thread: threadRef(t.id), task: null, text: p.text, mentions: mentionsIn(p.text), kind: "note" }, { agent, tool: "post" }),
+			);
 			const posted = host.forum.post(p.thread, agent, p.text);
 			return text(`Posted ${posted.id} in ${p.thread}.`);
 		},
@@ -62,7 +65,7 @@ export function threadTools(host: ForumHost, agent: string): ToolDefinition[] {
 		parameters: Type.Object({ thread: Type.String({ description: "Thread id, e.g. T1" }) }),
 		execute: async (_id, p) => {
 			const t = host.forum.thread(p.thread);
-			guard(host, agent, "read_thread", checkRead(host.rulebook, agent, t.participants));
+			throwIfRefused(host.raise("thread.read", { actor: actorOf(agent), thread: threadRef(t.id), task: null }, { agent, tool: "read_thread" }));
 			const posts = host.forum.posts(p.thread);
 			const head = `${t.id} "${t.title}" (${t.status}), owner ${t.owner}, participants ${t.participants.join(", ")}\nGoal: ${t.goal || "(none)"}`;
 			const body = posts.length ? posts.map((x) => `${x.id} ${x.author}: ${x.text}`).join("\n") : "(no posts)";
@@ -99,10 +102,4 @@ export function overview(rt: ForumRuntime, _agent: string): string {
 		? threads.map((t) => `${t.id} "${t.title}" (${t.status}) owner ${t.owner}; participants ${t.participants.join(", ")}; ${rt.forum.posts(t.id).length} posts`)
 		: ["(no threads)"];
 	return `${lines.join("\n")}\n\n${workerStatusLine(rt)}`;
-}
-
-export function refuse(rt: ForumRuntime, agent: string, tool: string, d: Exclude<Decision, { ok: true }>): never {
-	if (d.terminate) stop(rt, d.rule, d.reason, agent, tool);
-	else rt.forum.refusal(agent, tool, d.rule, d.reason);
-	throw new ForumError(`Refused by the rulebook (${d.rule}): ${d.reason}`);
 }

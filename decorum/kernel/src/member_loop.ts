@@ -4,8 +4,8 @@
 import type { AgentHandle } from "./agents.ts";
 import { liveWorkers, runPrompt } from "./agents.ts";
 import { drain, wakesFinished } from "./delivery.ts";
-import { checkResume } from "./enforce.ts";
-import { state } from "./limits.ts";
+import { KERNEL_ACTOR } from "./hooks.ts";
+import type { Outcome } from "./hooks.ts";
 import { AUTHORITY, digest, WORKER_NUDGE } from "./prompts.ts";
 import type { ForumRuntime } from "./trial.ts";
 
@@ -33,10 +33,15 @@ export async function workerLoop(rt: ForumRuntime, w: AgentHandle, first: string
 	else onWorkerIdle(rt);
 }
 
+/** member.resume as a probe (F-13a): may this finished worker resume now? Logs nothing. */
+export function probeResume(rt: ForumRuntime, w: AgentHandle): Outcome<"member.resume"> {
+	return rt.bus().probe("member.resume", { actor: KERNEL_ACTOR, thread: null, task: null, member: w.name, cause: "post" });
+}
+
 /** A finished worker that receives a post in its thread goes back to work, if a slot is free. */
 export function revive(rt: ForumRuntime, w: AgentHandle): void {
-	const d = checkResume(rt.rulebook, state(rt));
-	if (!d.ok) {
+	const d = probeResume(rt, w);
+	if (d.effect === "refuse") {
 		// The post stays in its inbox; onWorkerIdle resumes it when a slot frees.
 		rt.forum.note("runtime", `${w.name} has new messages and will resume when a slot frees: ${d.reason}`);
 		return;
@@ -50,7 +55,7 @@ export function revive(rt: ForumRuntime, w: AgentHandle): void {
 export function onWorkerIdle(rt: ForumRuntime): void {
 	if (!rt.stopped) {
 		for (const w of rt.agents.values()) {
-			if (w.role === "worker" && w.finished && !w.loop && w.inbox.some((e) => wakesFinished(rt, w, e)) && checkResume(rt.rulebook, state(rt)).ok) revive(rt, w);
+			if (w.role === "worker" && w.finished && !w.loop && w.inbox.some((e) => wakesFinished(rt, w, e)) && probeResume(rt, w).effect !== "refuse") revive(rt, w);
 		}
 	}
 	if (liveWorkers(rt) > 0) return;

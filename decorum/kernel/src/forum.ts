@@ -55,7 +55,7 @@ export type ForumEvent =
 	| { seq: number; at: string; kind: "assigned"; assignment: Assignment }
 	| { seq: number; at: string; kind: "finished"; assignment: Assignment }
 	| { seq: number; at: string; kind: "thread_closed"; thread: Thread }
-	| { seq: number; at: string; kind: "refusal"; agent: string; tool: string; rule: string; reason: string }
+	| { seq: number; at: string; kind: "refusal"; agent: string; tool: string; rule: string; reason: string; also_refused?: string[] }
 	| { seq: number; at: string; kind: "note"; agent: string; text: string };
 
 type Without<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never;
@@ -198,12 +198,13 @@ export class Forum {
 		return t;
 	}
 
-	refusal(agent: string, tool: string, rule: string, reason: string): void {
-		this.emit({ kind: "refusal", agent, tool, rule, reason });
+	/** A refused action. `alsoRefused` (the other refusing rules, F-7) is written only when it is not empty. */
+	refusal(agent: string, tool: string, rule: string, reason: string, alsoRefused: readonly string[] = []): ForumEvent {
+		return this.emit(alsoRefused.length ? { kind: "refusal", agent, tool, rule, reason, also_refused: [...alsoRefused] } : { kind: "refusal", agent, tool, rule, reason });
 	}
 
-	note(agent: string, text: string): void {
-		this.emit({ kind: "note", agent, text });
+	note(agent: string, text: string): ForumEvent {
+		return this.emit({ kind: "note", agent, text });
 	}
 }
 

@@ -3,28 +3,34 @@
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { checkFinish } from "../enforce.ts";
+import { actorOf, threadRef } from "../hooks.ts";
 import { workspaceOption } from "../options.ts";
 import type { ForumRuntime } from "../trial.ts";
 import { commitAll } from "../workspace.ts";
 import type { ForumHost } from "./shared.ts";
-import { guard, text, threadTools } from "./shared.ts";
+import { text, threadTools, throwIfRefused } from "./shared.ts";
 
 export function workerTools(host: ForumHost, agent: string): ToolDefinition[] {
-	const evidenceRequired = host.rulebook.closing === "evidence";
+	// T-4: `evidence` is optional whatever the rulebook says; under `closing: evidence` the rule refuses a finish
+	// without it (task.close).
 	const finish = defineTool({
 		name: "finish",
 		label: "Finish",
 		description: "End your assignment and report to the authority.",
 		parameters: Type.Object({
 			summary: Type.String({ description: "What you did, what is left, anything the authority must know" }),
-			evidence: evidenceRequired
-				? Type.String({ description: "Commands you ran to check the work and what they printed" })
-				: Type.Optional(Type.String({ description: "Commands you ran to check the work and what they printed" })),
+			evidence: Type.Optional(Type.String({ description: "Commands you ran to check the work and what they printed" })),
 		}),
 		execute: async (_id, p) => {
 			const evidence = (p as { evidence?: string }).evidence;
-			guard(host, agent, "finish", checkFinish(host.rulebook, evidence));
+			const thread = host.forum.assignmentOf(agent)?.thread;
+			throwIfRefused(
+				host.raise(
+					"task.close",
+					{ actor: actorOf(agent), thread: thread === undefined ? null : threadRef(thread), task: null, summary: p.summary, evidence: evidence ?? null, owner: agent },
+					{ agent, tool: "finish" },
+				),
+			);
 			return text(host.finishWorker(agent, p.summary, evidence));
 		},
 	});

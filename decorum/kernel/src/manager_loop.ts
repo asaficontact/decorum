@@ -4,8 +4,7 @@
 import type { AgentHandle } from "./agents.ts";
 import { liveWorkers, runPrompt, workerStatusLine } from "./agents.ts";
 import { drain } from "./delivery.ts";
-import { checkFinishTrial } from "./enforce.ts";
-import { state } from "./limits.ts";
+import { actorOf } from "./hooks.ts";
 import { AUTHORITY, digest } from "./prompts.ts";
 import type { ForumRuntime } from "./trial.ts";
 
@@ -16,11 +15,20 @@ export async function authorityLoop(rt: ForumRuntime, m: AgentHandle): Promise<s
 		if (rt.stopped) return rt.stopped;
 		if (rt.o.mode === "single") return "authority_done";
 		if (m.inbox.length === 0 && liveWorkers(rt) === 0) {
-			const d = checkFinishTrial(rt.rulebook, state(rt));
-			if (d.ok) return "authority_done";
-			if (rt.authorityWakes >= rt.o.maxAuthorityWakes) return "authority_wake_limit";
+			// trial.end (H-2): evaluate, then the wake limit, then record, as before the hook bus.
+			const bus = rt.bus();
+			const at = { agent: AUTHORITY, tool: "end_turn" };
+			const d = bus.evaluate("trial.end", { actor: actorOf(AUTHORITY), thread: null, task: null, open_tasks: [] });
+			if (d.effect !== "refuse") {
+				bus.record(d, at);
+				return "authority_done";
+			}
+			if (rt.authorityWakes >= rt.o.maxAuthorityWakes) {
+				bus.record(d, at, { decision: false });
+				return "authority_wake_limit";
+			}
 			// it ended its turn with too small a team: send it back with the reason, and leave a row
-			rt.forum.refusal(AUTHORITY, "end_turn", d.rule, d.reason);
+			bus.record(d, at);
 			rt.authorityWakes++;
 			prompt = `[rulebook] ${d.reason}`;
 			continue;
