@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from loop import gates
+import hashlib
+import json
+from pathlib import Path
+
+from conftest import LOOP_FIXTURES
+from loop import gates, leak
 
 # result letters: P pass, F fail, E rule_invalid (a scored fail), I infra_invalid (not scored); "1 0 E -" in patterns
 _RESULT = {"P": (True, "valid"), "F": (False, "valid"), "E": (False, "rule_invalid"), "I": (None, "infra_invalid")}
@@ -86,3 +91,34 @@ def inputs(full_trials: gates.Trials, *, parent_extra: list[dict] | None = None,
     return gates.DecisionInputs(id="c004", parent="c000", tasks=TASKS, parent_attempts=parent, ancestor_attempts=[],
                                 plan=plan, canary=canary(), full=full_trials, sentinel=sentinel, confirm=confirm,
                                 confirm_retry=confirm_retry, **kw)
+
+
+# ------------------------------------------------------------------------- the leak corpus of the fixture tasks
+
+
+def split_datasets(dest: Path) -> dict[str, Path]:
+    """fixture-20 split by repository: EVOLVE alpha and beta, VALIDATION gamma, TEST delta and epsilon."""
+    source = json.loads((LOOP_FIXTURES / "datasets" / "fixture-20.json").read_text())
+    repos = {"evolve": ("alpha", "beta"), "validation": ("gamma",), "test": ("delta", "epsilon")}
+    out = {}
+    for split, names in repos.items():
+        tasks = [t for t in source["tasks"] if source["task_meta"][t]["repo"].split("/")[1] in names]
+        data = {**source, "name": f"fixture-{split}", "tasks": tasks,
+                "hash": hashlib.sha256("\n".join([source["benchmark"], *tasks]).encode()).hexdigest()[:12],
+                "task_meta": {t: source["task_meta"][t] for t in tasks}}
+        out[split] = dest / f"fixture-{split}.json"
+        out[split].write_text(json.dumps(data))
+    return out
+
+
+def corpus(dest: Path, allow: tuple[str, ...] = ()) -> leak.Corpus:
+    return leak.load_corpus(split_datasets(dest), allow=allow,
+                            env={"SWEPRO_DIR": str(LOOP_FIXTURES / "swebench-pro")})
+
+
+def fixture_task(repo: str, number: int) -> str:
+    """The id of the fixture task `Fixture task <number>` of repository `fixture/<repo>`."""
+    root = LOOP_FIXTURES / "swebench-pro" / "v2" / "tasks"
+    (task,) = [p.name for p in root.iterdir() if p.name.startswith(f"instance_fixture__{repo}-")
+               and f"## Fixture task {number:02d}\n" in (p / "instruction.md").read_text()]
+    return task

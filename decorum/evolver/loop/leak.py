@@ -110,8 +110,8 @@ def load_corpus(datasets: Mapping[str, str | os.PathLike], *, span: int = 8, all
     task_ids: dict[Key, str | None] = {}
     repo_names: dict[Key, str | None] = {}
     spans: dict[Key, str | None] = {}
-    for split in sorted(datasets, key=lambda s: (s != EVOLVE, s)):
-        data = read_dataset(datasets[split])
+    loaded = {split: read_dataset(datasets[split]) for split in sorted(datasets, key=lambda s: (s != EVOLVE, s))}
+    for split, data in loaded.items():
         in_evolve = split == EVOLVE
         for task in sorted(data["tasks"]):
             task_ids.setdefault(tuple(tokens(task)), task if in_evolve else None)
