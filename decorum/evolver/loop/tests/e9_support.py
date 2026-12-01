@@ -39,7 +39,7 @@ class E9Backend(Backend):
 
     def __init__(self, run_dir: Path, *, kernel_sha256: str, harness_commit: str, outcomes: dict | None = None,
                  cost_usd: float = 0.0, crash_once: tuple = (), unlocked: tuple = (), summary=None,
-                 concurrency_total: int = 5, models: dict | None = None):
+                 concurrency_total: int = 5, models: dict | None = None, models_for: dict | None = None):
         super().__init__(run_dir, label="faux", kernel_sha256=kernel_sha256, harness_commit=harness_commit,
                          retry_infra=1, concurrency_total=concurrency_total, lock_path="/nonexistent/lock",
                          evaluate_sh=Path("decorum/evolver/evaluate.sh"))
@@ -49,6 +49,7 @@ class E9Backend(Backend):
         self.unlocked = set(unlocked)
         self.summary = summary
         self.models = models or MODELS
+        self.models_for = models_for or {}  # out name -> models written to that call's results.json
         self.commands: list[list[str]] = []
         self.requests: list[EvalRequest] = []
         self._runs: dict[str, int] = {}
@@ -75,7 +76,9 @@ class E9Backend(Backend):
             rule_mode, modes_map = "describe_only", {k: "describe_only" for k in keys}
         else:
             rule_mode, modes_map = "per_rule", dict(rule_modes)
-        models = dict(self.models) if mode == "forum" else {"manager": self.models["manager"], "member": None}
+        models = dict(self.models_for.get(name, self.models))
+        if mode != "forum":
+            models = {"manager": models["manager"], "member": None}
         results = {"schema_version": 1, "complete": False, "stopped": None, "unlocked": name in self.unlocked,
                    "version": read_json(req.version_dir / "manifest.json")["name"],
                    "version_sha256": hashes.hash_version(req.version_dir), "kernel_sha256": self.kernel_sha256,

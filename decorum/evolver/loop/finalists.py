@@ -41,7 +41,7 @@ import yaml
 
 from loop import hashes
 from loop import select as selection
-from loop.archive import (ROUND_BUCKETS, Archive, money, read_json, trial_cost, utc_now, write_json_atomic,
+from loop.archive import (BUCKETS, ROUND_BUCKETS, Archive, money, read_json, trial_cost, utc_now, write_json_atomic,
                           write_text_atomic)
 from loop.backend import Backend, EvalRequest, EvalResult
 
@@ -733,6 +733,11 @@ def run_validation(run: Run, finalists: Sequence[str]) -> dict[str, list[dict]]:
         launched = _launch(run, todo)
         _raise_on_status(run, launched, "VALIDATION")
         results.update({r.request.candidate: r for r in launched})
+    check_combinable(run, [{"name": f"finalist {cid}", "results": results[cid].results,
+                            "version_sha256": run.archive.get(cid)["version_sha256"],
+                            "version": f"candidates/{cid}/version", "mode": "forum",
+                            "out": f"finalists/validation/{cid}"} for cid in finalists],
+                     kernel_sha256=st["kernel_sha256"], harness_commit=st["harness_commit"])
     return {cid: read_trials(results[cid].results, fallback) for cid in finalists}
 
 
@@ -875,35 +880,44 @@ def run_test(run: Run) -> dict:
 # ============================================================================================ checks
 
 
-def check_arm_results(run: Run, plan: Mapping, results_by_arm: Mapping[str, dict]) -> None:
+def check_combinable(run: Run, calls: Sequence[Mapping], *, kernel_sha256: str, harness_commit: str) -> None:
     """XP-27: refuse to combine results whose kernel hash, models, thinking levels, limits, backend or harness
-    commit differ, results of a version whose hash is not the one in the plan, and any `unlocked` results."""
-    arms = {a["name"]: a for a in plan["arms"]}
+    commit differ, results of a version whose hash is not the planned one, and any `unlocked` results (EA-39).
+    Each call is `{name, results, version_sha256, version, mode, out}` (`version` and `out` as in `plan.json`)."""
     backends, models, thinking, limits = set(), set(), set(), set()
     fingerprints = _fingerprints(run)
-    for name, results in results_by_arm.items():
-        arm = arms[name]
+    for call in calls:
+        name, results = call["name"], call["results"]
         if results.get("unlocked"):
-            raise FinalistsError(ENV, f"XP-27: arm {name} has unlocked results (EA-39)")
-        if results["version_sha256"] != arm["version_sha256"]:
-            raise FinalistsError(ENV, f"XP-27: arm {name} ran a version whose hash is not the plan's")
-        if results["kernel_sha256"] != plan["kernel_sha256"]:
-            raise FinalistsError(ENV, f"XP-27: arm {name} ran another kernel")
+            raise FinalistsError(ENV, f"XP-27: {name} has unlocked results (EA-39)")
+        if results["version_sha256"] != call["version_sha256"]:
+            raise FinalistsError(ENV, f"XP-27: {name} ran a version whose hash is not the planned one")
+        if results["kernel_sha256"] != kernel_sha256:
+            raise FinalistsError(ENV, f"XP-27: {name} ran another kernel")
         backends.add(results["backend"])
-        if arm["mode"] == "forum":
+        if call["mode"] == "forum":
             models.add(json.dumps(results["models"], sort_keys=True))
             thinking.add(json.dumps(results["thinking"], sort_keys=True))
-            rulebook = run.version_path(arm["version"]) / "rulebook.yaml"
+            rulebook = run.version_path(call["version"]) / "rulebook.yaml"
             if rulebook.exists():
                 limits.add(json.dumps((yaml.safe_load(rulebook.read_text(encoding="utf-8")) or {}).get("limits"),
                                       sort_keys=True))
         for fp in fingerprints:
-            if fp.get("out") == arm["out"] and fp.get("harness_commit") != plan["harness_commit"]:
-                raise FinalistsError(ENV, f"XP-27: arm {name} ran at another harness commit")
+            if fp.get("out") == call["out"] and fp.get("harness_commit") != harness_commit:
+                raise FinalistsError(ENV, f"XP-27: {name} ran at another harness commit")
     for what, values in (("backend", backends), ("models", models), ("thinking levels", thinking),
                          ("limits", limits)):
         if len(values) > 1:
-            raise FinalistsError(ENV, f"XP-27: the arms' {what} differ")
+            raise FinalistsError(ENV, f"XP-27: the {what} of the calls differ")
+
+
+def check_arm_results(run: Run, plan: Mapping, results_by_arm: Mapping[str, dict]) -> None:
+    """XP-27 over the test arms of `plan.json`."""
+    arms = {a["name"]: a for a in plan["arms"]}
+    check_combinable(run, [{"name": f"arm {n}", "results": r, "version_sha256": arms[n]["version_sha256"],
+                            "version": arms[n]["version"], "mode": arms[n]["mode"], "out": arms[n]["out"]}
+                           for n, r in results_by_arm.items()],
+                     kernel_sha256=plan["kernel_sha256"], harness_commit=plan["harness_commit"])
 
 
 def describe_arm_check(summaries: Iterable[Mapping], describe_rules: Sequence[str]) -> list[str]:
@@ -1009,7 +1023,7 @@ def comparisons_for(plan: Mapping, rates: Mapping[str, Mapping[str, Fraction]], 
             out[cid] = compare(cid, a, b, rates[a], rates[b], tasks, role=role, resamples=resamples, seed=seed,
                                level=level)
         else:
-            describe = "describe" in (a + b)
+            describe = "describe" in (a + b) and plan["tier"] != "pilot"
             out[cid] = Comparison(cid, a, b, role, status="not_testable" if describe else "not_planned")
     return out
 
@@ -1061,7 +1075,7 @@ def conclusions(plan: Mapping, comps: Mapping[str, Comparison], verdict: Mapping
                 lines.append("C1: no evolved version beat the base on VALIDATION (XP-19).")
             continue
         if c.interval is None:
-            what = "not testable for this winner (XP-36)" if cid == "C3" else c.status.replace("_", " ")
+            what = "not testable for this winner (XP-36)" if c.status == "not_testable" else "not planned"
             lines.append(f"{cid}: {what}.")
             continue
         shown = "shown" if c.shown else "not shown"
@@ -1089,7 +1103,7 @@ def _spend_summary(run: Run) -> dict:
         return sum(e["usd"] if e["source"] == "estimate" else e["estimated_trials"] * fallback for e in entries)
 
     buckets = {}
-    for bucket, usd in spend["by_bucket"].items():
+    for bucket, usd in sorted(spend["by_bucket"].items(), key=lambda kv: BUCKETS.index(kv[0])):
         entries = [e for e in spend["entries"] if e["bucket"] == bucket]
         buckets[bucket] = {"usd": usd, "estimated_usd": money(estimated(entries))}
     rounds = sum(spend["by_bucket"].get(b, 0.0) for b in ROUND_BUCKETS)
@@ -1390,7 +1404,8 @@ def _analyse_test(run: Run, plan: Mapping, out: Path, files: dict, *, seed, resa
             statement = "At this budget the search did not buy a gain that repeated attempts could not buy more cheaply."
         else:
             n_used = ns if isinstance(ns, int) else max_n
-            reach = (f"reaches {100 * winner_p1:.1f}% at N* = {ns} attempts per task" if isinstance(ns, int) else
+            reach = (f"reaches {100 * winner_p1:.1f}% at N* = {ns} attempts per task, at N* times the cost per task"
+                     if isinstance(ns, int) else
                      f"does not reach {100 * winner_p1:.1f}% within the {max_n} attempts measured")
             if isinstance(ns, int) and ns > 1 and base_cost > 0:
                 tail = (f"The search therefore pays for itself after about "
@@ -1402,7 +1417,7 @@ def _analyse_test(run: Run, plan: Mapping, out: Path, files: dict, *, seed, resa
             else:
                 tail = "The base's cost per trial is zero here, so no break-even number can be given."
             statement = (f"The search cost ${search_usd:.2f}. The winner's pass@1 on TEST was {100 * winner_p1:.1f}%. "
-                         f"The base's {BOUND_LABEL} {reach}, at N* times the cost per task. {tail}")
+                         f"The base's {BOUND_LABEL} {reach}. {tail}")
         _csv(out / "oracle.csv", ["N", "bound_pp", "label", "winner_pass_at_1_pp", "n_star"],
              [[n, _pp(v), BOUND_LABEL, _pp(target), ns] for n, v in curve.items()])
         write_text_atomic(out / "breakeven.md", statement + "\n")

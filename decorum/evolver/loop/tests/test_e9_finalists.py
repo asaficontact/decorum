@@ -440,6 +440,15 @@ def test_unlocked_results_are_refused(tmp_path, monkeypatch):
     assert not (env.run_dir / "finalists" / "plan.json").exists()
 
 
+def test_validation_results_with_other_models_are_not_combined(tmp_path, monkeypatch):
+    env = stopped_run(tmp_path, monkeypatch)
+    _three_flagged(env)
+    backend = backend_for(env, outcomes={"c002": {"*": "11"}},
+                          models_for={"c003": {"manager": "other/model", "member": "other/model"}})
+    assert finalists.cmd_finalists(Args(env.run_dir), backend=backend) == 2  # XP-27
+    assert not (env.run_dir / "finalists" / "plan.json").exists()
+
+
 def test_admission_refuses_when_money_left_is_below_the_reserve(tmp_path, monkeypatch):
     env = stopped_run(tmp_path, monkeypatch)
     _three_flagged(env)

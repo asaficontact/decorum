@@ -130,7 +130,7 @@ def test_e_a_result_carried_by_one_repository():
 def test_pilot_verdict_cannot_be_made():
     comps, verdict = analysed({"winner": trials(WINNER), "base": trials({}, "100")}, plan(tier="pilot"))
     assert verdict["verdict"] == "not made" and comps["C2"].status == "not_planned"
-    assert comps["C3"].status == "not_testable"
+    assert comps["C3"].status == "not_planned"
 
 
 def test_mcnemar_exact_copied_from_he():
