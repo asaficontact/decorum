@@ -479,7 +479,11 @@ async def preflight(e):
     except Exception as exc:
         from prime_sandboxes import UnauthorizedError
         hint = "; check PRIME_API_KEY" if isinstance(exc, UnauthorizedError) or "401" in str(exc) else ""
-        raise ValueError(f"the Prime API check failed ({type(exc).__name__}: {exc}){hint}; no job folder was created") from None
+        msg = str(exc)
+        for key, value in e.items():  # as Coordinator.redact: never echo a key or token back
+            if value and (key.endswith("_KEY") or key.endswith("_TOKEN")):
+                msg = msg.replace(value, "[redacted]")
+        raise ValueError(f"the Prime API check failed ({type(exc).__name__}: {msg[:500]}){hint}; no job folder was created") from None
 
 
 def seconds(start, end):

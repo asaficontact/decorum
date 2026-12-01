@@ -1336,3 +1336,14 @@ def test_the_preflight_is_one_read_only_listing(tmp_path, monkeypatch):
     monkeypatch.setattr(rp, "prime_clients", fake_clients(client))
     asyncio.run(rp.preflight({"PRIME_API_KEY": "k"}))
     assert calls == [{"team_id": None, "per_page": 1}] and not client.requests
+
+
+def test_the_preflight_error_never_echoes_a_key(tmp_path, monkeypatch):
+    client = FakePrime()
+    async def refused(**kw):
+        raise RuntimeError("401 for key sk-secret-123 and token tok-9")
+    client.list = refused
+    monkeypatch.setattr(rp, "prime_clients", fake_clients(client))
+    with pytest.raises(ValueError) as err:
+        asyncio.run(rp.preflight({"PRIME_API_KEY": "sk-secret-123", "HF_TOKEN": "tok-9"}))
+    assert "sk-secret-123" not in str(err.value) and "tok-9" not in str(err.value) and "[redacted]" in str(err.value)
