@@ -257,10 +257,18 @@ def test_q_e5_1_dry_run_prints_the_launches_and_writes_nothing(tmp_path):
     assert not out.exists() and load(v900 / "manifest.json")["scores"] == []
 
 
-@pytest.mark.parametrize("dataset", ["fixture-2", str(REPO_ROOT / "base_forum/tasks/datasets/ansible-smoke.json")])
-def test_q_e5_1_dataset_is_a_new_form_file_path(faux, tmp_path, dataset):
-    """A dataset name is not a file; an old-form file (no schema_version) is refused (layouts.md 6.4)."""
-    assert faux(copy_version(tmp_path), dataset=Path(dataset)) == 2
+@pytest.mark.parametrize("form", ["name", "old-form file"])
+def test_q_e5_1_dataset_is_a_new_form_file_path(faux, tmp_path, form):
+    """A dataset name is not a file; an old-form file (no schema_version) is refused (layouts.md 6.4).
+
+    The old-form file is built here: the repository's own dataset files were upgraded to the new form by phase 1
+    (W3.9, request R-E-4), so none of them can stand in for an old-form file any more."""
+    if form == "name":
+        dataset = Path("fixture-2")
+    else:
+        dataset = tmp_path / "old-form.json"
+        dataset.write_text(json.dumps({"name": "old form", "benchmark": "swebenchpro", "tasks": [TASK_A, TASK_B]}))
+    assert faux(copy_version(tmp_path), dataset=dataset) == 2
 
 
 @pytest.mark.parametrize("argv", [
