@@ -13,7 +13,7 @@ import yaml
 
 from conftest import EVOLVER, REPO_ROOT
 from e1_support import Env, config, ready, scenario
-from loop.archive import Archive, ArchiveError, read_json, write_attempt, write_json_atomic
+from loop.archive import Archive, ArchiveError, read_json, write_json_atomic
 
 ARCH = (REPO_ROOT / "docs/PRDs/phase-2-evolver/02-architecture.md").read_text()
 SCENARIOS = EVOLVER / "loop" / "fake" / "scenarios"
@@ -96,9 +96,7 @@ def test_q_e1_1_examples_of_section_5_round_trip(tmp_path):
     decision = example("5.5")
     archive.write_decision(decision["id"], decision)
     assert archive.decision(decision["id"]) == decision
-    write_attempt({}, tmp_path / "attempt", example("5.6"))
-    assert read_json(tmp_path / "attempt" / "attempt.json") == example("5.6")
-    for number in ("5.7", "5.10", "5.14"):
+    for number in ("5.6", "5.7", "5.10", "5.14"):  # attempt.json itself is digest.write_attempt's (Q-E3-2)
         write_json_atomic(tmp_path / f"{number}.json", example(number))
         assert read_json(tmp_path / f"{number}.json") == example(number)
 

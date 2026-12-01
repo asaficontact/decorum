@@ -46,7 +46,7 @@ from typing import Protocol
 
 import yaml
 
-from loop import hashes
+from loop import dataset_file, decisions, digest, hashes
 from loop.archive import (ROUND_BUCKETS, Archive, call_number, money, read_json, trial_cost, utc_now,
                           write_json_atomic, write_text_atomic)
 from loop.backend import Backend, CheckResult, EvalRequest, EvalResult, git_head
@@ -873,7 +873,7 @@ def _st_canary(ctx: Ctx, cid: str) -> str:
     gate = ctx.decisions.canary(cid, results[0])
     ctx.backend.fault_point("canary:before_marker")
     ctx.archive.update(cid, canary={**plan, "form": gate["form"], "activation": gate["activation"]})
-    ctx.archive.write_history()
+    decisions.write_evidence(ctx.archive, cid)
     if gate["outcome"] is None:
         return "full"
     return _end(ctx, cid, gate["outcome"], "canary", f"Canary: {gate['outcome']}.",
@@ -912,7 +912,7 @@ def _st_full(ctx: Ctx, cid: str) -> str:
     gate = ctx.decisions.full(cid, full, sentinels)
     ctx.backend.fault_point("full:before_marker")
     ctx.archive.update(cid, sentinel=gate["sentinel"])
-    ctx.archive.write_history()
+    decisions.write_evidence(ctx.archive, cid, meta["parent"])
     if gate["outcome"]:
         return _end(ctx, cid, gate["outcome"], "full", f"Stage 2: {gate['outcome']}.")
     return "parent_rerun" if gate["sentinel"]["trigger"] else "confirm"
@@ -934,7 +934,7 @@ def _st_parent_rerun(ctx: Ctx, cid: str) -> str:
     outcome = ctx.decisions.parent_rerun(cid, results[0])
     ctx.backend.fault_point("parent_rerun:before_marker")
     ctx.archive.update(cid, sentinel={**meta["sentinel"], "drift_rerun": True})
-    ctx.archive.write_history()
+    decisions.write_evidence(ctx.archive, cid, meta["parent"])
     return _end(ctx, cid, outcome, "parent_rerun", f"Parent re-run: {outcome}.") if outcome else "confirm"
 
 
@@ -965,7 +965,7 @@ def _st_confirm(ctx: Ctx, cid: str) -> str:
             if results[0].status == "max_cost":
                 return _void_budget(ctx, cid, "confirm")
     ctx.backend.fault_point("confirm:before_marker")
-    ctx.archive.write_history()
+    decisions.write_evidence(ctx.archive, cid)
     return "decide"
 
 
@@ -1017,7 +1017,7 @@ def _fresh_pass(ctx: Ctx, cid: str, *, resume_stopped: bool) -> None:
     else:
         pending.discard(cid)
     ctx.archive.update_state(fresh_pending=sorted(pending))
-    ctx.archive.write_history()
+    decisions.write_evidence(ctx.archive, cid)
     ctx.log.event("fresh", candidate=cid, state="fresh", fresh=fresh)
     if budget:
         _stop(ctx, "budget")
@@ -1042,7 +1042,7 @@ def _st_record(ctx: Ctx, cid: str) -> str:
     for leftover in (ctx.archive.candidates_dir / cid).glob(".version.*"):  # a snapshot cut short by a crash
         shutil.rmtree(leftover)
     ctx.archive.update(cid, status=outcome.split(":")[0], outcome=outcome, costs=_costs(ctx, cid))
-    ctx.archive.write_history()
+    decisions.write_evidence(ctx.archive, cid, ctx.archive.get(cid)["parent"])
     if not ctx.config["workspace"]["keep"]:
         shutil.rmtree(_workspace(ctx, cid), ignore_errors=True)
     ctx.backend.fault_point("record:before_marker")
@@ -1144,7 +1144,7 @@ def run_noise(ctx: Ctx) -> None:
             raise Exit(CAP, f"noise call {n} is not admitted (EA-22)")
         result = results[0]
         _collect(ctx, "c000", result, "noise")
-        ctx.archive.write_history()
+        decisions.write_evidence(ctx.archive, "c000")
         ctx.backend.fault_point(f"noise:{n}:after_marker")
         if result.status == "too_many_invalid":
             set_hold(ctx, "noise_health", f"noise call {n} stopped with too_many_invalid")
@@ -1155,7 +1155,7 @@ def run_noise(ctx: Ctx) -> None:
         if result.status == "crash":
             raise Exit(CRASH, f"noise call {n} is infra-broken; run evolve.py noise again to resume it")
     ctx.backend.fault_point("noise:before_task_classes")
-    record = ctx.archive.write_task_classes()
+    record = decisions.write_task_classes(ctx.archive)
     ctx.log.event("noise_done", passes=record["passes"], totals=record["totals"], health=record["health"]["passed"])
     if not record["health"]["passed"]:
         failed = ", ".join(c["check"] for c in record["health"]["checks"] if not c["pass"])
@@ -1202,17 +1202,14 @@ def validate_config(cfg: object) -> list[str]:
 
 
 def load_dataset(tree: Path, name: str) -> dict:
-    """A split's dataset file (`contracts/layouts.md` section 6); its stored hash is recomputed (6.2)."""
+    """A split's dataset file (`contracts/layouts.md` section 6), read through `dataset_file.load`."""
     path = tree / "decorum" / "evolver" / "splits" / f"{name}.json"
     try:
-        data = read_json(path)
-    except (OSError, ValueError) as e:
-        raise Exit(ENV, f"cannot read the dataset file {path}: {e}") from e
-    digest = hashlib.sha256("\n".join([data["benchmark"], *data["tasks"]]).encode()).hexdigest()[:12]
-    if digest != data["hash"]:
-        raise Exit(ENV, f"{path}: the stored hash {data['hash']} is not the content hash {digest}")
-    return {"path": path, "name": path.stem, "hash": data["hash"], "ref": f"{path.stem}@{data['hash']}",
-            "tasks": data["tasks"], "task_meta": data["task_meta"]}
+        data = dataset_file.load(path)
+    except dataset_file.DatasetError as e:
+        raise Exit(ENV, str(e)) from e
+    return {"path": path, "name": data.slug, "hash": data.hash, "ref": data.ref, "tasks": list(data.tasks),
+            "task_meta": dict(data.task_meta)}
 
 
 def _require_fakes(cfg: dict) -> None:
@@ -1443,6 +1440,8 @@ def cmd_status(args: argparse.Namespace) -> int:
     lines.append(f"  estimated: ${estimated:.2f} ({share:.0%} of spend)")
     for raised in st["cap_raises"]:
         lines.append(f"cap raised {raised['at']}: ${raised['from_usd']} -> ${raised['to_usd']}: {raised['reason']}")
+    problems = digest.check_layout(archive.run_dir)  # 02 section 2.2 (WE3.4)
+    lines.append("layout: ok" if not problems else f"layout: {len(problems)} problem(s): " + "; ".join(problems[:20]))
     print("\n".join(lines))
     return OK
 

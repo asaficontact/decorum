@@ -27,6 +27,7 @@ DATASET = json.loads((LOOP_FIXTURES / "datasets" / "fixture-20.json").read_text(
 TASKS: list[str] = DATASET["tasks"]
 NEVER = TASKS[:2]  # the base never passes these in the default scenario; every other task always
 SCENARIO_ENV = "DECORUM_FAKE_SCENARIO"
+SWEPRO_DIR = str(LOOP_FIXTURES / "swebench-pro")  # the fixture tasks' text (tests/fixtures/README.md)
 GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 GIT_ID = ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"]
 
@@ -128,6 +129,7 @@ class Env:
         self.run_dir = self.tree / "decorum" / "evolver" / "runs" / run
         if monkeypatch is not None:
             monkeypatch.setenv(SCENARIO_ENV, str(self.scenario_path))
+            monkeypatch.setenv("SWEPRO_DIR", SWEPRO_DIR)
 
     def clone(self, run: str, monkeypatch=None, scen: dict | None = None) -> Env:
         """A copy of this run under another run folder name (so its workspaces are its own)."""
@@ -152,7 +154,8 @@ class Env:
             path = write_yaml(self.root / "scenarios" / f"{self.run_dir.name}-once.yaml", scen)
         command, *rest = args
         argv = [sys.executable, str(EVOLVE_PY), command, "--run", str(self.run_dir), *rest]
-        full_env = {**os.environ, SCENARIO_ENV: str(path), "PYTHONDONTWRITEBYTECODE": "1", **(env or {})}
+        full_env = {**os.environ, SCENARIO_ENV: str(path), "SWEPRO_DIR": SWEPRO_DIR, "PYTHONDONTWRITEBYTECODE": "1",
+                    **(env or {})}
         return subprocess.run(argv, capture_output=True, text=True, env=full_env, cwd=self.root)
 
     def state(self) -> dict:

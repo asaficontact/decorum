@@ -9,7 +9,6 @@ Task classes (CLS-*) and scores (SC-*) are computed by `select.py`; the function
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import math
@@ -25,6 +24,8 @@ from fractions import Fraction
 from pathlib import Path
 from typing import NamedTuple
 
+from loop import dataset_file
+from loop.atomic import write_text_atomic as _write_atomic
 from loop.render_session import clip, split_lines
 
 log = logging.getLogger(__name__)
@@ -54,18 +55,6 @@ CANDIDATES_TABLE_ROWS = 30  # EP-33
 
 class TraceSchemaError(ValueError):
     """A trace that is not schema 2 (EP-17): the Evolver runs forum mode only."""
-
-
-def _write_atomic(path: Path, text: str) -> None:
-    """EA-10: write `<name>.tmp`, then rename."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    try:
-        tmp.write_text(text, encoding="utf-8")
-        os.replace(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
 
 
 def _json_text(obj: object) -> str:
@@ -147,13 +136,6 @@ def end_label(attempt: Mapping) -> str:
 # --------------------------------------------------------------------------------------------------------------------
 # The EVOLVE dataset and task text (contracts/layouts.md sections 6 and 7; EP-13)
 
-_TASK_ROOTS = {  # benchmark -> (variable, default folder of the checkout's base_forum/, task root inside it)
-    "swebenchpro": ("SWEPRO_DIR", ".swebench-pro", "v2/tasks"),
-    "deepswe": ("DEEPSWE_DIR", ".deep-swe", "tasks"),
-}
-_CANARY = re.compile(r"^(<!--.*canary.*-->|#.*canary.*)$", re.IGNORECASE)
-
-
 @dataclass(frozen=True)
 class Dataset:
     """A dataset file of `layouts.md` section 6 (schema_version 1 only)."""
@@ -170,29 +152,13 @@ class Dataset:
 
     def instruction(self, task: str) -> str:
         """The instruction text exactly as the manager receives it (layouts.md section 7)."""
-        var, default, sub = _TASK_ROOTS[self.benchmark]
-        root = Path(os.environ.get(var) or CHECKOUT / "base_forum" / default) / sub
-        lines = (root / task / "instruction.md").read_bytes().decode("utf-8").split("\n")  # no line-ending change
-        i = 0
-        while i < len(lines) and _CANARY.match(lines[i].strip()):
-            i += 1
-        if i:
-            while i < len(lines) and not lines[i].strip():
-                i += 1
-        return "\n".join(lines[i:])
+        return dataset_file.task_text(self.benchmark, task)
 
 
 def load_dataset(path: Path) -> Dataset:
-    data = _read_json(path)
-    if data.get("schema_version") != 1:
-        raise ValueError(f"{path}: not a schema_version 1 dataset file (layouts.md section 6.4)")
-    tasks = tuple(data["tasks"])
-    content_hash = hashlib.sha256("\n".join([data["benchmark"], *tasks]).encode()).hexdigest()[:12]
-    if content_hash != data["hash"]:
-        raise ValueError(f"{path}: stored hash {data['hash']} differs from the content hash {content_hash}")
-    if set(data["task_meta"]) != set(tasks):
-        raise ValueError(f"{path}: task_meta does not hold exactly the ids of tasks")
-    return Dataset(path.stem, data["benchmark"], tasks, data["hash"], data["task_meta"])
+    """A dataset file read through `dataset_file.load`, the Evolver's one dataset reader."""
+    data = dataset_file.load(path)
+    return Dataset(data.slug, data.benchmark, data.tasks, data.hash, data.task_meta)
 
 
 def write_task_md(task: str, task_dir: Path, dataset: Dataset) -> Path:
