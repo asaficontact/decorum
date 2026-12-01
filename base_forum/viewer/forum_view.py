@@ -83,6 +83,8 @@ RUN_SETTINGS = (
     "WORKERS",
     "AGGREGATOR_RESERVE",
     "DATASET",
+    "TASK_IDS",
+    "RULE_MODE",
 )
 FORUM_TOOLS = {
     "open_thread",
