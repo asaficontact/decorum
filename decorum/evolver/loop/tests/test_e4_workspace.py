@@ -567,3 +567,31 @@ def test_q_e4_1_attributes_in_a_parent_neither_break_nor_change_the_baseline_com
     assert blob + "\n" == (rules / "task.verify.ts").read_text()  # stored as it is, no encoding applied
     assert support.git(ws.repo, "rev-list", "--all", "--count") == "1"
     workspace.remove(ws)
+
+
+def test_q_e4_3_removal_never_follows_a_link_and_opens_locked_folders(tmp_path, source):
+    ws, _, _ = support.build(tmp_path, source=source)
+    outside = tmp_path / "operator"
+    (outside / "keep").mkdir(parents=True)
+    (outside / "keep" / "file.txt").write_text("operator data\n")
+    (ws.tmp / "link").symlink_to(outside / "keep")
+    (ws.tmp / "locked" / "inner").mkdir(parents=True)
+    (ws.tmp / "locked" / "inner" / "f").write_text("x")
+    os.chmod(ws.tmp / "locked" / "inner", 0)
+    os.chmod(ws.tmp / "locked", 0)
+    workspace.remove(ws)
+    assert not ws.path.exists() and (outside / "keep" / "file.txt").read_text() == "operator data\n"
+
+
+def test_q_e4_3_removal_stops_when_the_tree_moves_under_it(tmp_path, monkeypatch):
+    (tmp_path / "t" / "a" / "b").mkdir(parents=True)
+    real = workspace._identity
+    calls = []
+
+    def moved(fd):
+        calls.append(fd)
+        return (0, 0) if len(calls) > 3 else real(fd)  # every climb after the descent sees another folder
+
+    monkeypatch.setattr(workspace, "_identity", moved)
+    with pytest.raises(workspace.WorkspaceError, match="changed while it was being removed"):
+        workspace.remove_path(tmp_path / "t")

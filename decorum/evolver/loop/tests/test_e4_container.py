@@ -193,3 +193,15 @@ def test_q_e4_9_container_open_net_refusal_says_why():
     reason = proposer.isolation_refusal("container_open_net", cfg, PAID, "isolation_level_accepted: container_open_net")
     assert "sandbox" in reason and "even with the owner's acceptance" in reason
     assert not hasattr(proposer, "NESTED_SANDBOX")
+
+
+@pytest.mark.parametrize("stderr, gone", [("Error: No such container: decorum-proposer-t1-c002", True),
+                                          ("Error response from daemon: No such object: x", True),
+                                          ("Cannot connect to the Docker daemon at unix:///var/run/docker.sock", False),
+                                          ("no answer in 30 s", False), ("", False)])
+def test_q_e4_9_cleanup_counts_only_no_such_container_as_gone(ws, stderr, gone):
+    def docker(args, timeout):
+        rc = 1 if args[0] == "inspect" else 0
+        return subprocess.CompletedProcess(args, rc, "", stderr if args[0] == "inspect" else "")
+
+    assert proposer.cleanup(ws, docker) is gone

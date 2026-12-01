@@ -24,6 +24,23 @@ ALLOW_LIST = {"PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR", "DECORUM_NODE_
               "CLAUDE_CONFIG_DIR"}  # 02 EA-32 a, spelled out here independently of proposer.ALLOW_LIST
 
 
+REAL_PROCESS_TABLE = proposer._process_table
+
+
+def _unstubbed(*_args, **_kwargs):
+    raise AssertionError("a test reached the host's real process table (ps, lsof or /proc)")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_process_table(monkeypatch):
+    """No test reads or acts on the host's real process table (round 3 review): the readers raise, and the table
+    every session sees is empty, so nothing is tracked or found by search; a test that wants a table supplies a
+    synthetic one. The only real kill left is the host's `killpg` of the process group it launched itself."""
+    monkeypatch.setattr(proposer, "_read_processes", _unstubbed)
+    monkeypatch.setattr(proposer, "_read_cwds", _unstubbed)
+    monkeypatch.setattr(proposer, "_process_table", lambda: {})
+
+
 @pytest.fixture(scope="module")
 def source(tmp_path_factory) -> support.Source:
     return support.make_source(tmp_path_factory.mktemp("source"))
@@ -210,9 +227,9 @@ def test_q_e4_5_tokens_from_the_price_table_each_message_once():
     assert source == "tokens" and usd == pytest.approx(expected)
 
 
-@pytest.mark.parametrize("log, finished", [("tokens_unknown_model.jsonl", True), ("truncated_timeout.jsonl", False),
-                                           ("zero_cost.jsonl", True), ("no-such-log.jsonl", False)])
-def test_q_e4_5_unknown_model_truncated_or_empty_log_is_the_estimate_never_0(log, finished):
+@pytest.mark.parametrize("log, finished", [("truncated_timeout.jsonl", False), ("zero_cost.jsonl", True),
+                                           ("no-such-log.jsonl", False)])
+def test_q_e4_5_a_truncated_or_empty_log_is_the_estimate_never_0(log, finished):
     assert cost(log, finished) == (10.0, "estimate")
 
 
@@ -226,6 +243,74 @@ def test_q_e4_5_a_session_can_only_raise_its_cost():
     for finished in (True, False):
         usd, source = cost("forged_low_cost.jsonl", finished)
         assert source == "tokens" and usd == pytest.approx(expected)
+
+
+REAL_15 = '{"type":"assistant","message":{"id":"r1","model":"claude-test-1","usage":{"input_tokens":5000000}}}'
+
+
+@pytest.mark.parametrize("forged", [
+    '{"type":"assistant","message":{"id":"y","model":"zzz","usage":{}}}',  # unknown model
+    '{"type":"assistant","message":{"id":"y","model":"claude-test-1","usage":{"input_tokens":"a"}}}',  # garbled
+    '{"type":"assistant","message":{"id":{"a":1},"model":"claude-test-1","usage":{"input_tokens":[1]}}}',
+    '{"type":"assistant","message":{"id":"r1","model":"claude-test-1","usage":{"input_tokens":NaN}}}',
+])
+def test_q_e4_5_no_line_can_drop_the_token_signal(tmp_path, forged):
+    log = tmp_path / "session.jsonl"
+    log.write_text("\n".join([REAL_15, forged, '{"type":"result","total_cost_usd":0.5}']) + "\n")
+    cfg = support.config(prices=PRICES)
+    for finished in (True, False):
+        usd, source = proposer.parse_cost(log, cfg, finished=finished)
+        assert usd >= 15.0 and source == "tokens"
+
+
+def test_q_e4_5_an_unknown_model_in_a_sample_log_is_priced_not_dropped():
+    usd, source = cost("tokens_unknown_model.jsonl")  # the same usage as tokens_known_model, model not in the table
+    assert source == "tokens" and usd == pytest.approx(cost("tokens_known_model.jsonl")[0])
+
+
+def test_q_e4_5_an_unknown_model_is_priced_at_the_highest_price(tmp_path):
+    log = tmp_path / "session.jsonl"
+    log.write_text('{"type":"assistant","message":{"id":"m","model":"zzz","usage":{"output_tokens":1000000}}}\n'
+                   '{"type":"result"}\n')
+    prices = {**PRICES, "cheap": {"input": 0.1, "output": 99.0, "cache_read": 0, "cache_write": 0}}
+    assert proposer.parse_cost(log, support.config(prices=prices), finished=True) == (99.0, "tokens")
+
+
+@pytest.mark.parametrize("line, expected", [
+    ('{"type":"result","total_cost_usd":' + "9" * 400 + '}', (1000.0, "cli")),  # capped at 100 x fallback
+    ('{"type":"result","total_cost_usd":1e309}', (1000.0, "cli")),
+    ('{"type":"result","total_cost_usd":NaN}', (10.0, "estimate")),
+    ('{"type":"result","total_cost_usd":"NaN"}', (10.0, "estimate")),
+    ('{"type":"result","total_cost_usd":-5}', (10.0, "estimate")),
+    ('{"type":"assistant","message":{"id":"x","model":"claude-test-1","usage":{"input_tokens":1e308}}}',
+     (1000.0, "tokens")),
+    ('{"type":"assistant","message":{"id":"x","model":"claude-test-1","usage":{"input_tokens":' + "9" * 400 + '}}}',
+     (1000.0, "tokens")),
+])
+def test_q_e4_5_crafted_numbers_never_crash_or_reach_the_record(tmp_path, line, expected):
+    log = tmp_path / "session.jsonl"
+    log.write_text(line + "\n")
+    usd, source = proposer.parse_cost(log, support.config(prices=PRICES), finished=False)
+    assert (usd, source) == expected
+    r = proposer.ProposerResult("s", "m", "t", "t", 1, 0, False, False, "container", usd, source,
+                                tmp_path / "session.jsonl")
+    assert r.record(tmp_path)["cost_usd"] == usd
+
+
+def test_q_e4_5_a_result_that_is_not_the_last_line_is_not_finished(tmp_path, ws, key, monkeypatch):
+    use_cli(monkeypatch, "exit1")  # a low final result, then exit 1
+    result = proposer.run(ws, support.config(), launch(tmp_path))
+    assert (result.cost_usd, result.cost_source) == (10.0, "estimate")
+    log = tmp_path / "session.jsonl"
+    log.write_text('{"type":"result","total_cost_usd":0.5}\nstderr after the result\n')
+    seen = proposer._log_costs(log, support.config())
+    assert not seen.last_line_is_result
+
+
+@pytest.mark.parametrize("budget, flag", [(10, "10.00"), (1.234, "1.24"), (0.004, "0.01"), (0.0001, "0.01")])
+def test_q_e4_5_the_cli_budget_is_never_0(budget, flag):
+    argv = proposer.build_command(support.config(), "p", "s", resume=False, sandbox=False, max_budget_usd=budget)
+    assert argv[argv.index("--max-budget-usd") + 1] == flag
 
 
 def test_q_e4_5_first_and_repair_sessions_are_two_charges():
@@ -294,34 +379,63 @@ def test_q_e4_5_a_tiny_cost_is_never_recorded_as_0(tmp_path):
     assert r.record(tmp_path)["cost_usd"] == 0.0001
 
 
-def test_q_e4_4_a_process_that_outlives_the_session_is_killed(ws, tmp_path, key, monkeypatch):
+def test_q_e4_4_the_real_process_table_is_never_reached():
+    with pytest.raises(AssertionError, match="real process table"):
+        proposer._read_processes()
+    with pytest.raises(AssertionError, match="real process table"):
+        proposer._read_cwds()
+    assert proposer._process_table() == {}
+
+
+def _wait_for(path: Path, within: float = 5.0) -> None:
+    deadline = time.monotonic() + within
+    while not path.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+
+def test_q_e4_4_a_process_found_by_search_is_reported_never_killed(ws, tmp_path, key, monkeypatch):
     use_cli(monkeypatch, "linger")
+    found = []
+
+    def strays(_ws, _since):
+        _wait_for(ws.out / "daemon.pid")
+        found.append(int((ws.out / "daemon.pid").read_text()))
+        return set(found)
+
+    monkeypatch.setattr(proposer, "_strays", strays)
     result = proposer.run(ws, support.config(), launch(tmp_path))
-    assert not result.launch_failed and result.cost_source == "cli"
-    time.sleep(4)
-    assert not (ws.out / "late.md").exists()  # the setsid daemon was found by the workspace path and killed
+    try:
+        assert result.launch_failed  # void:proposer_failed, the closest code (03 section 7)
+        assert f"were not killed (they were not launched by the host): {found}" in result.log.read_text()
+        os.kill(found[0], 0)  # still alive: the host never kills what it only found by search
+    finally:
+        os.kill(found[0], 9)  # the test ends the daemon its own stand-in started
 
 
-def test_q_e4_4_a_process_that_cannot_be_killed_voids_the_round(ws, tmp_path, key, monkeypatch):
+def test_q_e4_4_a_tracked_descendant_that_cannot_be_killed_voids_the_round(ws, tmp_path, key, monkeypatch):
     use_cli(monkeypatch, "record")
     child = subprocess.Popen(["sleep", "30"])
     try:
-        monkeypatch.setattr(proposer, "_strays", lambda _ws, _since: {child.pid})
-        monkeypatch.setattr(proposer.signal, "SIGKILL", 0)  # signal 0 kills nothing: the process survives
+        uid, start = os.getuid(), "t-child"
+        monkeypatch.setattr(proposer, "_process_table", lambda: {child.pid: (1, uid, start)})
+        monkeypatch.setattr(proposer, "_track", lambda tracked, _leader: tracked.setdefault(child.pid, (uid, start)))
+        monkeypatch.setattr(proposer, "_strays", lambda _ws, _since: set())
+        killed = []
+        monkeypatch.setattr(proposer.os, "kill", lambda pid, sig: killed.append(pid))  # the kill has no effect
         monkeypatch.setattr(proposer.time, "sleep", lambda _s: None)
         result = proposer.run(ws, support.config(), launch(tmp_path))
     finally:
         child.kill()
         child.wait()
-    assert result.launch_failed  # void:proposer_failed, the closest code (03 section 7)
+    assert killed and set(killed) == {child.pid}
+    assert result.launch_failed and "outlived it and could not be killed" in result.log.read_text()
     assert result.cost_source == "estimate"  # a voided session did not finish: the fallback is a floor
-    assert "outlived" in result.log.read_text()
 
 
 def test_q_e4_4_a_command_line_naming_the_workspace_is_never_killed(ws, tmp_path, key, monkeypatch):
     bystander = subprocess.Popen(["sh", "-c", "sleep 30", "tail", str(ws.path)])  # e.g. the operator's tail -f
     try:
-        use_cli(monkeypatch, "linger")
+        use_cli(monkeypatch, "record")
         proposer.run(ws, support.config(), launch(tmp_path))
         assert bystander.poll() is None
     finally:
@@ -329,23 +443,79 @@ def test_q_e4_4_a_command_line_naming_the_workspace_is_never_killed(ws, tmp_path
         bystander.wait()
 
 
-def test_q_e4_4_descendants_are_tracked_by_parent_and_start_time(monkeypatch):
-    table = {1: (0, "t1"), 50: (1, "t50"), 100: (50, "t100"), 101: (100, "t101"), 102: (101, "t102"),
-             200: (1, "t200"), 300: (999, "t300")}
-    monkeypatch.setattr(proposer, "_process_table", lambda: table)
-    tracked: dict[int, str] = {}
-    proposer._track(tracked, 100)
-    assert tracked == {100: "t100", 101: "t101", 102: "t102"}  # never a process whose parent is unknown (300)
-    table[101] = (1, "reused")  # the pid now belongs to another process
-    assert proposer._alive(tracked) == {100, 102}
+def _ps(rows: list[tuple[int, int, int, str, str]]) -> str:
+    return "".join(f"{pid} {ppid} {uid} {stat} {start}\n" for pid, ppid, uid, stat, start in rows)
 
 
-def test_q_e4_4_the_host_and_its_ancestors_are_never_killed(monkeypatch):
-    killed = []
+@pytest.fixture
+def synthetic_ps(monkeypatch):
+    """The real `_process_table` parser over a synthetic `ps` text (the /proc branch is turned off)."""
+    monkeypatch.setattr(proposer, "_process_table", REAL_PROCESS_TABLE)
+    real_isdir = os.path.isdir
+    monkeypatch.setattr(proposer.os.path, "isdir", lambda p: False if p == "/proc/self" else real_isdir(p))
+    killed: list = []
     monkeypatch.setattr(proposer.os, "kill", lambda pid, sig: killed.append(pid))
     monkeypatch.setattr(proposer.time, "sleep", lambda _s: None)
-    proposer._kill_all(lambda: {os.getpid(), os.getppid(), 1})
-    assert killed == []
+
+    def install(text: str, cwds: str = "") -> list:
+        monkeypatch.setattr(proposer, "_read_processes", lambda: text)
+        monkeypatch.setattr(proposer, "_read_cwds", lambda: cwds)
+        return killed
+    return install
+
+
+def test_q_e4_4_descendants_are_tracked_by_parent_start_time_and_uid(synthetic_ps):
+    me, other = os.getuid(), os.getuid() + 1
+    synthetic_ps(_ps([(1, 0, 0, "Ss", "t1"), (50, 1, me, "S", "t50"), (100, 50, me, "S", "t100"),
+                      (101, 100, me, "S", "t101"), (102, 101, me, "S", "t102"), (103, 100, other, "S", "t103"),
+                      (104, 103, me, "S", "t104"), (105, 100, me, "Z", "t105"), (300, 999, me, "S", "t300")]))
+    tracked: dict = {}
+    proposer._track(tracked, 100)
+    # never a process of another uid (103) or below it (104), a zombie (105), or one whose parent is unknown (300)
+    assert tracked == {100: (me, "t100"), 101: (me, "t101"), 102: (me, "t102")}
+
+
+def test_q_e4_4_a_reused_pid_is_not_the_tracked_process(synthetic_ps):
+    me = os.getuid()
+    synthetic_ps(_ps([(100, 50, me, "S", "t100"), (101, 1, me, "S", "stranger"), (777, 101, me, "S", "t777")]))
+    tracked = {100: (me, "t100"), 101: (me, "t101")}
+    proposer._track(tracked, 100)
+    assert 777 not in tracked and proposer._alive(tracked) == {100}
+    assert proposer._kill_tracked(tracked) == [100]  # the kill is stubbed: 100 survives and is reported
+
+
+@pytest.mark.parametrize("ps", ["", "garbage\n", "  4242  1 S\n", "4242 1 S Mon Nov\n", "4242 1 x S t\n"])
+def test_q_e4_4_an_empty_or_garbled_table_never_widens(synthetic_ps, ps):
+    killed = synthetic_ps(ps)
+    tracked: dict = {}
+    proposer._track(tracked, 4242)
+    assert tracked == {} and proposer._alive({4242: (os.getuid(), "t")}) == set() and killed == []
+
+
+def test_q_e4_4_the_host_and_its_ancestors_are_never_killed(synthetic_ps):
+    me = os.getuid()
+    killed = synthetic_ps(_ps([(os.getpid(), os.getppid(), me, "S", "self"), (os.getppid(), 1, me, "S", "parent")]))
+    tracked = {os.getpid(): (me, "self"), os.getppid(): (me, "parent")}
+    assert proposer._kill_tracked(tracked) == [] and killed == []
+
+
+def test_q_e4_4_strays_are_same_uid_processes_started_after_the_session_in_the_workspace(synthetic_ps, monkeypatch):
+    monkeypatch.setenv("TZ", "America/Los_Angeles")  # ps prints UTC; the operator's zone must not matter
+    time.tzset()
+    try:
+        since = time.time()
+        utc = lambda t: time.strftime("%a %b %d %H:%M:%S %Y", time.gmtime(t))  # noqa: E731
+        me = os.getuid()
+        synthetic_ps(_ps([(500, 1, me, "S", utc(since - 3600)), (501, 1, me, "S", utc(since + 5)),
+                          (502, 1, me, "S", utc(since + 5)), (503, 1, me + 1, "S", utc(since + 5)),
+                          (504, 1, me, "S", utc(since - 7200))]),
+                     "p500\nfcwd\nn/x/ws/repo\np501\nfcwd\nn/x/wsX\np502\nfcwd\nn/x/ws/out\n"
+                     "p503\nfcwd\nn/x/ws/out\np504\nfcwd\nn/x/ws/out\n")
+        ws = type("W", (), {"path": Path("/x/ws"), "tmp": Path("/x/ws/tmp")})()
+        assert proposer._strays(ws, since) == {502}  # 504 is 2 h older: no time zone makes it "after"
+    finally:
+        monkeypatch.delenv("TZ")
+        time.tzset()
 
 
 def test_q_e4_4_an_oversized_log_stops_and_voids_the_session(ws, tmp_path, key, monkeypatch):
@@ -354,7 +524,7 @@ def test_q_e4_4_an_oversized_log_stops_and_voids_the_session(ws, tmp_path, key, 
     result = proposer.run(ws, support.config(), launch(tmp_path))
     text = result.log.read_bytes()
     assert result.launch_failed and b"log passed 100 bytes" in text
-    assert len(text.split(b"the round is void")[0]) <= 100
+    assert len(text.split(b"\nthe round is void")[0]) <= 100
     assert result.cost_source == "estimate"
 
 
@@ -364,7 +534,8 @@ def test_q_e4_4_an_oversized_workspace_stops_and_voids_the_session(ws, tmp_path,
     result = proposer.run(ws, support.config(timeout_sec=60), launch(tmp_path))
     assert result.launch_failed and not result.timed_out and result.duration_sec < 30
     assert "writable folders use" in result.log.read_text()
-    assert _dead(int((ws.out / "grandchild.pid").read_text()))
+    if (ws.out / "grandchild.pid").exists():  # the watchdog may stop the CLI before it starts its grandchild
+        assert _dead(int((ws.out / "grandchild.pid").read_text()))
 
 
 def test_q_e4_6_the_repair_input_never_follows_a_planted_link(ws, tmp_path, key, monkeypatch):

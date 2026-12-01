@@ -26,7 +26,9 @@ command = args[0] if args else ""
 if command == "inspect" and "-f" in args:
     print("172.30.0.2")
 elif command == "inspect":  # is the container still there? Only when $DOCKER_CONFIG/stuck exists
-    sys.exit(0 if (state / "stuck").exists() else 1)
+    if not (state / "stuck").exists():
+        print(f"Error: No such container: {args[-1]}", file=sys.stderr)
+        sys.exit(1)
 elif command == "run" and "-d" in args:
     print("0123456789ab")
 elif command == "run":

@@ -280,27 +280,28 @@ def remove(ws: Workspace) -> None:
 
 def remove_path(path: Path) -> None:
     """Delete a folder the host built, however deep: walked through folder descriptors (one held at a time), each
-    folder given back its owner's write bit first, no link followed."""
+    folder opened without following a link and given back its owner's write bit through its descriptor. Every climb
+    by `..` is checked against the (device, inode) recorded on the way down; a mismatch (the tree was moved during
+    the removal) stops it with WorkspaceError."""
     path = Path(path)
     if not os.path.lexists(path):
         return
     if not _is_real_dir(path):
         path.unlink()
         return
-    os.chmod(path, stat.S_IRWXU)
-    cur = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    pending, names = [os.listdir(cur)], []
+    cur = _open_dir(path, None)
+    pending, names, inodes = [os.listdir(cur)], [], [_identity(cur)]
     try:
         while True:
             if pending[-1]:
                 name = pending[-1].pop()
                 if stat.S_ISDIR(os.lstat(name, dir_fd=cur).st_mode):
-                    os.chmod(name, stat.S_IRWXU, dir_fd=cur)
-                    child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cur)
+                    child = _open_dir(name, cur)
                     os.close(cur)
                     cur = child
                     pending.append(os.listdir(cur))
                     names.append(name)
+                    inodes.append(_identity(cur))
                 else:
                     os.unlink(name, dir_fd=cur)
                 continue
@@ -310,10 +311,34 @@ def remove_path(path: Path) -> None:
             up = os.open("..", os.O_RDONLY | os.O_DIRECTORY, dir_fd=cur)
             os.close(cur)
             cur = up
+            inodes.pop()
+            if _identity(cur) != inodes[-1]:
+                raise WorkspaceError(f"{path} changed while it was being removed; it was left in place")
             os.rmdir(names.pop(), dir_fd=cur)
     finally:
         os.close(cur)
     os.rmdir(path)
+
+
+def _open_dir(name: str | Path, dir_fd: int | None) -> int:
+    """A descriptor of folder `name` (never through a link), with the owner's read, write and search bits set on
+    it. A folder that cannot be opened for lack of a read bit gets it first, without following a link."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        fd = os.open(name, flags, dir_fd=dir_fd)
+    except PermissionError:
+        try:
+            os.chmod(name, stat.S_IRWXU, dir_fd=dir_fd, follow_symlinks=False)
+        except NotImplementedError:  # no lchmod on Linux: `name` was just seen as a folder by lstat, not a link
+            os.chmod(name, stat.S_IRWXU, dir_fd=dir_fd)
+        fd = os.open(name, flags, dir_fd=dir_fd)
+    os.fchmod(fd, stat.S_IRWXU)
+    return fd
+
+
+def _identity(fd: int) -> tuple[int, int]:
+    st = os.fstat(fd)
+    return st.st_dev, st.st_ino
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -343,7 +368,9 @@ def evidence_digest(ws: Workspace) -> dict:
 
 def writable_usage(ws: Workspace) -> int:
     """Bytes allocated under the four writable folders, for the session watchdog. Raises TreeError past
-    `MAX_WRITABLE_ENTRIES` entries in a folder or on an unreadable folder."""
+    `MAX_WRITABLE_ENTRIES` entries in a folder or on an unreadable folder. A limitation, documented: a file that a
+    session deleted while keeping it open is not counted (the container's own limits, and the size of its in-memory
+    /tmp, bound that at the container levels; at `host_user` nothing does)."""
     return sum(st.st_blocks * 512 for folder in ws.writable
                for _, st, _, _ in _walk(folder, max_entries=MAX_WRITABLE_ENTRIES, max_depth=64, max_rel=4096))
 
