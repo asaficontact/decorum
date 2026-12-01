@@ -15,7 +15,7 @@ host's free space, so the run folder keeps its layout). It is rebuilt whole on e
     c000/tasks/<task>/attempt-N/   attempt.json trial.md summary.json forum.jsonl sessions/   (noise attempts only)
     manifest.json           SHA-256 of every other file, the counts, and the bundle hash
 
-Refused (exit 1, nothing left behind): a noise run that is not complete, a path named `verifier`, a task id of the
+Refused (exit 2, nothing left behind): a noise run that is not complete, a path named `verifier`, a task id of the
 VALIDATION or TEST split anywhere in the bundle, or a table whose counts are not the sums over the bundle's
 `summary.json` files. An attempt without `summary.json` (an infra error has none) is listed in the manifest.
 """

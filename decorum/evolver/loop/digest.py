@@ -1162,8 +1162,9 @@ def check_layout(run_dir: Path) -> list[str]:
             evolve = set(state["dataset"]["tasks"])
         except (TypeError, KeyError):
             problems.append("state.json: does not parse or names no dataset.tasks")
-        try:  # EA-11, EA-15: every allocated id has its folder (but the one being created in select)
-            allocated = [f"c{n:03d}" for n in range(int(state["next_candidate"])) if f"c{n:03d}" != state["current"]]
+        try:  # EA-11, EA-15: every allocated id has its folder, but the one being created in select
+            allocated = [f"c{n:03d}" for n in range(int(state["next_candidate"]))
+                         if f"c{n:03d}" != state["current"] or _past_select(run_dir, state["current"])]
         except (TypeError, KeyError, ValueError):
             allocated = []
         present = set(_entries(candidates))
@@ -1171,6 +1172,16 @@ def check_layout(run_dir: Path) -> list[str]:
     for cid in _entries(candidates):
         problems += _check_candidate(candidates / cid, cid, evolve)
     return problems
+
+
+def _past_select(run_dir: Path, cid: str) -> bool:
+    """The test `evolve.py run` applies at start-up (EA-15): the current candidate got past `select` when its
+    `host/<id>/` folder or a ledger entry of it exists, so a missing folder is damage, not a select in progress."""
+    if (run_dir / "host" / cid).exists():
+        return True
+    spend = _json_or_none(run_dir / "spend.json")
+    entries = spend.get("entries", []) if isinstance(spend, dict) else []
+    return any(isinstance(e, dict) and e.get("candidate") == cid for e in entries)
 
 
 def _entries(path: Path) -> list[str]:

@@ -34,6 +34,8 @@ def test_d3_a_missing_folder_of_a_candidate_past_select_is_refused(tmp_path, mon
                                           "kill_host_at": "trial:host/c001/eval/full-1:3"})
     assert killed.returncode == -9, killed.stderr
     shutil.rmtree(env.run_dir / "candidates/c001")
+    # status's layout check applies the same test as `run`: the current candidate got past select, so it is missing
+    assert "candidates/c001: missing (allocated by state.json)" in digest.check_layout(env.run_dir)
     capsys.readouterr()
     assert env.evolve("run") == evolve.ENV
     err = capsys.readouterr().err
@@ -46,6 +48,7 @@ def test_d3_a_select_crash_is_still_void_interrupted(tmp_path, monkeypatch):
     from loop.archive import Archive
     env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 2}))
     Archive(env.run_dir).update_state(next_candidate=2, current="c001", round=1)
+    assert not any(p.startswith("candidates/c001") for p in digest.check_layout(env.run_dir))  # select in progress
     assert env.evolve("run") == evolve.OK
     assert env.decision("c001")["outcome"] == "void:interrupted"
 
