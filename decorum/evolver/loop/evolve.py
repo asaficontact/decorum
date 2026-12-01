@@ -240,7 +240,8 @@ def admit(ctx: Ctx, bucket: str, trials: int, already_spent: float = 0.0) -> flo
 
 
 def _floor(usd: float) -> float:
-    return max(0.0, math.floor(usd * 10_000) / 10_000)
+    """Dollars rounded down to 4 decimals, so a cap never exceeds the money it is cut from."""
+    return max(0.0, math.floor(round(usd * 10_000, 6)) / 10_000)
 
 
 def _call_cap(ctx: Ctx, bucket: str, left: float, already_spent: float) -> float:

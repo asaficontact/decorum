@@ -15,7 +15,9 @@ calls:                         # by out folder relative to the run folder (match
     exit_code: 1               #   code 3 `stopped` is `stop` (default max_cost)
     stop: too_many_invalid
     fail_runs: 1               # how many runs of the call the failure knobs apply to (default 1)
-    hang_sec: 30               # sleep before running, with a child process (subprocess mode only)
+    hang_sec: 30               # sleep before running, with a child process whose pid goes to
+                               #   <out>/hang-child.pid (subprocess mode only)
+    trial_sec: 0.2             # sleep after each trial (so a test can watch results.json grow)
     bad_results: missing       # missing | invalid_schema | wrong_hash
     rule_error_on: [[<task>, 1]]           # [task, attempt index]
     infra_error_on: [[<task>, 1, 2]]       # [task, attempt index, times]

@@ -391,14 +391,15 @@ class Archive:
         """EA-20, EA-25: add a ledger entry, or replace the earlier entry with the same id.
 
         `entry` holds `id` (`<candidate>:<bucket>:<n>`), `bucket`, `candidate`, `usd`, `source`, `trials`,
-        `estimated_trials` and `ref`; `at` is set here. A charge of 0 or less is refused unless its source is
-        `results` and the run's backend is `faux` or `fake`.
+        `estimated_trials` and `ref`; `at` is set here. A negative charge is refused, and so is a charge of 0
+        unless its source is `results` and the run's backend is `faux` or `fake`.
         """
         if entry["bucket"] not in BUCKETS or entry["source"] not in COST_SOURCES:
             raise ArchiveError(f"bad spend entry {entry['id']}: bucket {entry['bucket']}, source {entry['source']}")
         if not re.fullmatch(re.escape(f"{entry['candidate']}:{entry['bucket']}:") + r"[1-9][0-9]*", entry["id"]):
             raise ArchiveError(f"spend entry id {entry['id']} is not <candidate>:<bucket>:<n>")
-        if entry["usd"] <= 0 and not (entry["source"] == "results" and self.config()["backend"] in FREE_BACKENDS):
+        free = entry["source"] == "results" and self.config()["backend"] in FREE_BACKENDS
+        if entry["usd"] < 0 or (entry["usd"] == 0 and not free):
             raise ArchiveError(f"{entry['id']}: a cost of {entry['usd']} is never recorded (EA-25)")
         new = {"id": entry["id"], "at": utc_now(), "bucket": entry["bucket"], "candidate": entry["candidate"],
                "usd": money(entry["usd"]), "source": entry["source"], "trials": entry["trials"],

@@ -74,8 +74,8 @@ class FakeBackend(Backend):
         version = read_json(req.version_dir / "manifest.json")["name"]
         version_sha = hashes.hash_version(req.version_dir)
         results = self._load(req.out) if req.resume else None
-        if results is None:
-            results = self._skeleton(req, version, version_sha)
+        if results is None or check_results(results) or results["version_sha256"] != version_sha:
+            results = self._skeleton(req, version, version_sha)  # nothing usable to resume: start over
         if results["complete"]:
             return 0, False
         job = self._start_job(req.out)
@@ -111,6 +111,7 @@ class FakeBackend(Backend):
             if on_progress is not None:
                 on_progress(req, copy.deepcopy(results))
             self.fault_point(f"trial:{self._relative(req.out)}:{len(entry['trials'])}")
+            time.sleep(float(knobs.get("trial_sec", 0)))
             if req.abort_after_invalid is not None and \
                     results["summary"]["invalid"] + results["summary"]["infra_errors"] > req.abort_after_invalid:
                 results["stopped"] = "too_many_invalid"
@@ -407,7 +408,9 @@ def main(argv: list[str] | None = None) -> int:
     backend = FakeBackend(scenario, None, kernel_sha256=os.environ[KERNEL_ENV], retry_infra=args.retry_infra)
     knobs = scenario.call(out)
     if knobs.get("hang_sec") and backend._run_count(out) < knobs.get("fail_runs", 1):
-        subprocess.Popen([sys.executable, "-c", "import time; time.sleep(3600)"])  # a child in our group
+        out.mkdir(parents=True, exist_ok=True)
+        child = "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(3600)"
+        subprocess.Popen([sys.executable, "-c", child, str(out / "hang-child.pid")])  # a child in our group
         time.sleep(float(knobs["hang_sec"]))
     req = EvalRequest(version_dir=Path(args.version).resolve(), dataset=Path(args.dataset).resolve(), out=out,
                       bucket="", candidate="", concurrency=args.concurrency, max_cost_usd=args.max_cost_usd,
