@@ -113,7 +113,7 @@ def rule_activity_path(run_dir: Path) -> Path:
 HOST_VOIDS = ("interrupted", "workspace_failed", "proposer_failed", "evidence_modified", "budget")
 
 
-def _shown(x: Fraction) -> str:
+def shown(x: Fraction) -> str:
     """A score as `status` prints it: at most two decimals (13.8, 13.33, 20)."""
     return f"{float(x):.2f}".rstrip("0").rstrip(".")
 
@@ -155,13 +155,15 @@ class GateDecisions:
         snap = self.archive.get(cid)["s_snapshot"] or {}
         return {t: cls for cls, tasks in snap.items() for t in tasks}
 
-    def trials(self, owner: str, cid: str, call: str, cut: dict | None = None) -> gates.Trials | None:
-        """The trials of the call `host/<cid>/eval/<call>` of version `owner`, or None when it never ran. A call
-        whose `results.json` is unusable, or incomplete with no stop, is infra-broken (EA-17)."""
+    def trials(self, owner: str, cid: str, call: str, cut: dict | None = None, *,
+               ran: bool = False) -> gates.Trials | None:
+        """The trials of the call `host/<cid>/eval/<call>` of version `owner`. A call whose `results.json` is
+        unusable, or incomplete with no stop, is infra-broken (EA-17); so is a call that `ran` but left no
+        `results.json`. Without one and without `ran`: None (the call was never made)."""
         out = f"host/{cid}/eval/{call}"
         path = self.archive.run_dir / out / "results.json"
         if not path.exists():
-            return None
+            return gates.Trials([], {}, broken=True) if ran else None
         results, problem = read_results(path, self.archive.get(owner)["version_sha256"],
                                         self.archive.state()["kernel_sha256"])
         usable = problem is None and results is not None
@@ -235,7 +237,7 @@ class GateDecisions:
 
     def canary(self, cid: str) -> dict:
         """G1.2 to G1.5 on the canary call's trials."""
-        result = gates.canary_gate(self.trials(cid, cid, "canary-1"), self.plan(cid))
+        result = gates.canary_gate(self.trials(cid, cid, "canary-1", ran=True), self.plan(cid))
         return {"outcome": result.outcome, "findings": [_finding(f) for f in result.findings],
                 "activation": result.activation, "form": result.form}
 
@@ -258,22 +260,22 @@ class GateDecisions:
                                        drift_flips=gate_cfg["drift_flips"],
                                        drift_rate_trials=gate_cfg["drift_rate_trials"],
                                        drift_rate_min=gate_cfg["drift_rate_min"])
-        outcome = gates.full_pass_outcome(self.trials(cid, cid, "full-1"), self.plan(cid)["treatment_tasks"],
+        outcome = gates.full_pass_outcome(self.trials(cid, cid, "full-1", ran=True), self.plan(cid)["treatment_tasks"],
                                           abort_after_invalid=self.cfg["eval"]["abort_after_invalid"])
         return {"outcome": outcome, "sentinel": {**record, "drift_rerun": False}}
 
     def parent_rerun(self, cid: str) -> str | None:
         """G2.7: `void:parent_rerun_infra` when the re-run was infra-broken or stopped, else None."""
-        return "void:parent_rerun_infra" if self._rerun_broken(cid, self.archive.get(cid)["parent"]) else None
+        return "void:parent_rerun_infra" if self._rerun_broken(cid, self.archive.get(cid)["parent"], True) else None
 
-    def _rerun_broken(self, cid: str, parent: str) -> bool:
-        rerun = self.trials(parent, cid, "parent_rerun-1")
+    def _rerun_broken(self, cid: str, parent: str, ran: bool) -> bool:
+        rerun = self.trials(parent, cid, "parent_rerun-1", ran=ran)
         return rerun is not None and (rerun.broken or rerun.stopped)
 
     def _pairing(self, cid: str, cut: dict | None = None):
         meta = self.archive.get(cid)
         parent = attempts(self.archive, meta["parent"], cut)
-        pairing = gates.pair(self.trials(cid, cid, "full-1"), version_classes(self.archive, meta["parent"], cut),
+        pairing = gates.pair(self.trials(cid, cid, "full-1", ran=True), version_classes(self.archive, meta["parent"], cut),
                              self.plan(cid))
         return pairing, selection.parent_mean(parent, pairing.scored)
 
@@ -286,7 +288,7 @@ class GateDecisions:
     def confirm_retry(self, cid: str) -> list[str]:
         """G3.3: the tasks still unscored after the confirmation call; none when the call itself was
         infra-broken (G3.2 voids the round)."""
-        first = self.trials(cid, cid, "confirm-1")
+        first = self.trials(cid, cid, "confirm-1", ran=True)
         return [] if first.broken else gates.retry_tasks(first, self.archive.get(cid)["confirm"]["tasks"])
 
     def cut(self, cid: str) -> dict:
@@ -316,17 +318,18 @@ class GateDecisions:
             plan=self.plan(cid), host_void=host_void,
             stage0=[gates.Finding(r["step"], r["code"], r["message"], r.get("file"), r.get("line"), r.get("key"))
                     for r in records if STAGE0_STEP.fullmatch(str(r.get("step")))],
-            canary=self.trials(cid, cid, "canary-1"), full=self.trials(cid, cid, "full-1"),
+            canary=self.trials(cid, cid, "canary-1", ran=meta["canary"] is not None),
+            full=self.trials(cid, cid, "full-1", ran=meta["sentinel"] is not None),
             sentinel=meta["sentinel"],
-            parent_rerun_broken=self._rerun_broken(cid, parent),
-            confirm=None if confirm.get("skipped", True) else self.trials(cid, cid, "confirm-1"),
+            parent_rerun_broken=self._rerun_broken(cid, parent, bool((meta["sentinel"] or {}).get("drift_rerun"))),
+            confirm=None if confirm.get("skipped", True) else self.trials(cid, cid, "confirm-1", ran=True),
             confirm_retry=self.trials(cid, cid, "confirm-2"),
             min_attempts=min_attempts(self.archive), abort_after_invalid=self.cfg["eval"]["abort_after_invalid"]))
 
     def score(self, cid: str) -> str:
         """SC-2 as `status` prints it, `*` when provisional."""
         score = version_score(self.archive, cid)
-        return "-" if score is None else _shown(score.value) + ("*" if score.provisional else "")
+        return "-" if score is None else shown(score.value) + ("*" if score.provisional else "")
 
 
 STAGE0_STEP = re.compile(r"G0\.[1-9]")

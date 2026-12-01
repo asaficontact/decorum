@@ -58,10 +58,17 @@ BASE_CONFIG = {
     "stage0": {"gate_timeout_sec": 1800},
 }
 
+# The expected decision of the fake proposer's `good` patch (its check_plan.json): task.verify refuses at task.close.
+ACTIVATION = {"rule": "task.verify", "hook": "task.close", "effect": "refuse", "count": 1}
+NO_ACTIVATION = {**ACTIVATION, "count": 0}  # the contract fixture's summary has count 1; CP-7 needs the base at 0
+
+# The base never passes NEVER and always passes the rest; every child passes every task and shows the plan's
+# signature, so with the real gates a round of the `good` patch is flagged (fixes NEVER, no loss).
 BASE_SCENARIO = {
     "seed": 7,
     "label": "faux",
-    "versions": {"v000-base": {"tasks": {t: {"rewards": [0, 0, 0, 0, 0]} for t in NEVER}}},
+    "versions": {"*": {"activation": ACTIVATION},
+                 "v000-base": {"activation": NO_ACTIVATION, "tasks": {t: {"rewards": [0, 0, 0, 0, 0]} for t in NEVER}}},
 }
 
 

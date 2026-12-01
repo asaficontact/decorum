@@ -1,5 +1,5 @@
-"""A scenario file (`loop/fake/scenarios/*.yaml`): the knobs of 02 section 6.5 and, in E1, the scripted round
-outcomes. Keys (all optional):
+"""A scenario file (`loop/fake/scenarios/*.yaml`): the knobs of 02 section 6.5. Trial outcomes come only from
+these knobs; the gates decide every round (`loop/decisions.py`). Keys (all optional):
 
 ```yaml
 seed: 1                        # seeds the p_pass draws (with version hash, task, out folder, attempt index)
@@ -30,9 +30,8 @@ new_version: {exit: 0}
 dry_run: {exit: 0}
 kill_host_at: <point>          # the host kills itself (SIGKILL) at this fault point
 proposer: {patch: good, knobs: [], cost_usd: 4.0, model: fake-proposer}
-rounds:                        # E1 scripted outcomes, one entry per round; the last entry repeats
-  - {parent: c000, proposer: {...}, stage0: [pass], canary: pass, full: pass, parent_rerun: pass,
-     confirm: skip, outcome: flagged}
+rounds:                        # per round, the proposer's knobs over `proposer`; the last entry repeats
+  - {proposer: {patch: good, knobs: [no_change]}}
 ```
 
 `rewards[n - 1]` is used for the call whose out folder is `<stage>-<n>` (so the five noise calls take entries 1
@@ -47,8 +46,7 @@ from pathlib import Path
 import yaml
 
 SCENARIO_ENV = "DECORUM_FAKE_SCENARIO"
-ROUND_DEFAULTS = {"parent": "c000", "proposer": None, "stage0": ["pass"], "canary": "pass", "full": "pass",
-                  "parent_rerun": "pass", "confirm": "skip", "outcome": "flagged", "s_snapshot": None}
+ROUND_DEFAULTS = {"proposer": None}
 PROPOSER_DEFAULTS = {"patch": "good", "knobs": [], "cost_usd": 4.0, "model": "fake-proposer"}
 
 
@@ -101,9 +99,12 @@ class Scenario:
         return self.data.get(name) or {}
 
     def round(self, number: int) -> dict:
-        """The scripted round `number` (1-based); the last entry repeats."""
+        """The entry of round `number` (1-based); the last entry repeats."""
         rounds = self.data.get("rounds") or [{}]
         entry = rounds[min(number, len(rounds)) - 1] or {}
+        if set(entry) - set(ROUND_DEFAULTS):
+            raise ValueError(f"round {number}: only {sorted(ROUND_DEFAULTS)} may be set per round; outcomes come from "
+                             f"the trial knobs and the gates, not {sorted(set(entry) - set(ROUND_DEFAULTS))}")
         return {**ROUND_DEFAULTS, **entry}
 
     def proposer(self, number: int) -> dict:

@@ -53,7 +53,7 @@ def test_fresh_pass_never_admitted_then_retried_is_try_one(tmp_path, monkeypatch
     infra-broken retry leaves it pending (tries 1) with its one retry still to come, not `failed`."""
     cap = RESERVED + NOISE_USD + 60
     scen = paid(calls={"host/c001/eval/fresh-1": {"crash_after_trials": 0, "exit_code": 1, "fail_runs": 2}},
-                rounds=[{}, {"proposer": {"knobs": ["no_change"]}, "stage0": ["no_change"]}])
+                rounds=[{}, {"proposer": {"knobs": ["no_change"]}}])
     env = ready(tmp_path, monkeypatch, config(tmp_path, budget={"run_usd": cap}, stop={"max_rounds": 2}), scen)
     assert env.evolve("run") == evolve.CAP
     assert env.meta("c001")["fresh"] == {"state": "pending", "tries": 0}

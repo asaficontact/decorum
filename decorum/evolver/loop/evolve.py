@@ -10,13 +10,15 @@ Commands, each with `--run <id>` (an id under `decorum/evolver/runs/`, or the pa
     status --run <id>                EA-38
     raise-cap --run <id> --usd X --reason "..."     EA-50
     release-hold --run <id> --reason "..."          EA-46
+    readjudicate <cNNN> --run <id>   EA-8: decide again from disk and print any difference; never rewrites
+    promote <cNNN> --run <id>        02 section 10: commit a flagged version on evolver/main after the rounds
 
 Exit codes (EA-9): 0 stopped normally; 1 crash; 2 usage or environment; 3 stopped by a cap; 4 paused by a hold.
 
-The decisions of a round are taken behind a narrow seam, `Decisions` (below). In E1 the scenario answers them
-(`loop/fake/scripted.py`); E2 plugs in `select.py` and `gates.py` there. The proposer is the other seam
-(`Proposer`). Both, and the backend, are made in `_make_context`. E1 runs `backend: fake` with
-`proposer.kind: fake` only: the real `evaluate.sh` backend arrives in E5, the real proposer in E4.
+The decisions of a round are taken behind a narrow seam, `Decisions` (below), answered by `select.py` and
+`gates.py` through `loop/decisions.py`. The proposer is the other seam (`Proposer`). Both, and the backend, are
+made in `_make_context`. Until E4 and E5 the run uses `backend: fake` with `proposer.kind: fake` only: the real
+`evaluate.sh` backend arrives in E5, the real proposer in E4.
 """
 
 if __package__ in (None, ""):  # run as a script: import as the `loop` package, not from loop/ itself
@@ -46,7 +48,7 @@ from typing import Protocol
 
 import yaml
 
-from loop import dataset_file, decisions, digest, hashes
+from loop import dataset_file, decisions, digest, hashes, promote
 from loop.archive import (ROUND_BUCKETS, Archive, call_number, money, read_json, trial_cost, utc_now,
                           write_json_atomic, write_text_atomic)
 from loop.backend import Backend, CheckResult, EvalRequest, EvalResult, git_head
@@ -87,16 +89,17 @@ class Exit(Exception):
 
 
 class Decisions(Protocol):
-    """The decision points of a round (03); E1 answers them from the scenario, E2 with the real gates.
+    """The decision points of a round (03), answered by `select.py` and `gates.py` (`loop/decisions.py`).
 
-    Every method is deterministic: re-entering a state after a crash asks again and gets the same answer.
+    Every method reads the run folder as it stands and is deterministic: re-entering a state after a crash asks
+    again and gets the same answer. A call's trials are read from the attempts collected from its out folder.
     """
 
     def select_parent(self, round_number: int) -> dict | None:
         """SEL-1 to SEL-6: `{parent, selection, s_snapshot}`; None when no flagged version has a never task."""
 
     def stage0(self, cid: str, inputs: "Stage0Context") -> dict:
-        """G0.1 to G0.9 on one try: `{findings, size, repair, outcome}` (E2's `gates.Stage0Result`): findings
+        """G0.1 to G0.9 on one try: `{findings, size, repair, outcome}` (`gates.Stage0Result`): findings
         `{id, code, message, file, line, key}` in G0 order; `size` is `meta.size` (None when not measured);
         `repair` gives the one repair turn; `outcome` is the `rejected:<code>` when the candidate is rejected."""
 
@@ -104,28 +107,29 @@ class Decisions(Protocol):
         """PRES-1: `{preservation_task, preservation_fallback, tasks}` (`meta.canary` without form and
         activation)."""
 
-    def canary(self, cid: str, result: EvalResult) -> dict:
-        """G1.1 to G1.5: `{outcome, findings, activation, form}` (E2's `gates.CanaryResult`); outcome None
+    def canary(self, cid: str) -> dict:
+        """G1.2 to G1.5 on the collected canary trials: `{outcome, findings, activation, form}`; outcome None
         continues."""
 
     def pick_sentinels(self, cid: str) -> tuple[list[str], list[str], int]:
         """SENT-1 to SENT-3: (treatment sentinels, always sentinels, the parent's new sentinel cursor)."""
 
-    def full(self, cid: str, full: EvalResult, sentinels: EvalResult) -> dict:
-        """G2.2 to G2.6: `{outcome, sentinel}`: outcome None continues; `sentinel` is `meta.sentinel`, whose
-        `trigger` starts the parent re-run."""
+    def full(self, cid: str) -> dict:
+        """G2.3 to G2.6 on the collected stage 2 trials: `{outcome, sentinel}`: outcome None continues;
+        `sentinel` is `meta.sentinel`, whose `trigger` sets the hold `sentinel_drift` and starts the re-run."""
 
-    def parent_rerun(self, cid: str, result: EvalResult) -> str | None:
+    def parent_rerun(self, cid: str) -> str | None:
         """G2.7: an outcome, or None to continue."""
 
-    def confirm_tasks(self, cid: str) -> list[str] | None:
-        """G3.1, G3.2: the confirmation call's tasks; None when no call is bought."""
+    def confirm_record(self, cid: str) -> dict:
+        """G3.1, G3.2: `meta.confirm` `{tasks, skipped, retry_tasks}` on the D-snapshot."""
 
-    def confirm_retry(self, cid: str, result: EvalResult) -> list[str]:
+    def confirm_retry(self, cid: str) -> list[str]:
         """G3.3: the tasks still unscored after the confirmation call, retried once."""
 
-    def decide(self, cid: str) -> dict:
-        """ACC-1 to ACC-4: the fields of `decision.json` (`outcome`, `summary`, `parent`, `full`, ...)."""
+    def decide(self, cid: str, host_void: tuple[str, str] | None = None) -> dict:
+        """`decision.json` (02 section 5.5) without `decided_at`, for every end of a round: ACC-1 to ACC-4, an
+        early end at a gate, or a void the host raised (`host_void` = (reason, state))."""
 
     def score(self, cid: str) -> str:
         """SC-2, as `status` prints it."""
@@ -368,9 +372,15 @@ def _startup(ctx: Ctx) -> None:
     for cid in ctx.archive.meta_less_ids():
         # the round of a crash in select is the one state.json counted with it; another orphan's is unknown
         rnd = ctx.state()["round"] if cid == current else None
-        _end(ctx, cid, "void:interrupted", "select", "The host stopped in select before meta.json was written.",
-             meta=_new_meta(cid, version_name=_version_name(ctx, cid), round=rnd, stage="done", status="void",
-                            outcome="void:interrupted"))
+        if ctx.archive.decision(cid) is None:  # no meta.json, so no parent: the one decision without a D-snapshot
+            _write_decision(ctx, cid, {
+                "outcome": "void:interrupted", "stage": "select",
+                "summary": "Void (interrupted), raised by the host in state select before meta.json was written.",
+                "failed_checks": [], "parent": None, "full": None, "conditions": None, "fixes": [],
+                "qualifying_fixes": [], "lost": [], "late_losses": [], "confirm": {}, "confirm_signature": {},
+                "sentinel": None})
+        ctx.archive.create(_new_meta(cid, version_name=_version_name(ctx, cid), round=rnd, stage="done",
+                                     status="void", outcome="void:interrupted"))
         if ctx.state()["current"] == cid:
             ctx.archive.update_state(current=None)
     st = ctx.state()
@@ -577,29 +587,28 @@ def _costs(ctx: Ctx, cid: str) -> dict:
     return costs
 
 
-def _end(ctx: Ctx, cid: str, outcome: str, stage: str, summary: str, *, meta: dict | None = None,
-         **fields) -> str:
-    """Write `decision.json` once (EA-12; `meta` creates the candidate's `meta.json` after it) and go to RECORD."""
+def _end(ctx: Ctx, cid: str, host_void: tuple[str, str] | None = None) -> str:
+    """Write `decision.json` once (EA-12) through `decide`, so every end of a round, early or not, carries the
+    parent's D-snapshot (02 section 5.5); then go to RECORD. `host_void` is (reason, state) of a void the host
+    raised itself."""
     if ctx.archive.decision(cid) is None:
-        sentinel = None if meta is not None else ctx.archive.get(cid)["sentinel"]
-        decision = {"id": cid, "decided_at": utc_now(), "outcome": outcome, "stage": stage, "summary": summary,
-                    "failed_checks": [], "parent": None, "full": None, "conditions": None, "fixes": [],
-                    "qualifying_fixes": [], "lost": [], "late_losses": [], "confirm": {}, "confirm_signature": {},
-                    "sentinel": sentinel}
-        decision.update(fields)
-        ctx.archive.write_decision(cid, decision)
-        ctx.log.event("decision", candidate=cid, state=stage, outcome=outcome, summary=summary)
-        ctx.log.say(f"r{ctx.state()['round']} {cid} {stage}  {outcome}  {summary}  ${_costs(ctx, cid)['total']:.2f}")
-    if meta is not None:
-        ctx.archive.create(meta)
+        _write_decision(ctx, cid, ctx.decisions.decide(cid, host_void))
     return "record"
+
+
+def _write_decision(ctx: Ctx, cid: str, decision: dict) -> None:
+    decision = {k: v for k, v in decision.items() if k != "schema_version"}
+    ctx.archive.write_decision(cid, {"id": cid, "decided_at": utc_now(), **decision})
+    outcome, stage, summary = decision["outcome"], decision["stage"], decision["summary"]
+    ctx.log.event("decision", candidate=cid, state=stage, outcome=outcome, summary=summary)
+    ctx.log.say(f"r{ctx.state()['round']} {cid} {stage}  {outcome}  {summary}  ${_costs(ctx, cid)['total']:.2f}")
 
 
 def _void_budget(ctx: Ctx, cid: str, stage: str) -> str:
     """EA-22: a paid state that is not admitted, or a call stopped by `max_cost`: `void:budget` and the run stops
     once the candidate is recorded."""
     _stop(ctx, "budget")
-    return _end(ctx, cid, "void:budget", stage, f"Stopped by the budget in {stage}.")
+    return _end(ctx, cid, ("budget", stage))
 
 
 # -------------------------------------------------------------------------------------------- workspace
@@ -757,16 +766,16 @@ def _st_propose(ctx: Ctx, cid: str) -> str:
         return "stage0"
     if log.exists():
         _charge_session(ctx, cid, 1, ctx.proposer.parse_cost(log))
-        return _end(ctx, cid, "void:interrupted", "propose", "The host stopped during the proposer session.")
+        return _end(ctx, cid, ("interrupted", "propose"))
     _check_paid(ctx, cid)
     if admit(ctx, "proposer", 0) is None:
         return _void_budget(ctx, cid, "propose")
     ws = _build_workspace(ctx, cid)
     if ws is None:
-        return _end(ctx, cid, "void:workspace_failed", "propose", "new_version.sh failed; the run stops (exit 2).")
+        return _end(ctx, cid, ("workspace_failed", "propose"))
     result = _run_turn(ctx, cid, 1, lambda: ctx.proposer.run(ws, _context(ctx, cid), log))
     if result["launch_failed"]:
-        return _end(ctx, cid, "void:proposer_failed", "propose", "The proposer session did not start.")
+        return _end(ctx, cid, ("proposer_failed", "propose"))
     _finish_session(ctx, cid, 1, ws, result)
     return "stage0"
 
@@ -808,9 +817,7 @@ def _st_stage0(ctx: Ctx, cid: str) -> str:
         return "canary"
     if result["repair"]:
         return "repair"
-    return _end(ctx, cid, result["outcome"], "stage0",
-                f"Stage 0 failed on try {try_n}: {', '.join(f['code'] for f in findings)}.",
-                failed_checks=[{k: f[k] for k in ("id", "code", "message")} for f in findings])
+    return _end(ctx, cid)
 
 
 def _read_bytes(path: Path) -> bytes | None:
@@ -842,7 +849,7 @@ def _st_repair(ctx: Ctx, cid: str) -> str:
         result = _run_turn(ctx, cid, 2, lambda: ctx.proposer.repair(ws, _context(ctx, cid), log,
                                                                    meta["proposer"]["session_id"], check_result))
         if result["launch_failed"]:
-            return _end(ctx, cid, "void:proposer_failed", "repair", "The repair turn did not start.")
+            return _end(ctx, cid, ("proposer_failed", "repair"))
     _finish_session(ctx, cid, 2, ws, result)
     return "stage0"
 
@@ -870,14 +877,11 @@ def _st_canary(ctx: Ctx, cid: str) -> str:
     _collect(ctx, cid, results[0], "canary")
     if results[0].status == "max_cost":
         return _void_budget(ctx, cid, "canary")
-    gate = ctx.decisions.canary(cid, results[0])
+    gate = ctx.decisions.canary(cid)
     ctx.backend.fault_point("canary:before_marker")
     ctx.archive.update(cid, canary={**plan, "form": gate["form"], "activation": gate["activation"]})
     decisions.write_evidence(ctx.archive, cid)
-    if gate["outcome"] is None:
-        return "full"
-    return _end(ctx, cid, gate["outcome"], "canary", f"Canary: {gate['outcome']}.",
-                failed_checks=[{k: f[k] for k in ("id", "code", "message")} for f in gate["findings"]])
+    return "full" if gate["outcome"] is None else _end(ctx, cid)
 
 
 def _st_full(ctx: Ctx, cid: str) -> str:
@@ -909,13 +913,16 @@ def _st_full(ctx: Ctx, cid: str) -> str:
     _collect(ctx, meta["parent"], sentinels, "sentinel", for_candidate=cid, sentinel_kinds=kinds)
     if "max_cost" in (full.status, sentinels.status):
         return _void_budget(ctx, cid, "full")
-    gate = ctx.decisions.full(cid, full, sentinels)
+    gate = ctx.decisions.full(cid)
+    trigger = gate["sentinel"]["trigger"]
+    if trigger:  # G2.6: the hold is set even when the round ends here; it blocks only the next SELECT
+        set_hold(ctx, "sentinel_drift", f"drift trigger {trigger} in the round of {cid} (parent {meta['parent']})")
     ctx.backend.fault_point("full:before_marker")
     ctx.archive.update(cid, sentinel=gate["sentinel"])
     decisions.write_evidence(ctx.archive, cid, meta["parent"])
     if gate["outcome"]:
-        return _end(ctx, cid, gate["outcome"], "full", f"Stage 2: {gate['outcome']}.")
-    return "parent_rerun" if gate["sentinel"]["trigger"] else "confirm"
+        return _end(ctx, cid)
+    return "parent_rerun" if trigger else "confirm"
 
 
 def _st_parent_rerun(ctx: Ctx, cid: str) -> str:
@@ -931,11 +938,11 @@ def _st_parent_rerun(ctx: Ctx, cid: str) -> str:
     _collect(ctx, meta["parent"], results[0], "full", for_candidate=cid)
     if results[0].status == "max_cost":
         return _void_budget(ctx, cid, "parent_rerun")
-    outcome = ctx.decisions.parent_rerun(cid, results[0])
+    outcome = ctx.decisions.parent_rerun(cid)
     ctx.backend.fault_point("parent_rerun:before_marker")
     ctx.archive.update(cid, sentinel={**meta["sentinel"], "drift_rerun": True})
     decisions.write_evidence(ctx.archive, cid, meta["parent"])
-    return _end(ctx, cid, outcome, "parent_rerun", f"Parent re-run: {outcome}.") if outcome else "confirm"
+    return _end(ctx, cid) if outcome else "confirm"
 
 
 def _st_confirm(ctx: Ctx, cid: str) -> str:
@@ -943,8 +950,7 @@ def _st_confirm(ctx: Ctx, cid: str) -> str:
     trials still unscored writes `retry_tasks` before it starts (EA-45)."""
     meta = ctx.archive.get(cid)
     if meta["confirm"] is None:
-        tasks = ctx.decisions.confirm_tasks(cid)
-        meta = ctx.archive.update(cid, confirm={"tasks": tasks or [], "skipped": tasks is None, "retry_tasks": []})
+        meta = ctx.archive.update(cid, confirm=ctx.decisions.confirm_record(cid))
     confirm = meta["confirm"]
     concurrency = ctx.config["eval"]["concurrency_small"]
     if not confirm["skipped"]:
@@ -954,7 +960,7 @@ def _st_confirm(ctx: Ctx, cid: str) -> str:
         _collect(ctx, cid, results[0], "confirm")
         if results[0].status == "max_cost":
             return _void_budget(ctx, cid, "confirm")
-        retry = confirm["retry_tasks"] or ctx.decisions.confirm_retry(cid, results[0])
+        retry = confirm["retry_tasks"] or ctx.decisions.confirm_retry(cid)
         if retry:
             if not confirm["retry_tasks"]:
                 ctx.archive.update(cid, confirm={**confirm, "retry_tasks": retry})
@@ -972,9 +978,9 @@ def _st_confirm(ctx: Ctx, cid: str) -> str:
 def _st_decide(ctx: Ctx, cid: str) -> str:
     """ACC-1 to ACC-4. A `decision.json` already written is kept (crash table)."""
     if ctx.archive.decision(cid) is None:
-        fields = ctx.decisions.decide(cid)
+        decision = ctx.decisions.decide(cid)
         ctx.backend.fault_point("decide:before_marker")
-        _end(ctx, cid, stage="decide", **fields)
+        _write_decision(ctx, cid, decision)
     flagged = ctx.archive.decision(cid)["outcome"] == "flagged"
     return "fresh" if flagged and ctx.config["run"]["kind"] != "setup" else "record"
 
@@ -1218,34 +1224,30 @@ def _require_fakes(cfg: dict) -> None:
                         "E5, the real proposer in E4)")
 
 
-def _make_context(run_dir: Path, archive: Archive, *, read_only: bool = False) -> Ctx:
-    """The run's backend, proposer and decisions. In E1 only the fakes exist (06 E1), so `loop.fake` is imported
-    here and only here (02 section 3). The scenario file is named by `DECORUM_FAKE_SCENARIO`; a command that
-    writes logs its SHA-256, so a resume on a changed scenario is visible. `read_only` (`status`) needs no
-    scenario."""
+def _make_context(run_dir: Path, archive: Archive) -> Ctx:
+    """The run's backend, proposer and decisions. Until E4 and E5 only the fakes exist, so `loop.fake` is imported
+    here and only here (02 section 3). The scenario file is named by `DECORUM_FAKE_SCENARIO`; its SHA-256 is
+    logged, so a resume on a changed scenario is visible. The decisions are always the real gates
+    (`decisions.GateDecisions`)."""
     cfg, st = archive.config(), archive.state()
     _require_fakes(cfg)
     from loop.fake.backend import FakeBackend
     from loop.fake.proposer import FakeProposer
     from loop.fake.scenario import SCENARIO_ENV, Scenario
-    from loop.fake.scripted import ScriptedDecisions
 
     log = Log(archive)
-    if read_only:
-        scenario = Scenario()
-    else:
-        try:
-            scenario = Scenario.from_env()
-        except LookupError as e:
-            raise Exit(ENV, str(e)) from e
-        log.event("scenario", path=os.environ[SCENARIO_ENV], sha256=_sha256(Path(os.environ[SCENARIO_ENV])))
+    try:
+        scenario = Scenario.from_env()
+    except LookupError as e:
+        raise Exit(ENV, str(e)) from e
+    log.event("scenario", path=os.environ[SCENARIO_ENV], sha256=_sha256(Path(os.environ[SCENARIO_ENV])))
     backend = FakeBackend(scenario, run_dir, kernel_sha256=st["kernel_sha256"], harness_commit=st["harness_commit"],
                           retry_infra=cfg["eval"]["retry_infra"], concurrency_total=cfg["eval"]["concurrency_total"],
                           lock_path=cfg["eval"]["lock_path"])
     return Ctx(run_dir=run_dir, tree=_tree(run_dir), archive=archive, config=cfg,
                dataset=load_dataset(_tree(run_dir), cfg["datasets"]["evolve"]), backend=backend,
                proposer=FakeProposer(scenario, cfg["proposer"]["isolation_level"]),
-               decisions=ScriptedDecisions(scenario, archive), log=log)
+               decisions=decisions.GateDecisions(archive, _tree(run_dir)), log=log)
 
 
 def _existing_archive(arg: str) -> Archive:
@@ -1414,7 +1416,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     """EA-38."""
     archive = _existing_archive(args.run)
     st, spend, cfg = archive.state(), archive.spend(), archive.config()
-    decisions = _make_context(archive.run_dir, archive, read_only=True).decisions
+    gate_decisions = decisions.GateDecisions(archive, _tree(archive.run_dir))
     current = st["current"] or "none"
     if st["current"] and (archive.candidates_dir / st["current"] / "meta.json").exists():
         current += f" ({archive.get(st['current'])['stage']})"
@@ -1426,7 +1428,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     for cid in st["flagged"]:
         meta = archive.get(cid)
         pending = " (fresh pass pending)" if cid in st["fresh_pending"] else ""
-        flagged.append(f"{cid} {meta['version_name']} score {decisions.score(cid)}{pending}")
+        flagged.append(f"{cid} {meta['version_name']} score {gate_decisions.score(cid)}{pending}")
     lines.append("flagged: " + "; ".join(flagged))
     total, cap, reserved = spend["total_usd"], st["run_cap_usd"], spend["reserved_final_usd"]
     rounds_left = cfg["budget"]["rounds_usd"] - archive.spent(ROUND_BUCKETS)
@@ -1475,6 +1477,43 @@ def cmd_raise_cap(args: argparse.Namespace) -> int:
     return OK
 
 
+def cmd_readjudicate(args: argparse.Namespace) -> int:
+    """EA-8: rebuild the inputs of `decide` from disk, decide again and print every difference from the stored
+    `decision.json`, which is never rewritten. Exit 0 either way; the printout says whether anything differs."""
+    archive = _existing_archive(args.run)
+    cid = args.candidate
+    stored = archive.decision(cid) if (archive.candidates_dir / cid / "meta.json").exists() else None
+    if stored is None:
+        raise Exit(ENV, f"{cid} has no decision.json")
+    if archive.get(cid)["parent"] is None:
+        print(f"{cid}: {stored['outcome']} in {stored['stage']} has no parent and nothing to adjudicate")
+        return OK
+    reason = stored["outcome"].split(":", 1)[1] if stored["outcome"].startswith("void:") else None
+    host_void = (reason, stored["stage"]) if reason in decisions.HOST_VOIDS else None
+    again = decisions.GateDecisions(archive, _tree(archive.run_dir)).decide(cid, host_void)
+    skip = {"schema_version", "decided_at", "id"}
+    differences = [f"{key}: stored {json.dumps(stored.get(key))}, now {json.dumps(again.get(key))}"
+                   for key in sorted((set(stored) | set(again)) - skip) if stored.get(key) != again.get(key)]
+    print(f"{cid}: {stored['outcome']}: " + ("no difference" if not differences else
+                                             f"{len(differences)} difference(s)"))
+    for line in differences:
+        print(f"  {line}")
+    return OK
+
+
+def cmd_promote(args: argparse.Namespace) -> int:
+    """02 section 10, EA-33 to EA-35 (`loop/promote.py`): a failed precondition or git error exits 2 and changes
+    nothing; a repeat is a no-op that records `promotion.state: done`."""
+    with _locked_archive(args.run) as archive:
+        try:
+            line = promote.promote(archive, _tree(archive.run_dir), args.candidate)
+        except promote.PromoteError as e:
+            raise Exit(ENV, str(e)) from e
+        Log(archive).event("promote", candidate=args.candidate, commit=archive.get(args.candidate)["promotion"]["commit"])
+        print(line)
+    return OK
+
+
 def cmd_release_hold(args: argparse.Namespace) -> int:
     """EA-46: the only way a hold is cleared."""
     reason = (args.reason or "").strip()
@@ -1509,6 +1548,9 @@ def _parser() -> argparse.ArgumentParser:
     raise_cap.add_argument("--usd", type=float, required=True)
     raise_cap.add_argument("--reason")
     command("release-hold", cmd_release_hold, "clear a hold").add_argument("--reason")
+    command("readjudicate", cmd_readjudicate, "decide a candidate again from disk (EA-8)").add_argument("candidate")
+    command("promote", cmd_promote, "commit a flagged candidate on evolver/main (02 section 10)").add_argument(
+        "candidate")
     return parser
 
 

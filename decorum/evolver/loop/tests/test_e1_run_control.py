@@ -10,7 +10,7 @@ import threading
 import time
 
 from conftest import FIXTURES, LOOP_FIXTURES
-from e1_support import NEVER, TASKS, Env, config, ready, scenario
+from e1_support import BASE_SCENARIO, NO_ACTIVATION, NEVER, TASKS, Env, config, ready, scenario
 from loop import evolve, hashes
 from loop.archive import Archive
 from loop.backend import EvalRequest, host_lock
@@ -105,7 +105,7 @@ def test_q_e1_9_init_refusals_leave_nothing(tmp_path, monkeypatch):
 def test_q_e1_9_stops(tmp_path, monkeypatch):
     """Q-E1-9, EA-2, EA-27: `max_full_passes`, `max_rounds` and a STOP file each write state.stop with their
     reason and leave no candidate in progress; six rejections in a row do not stop the run."""
-    rejected = scenario(rounds=[{"canary": "rejected:canary_no_activation"}])
+    rejected = scenario(versions={**BASE_SCENARIO["versions"], "*": {"activation": NO_ACTIVATION}})
     env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 7}), rejected, run="rejections")
     assert env.evolve("run") == 0
     assert [env.meta(f"c{i:03d}")["outcome"] for i in range(1, 8)] == ["rejected:canary_no_activation"] * 7
@@ -201,7 +201,7 @@ def test_q_e1_13_model_change_sets_a_hold(tmp_path, monkeypatch, capsys):
     hold = env.state()["hold"]
     assert hold["reason"] == "model_changed" and "full-1" in hold["detail"]
     assert env.meta("c001")["sentinel"] is not None  # the full state finished
-    assert env.meta("c001")["stage"] == "fresh" and env.meta("c001")["status"] == "in_progress"
+    assert env.meta("c001")["stage"] == "confirm" and env.meta("c001")["status"] == "in_progress"
     assert env.evolve("run") == evolve.HOLD and len(env.fingerprints()) == 5
 
     assert env.evolve("release-hold") == evolve.ENV
