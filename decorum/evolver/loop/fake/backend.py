@@ -521,9 +521,8 @@ def cli_request(args: argparse.Namespace, out: Path, tasks: tuple[str, ...] | No
                        concurrency=args.concurrency, max_cost_usd=args.max_cost_usd,
                        version_sha256=hashes.hash_version(Path(args.version)), tasks=tasks,
                        abort_after_invalid=args.abort_after_invalid, attempts=args.attempts, resume=args.resume,
-                       mode=getattr(args, "mode", "forum"),
-                       rule_modes=tuple(tuple(e.split("=", 1)) for e in getattr(args, "rule_mode", None) or ())
-                       or (("all", "enforce"),))
+                       mode=args.mode,
+                       rule_modes=tuple(tuple(e.split("=", 1)) for e in args.rule_mode) or (("all", "enforce"),))
 
 
 if __name__ == "__main__":

@@ -7,12 +7,13 @@ Status: open; needed before signature 2 of the pre-registration (05 section 18).
 07 Q-E2-22 requires that, with a true effect of zero, at most 6% of the test's intervals exclude zero. The
 pre-registered interval of 05 section 11 is the two-sided 95% percentile interval of the paired bootstrap over
 30 tasks (10,000 resamples). The MDE simulation (`loop/tests/sim/mde.py`, the analysis code of `finalists.py`
-itself, 30 tasks drawn from `reference_model.yaml`, 2,000 simulated tests, seed 20261201) measures:
+itself, 30 tasks drawn from `reference_model.yaml`, seed 20261201) has two independent null samples of 2,000
+simulated tests per design, one from each effect model's run (the null itself, no effect, is the same in both):
 
-| Design | Intervals excluding zero, either direction | Intervals above zero (the only exclusion that can make a comparison "shown" for the winner) |
+| Design | Excluding zero, either direction: diffuse run / sparse run / pooled (4,000) | Above zero (the only exclusion that can make a comparison "shown" for the winner): diffuse / sparse / pooled |
 |---|---|---|
-| Full protocol, 3 passes per arm | 7.3% | 3.5% |
-| Pilot, 2 passes per arm | 5.8% | 2.8% |
+| Full protocol, 3 passes per arm | 7.30% / 7.95% / 7.63% | 3.50% / 4.05% / 3.78% |
+| Pilot, 2 passes per arm | 5.80% / 5.45% / 5.63% | 2.75% / 2.30% / 2.53% |
 
 The code is right: a percentile bootstrap of a mean on 30 tasks is known to be too narrow (it uses the plug-in
 variance and normal-like quantiles where a t quantile with 29 degrees of freedom applies), which gives about 7%
@@ -23,12 +24,17 @@ or switched.
 
 ## Option A: amend 07 to the measured calibration and keep the pre-registered interval
 
-07 Q-E2-22 would state the measured rates and keep a bound that the pre-registered interval meets, for example
-"at most 8% two-sided and at most 5% above zero", with the figures above recorded in the pre-registration. The
-protocol, the analysis code and the MDE figures stay as they are. The cost is a two-sided error rate of about 7%
+07 Q-E2-22 would state the measured rates and keep a bound that the pre-registered interval meets with margin
+over the Monte Carlo error: "at most 9% two-sided and at most 5% above zero", with the figures above recorded in
+the pre-registration. How the bound was chosen: the exact (Clopper-Pearson) 99% one-sided upper confidence bound
+of the pooled full-design rate over the 4,000 null runs, rounded up to a whole percent: 305 of 4,000 two-sided
+gives 8.66%, so 9%; 151 of 4,000 above zero gives 4.54%, so 5%. The pilot's bounds (6.53% and 3.16%) lie below
+both. A rerun of the simulation with another seed then fails only if the interval is worse than measured, not by
+chance. The
+protocol, the analysis code and the MDE figures stay as they are. The cost is a two-sided error rate of about 7.6%
 for each single comparison read as "shown" or "not shown" (XP-28). The primary analysis (XP-37) is less
 affected than that figure suggests: it needs all three intervals above zero, and each lies above zero by chance
-only about 3.5% of the time.
+only about 3.8% of the time.
 
 ## Option B: change the interval in 05 before signature 2
 
@@ -41,8 +47,8 @@ bootstrap-t needs care here: with many tasks that never vary, many resamples hav
 
 ## Recommendation
 
-Option A. The claim is decided by intervals above zero (XP-37), whose rate under no effect is 3.5% and 2.8%,
-inside 5%. The percentile bootstrap is what was reviewed and agreed, and the test is already underpowered: a
+Option A. The claim is decided by intervals above zero (XP-37), whose rate under no effect is 3.8% and 2.5%
+(pooled), inside 5%. The percentile bootstrap is what was reviewed and agreed, and the test is already underpowered: a
 wider interval would raise the MDE further. If the owner wants each single comparison calibrated at 5%
 two-sided, Option B with the widened percentile interval is the simpler of the two, and the MDE run takes about
 20 minutes on 4 workers to repeat.

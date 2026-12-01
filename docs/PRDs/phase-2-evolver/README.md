@@ -137,8 +137,8 @@ rulebook by a large margin", or it can report "not detected". It cannot support 
 fixed topologies. The minimum detectable effect is quoted with its label: 11 points at 3 passes and 14 in the
 pilot by the design-review approximation (one-sided 5%, no effect heterogeneity; optimistic); about 14 to 18
 and about 17 to 21 by an independent check with the pre-registered two-sided bootstrap; and the figures step E2
-computed with the real analysis code, which replace the others: about 18 and 21 points with sparse fixes, about
-13 and 16 with diffuse effects. The acceptance figures of
+computed with the real analysis code, which are the ones used, with the two earlier sets still quoted beside
+them: about 18 and 21 points with sparse fixes, about 13 and 16 with diffuse effects. The acceptance figures of
 the design review (11% false accept, 58% and 73% power, 2% for a harmful change) are a design-review
 simulation, not reproduced; E2's figures replace them. The pilot is a deviation from the agreed protocol that
 the owner must sign, and it has a substantial chance of flagging nothing.

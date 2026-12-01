@@ -380,20 +380,20 @@ exist, and each is quoted with its label wherever the MDE is stated:
 | Computed in E2 with the real analysis code (XP-40), sparse fixes (a share of tasks goes to p = 0.9) | | about 21 | about 18 | |
 | The same, diffuse effects (a logit shift with a per-task spread) | | about 16 | about 13 | |
 
-- **XP-40 MDE from E2.** Step E2 computes the MDE with the real analysis code of `finalists.py` (the
-  two-sided paired bootstrap of this section, 30 tasks, 3 passes per arm, and the pilot's 2), on task models
-  from `reference_model.yaml`, with effects that differ between tasks (`06` WE2.11; `07` Q-E2-22). That
-  figure replaced the placeholder "<MDE from E2>" here, in sections 13, 17 and 19, and in the other documents,
-  before signature 2 of the pre-registration (section 18). E2 has computed it
-  (`loop/tests/sim/reports/mde.json`; seed 20261201, 2,000 simulated tests per effect and design, 10,000
-  resamples, the `mde` block of `reference_model.yaml`). The figure depends on how the effect is spread over
-  tasks, so two are stated, each with its model, the conservative one first. **Sparse fixes** (a share of the
-  tasks below p = 0.9 goes to p = 0.9, the shape of the reference model's fix-2 and fix-3): 17.9 points at 3
-  passes and 21.3 at 2, quoted as about 18 and about 21. **Diffuse effects** (a logit shift with a per-task
-  spread of 1.0 on the logit scale): 13.4 and 15.9, quoted as about 13 and about 16. With no effect, the share
-  of intervals that exclude zero in either direction is 7.3% and 5.8% (sparse runs: 8.0% and 5.5%); the share
-  above zero is 3.5% and 2.8% (4.1% and 2.3%). The full design therefore exceeds the 6% calibration bound of
-  `07` Q-E2-22; the owner decides (`docs/PRDs/status/handover/owner-decision-mde-calibration.md`).
+- **XP-40 MDE from E2.** Step E2 computes the MDE with the real analysis code of `finalists.py` (the two-sided
+  paired bootstrap of this section, 30 tasks, 3 passes per arm, and the pilot's 2), on task models from
+  `reference_model.yaml`, with effects that differ between tasks (`06` WE2.11; `07` Q-E2-22). That figure replaced
+  the placeholder "<MDE from E2>" here, in sections 13, 17 and 19, and in the other documents, before signature 2
+  of the pre-registration (section 18). E2 has computed it (`loop/tests/sim/reports/mde.json`; seed 20261201,
+  2,000 simulated tests per effect and design, 10,000 resamples, the `mde` block of `reference_model.yaml`). The
+  figure depends on how the effect is spread over tasks, so two are stated, each with its model, the conservative
+  one first. **Sparse fixes** (a share of the tasks below p = 0.9 goes to p = 0.9, the shape of the reference
+  model's fix-2 and fix-3): 17.9 points at 3 passes and 21.3 at 2, quoted as about 18 and about 21. **Diffuse
+  effects** (a logit shift with a per-task spread of 1.0 on the logit scale): 13.4 and 15.9, quoted as about 13
+  and about 16. With no effect, the share of intervals that exclude zero in either direction is 7.3% and 5.8%
+  (sparse runs: 7.95% and 5.45%; pooled 7.6% and 5.6%); the share above zero is 3.5% and 2.75% (4.05% and 2.3%;
+  pooled 3.8% and 2.5%). The full design therefore exceeds the 6% calibration bound of `07` Q-E2-22; the owner
+  decides (`docs/PRDs/status/handover/owner-decision-mde-calibration.md`).
 
 Rules of reporting:
 

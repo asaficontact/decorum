@@ -43,7 +43,7 @@ from loop import hashes
 from loop import select as selection
 from loop.archive import (BUCKETS, ROUND_BUCKETS, Archive, money, read_json, trial_cost, utc_now, write_json_atomic,
                           write_text_atomic)
-from loop.backend import Backend, EvalRequest, EvalResult, trial_models
+from loop.backend import Backend, EvalRequest, EvalResult, models_changed, trial_models
 
 OK, CRASH, ENV, CAP, HOLD = 0, 1, 2, 3, 4
 SCHEMA_VERSION = 1
@@ -471,10 +471,11 @@ def run_window(backend: Backend, requests: Sequence[EvalRequest],
     """One VALIDATION or TEST window (EA-28, XP-21): `Backend.evaluate_window`, whose command lines carry each
     request's mode and rule modes (05 XP-22: no `--tasks`, no `--abort-after-invalid`, never `--allow-unlocked`).
     A window that would exceed `eval.concurrency_total` is refused (EA-52)."""
-    try:
-        return backend.evaluate_window(list(requests), on_progress)
-    except ValueError as e:
-        raise FinalistsError(ENV, f"window refused (EA-52): {e}") from e
+    total = sum(r.concurrency for r in requests)
+    if total > backend.concurrency_total:
+        raise FinalistsError(ENV, f"window refused: concurrency {total} exceeds eval.concurrency_total "
+                                  f"{backend.concurrency_total} (EA-52)")
+    return backend.evaluate_window(list(requests), on_progress)
 
 
 # ============================================================================================ the run
@@ -558,24 +559,12 @@ def refuse(run: Run, command: str) -> None:
 
 
 def _charge(run: Run, req: EvalRequest, trials: list[dict], label: str | None, *, final: bool) -> None:
-    """EA-18, EA-20, EA-24: the call's ledger entry `<owner>:<bucket>:1`, rewritten as its `results.json` grows. The
-    owner is the finalist id (VALIDATION) or the arm name (TEST), which stands in the `candidate` field (02
-    section 5.7). A trial whose cost cannot be read is charged the fallback, as the loop does."""
-    if not trials:
-        return
-    fallback = run.config["eval"]["fallback_trial_cost_usd"]
-    readable = [t.get("cost_usd") if isinstance(t.get("cost_usd"), (int, float))
-                and not isinstance(t.get("cost_usd"), bool) else None for t in trials]
-    costs = [trial_cost({"cost_usd": usd}, label, fallback) for usd in readable]
-    estimated = sum(source == "estimate" for _, source in costs)
-    owner = req.candidate
-    entry = {"id": f"{owner}:{req.bucket}:1", "bucket": req.bucket, "candidate": owner,
-             "usd": sum(usd for usd, _ in costs), "source": "estimate" if estimated == len(trials) else "results",
-             "trials": len(trials), "estimated_trials": estimated, "ref": run.rel(req.out / "results.json")}
-    run.archive.charge(entry)
-    if final:
-        run.event("charge", candidate=owner, entry=entry["id"], usd=money(entry["usd"]), source=entry["source"],
-                  trials=len(trials), estimated_trials=estimated)
+    """EA-18, EA-20, EA-24: the loop's own `evolve._charge_trials` (the run stands in for its context). The entry
+    is `<owner>:<bucket>:1`: the owner is the finalist id (VALIDATION) or the arm name (TEST), in the `candidate`
+    field (02 section 5.7); `call_number` of an out folder without `-<n>` is 1."""
+    from loop.evolve import _charge_trials
+
+    _charge_trials(run, req.candidate, req, trials, label, final=final)
 
 
 def _charge_call(run: Run, result: EvalResult) -> None:
@@ -606,7 +595,7 @@ def _entry_usd(run: Run, owner: str, bucket: str) -> float:
     return sum(e["usd"] for e in run.archive.spend()["entries"] if e["id"] == entry_id)
 
 
-def _launch(run: Run, requests: list[EvalRequest]) -> list[EvalResult]:
+def _launch(run: Run, requests: list[EvalRequest], *, retry_under_hold: bool = True) -> list[EvalResult]:
     """Start the calls in one window, then give each crashed call one `--resume` call (EA-17, EA-42); a call that
     fails again keeps the status `crash`. Every call is charged and logged."""
     def progress(req: EvalRequest, results: dict) -> None:
@@ -616,7 +605,7 @@ def _launch(run: Run, requests: list[EvalRequest]) -> list[EvalResult]:
     for result in results:
         _after_call(run, result)
     crashed = [i for i, r in enumerate(results) if r.status == "crash"]
-    if crashed:
+    if crashed and (retry_under_hold or run.state()["hold"] is None):  # VALIDATION stops under a hold (EA-46)
         baseline = tuple(run.state()["models_baseline"])
         retries = [replace(results[i].request, resume=True, models_baseline=baseline) for i in crashed]
         for i, again in zip(crashed, run_window(run.backend, retries, progress)):
@@ -719,7 +708,7 @@ def run_validation(run: Run, finalists: Sequence[str]) -> dict[str, list[dict]]:
                                       "(EA-41); the owner may raise-cap")
         caps = window_caps(left, [cfg["budget"]["stage_caps_usd"]["validation_arm"]] * len(todo))
         todo = [replace(r, max_cost_usd=cap) for r, cap in zip(todo, caps)]
-        launched = _launch(run, todo)
+        launched = _launch(run, todo, retry_under_hold=False)
         hold = run.state()["hold"]
         if hold is not None:
             raise FinalistsError(HOLD, f"VALIDATION: the hold {hold['reason']} was set ({hold['detail']}); no plan is "
@@ -1030,7 +1019,7 @@ WORDING = {
     "not supported": "The claim is not supported by this experiment.",
     ("C1", "above zero"): "The evolved rulebook passed more held-out tasks than the base",
     ("C1", "includes zero"): "No difference between the evolved rulebook and the base was detected. The test could "
-                             "detect about {mde} points; smaller effects are not excluded",
+                             "detect about {mde}; smaller effects are not excluded",
     ("C1", "below zero"): "The evolved rulebook passed fewer held-out tasks than the base",
     ("C2", "above zero"): "The evolved rulebook beat one hand-written fixed rulebook",
     ("C2", "includes zero"): "The evolved rulebook was not shown to beat a hand-written fixed rulebook",
@@ -1071,14 +1060,16 @@ def mde_figure(mde: Mapping, model: str, design: str):
 
 
 def mde_text(mde: Mapping, design: str) -> str:
-    """The MDE as the documents quote it: the conservative (sparse) figure first, each with its effect model."""
-    parts = [(mde_figure(mde, m, design), label) for m, label in MDE_MODELS]
-    if parts[0][0] is None:
-        return "<MDE from E2>"
-    text = f"{parts[0][0]} ({parts[0][1]})"
-    if parts[1][0] is not None:
-        text += f", or about {parts[1][0]} with {parts[1][1]}"
-    return text
+    """The MDE as 05 section 13 words it: "<sparse> points if the gain is concentrated on a few tasks, or about
+    <diffuse> if it is spread over many", from the simulation report's two effect models."""
+    sparse, diffuse = (mde_figure(mde, m, design) for m, _ in MDE_MODELS)
+    if sparse is None and diffuse is None:
+        return "<MDE from E2> points"
+    if diffuse is None:
+        return f"{sparse} points"
+    if sparse is None:
+        return f"{diffuse} points"
+    return f"{sparse} points if the gain is concentrated on a few tasks, or about {diffuse} if it is spread over many"
 
 
 XP36_LIMITS = [
@@ -1183,7 +1174,8 @@ def _spend_summary(run: Run) -> dict:
 
 def model_changes(run: Run, plan: Mapping | None) -> list[tuple[str, int, list[str]]]:
     """05 section 14: a returned model id that changed during the test window, per arm and pass: the distinct ids
-    of the trials' session files of that pass (`backend.trial_models`) against `state.models_baseline`."""
+    of the trials' session files of that pass (`backend.trial_models`), judged by the same rule as the call's
+    fingerprint (`backend.models_changed`: within `state.models_baseline` and equal to what the arm requested)."""
     baseline = set(run.state().get("models_baseline") or [])
     if plan is None or not baseline:
         return []
@@ -1197,7 +1189,7 @@ def model_changes(run: Run, plan: Mapping | None) -> list[tuple[str, int, list[s
             models: set[str] = set()
             for trial in entry.get("trials", []):
                 models |= trial_models(trial["trial_dir"])
-            if models and models != baseline:
+            if models_changed(models, baseline, results.get("models"), results.get("mode", arm["mode"])):
                 out.append((arm["name"], entry["attempt"], sorted(models)))
     return out
 
@@ -1485,11 +1477,12 @@ def _analyse_test(run: Run, plan: Mapping, out: Path, files: dict, *, seed, resa
                 tail = (f"The search therefore pays for itself after about "
                         f"{search_usd / ((ns - 1) * base_cost):.0f} tasks, where c is the base's cost per trial "
                         f"(${base_cost:.2f}); below that number, repeated attempts with a perfect selector are cheaper.")
-            elif base_cost > 0:
+            elif base_cost > 0 and n_used > 1:
                 tail = (f"The search therefore pays for itself after fewer than about "
                         f"{search_usd / ((n_used - 1) * base_cost):.0f} tasks (c = ${base_cost:.2f} per trial).")
             else:
-                tail = "The base's cost per trial is zero here, so no break-even number can be given."
+                tail = ("No break-even number can be given: the base's cost per trial is zero here, or only one "
+                        "attempt per task was measured.")
             statement = (f"The search cost ${search_usd:.2f}. The winner's pass@1 on TEST was {100 * winner_p1:.1f}%. "
                          f"The base's {BOUND_LABEL} {reach}. {tail}")
         _csv(out / "oracle.csv", ["N", "bound_pp", "label", "winner_pass_at_1_pp", "n_star"],
