@@ -56,6 +56,8 @@ BASE_VERSION = "v000-base"
 
 VERSION_NAME = re.compile(r"v[0-9]{3}-[a-z0-9-]+")  # contracts/layouts.md section 1.2
 CANDIDATE_ID = re.compile(r"c[0-9]{3}")
+DRY_RUN_ID = "dry-run"  # the setup check's agent dry run (05 section 5 (b1)): a workspace, never a candidate
+WORKSPACE_ID = re.compile(r"c[0-9]{3}|dry-run")  # who may have a workspace: a candidate, or the dry run
 RUN_ID = re.compile(r"[a-z0-9][a-z0-9-]*")  # run.slug pattern (02 section 5.1); also a Docker name part
 HOOK_REQUEST = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.md")
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
@@ -184,7 +186,7 @@ class Workspace:
 
 def workspace_path(src: Sources, cid: str) -> Path:
     _check_name(RUN_ID, src.run_id, "run id")
-    _check_name(CANDIDATE_ID, cid, "candidate id")
+    _check_name(WORKSPACE_ID, cid, "workspace id (a candidate id, or the dry run's)")
     return src.root.resolve() / src.run_id / cid
 
 

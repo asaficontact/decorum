@@ -1,9 +1,7 @@
 """Shared set-up of the E7 and E8 command tests (07 Q-E7-2, Q-E7-5, Q-E7-8, Q-E8-1, Q-E8-4, Q-E8-6).
 
-- `main(argv)`: `evolve.py`'s command line with the new commands of this branch (`setup-check`, `handover`,
-  `audit`, `preflight`) and the order gate at its two call sites, as the integrator wires them into `evolve.py`
-  (see `loop/order_gate.py`). Until then the gate is put in front of `run_noise` and `run_rounds`, which is where
-  the paid work of `noise` and `run` starts; once `evolve.py` carries the wiring this becomes `evolve.main`.
+- `main(argv)`: `evolve.main`, which carries the commands `setup-check`, `handover`, `audit`, `preflight` and the
+  order gate at its two call sites (`cmd_noise`, `cmd_run`; see `loop/order_gate.py`).
 - A temporary tree (`e1_support.make_tree`) with what the gates and the setup run read: the tag `phase1-m6a`,
   `splits.lock.json`, `setup-3.json`, stand-in `check.sh` and `new_version.sh`, the dry-run task text, and
   `preregistration.md` built from `preregistration-template.md` with the signature blocks filled or left empty.
@@ -11,79 +9,25 @@
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import os
 import shutil
 import subprocess
-from contextlib import contextmanager
 from pathlib import Path
 
 import yaml
 
 from conftest import EVOLVER, LOOP_FIXTURES, REPO_ROOT
 from e1_support import GIT_ENV, GIT_ID, Env, config
-from loop import audit, evolve, handover, order_gate, preflight, setup_check
+from loop import evolve, order_gate, setup_check
 
 TEMPLATE = REPO_ROOT / "docs" / "PRDs" / "phase-2-evolver" / "preregistration-template.md"
 DRY_RUN = REPO_ROOT / "docs" / "PRDs" / "status" / "handover" / "dry-run-task.md"
 SETUP_YAML = yaml.safe_load((EVOLVER / "loop" / "configs" / "setup.yaml").read_text())
 
 
-def parser() -> argparse.ArgumentParser:
-    """`evolve._parser()` plus the commands of this branch, as the integrator adds them."""
-    p = evolve._parser()
-    commands = next(a for a in p._actions if isinstance(a, argparse._SubParsersAction))
-
-    def command(name: str, func, help_text: str) -> argparse.ArgumentParser:
-        sub = commands.add_parser(name, help=help_text)
-        sub.add_argument("--run", required=True, help="run id, or the path of the run folder")
-        sub.set_defaults(func=func)
-        return sub
-
-    setup_check.add_arguments(command("setup-check", setup_check.cmd_setup_check, "the setup check (05 section 5)"))
-    command("handover", handover.cmd_handover, "the noise run's hand-over bundle for phase 1 (05 XP-12)")
-    command("audit", audit.cmd_audit, "audit of the archive and the ledger (Q-E8-4)")
-    command("preflight", preflight.cmd_preflight, "the free pre-flight checks before the noise run (Q-E8-1)")
-    return p
-
-
-@contextmanager
-def gated():
-    """The order gate in front of the paid work of `noise` and `run` (the integrator's call sites)."""
-    real_noise, real_rounds = evolve.run_noise, evolve.run_rounds
-
-    def noise(ctx):
-        if refusal := order_gate.refusal(ctx.tree, ctx.config, "noise"):
-            raise evolve.Exit(evolve.ENV, refusal)
-        return real_noise(ctx)
-
-    def rounds(ctx, limit):
-        if refusal := order_gate.refusal(ctx.tree, ctx.config, "run"):
-            raise evolve.Exit(evolve.ENV, refusal)
-        return real_rounds(ctx, limit)
-
-    evolve.run_noise, evolve.run_rounds = noise, rounds
-    try:
-        yield
-    finally:
-        evolve.run_noise, evolve.run_rounds = real_noise, real_rounds
-
-
-def main(argv: list[str]) -> int:
-    try:
-        args = parser().parse_args(argv)
-    except SystemExit as e:
-        return int(e.code or 0)
-    with gated():
-        try:
-            return args.func(args)
-        except evolve.Exit as e:
-            if e.message:
-                import sys
-                print(f"evolve.py {args.command}: {e.message}", file=sys.stderr)
-            return e.code
+main = evolve.main  # the commands and the order gate are wired into evolve.py
 
 
 # --------------------------------------------------------------------------------------------- the tree
@@ -184,6 +128,8 @@ def setup_env(root: Path, monkeypatch, **sections) -> Env:
     """An initialised setup run `runs/setup` on the fakes, with `setup-3`."""
     env = Env(root, monkeypatch, setup_config(root, **sections), run="setup")
     setup3(env.tree)
+    for name in ("check.sh", "new_version.sh"):  # committed at the lock commit for the workspace's export (EA-47);
+        (env.tree / "decorum" / "evolver" / name).unlink()  # absent from the checkout until `gate_scripts`
     assert evolve.main(["init", "--run", str(env.run_dir), "--config", str(env.config_path)]) == 0
     return env
 

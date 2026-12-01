@@ -52,7 +52,8 @@ from typing import Protocol
 
 import yaml
 
-from loop import dataset_file, decisions, digest, finalists, hashes, promote, workspace
+from loop import (audit, dataset_file, decisions, digest, finalists, handover, hashes, order_gate, preflight, promote,
+                  setup_check, workspace)
 from loop import proposer as proposer_lib
 from loop.archive import (ROUND_BUCKETS, Archive, call_number, money, read_json, trial_cost, utc_now,
                           write_json_atomic, write_text_atomic)
@@ -1621,6 +1622,8 @@ def cmd_noise(args: argparse.Namespace) -> int:
                 return _stop_exit(st["stop"]["reason"])
             ctx.archive.update_state(stop=None)
             ctx.log.event("stop_cleared", reason="budget")
+        if refusal := order_gate.refusal(ctx.tree, ctx.config, "noise"):
+            raise Exit(ENV, refusal)
         ctx.archive.update_state(phase="noise")
         run_noise(ctx)
         return OK
@@ -1646,6 +1649,8 @@ def cmd_run(args: argparse.Namespace) -> int:
                         "always-passed tasks (at least 2 and 5, 05 XP-13); the base is the result")
             _stop(ctx, "noise_remedy")
             return OK
+        if refusal := order_gate.refusal(ctx.tree, ctx.config, "run"):
+            raise Exit(ENV, refusal)
         ctx.archive.update_state(phase="rounds")
         return run_rounds(ctx, args.rounds)
 
@@ -1797,6 +1802,10 @@ def _parser() -> argparse.ArgumentParser:
     command("finalists", finalists.cmd_finalists, "VALIDATION of the finalists and the plan of the test (05 XP-16)")
     command("test", finalists.cmd_test, "the single TEST window (05 XP-21)")
     command("report", finalists.cmd_report, "the tables and figures of 05 section 16")
+    setup_check.add_arguments(command("setup-check", setup_check.cmd_setup_check, "the setup check (05 section 5)"))
+    command("handover", handover.cmd_handover, "the noise run's hand-over bundle for phase 1 (05 XP-12)")
+    command("audit", audit.cmd_audit, "audit of the archive and the ledger (Q-E8-4)")
+    command("preflight", preflight.cmd_preflight, "the free pre-flight checks before the noise run (Q-E8-1)")
     command("readjudicate", cmd_readjudicate, "decide a candidate again from disk (EA-8)").add_argument("candidate")
     command("promote", cmd_promote, "commit a flagged candidate on evolver/main (02 section 10)").add_argument(
         "candidate")
