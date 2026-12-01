@@ -1,0 +1,377 @@
+{
+  "decorum_version": "0.1.0",
+  "mode": "peer-review",
+  "rulebook": {
+    "name": "base-0",
+    "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced. (budget set for this run: max_live_workers=4, usd_per_trial=10)",
+    "visibility": "all",
+    "posting": "all",
+    "workspace": "shared",
+    "closing": "self",
+    "authority": "manager",
+    "budget": {
+      "usd_per_trial": 10,
+      "max_live_workers": 4,
+      "max_workers_total": 6,
+      "min_workers_total": 3,
+      "wall_clock_sec": 2880
+    },
+    "norms": ""
+  },
+  "models": {
+    "authority": "moonshotai/kimi-k2.7-code",
+    "worker": "moonshotai/kimi-k2.7-code",
+    "authority_thinking": "medium",
+    "worker_thinking": "medium"
+  },
+  "repo": "/app",
+  "started_at": "2026-10-30T17:11:45.074Z",
+  "ended_at": "2026-10-30T17:24:03.336Z",
+  "duration_sec": 738.3,
+  "end_reason": "signal",
+  "base_sha": "c1f873b302b47548a508c7fcc403942db43ea690",
+  "final_sha": "c1f873b302b47548a508c7fcc403942db43ea690",
+  "auto_committed": false,
+  "commit_policy": "leave",
+  "commits_undone": 0,
+  "cost_usd": 3.2414147900000003,
+  "tokens": {
+    "input": 356329,
+    "output": 139419,
+    "cache_read": 12343296,
+    "cache_write": 0
+  },
+  "llm_calls": 349,
+  "authority_wakes": 0,
+  "agents": [
+    {
+      "name": "creator1",
+      "role": "creator",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thinking": "medium",
+      "cwd": "/tmp/decorum-work/worktrees/creator1",
+      "branch": "decorum/creator1",
+      "session_file": "sessions/creator1/2026-10-30T17-11-46-417Z_01a18dcb-cdf0-768d-aaf5-bc0087df301b.jsonl",
+      "usage": {
+        "input": 87700,
+        "output": 35658,
+        "cacheRead": 2767104,
+        "cacheWrite": 0,
+        "costUsd": 0.7516967600000002,
+        "llmCalls": 85,
+        "compactions": 0
+      },
+      "assignment": {
+        "thread": "T1",
+        "persona": "",
+        "instructions": "A code repository is available in the `/tmp/decorum-work/worktrees/creator1` directory. Your task is to implement the changes necessary to satisfy the following Pull Request (PR) description:\n\n<pr_description>\n\n## Title: Privileges do not declare their type, so nothing that exposes them can tell one kind from another\n\n### Description\nPrivileges do not declare what kind of privilege they are. Nothing in the privilege data says that finding a category is a viewing privilege or that moderating is a moderation one, so the responses that expose privilege data carry no type information and neither do the cells rendered for each privilege. Copying privileges from one category to another is driven by numeric ranges over the privilege list, so which privileges a copy covers depends on their position rather than on what they are, and adding or reordering a privilege silently changes it. A plugin that registers an extra privilege through the initialization hook has no way to declare a category for it.\n\n## Requirements\n\n- The template helper that renders privilege state cells must accept a third argument mapping each privilege name to its type category, in addition to the member identifier and the per-privilege state map it already receives.\n- Each privilege cell rendered by the template helper must include a `data-type` attribute whose value is the type looked up for that privilege from the supplied types map, placed after the existing `data-privilege` (privilege name) and `data-value` (privilege boolean state) attributes.\n- Every privilege defined in the internal category and global privilege mappings must declare a `type` that is one of `viewing`, `posting`, `moderation` or `other`.\n- In the category mapping, the find/access-category/access-topics privileges must be `viewing`; the view-deleted, purge and moderate privileges must be `moderation`; and the remaining topic/post creation, reply, schedule, tag, edit, history, delete and vote privileges must be `posting`.\n- In the global mapping, the content/user/tag/group search-and-view and local-login privileges must be `viewing`; the chat, upload, signature, invite and group-creation privileges must be `posting`; and the ban, mute and view-users-info privileges must be `moderation`.\n- Every privilege in the internal admin mapping must instead carry the type `admin`, since the viewing/posting/moderation/other categories do not apply to admin privileges.\n- Once a privilege module finishes initializing, every entry of its privilege map that carries no explicit type must have the type `other`, including an entry that a listener of that module's initialization hook contributed without one.\n- The category and global privilege modules must each expose a `getType` method that takes a privilege name and returns its type category string.\n- The category privilege module must also expose a `getPrivilegesByFilter` method that takes a filter and returns the names of all category privileges in their original insertion order when that filter is falsy, and only the names whose type matches it, still in insertion order, when a type string is given.\n- Responses that expose privilege data, including the category-specific, global and admin privilege payloads, must include a `labelData` array holding one entry per privilege in the privilege mapping's insertion order, each entry carrying a `label` field with the display string associated with the privilege and a `type` field with its type category.\n- In those responses, each individual member entry of the `users` list and each individual member entry of the `groups` list must carry its own `types` object next to the `privileges` map that entry already carries.\n- Each of those per entry `types` objects must hold one key for every privilege present in that same entry's `privileges` map, spelled exactly as that map spells it, so a user entry is keyed by the bare privilege name and a group entry by the `groups:` prefixed name, and each key must map to the type category of that privilege.\n- Copying category privileges between categories must accept a filter argument that is a privilege type string; when a type filter is supplied, only privileges whose type matches that filter must be copied to the destination, and privileges of other types must be left ungranted on the destination.\n\n## New Interfaces\n\n- Path: `src/privileges/categories.js`\n- Name: `getType`\n- Type: function\n- Input: `privilege: string`\n- Output: `string`\n- Description: Returns the type category recorded for the given category privilege name, or an empty string when that privilege is not present in the category privilege mapping.\n\n- Path: `src/privileges/categories.js`\n- Name: `getPrivilegesByFilter`\n- Type: function\n- Input: `filter: string`\n- Output: `string[]`\n- Description: Returns the category privilege names in their original insertion order. A falsy filter returns every name; a type string returns only the names whose type matches it, preserving insertion order.\n\n- Path: `src/privileges/global.js`\n- Name: `getType`\n- Type: function\n- Input: `privilege: string`\n- Output: `string`\n- Description: Returns the type category recorded for the given global privilege name, or an empty string when that privilege is not present in the global privilege mapping.\n\n</pr_description>\n\nConstraints:\n\n* Do not reference, look up, or copy existing solutions, external PRs, or online workarounds. The implementation must be entirely your own independent work.",
+        "status": "finished",
+        "summary": "Patch: 9 files (public/src/admin/manage/privileges.js, public/src/modules/helpers.common.js, src/categories/create.js, src/privileges/admin.js, src/privileges/categories.js, src/privileges/global.js, src/privileges/helpers.js, src/views/admin/partials/privileges/category.tpl, src/views/admin/partials/privileges/global.tpl), 35129 bytes."
+      },
+      "errors": [
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4050251, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4035167, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4051080, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4052844, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4046399, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4041936, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4035056, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4035056, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4035056, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4059648, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4027864, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4065158, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4049455, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4077153, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4076582, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4068478, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4032546, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4016596, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4060407, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4035034, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4044542, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4082372, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4059024, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4059024, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4059024, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}"
+      ]
+    },
+    {
+      "name": "creator2",
+      "role": "creator",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thinking": "medium",
+      "cwd": "/tmp/decorum-work/worktrees/creator2",
+      "branch": "decorum/creator2",
+      "session_file": "sessions/creator2/2026-10-30T17-11-46-421Z_01a18dcb-cdf5-768d-aaf5-bc02bf2f267f.jsonl",
+      "usage": {
+        "input": 85944,
+        "output": 34209,
+        "cacheRead": 3315968,
+        "cacheWrite": 0,
+        "costUsd": 0.8485167200000001,
+        "llmCalls": 95,
+        "compactions": 0
+      },
+      "assignment": {
+        "thread": "T1",
+        "persona": "",
+        "instructions": "A code repository is available in the `/tmp/decorum-work/worktrees/creator2` directory. Your task is to implement the changes necessary to satisfy the following Pull Request (PR) description:\n\n<pr_description>\n\n## Title: Privileges do not declare their type, so nothing that exposes them can tell one kind from another\n\n### Description\nPrivileges do not declare what kind of privilege they are. Nothing in the privilege data says that finding a category is a viewing privilege or that moderating is a moderation one, so the responses that expose privilege data carry no type information and neither do the cells rendered for each privilege. Copying privileges from one category to another is driven by numeric ranges over the privilege list, so which privileges a copy covers depends on their position rather than on what they are, and adding or reordering a privilege silently changes it. A plugin that registers an extra privilege through the initialization hook has no way to declare a category for it.\n\n## Requirements\n\n- The template helper that renders privilege state cells must accept a third argument mapping each privilege name to its type category, in addition to the member identifier and the per-privilege state map it already receives.\n- Each privilege cell rendered by the template helper must include a `data-type` attribute whose value is the type looked up for that privilege from the supplied types map, placed after the existing `data-privilege` (privilege name) and `data-value` (privilege boolean state) attributes.\n- Every privilege defined in the internal category and global privilege mappings must declare a `type` that is one of `viewing`, `posting`, `moderation` or `other`.\n- In the category mapping, the find/access-category/access-topics privileges must be `viewing`; the view-deleted, purge and moderate privileges must be `moderation`; and the remaining topic/post creation, reply, schedule, tag, edit, history, delete and vote privileges must be `posting`.\n- In the global mapping, the content/user/tag/group search-and-view and local-login privileges must be `viewing`; the chat, upload, signature, invite and group-creation privileges must be `posting`; and the ban, mute and view-users-info privileges must be `moderation`.\n- Every privilege in the internal admin mapping must instead carry the type `admin`, since the viewing/posting/moderation/other categories do not apply to admin privileges.\n- Once a privilege module finishes initializing, every entry of its privilege map that carries no explicit type must have the type `other`, including an entry that a listener of that module's initialization hook contributed without one.\n- The category and global privilege modules must each expose a `getType` method that takes a privilege name and returns its type category string.\n- The category privilege module must also expose a `getPrivilegesByFilter` method that takes a filter and returns the names of all category privileges in their original insertion order when that filter is falsy, and only the names whose type matches it, still in insertion order, when a type string is given.\n- Responses that expose privilege data, including the category-specific, global and admin privilege payloads, must include a `labelData` array holding one entry per privilege in the privilege mapping's insertion order, each entry carrying a `label` field with the display string associated with the privilege and a `type` field with its type category.\n- In those responses, each individual member entry of the `users` list and each individual member entry of the `groups` list must carry its own `types` object next to the `privileges` map that entry already carries.\n- Each of those per entry `types` objects must hold one key for every privilege present in that same entry's `privileges` map, spelled exactly as that map spells it, so a user entry is keyed by the bare privilege name and a group entry by the `groups:` prefixed name, and each key must map to the type category of that privilege.\n- Copying category privileges between categories must accept a filter argument that is a privilege type string; when a type filter is supplied, only privileges whose type matches that filter must be copied to the destination, and privileges of other types must be left ungranted on the destination.\n\n## New Interfaces\n\n- Path: `src/privileges/categories.js`\n- Name: `getType`\n- Type: function\n- Input: `privilege: string`\n- Output: `string`\n- Description: Returns the type category recorded for the given category privilege name, or an empty string when that privilege is not present in the category privilege mapping.\n\n- Path: `src/privileges/categories.js`\n- Name: `getPrivilegesByFilter`\n- Type: function\n- Input: `filter: string`\n- Output: `string[]`\n- Description: Returns the category privilege names in their original insertion order. A falsy filter returns every name; a type string returns only the names whose type matches it, preserving insertion order.\n\n- Path: `src/privileges/global.js`\n- Name: `getType`\n- Type: function\n- Input: `privilege: string`\n- Output: `string`\n- Description: Returns the type category recorded for the given global privilege name, or an empty string when that privilege is not present in the global privilege mapping.\n\n</pr_description>\n\nConstraints:\n\n* Do not reference, look up, or copy existing solutions, external PRs, or online workarounds. The implementation must be entirely your own independent work.",
+        "status": "finished",
+        "summary": "Patch: 10 files (public/src/admin/manage/privileges.js, public/src/modules/helpers.common.js, src/categories/create.js, src/privileges/admin.js, src/privileges/categories.js, src/privileges/global.js, src/privileges/helpers.js, src/views/admin/partials/privileges/category.tpl, src/views/admin/partials/privileges/global.tpl, test/template-helpers.js), 30012 bytes."
+      },
+      "errors": [
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4031122, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4024791, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4016800, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4017718, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4029480, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4029480, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4022911, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4015126, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4044502, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4044502, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4011351, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4057678, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4033833, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4066802, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4041998, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4065731, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4052720, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4028359, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4064360, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4030847, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4057467, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4057467, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4057467, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4057467, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}"
+      ]
+    },
+    {
+      "name": "creator3",
+      "role": "creator",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thinking": "medium",
+      "cwd": "/tmp/decorum-work/worktrees/creator3",
+      "branch": "decorum/creator3",
+      "session_file": "sessions/creator3/2026-10-30T17-11-46-423Z_01a18dcb-cdf7-768d-aaf5-bc049c110a85.jsonl",
+      "usage": {
+        "input": 87704,
+        "output": 38839,
+        "cacheRead": 1950720,
+        "cacheWrite": 0,
+        "costUsd": 0.6093116,
+        "llmCalls": 66,
+        "compactions": 0
+      },
+      "assignment": {
+        "thread": "T1",
+        "persona": "",
+        "instructions": "A code repository is available in the `/tmp/decorum-work/worktrees/creator3` directory. Your task is to implement the changes necessary to satisfy the following Pull Request (PR) description:\n\n<pr_description>\n\n## Title: Privileges do not declare their type, so nothing that exposes them can tell one kind from another\n\n### Description\nPrivileges do not declare what kind of privilege they are. Nothing in the privilege data says that finding a category is a viewing privilege or that moderating is a moderation one, so the responses that expose privilege data carry no type information and neither do the cells rendered for each privilege. Copying privileges from one category to another is driven by numeric ranges over the privilege list, so which privileges a copy covers depends on their position rather than on what they are, and adding or reordering a privilege silently changes it. A plugin that registers an extra privilege through the initialization hook has no way to declare a category for it.\n\n## Requirements\n\n- The template helper that renders privilege state cells must accept a third argument mapping each privilege name to its type category, in addition to the member identifier and the per-privilege state map it already receives.\n- Each privilege cell rendered by the template helper must include a `data-type` attribute whose value is the type looked up for that privilege from the supplied types map, placed after the existing `data-privilege` (privilege name) and `data-value` (privilege boolean state) attributes.\n- Every privilege defined in the internal category and global privilege mappings must declare a `type` that is one of `viewing`, `posting`, `moderation` or `other`.\n- In the category mapping, the find/access-category/access-topics privileges must be `viewing`; the view-deleted, purge and moderate privileges must be `moderation`; and the remaining topic/post creation, reply, schedule, tag, edit, history, delete and vote privileges must be `posting`.\n- In the global mapping, the content/user/tag/group search-and-view and local-login privileges must be `viewing`; the chat, upload, signature, invite and group-creation privileges must be `posting`; and the ban, mute and view-users-info privileges must be `moderation`.\n- Every privilege in the internal admin mapping must instead carry the type `admin`, since the viewing/posting/moderation/other categories do not apply to admin privileges.\n- Once a privilege module finishes initializing, every entry of its privilege map that carries no explicit type must have the type `other`, including an entry that a listener of that module's initialization hook contributed without one.\n- The category and global privilege modules must each expose a `getType` method that takes a privilege name and returns its type category string.\n- The category privilege module must also expose a `getPrivilegesByFilter` method that takes a filter and returns the names of all category privileges in their original insertion order when that filter is falsy, and only the names whose type matches it, still in insertion order, when a type string is given.\n- Responses that expose privilege data, including the category-specific, global and admin privilege payloads, must include a `labelData` array holding one entry per privilege in the privilege mapping's insertion order, each entry carrying a `label` field with the display string associated with the privilege and a `type` field with its type category.\n- In those responses, each individual member entry of the `users` list and each individual member entry of the `groups` list must carry its own `types` object next to the `privileges` map that entry already carries.\n- Each of those per entry `types` objects must hold one key for every privilege present in that same entry's `privileges` map, spelled exactly as that map spells it, so a user entry is keyed by the bare privilege name and a group entry by the `groups:` prefixed name, and each key must map to the type category of that privilege.\n- Copying category privileges between categories must accept a filter argument that is a privilege type string; when a type filter is supplied, only privileges whose type matches that filter must be copied to the destination, and privileges of other types must be left ungranted on the destination.\n\n## New Interfaces\n\n- Path: `src/privileges/categories.js`\n- Name: `getType`\n- Type: function\n- Input: `privilege: string`\n- Output: `string`\n- Description: Returns the type category recorded for the given category privilege name, or an empty string when that privilege is not present in the category privilege mapping.\n\n- Path: `src/privileges/categories.js`\n- Name: `getPrivilegesByFilter`\n- Type: function\n- Input: `filter: string`\n- Output: `string[]`\n- Description: Returns the category privilege names in their original insertion order. A falsy filter returns every name; a type string returns only the names whose type matches it, preserving insertion order.\n\n- Path: `src/privileges/global.js`\n- Name: `getType`\n- Type: function\n- Input: `privilege: string`\n- Output: `string`\n- Description: Returns the type category recorded for the given global privilege name, or an empty string when that privilege is not present in the global privilege mapping.\n\n</pr_description>\n\nConstraints:\n\n* Do not reference, look up, or copy existing solutions, external PRs, or online workarounds. The implementation must be entirely your own independent work.",
+        "status": "finished",
+        "summary": "Patch: 7 files (public/src/modules/helpers.common.js, src/privileges/admin.js, src/privileges/categories.js, src/privileges/global.js, src/privileges/helpers.js, src/views/admin/partials/privileges/category.tpl, src/views/admin/partials/privileges/global.tpl), 23228 bytes."
+      },
+      "errors": [
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4057628, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4010977, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4033911, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4041284, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4065027, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4041182, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4041182, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4032374, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4078674, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4062794, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4055272, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4036332, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4020382, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4064193, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4038820, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4000521, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4047513, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4069401, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4061995, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4061995, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}"
+      ]
+    },
+    {
+      "name": "creator4",
+      "role": "creator",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thinking": "medium",
+      "cwd": "/tmp/decorum-work/worktrees/creator4",
+      "branch": "decorum/creator4",
+      "session_file": "sessions/creator4/2026-10-30T17-11-46-423Z_01a18dcb-cdf7-768d-aaf5-bc07d053a5a7.jsonl",
+      "usage": {
+        "input": 94981,
+        "output": 30713,
+        "cacheRead": 4309504,
+        "cacheWrite": 0,
+        "costUsd": 1.0318897100000004,
+        "llmCalls": 103,
+        "compactions": 0
+      },
+      "assignment": {
+        "thread": "T1",
+        "persona": "",
+        "instructions": "A code repository is available in the `/tmp/decorum-work/worktrees/creator4` directory. Your task is to implement the changes necessary to satisfy the following Pull Request (PR) description:\n\n<pr_description>\n\n## Title: Privileges do not declare their type, so nothing that exposes them can tell one kind from another\n\n### Description\nPrivileges do not declare what kind of privilege they are. Nothing in the privilege data says that finding a category is a viewing privilege or that moderating is a moderation one, so the responses that expose privilege data carry no type information and neither do the cells rendered for each privilege. Copying privileges from one category to another is driven by numeric ranges over the privilege list, so which privileges a copy covers depends on their position rather than on what they are, and adding or reordering a privilege silently changes it. A plugin that registers an extra privilege through the initialization hook has no way to declare a category for it.\n\n## Requirements\n\n- The template helper that renders privilege state cells must accept a third argument mapping each privilege name to its type category, in addition to the member identifier and the per-privilege state map it already receives.\n- Each privilege cell rendered by the template helper must include a `data-type` attribute whose value is the type looked up for that privilege from the supplied types map, placed after the existing `data-privilege` (privilege name) and `data-value` (privilege boolean state) attributes.\n- Every privilege defined in the internal category and global privilege mappings must declare a `type` that is one of `viewing`, `posting`, `moderation` or `other`.\n- In the category mapping, the find/access-category/access-topics privileges must be `viewing`; the view-deleted, purge and moderate privileges must be `moderation`; and the remaining topic/post creation, reply, schedule, tag, edit, history, delete and vote privileges must be `posting`.\n- In the global mapping, the content/user/tag/group search-and-view and local-login privileges must be `viewing`; the chat, upload, signature, invite and group-creation privileges must be `posting`; and the ban, mute and view-users-info privileges must be `moderation`.\n- Every privilege in the internal admin mapping must instead carry the type `admin`, since the viewing/posting/moderation/other categories do not apply to admin privileges.\n- Once a privilege module finishes initializing, every entry of its privilege map that carries no explicit type must have the type `other`, including an entry that a listener of that module's initialization hook contributed without one.\n- The category and global privilege modules must each expose a `getType` method that takes a privilege name and returns its type category string.\n- The category privilege module must also expose a `getPrivilegesByFilter` method that takes a filter and returns the names of all category privileges in their original insertion order when that filter is falsy, and only the names whose type matches it, still in insertion order, when a type string is given.\n- Responses that expose privilege data, including the category-specific, global and admin privilege payloads, must include a `labelData` array holding one entry per privilege in the privilege mapping's insertion order, each entry carrying a `label` field with the display string associated with the privilege and a `type` field with its type category.\n- In those responses, each individual member entry of the `users` list and each individual member entry of the `groups` list must carry its own `types` object next to the `privileges` map that entry already carries.\n- Each of those per entry `types` objects must hold one key for every privilege present in that same entry's `privileges` map, spelled exactly as that map spells it, so a user entry is keyed by the bare privilege name and a group entry by the `groups:` prefixed name, and each key must map to the type category of that privilege.\n- Copying category privileges between categories must accept a filter argument that is a privilege type string; when a type filter is supplied, only privileges whose type matches that filter must be copied to the destination, and privileges of other types must be left ungranted on the destination.\n\n## New Interfaces\n\n- Path: `src/privileges/categories.js`\n- Name: `getType`\n- Type: function\n- Input: `privilege: string`\n- Output: `string`\n- Description: Returns the type category recorded for the given category privilege name, or an empty string when that privilege is not present in the category privilege mapping.\n\n- Path: `src/privileges/categories.js`\n- Name: `getPrivilegesByFilter`\n- Type: function\n- Input: `filter: string`\n- Output: `string[]`\n- Description: Returns the category privilege names in their original insertion order. A falsy filter returns every name; a type string returns only the names whose type matches it, preserving insertion order.\n\n- Path: `src/privileges/global.js`\n- Name: `getType`\n- Type: function\n- Input: `privilege: string`\n- Output: `string`\n- Description: Returns the type category recorded for the given global privilege name, or an empty string when that privilege is not present in the global privilege mapping.\n\n</pr_description>\n\nConstraints:\n\n* Do not reference, look up, or copy existing solutions, external PRs, or online workarounds. The implementation must be entirely your own independent work.",
+        "status": "finished",
+        "summary": "Patch: 9 files (public/src/admin/manage/privileges.js, public/src/modules/helpers.common.js, src/categories/create.js, src/privileges/admin.js, src/privileges/categories.js, src/privileges/global.js, src/views/admin/partials/privileges/category.tpl, src/views/admin/partials/privileges/global.tpl, test/template-helpers.js), 29531 bytes."
+      },
+      "errors": [
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4013170, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4050808, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4054357, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4039273, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4008177, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4046362, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4068359, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4043257, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4070401, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4040216, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4040216, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4032676, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4024891, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4054267, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4054267, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4080237, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4080237, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4021302, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4067214, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4059692, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4059692, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4042897, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4042897, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4086999, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4043579, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4089545, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4066197, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4066197, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4066197, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}"
+      ]
+    }
+  ],
+  "forum": {
+    "threads": 1,
+    "posts": 0,
+    "assignments": 4,
+    "refusals": 1,
+    "events": 11
+  },
+  "refusals": [
+    {
+      "agent": "runtime",
+      "tool": "*",
+      "rule": "signal",
+      "reason": "Received SIGTERM.",
+      "at": "2026-10-30T17:24:03.120Z"
+    }
+  ],
+  "evomas": {
+    "topology": "peer-review",
+    "agents_per_layer": 4,
+    "reserve": 0.45,
+    "layers": [
+      {
+        "role": "creator",
+        "kind": "coder",
+        "stopped": null,
+        "reports": [
+          {
+            "agent": "creator1",
+            "ok": true,
+            "report": "[redacted: 35129 chars]",
+            "patch_bytes": 35129,
+            "files": [
+              "public/src/admin/manage/privileges.js",
+              "public/src/modules/helpers.common.js",
+              "src/categories/create.js",
+              "src/privileges/admin.js",
+              "src/privileges/categories.js",
+              "src/privileges/global.js",
+              "src/privileges/helpers.js",
+              "src/views/admin/partials/privileges/category.tpl",
+              "src/views/admin/partials/privileges/global.tpl"
+            ],
+            "error": null
+          },
+          {
+            "agent": "creator2",
+            "ok": true,
+            "report": "[redacted: 30012 chars]",
+            "patch_bytes": 30012,
+            "files": [
+              "public/src/admin/manage/privileges.js",
+              "public/src/modules/helpers.common.js",
+              "src/categories/create.js",
+              "src/privileges/admin.js",
+              "src/privileges/categories.js",
+              "src/privileges/global.js",
+              "src/privileges/helpers.js",
+              "src/views/admin/partials/privileges/category.tpl",
+              "src/views/admin/partials/privileges/global.tpl",
+              "test/template-helpers.js"
+            ],
+            "error": null
+          },
+          {
+            "agent": "creator3",
+            "ok": true,
+            "report": "[redacted: 23228 chars]",
+            "patch_bytes": 23228,
+            "files": [
+              "public/src/modules/helpers.common.js",
+              "src/privileges/admin.js",
+              "src/privileges/categories.js",
+              "src/privileges/global.js",
+              "src/privileges/helpers.js",
+              "src/views/admin/partials/privileges/category.tpl",
+              "src/views/admin/partials/privileges/global.tpl"
+            ],
+            "error": null
+          },
+          {
+            "agent": "creator4",
+            "ok": true,
+            "report": "[redacted: 29531 chars]",
+            "patch_bytes": 29531,
+            "files": [
+              "public/src/admin/manage/privileges.js",
+              "public/src/modules/helpers.common.js",
+              "src/categories/create.js",
+              "src/privileges/admin.js",
+              "src/privileges/categories.js",
+              "src/privileges/global.js",
+              "src/views/admin/partials/privileges/category.tpl",
+              "src/views/admin/partials/privileges/global.tpl",
+              "test/template-helpers.js"
+            ],
+            "error": null
+          }
+        ]
+      },
+      {
+        "role": "reviewer",
+        "kind": "reader",
+        "stopped": null,
+        "reports": []
+      },
+      {
+        "role": "reviser",
+        "kind": "reader",
+        "stopped": null,
+        "reports": []
+      }
+    ],
+    "aggregator": {
+      "ran": false,
+      "answer_chars": 0,
+      "error": null,
+      "patch_bytes": 0,
+      "patch_files": [],
+      "apply": null,
+      "same_as": null
+    }
+  },
+  "errors": []
+}

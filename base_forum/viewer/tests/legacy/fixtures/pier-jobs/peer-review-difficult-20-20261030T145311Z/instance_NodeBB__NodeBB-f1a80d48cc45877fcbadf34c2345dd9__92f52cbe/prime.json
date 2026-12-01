@@ -1,0 +1,38 @@
+{
+    "phase": "failed",
+    "created_at": "2026-10-30T14:53:12.056281+00:00",
+    "started_at": "2026-10-30T15:29:34.141848+00:00",
+    "task_sha256": "e5fa43338094cb53024bc2a8519e19ea573857e3249eb779c9dbec49e268b19b",
+    "sandboxes": {
+        "agent": {
+            "id": "fj2xxzyn673ztyws2dtmk1kv",
+            "deleted": true,
+            "image": "prime/<redacted>/decorum-0ccd5c45b656a71003d528cb:v1"
+        }
+    },
+    "jobs": {
+        "agent": {
+            "launching": true,
+            "started_at": "2026-10-30T15:30:48.245389+00:00",
+            "deadline": 1793377248.245408,
+            "handle": {
+                "job_id": "cc497162",
+                "sandbox_id": "fj2xxzyn673ztyws2dtmk1kv",
+                "stdout_log_file": "/tmp/job_cc497162.stdout.log",
+                "stderr_log_file": "/tmp/job_cc497162.stderr.log",
+                "exit_file": "/tmp/job_cc497162.exit"
+            },
+            "finished_at": "2026-10-30T15:50:09.298Z",
+            "exit_status_missing": true,
+            "completion_evidence": "saved runtime summary; SIGTERM before deadline"
+        }
+    },
+    "image_preparing": "prime/<redacted>/decorum-0ccd5c45b656a71003d528cb:v1",
+    "image": "prime/<redacted>/decorum-0ccd5c45b656a71003d528cb:v1",
+    "base_sha": "c1f873b302b47548a508c7fcc403942db43ea690",
+    "heartbeat": "2026-10-30T15:50:07.091466+00:00",
+    "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "patch_saved": true,
+    "failure_category": "agent_execution_failure",
+    "superseded_by": "instance_NodeBB__NodeBB-f1a80d48cc45877fcbadf34c2345dd9__2f60e8b8"
+}

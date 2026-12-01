@@ -1,0 +1,16 @@
+{
+    "id": "00000000-0000-4000-8000-000000000001",
+    "started_at": "2026-12-01T00:17:44.898",
+    "updated_at": "2026-12-01T00:17:45.083",
+    "finished_at": "2026-12-01T00:17:45.083",
+    "n_total_trials": 1,
+    "stats": {
+        "n_completed_trials": 1,
+        "n_errored_trials": 0,
+        "n_running_trials": 0,
+        "n_pending_trials": 0,
+        "n_cancelled_trials": 0,
+        "n_retries": 0,
+        "cost_usd": 0.0526602
+    }
+}

@@ -1,0 +1,77 @@
+{
+ "request": "/api/trial?job=faux-smoke-single&trial=smoke-task__S1nglEA",
+ "status": 200,
+ "body": {
+  "trial": {
+   "job": "faux-smoke-single",
+   "backend": "local",
+   "phase": null,
+   "sandboxes": {},
+   "trial": "smoke-task__S1nglEA",
+   "task": "smoke-task",
+   "title": "Write the smoke files",
+   "description": "Each agent writes and commits its own smoke file.",
+   "language": "markdown",
+   "repository": "example/smoke",
+   "status": "finished",
+   "started_at": "2026-12-01T00:17:45.809Z",
+   "ended_at": "2026-12-01T00:17:45.934Z",
+   "duration_sec": 0.2,
+   "cost_usd": 0.0047,
+   "reward": 1.0,
+   "graded_by": "pier",
+   "tests": {},
+   "replay": false,
+   "end_reason": "authority_done",
+   "mode": "single",
+   "rulebook": "base-0",
+   "models": {
+    "authority": "faux/authority",
+    "worker": null,
+    "authority_thinking": "high",
+    "worker_thinking": null
+   },
+   "evomas": null,
+   "threads": 0,
+   "posts": 0,
+   "workers": 0,
+   "epoch": 0,
+   "problem": null
+  },
+  "instruction": "Write smoke files.\n",
+  "events": [],
+  "next": 0,
+  "epoch": 0,
+  "agents": [
+   {
+    "name": "authority",
+    "role": "authority",
+    "model": "faux/authority",
+    "thread": null,
+    "persona": null,
+    "state": "finished",
+    "cost_usd": 0.0,
+    "calls": 3,
+    "actions": [
+     {
+      "tool": "write",
+      "detail": "DECORUM_SMOKE_single.md",
+      "at": "2026-12-01T00:17:45.811Z",
+      "forum": false,
+      "result": "Successfully wrote to DECORUM_SMOKE_single.md",
+      "error": false
+     },
+     {
+      "tool": "bash",
+      "detail": "git add -A && git commit -qm 'single: smoke' && git log --oneline -1",
+      "at": "2026-12-01T00:17:45.816Z",
+      "forum": false,
+      "result": "fa32827 single: smoke",
+      "error": false
+     }
+    ],
+    "last_text": "Done: wrote and committed the smoke file."
+   }
+  ]
+ }
+}
