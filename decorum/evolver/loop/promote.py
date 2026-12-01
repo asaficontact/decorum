@@ -2,11 +2,13 @@
 
 The loop never commits anything. After the rounds the operator runs `evolve.py promote <cNNN> --run <id>`, which
 copies `candidates/<cNNN>/version/` to `decorum/versions/<version_name>/` of the main checkout and makes one commit
-on branch `evolver/main` that holds that folder and nothing else. Preconditions: `state.stop` is set; the run is
-not a setup run; the candidate is flagged; the checkout is on `evolver/main`; the destination does not exist; the
-parent's folder exists and its `hash version` is the manifest's `parent_sha256` (parents are promoted before their
-children; `v000-base` is tracked); the copy's hash is `meta.version_sha256`. A failed precondition or a git error
-changes nothing. If the folder and its commit already exist with the same hash, the promotion is only recorded.
+on branch `evolver/main` that holds that folder and the hook requests the host filed under
+`decorum/evolver/hook-requests/` (EA-34, EA-44), nothing else. Preconditions: `state.stop` is set; no candidate
+is in progress (`state.current` is null); the run is not a setup run; the candidate is flagged; the checkout is on
+`evolver/main`; the destination does not exist; the parent's folder exists and its `hash version` is the
+manifest's `parent_sha256` (parents are promoted before their children; `v000-base` is tracked); `hash version` of
+the copy (`dest`, after the copy) is `meta.version_sha256`. A failed precondition or a git error changes nothing.
+If the folder and its commit already exist with the same hash, the promotion is only recorded.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from loop import select as selection
 from loop.archive import Archive, read_json
 
 BRANCH = "evolver/main"
+HOOK_REQUESTS = "decorum/evolver/hook-requests"  # filed by the host at RECORD (EA-44)
 
 
 class PromoteError(Exception):
@@ -49,6 +52,8 @@ def promote(archive: Archive, tree: Path, cid: str) -> str:
         raise PromoteError("a setup run refuses promote (EA-9)")
     if st["stop"] is None:
         raise PromoteError("promote waits for the end of the rounds: state.stop is not set")
+    if st["current"] is not None:
+        raise PromoteError(f"promote waits for the end of the rounds: {st['current']} is still in progress")
     if not (archive.candidates_dir / cid / "meta.json").exists():
         raise PromoteError(f"{cid} is not a candidate of this run")
     meta = archive.get(cid)
@@ -72,18 +77,23 @@ def promote(archive: Archive, tree: Path, cid: str) -> str:
         raise PromoteError(f"the parent {meta['parent_version_name']} is not in decorum/versions/: promote it first")
     if hashes.hash_version(parent_dir) != manifest["parent_sha256"]:
         raise PromoteError(f"hash version of {meta['parent_version_name']} is not the manifest's parent_sha256")
-    if hashes.hash_version(archive.version_dir(cid)) != meta["version_sha256"]:
-        raise PromoteError(f"the archived version of {cid} does not have its recorded hash")
     title, body = message(archive, cid, manifest["parent_sha256"])
     tmp = dest.with_name(f".{dest.name}.promote")
     shutil.rmtree(tmp, ignore_errors=True)
     shutil.copytree(archive.version_dir(cid), tmp)
+    if hashes.hash_version(tmp) != meta["version_sha256"]:  # 02 section 10: the hash of the copy
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise PromoteError(f"hash version of the copy of {cid} is not its recorded version_sha256")
     tmp.replace(dest)
-    done = _git(tree, "add", "--", rel)
+    paths = [rel]
+    requests = _git(tree, "status", "--porcelain", "--untracked-files=all", "--", HOOK_REQUESTS).stdout
+    if requests.strip():  # EA-34, EA-44: the hook requests the host filed go into the same commit
+        paths.append(HOOK_REQUESTS)
+    done = _git(tree, "add", "--", *paths)
     if done.returncode == 0:
-        done = _git(tree, "commit", "--only", "-m", title, "-m", body, "--", rel)
+        done = _git(tree, "commit", "--only", "-m", title, "-m", body, "--", *paths)
     if done.returncode != 0:
-        _git(tree, "reset", "-q", "--", rel)
+        _git(tree, "reset", "-q", "--", *paths)
         shutil.rmtree(dest, ignore_errors=True)
         raise PromoteError(f"git failed, nothing promoted: {(done.stderr or done.stdout).strip()}")
     commit = _git(tree, "rev-parse", "HEAD").stdout.strip()

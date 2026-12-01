@@ -57,8 +57,8 @@ def test_q_e1_4_pause_before_repair_is_not_a_crash(tmp_path, monkeypatch):
     env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 1}), scen)
     run = fake_proposer.FakeProposer.run
 
-    def stop_after_session(self, ws, context, log):
-        result = run(self, ws, context, log)
+    def stop_after_session(self, ws, context, launch):
+        result = run(self, ws, context, launch)
         (env.run_dir / "STOP").touch()
         return result
 

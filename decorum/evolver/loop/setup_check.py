@@ -12,7 +12,8 @@ attempt, `history` every attempt. The order gates of `noise` and `run` read it (
   from a non-base parent; byte-identical decision.json, history.md and tasks/index.md, 01 AC-E1), one round rejected
   at stage 2, the layout check of Q-E3-1, and the scenario `every_state` killed once in each state of 02 section 4
   and resumed, ending in the same archive and ledger as the uninterrupted run (01 AC-E3). No money is spent.
-- Part (b1), paid: the agent's dry run (E-12): one real session in a workspace with the dry-run task
+- Part (b1), paid: the agent's dry run (E-12): one real session in the real exported workspace (E4's
+  `workspace.create`, the dry run's own id) with the dry-run task
   (`docs/PRDs/status/handover/dry-run-task.md`), `v001-example` made from `v000-base` by `new_version.sh`, the
   host's full `check.sh` (at most one repair turn), one real trial on one task of `setup-3`. Files under
   `runs/setup/host/dry-run/`; costs in the setup run's ledger (candidate `dry-run`); not a candidate.
@@ -34,7 +35,6 @@ environment or a missing precondition; 3 the money; 4 a hold of the loop.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -119,8 +119,12 @@ def _clean_env(**extra: str) -> dict[str, str]:
     return env
 
 
+_BASELINE_COMMIT = re.compile(r'"baseline_commit": "[0-9a-f]{40}"')
+
+
 def normalise(text: str) -> str:
-    return _ISO_TIME.sub("<TIME>", text)
+    """Timestamps, and the id of the workspace's one commit, which carries the time it was made (EA-47 step 5)."""
+    return _BASELINE_COMMIT.sub('"baseline_commit": "<commit>"', _ISO_TIME.sub("<TIME>", text))
 
 
 def snapshot(run_dir: Path) -> dict[str, str]:
@@ -136,8 +140,9 @@ def snapshot(run_dir: Path) -> dict[str, str]:
 
 class FakeTree:
     """A temporary git checkout holding what a run reads, with stand-ins: a stand-in kernel and prompts, a
-    `kernel.lock` naming their `hash kernel`, the fixture-20 dataset as the three splits, the contract fixtures'
-    `v000-base`. Runs are made under `decorum/evolver/runs/` and driven by `evolve.py` subprocesses."""
+    `kernel.lock` naming their `hash kernel` and the lock commit, what a workspace exports (02 EA-47: contracts,
+    the stand-in `check.sh` and `new_version.sh` of `loop/tests/fixtures/e4`, guides and references), the
+    fixture-20 dataset as the three splits, the contract fixtures' `v000-base`. Runs are made under `decorum/evolver/runs/` and driven by `evolve.py` subprocesses."""
 
     def __init__(self, root: Path):
         self.root = Path(root)
@@ -150,11 +155,12 @@ class FakeTree:
         (decorum / "kernel" / "package-lock.json").write_text("{}\n")
         (decorum / "prompts").mkdir()
         (decorum / "prompts" / "manager.md").write_text("stand-in prompt\n")
-        lock = read_json(CONTRACT_FIXTURES / "kernel.lock")
-        lock["kernel_sha256"] = hashes.hash_kernel(decorum)
-        (decorum / "evolver").mkdir()
-        (decorum / "evolver" / "kernel.lock").write_text(json.dumps(lock, indent=2) + "\n")
-        splits = decorum / "evolver" / "splits"
+        evolver = decorum / "evolver"
+        (evolver / "contracts").mkdir(parents=True)  # what a workspace exports at the lock commit (02 EA-47)
+        (evolver / "contracts" / "cli.md").write_text("# CLI contracts (stand-in of setup-check part (a))\n")
+        for script in ("check.sh", "new_version.sh"):
+            shutil.copy2(LOOP_FIXTURES / "e4" / script, evolver / script)
+        splits = evolver / "splits"
         splits.mkdir()
         for name in ("evolve-20", "validation-20", "test-30"):
             shutil.copy(LOOP_FIXTURES / "datasets" / "fixture-20.json", splits / f"{name}.json")
@@ -162,10 +168,24 @@ class FakeTree:
         git = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
         ident = ["-c", "user.name=setup-check", "-c", "user.email=setup-check@example.invalid",
                  "-c", "commit.gpgsign=false"]
+
+        def commit(message: str) -> str:
+            subprocess.run(["git", *ident, "-C", str(self.tree), "add", "-A"], check=True, env=git)
+            subprocess.run(["git", *ident, "-C", str(self.tree), "commit", "-q", "-m", message], check=True, env=git)
+            return subprocess.run(["git", "-C", str(self.tree), "rev-parse", "HEAD"], check=True, env=git,
+                                  capture_output=True, text=True).stdout.strip()
+
         subprocess.run(["git", "init", "-q", "-b", "main", str(self.tree)], check=True, env=git)
-        subprocess.run(["git", *ident, "-C", str(self.tree), "add", "-A"], check=True, env=git)
-        subprocess.run(["git", *ident, "-C", str(self.tree), "commit", "-q", "-m", "setup-check part (a)"],
-                       check=True, env=git)
+        lock_commit = commit("setup-check part (a): the locked paths")
+        (evolver / "guides").mkdir()  # at the guides commit (EA-43): HEAD at `init`
+        (evolver / "guides" / "README.md").write_text("# Guides (stand-in of setup-check part (a))\n")
+        (evolver / "reference").mkdir()
+        (evolver / "reference" / "hooks.md").write_text("# Hooks (stand-in)\n")
+        lock = read_json(CONTRACT_FIXTURES / "kernel.lock")
+        lock["kernel_sha256"] = hashes.hash_kernel(decorum)
+        lock["commit"] = lock_commit
+        (evolver / "kernel.lock").write_text(json.dumps(lock, indent=2) + "\n")
+        commit("setup-check part (a): guides and kernel.lock")
 
     @property
     def tasks(self) -> list[str]:
@@ -475,11 +495,6 @@ def _charge_session(ctx, bucket: str, log: Path, result: dict) -> float:
     return float(cost[0])
 
 
-def _tree_digest(root: Path) -> dict[str, str]:
-    return {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
-            for p in sorted(root.rglob("*")) if p.is_file() and ".git" not in p.relative_to(root).parts}
-
-
 def _trials(result) -> list[dict]:
     return [t for e in (result.results or {}).get("attempts", []) for t in e.get("trials", [])]
 
@@ -514,7 +529,15 @@ def _trial_checks(result, n: int, what: str) -> list[dict]:
 
 
 def part_b1(ctx, ceiling: float | None) -> list[dict]:
-    """The agent's dry run (05 section 5 (b1); E-12; 07 Q-E7-3)."""
+    """The agent's dry run (05 section 5 (b1); E-12; 07 Q-E7-3), in the real exported workspace of E4
+    (`workspace.create` with the dry run's own id, EA-47): the isolation level measured and refused as before a
+    round (EA-48), the dry-run `TASK.md`, the session (the fake, or E4's), at most one repair turn handed the host's
+    `check-result.json` (EP-35), the diff guard (EA-32 e), the snapshot of the child, one trial."""
+    from dataclasses import replace
+
+    from loop import evolve, workspace
+    from loop import proposer as proposer_lib
+
     cfg, tree = ctx.config, ctx.tree
     dry = ctx.archive.host_dir / DRY_RUN_ID
     if dry.exists():
@@ -522,70 +545,78 @@ def part_b1(ctx, ceiling: float | None) -> list[dict]:
                                    "(b1) again (a paid session is never repeated by itself)")
     left = money(ctx.state()["run_cap_usd"] - ctx.archive.spent())
     limit = _admit("b1", reserve(cfg, "b1", 1), left, ceiling)
+    level = evolve._isolation(ctx, DRY_RUN_ID)
     task = render_dry_run_task(tree, cfg)
-    ws = Path(cfg["workspace"]["root"]).expanduser() / ctx.run_dir.name / DRY_RUN_ID
-    shutil.rmtree(ws, ignore_errors=True)
-    versions = ws / "repo" / "decorum" / "versions"
-    versions.mkdir(parents=True)
-    shutil.copytree(ctx.archive.version_dir("c000"), versions / DRY_RUN_PARENT)
-    for folder in ("out", "tmp", "home", "evidence"):
-        (ws / folder).mkdir()
-    write_text_atomic(ws / "evidence" / "history.md", "")
-    write_text_atomic(ws / "TASK.md", task)
     write_text_atomic(dry / "TASK.md", task)
     checks = []
-    made = ctx.backend.new_version(DRY_RUN_PARENT, DRY_RUN_CHILD, versions, ws / "repo")
-    checks.append(_check(f"new_version.sh made {DRY_RUN_CHILD} from {DRY_RUN_PARENT}", made == 0, f"exit {made}"))
-    if made != 0:
+
+    def new_version(parent: str, name: str, dest: Path, cwd: Path) -> None:
+        if ctx.backend.new_version(parent, name, dest, cwd) != 0:
+            raise workspace.WorkspaceError(f"new_version.sh {parent} {name} failed")
+
+    try:  # no evidence: the dry run precedes the noise run
+        ws = workspace.create(evolve._sources(ctx), DRY_RUN_ID, parent_name=DRY_RUN_PARENT,
+                              parent_dir=ctx.archive.version_dir("c000"), base_dir=ctx.archive.version_dir("c000"),
+                              child_name=DRY_RUN_CHILD, history=dry / "no-history.md", finished=[], task_text=task,
+                              link_evidence=ctx.proposer.link_evidence(level), new_version=new_version)
+    except workspace.WorkspaceError as e:
+        checks.append(_check(f"new_version.sh made {DRY_RUN_CHILD} from {DRY_RUN_PARENT}", False, str(e)))
         return checks
-    before = _tree_digest(ws / "repo")
-    # No never-passed tasks and no evidence: the dry run precedes both. `treatment` names the task of the one trial
-    # (the fake proposer fills its patch from it); `task` is the rendered TASK.md for the real session.
+    checks.append(_check(f"new_version.sh made {DRY_RUN_CHILD} from {DRY_RUN_PARENT}", True))
+    before = workspace.evidence_digest(ws)
+    write_json_atomic(dry / "evidence-digest.json", before)
+    parent = dry / DRY_RUN_PARENT  # the parent beside the host's copy of the child (EA-54)
+    shutil.copytree(ctx.archive.version_dir("c000"), parent)
+    # `treatment` names the task of the one trial (the fake proposer fills its patch from it); E4's session reads
+    # the rendered TASK.md (`task`). The dry run precedes the noise run: its session is not refused for the phase.
     trial_task = ctx.dataset["tasks"][0]
     context = {"candidate": DRY_RUN_ID, "round": 1, "parent": DRY_RUN_PARENT, "child": DRY_RUN_CHILD,
                "treatment": [trial_task], "repos": {t: m["repo"] for t, m in ctx.dataset["task_meta"].items()},
                "never": [], "dry_run": True, "task": task}
-    log = dry / "session-1.jsonl"
-    write_text_atomic(log, "")
-    result = ctx.proposer.run(ws, context, log)
-    spent = _charge_session(ctx, "proposer", log, result)
-    ctx.log.event("session", candidate=DRY_RUN_ID, state="setup-check", log=str(log.relative_to(ctx.run_dir)),
-                  exit_code=result["exit_code"], timed_out=result["timed_out"], launch_failed=result["launch_failed"])
+    launch = proposer_lib.Launch(level=level, log=dry / "session-1.jsonl", phase="rounds",
+                                 node_modules=tree / "decorum" / "kernel" / "node_modules",
+                                 trial_env_file=evolve._trial_env_file(ctx))
+    try:
+        result = ctx.proposer.run(ws, context, launch)
+    except (proposer_lib.EnvironmentRefused, proposer_lib.SessionRefused) as e:
+        workspace.remove(ws)
+        raise SetupCheckError(ENV, f"the dry-run session was refused before it started: {e}") from e
+    spent = _charge_session(ctx, "proposer", launch.log, result)
+    ctx.log.event("session", candidate=DRY_RUN_ID, state="setup-check", log=str(launch.log.relative_to(ctx.run_dir)),
+                  exit_code=result["exit_code"], timed_out=result["timed_out"], launch_failed=result["launch_failed"],
+                  isolation_level=result["isolation_level"])
     checks.append(_check("the session ran inside its timeout", not result["launch_failed"] and not result["timed_out"],
                          f"exit {result['exit_code']}"))
-    report = ws / "out" / "dry-run-report.md"
-    if report.is_file():
-        shutil.copy2(report, dry / "dry-run-report.md")
-    checks.append(_check("out/dry-run-report.md written (filed with phase 1, WE7.5)", report.is_file()))
-    child = versions / DRY_RUN_CHILD
-    parent = versions / DRY_RUN_PARENT
+    report = workspace._read_regular(ws.out / "dry-run-report.md", workspace.MAX_OUTPUT_BYTES) \
+        if workspace._is_real_dir(ws.out) else None
+    if report is not None:
+        (dry / "dry-run-report.md").write_bytes(report)
+    checks.append(_check("out/dry-run-report.md written (filed with phase 1, WE7.5)", report is not None))
+    child = dry / DRY_RUN_CHILD
+    workspace.snapshot(ws, child)
     gate = _gate(ctx, dry / "check-1", child, DRY_RUN_CHILD, parent)
     turns = 1
-    if gate.exit_code != 0 and not result["launch_failed"]:  # at most one repair turn (EP-35)
-        shutil.copy2(dry / "check-1" / "check-result.json", ws / "out" / "check-result.json") \
-            if (dry / "check-1" / "check-result.json").is_file() else None
-        log2 = dry / "session-2.jsonl"
-        write_text_atomic(log2, "")
-        repaired = ctx.proposer.repair(ws, context, log2, result["session_id"], ws / "out" / "check-result.json")
-        spent += _charge_session(ctx, "repair", log2, repaired)
+    check_result = dry / "check-1" / "check-result.json"
+    if gate.exit_code != 0 and not result["launch_failed"] and check_result.is_file():  # one repair turn (EP-35)
+        repaired = ctx.proposer.repair(ws, context, replace(launch, log=dry / "session-2.jsonl"), result["session_id"],
+                                       check_result)
+        spent += _charge_session(ctx, "repair", dry / "session-2.jsonl", repaired)
         turns = 2
+        workspace.snapshot(ws, child)
         gate = _gate(ctx, dry / "check-2", child, DRY_RUN_CHILD, parent)
     checks.append(_check("the host's full check.sh exits 0 after at most one repair turn", gate.exit_code == 0,
                          f"exit {gate.exit_code} after {turns} turn(s)"))
-    after = _tree_digest(ws / "repo")
-    changed = sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p))
-    outside = [p for p in changed if not p.startswith(f"decorum/versions/{DRY_RUN_CHILD}/")]
-    checks.append(_check("no change outside the child folder and out/", not outside, ", ".join(outside[:10])))
-    snapshot_dir = dry / DRY_RUN_CHILD
-    shutil.copytree(child, snapshot_dir)
-    write_text_atomic(dry / "workspace.diff", "\n".join(changed) + "\n")
+    guard = workspace.diff_guard(ws, before)
+    write_json_atomic(dry / "diff-guard.json", guard)
+    checks.append(_check("no change outside the child folder and out/", not guard,
+                         "; ".join(f"{f['code']}: {f['file']}" for f in guard[:10])))
+    write_text_atomic(dry / "workspace.diff", workspace.workspace_diff(ws))
     if gate.exit_code == 0:
-        task_id = trial_task
         cap = min(cfg["budget"]["stage_caps_usd"]["canary"], max(0.0, limit - spent))
-        trial = _evaluate(ctx, DRY_RUN_ID, snapshot_dir, dry / "eval" / "trial-1", (task_id,), money(cap))
-        checks += _trial_checks(trial, 1, f"one trial of {DRY_RUN_CHILD} on {task_id}")
+        trial = _evaluate(ctx, DRY_RUN_ID, child, dry / "eval" / "trial-1", (trial_task,), money(cap))
+        checks += _trial_checks(trial, 1, f"one trial of {DRY_RUN_CHILD} on {trial_task}")
     if not cfg["workspace"]["keep"]:
-        shutil.rmtree(ws, ignore_errors=True)
+        workspace.remove(ws)
     return checks
 
 

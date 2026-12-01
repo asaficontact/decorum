@@ -1,6 +1,6 @@
 """Q-E2-12 (every outcome string of 03 sections 7 and 9 reached by a whole round; EA-1) and Q-E2-4 (stage 0 through
 the fake proposer's patches, end to end; EA-12): one round per case on the fake backend, decided by the real
-gates. `void:evidence_modified` is raised by E4's diff guard, which this loop does not have yet."""
+gates. `void:evidence_modified` is raised by E4's diff guard on the real exported workspace."""
 
 from __future__ import annotations
 
@@ -62,6 +62,7 @@ CASES = {
     "void:interrupted": (scen(), evolve.OK),
     "void:workspace_failed": (scen(new_version={"exit": 1}), evolve.ENV),
     "void:proposer_failed": (scen(**proposer("launch_failure")), evolve.OK),
+    "void:evidence_modified": (scen(**proposer("modify_evidence")), evolve.ENV),
     "void:canary_infra": (scen(**call("canary-1", **CRASH)), evolve.OK),
     "void:infra_broken": (scen(**call("full-1", **CRASH)), evolve.OK),
     "void:treatment_unscored": (scen(**call("full-1", infra_error_on=[[t, 1, 2] for t in NEVER])), evolve.OK),
@@ -78,8 +79,7 @@ def test_every_outcome_of_03_section_9_has_a_case():
     section = text.split("## 9. Reason code index")[1].split("Detail codes")[0]
     rejected, void = (re.findall(r"`([a-z_]+)`", part) for part in section.split("`void:` reasons"))
     expected = {f"rejected:{c}" for c in rejected} | {f"void:{c}" for c in void} | {"flagged"}
-    assert expected - set(CASES) == {"void:evidence_modified"}  # E4's diff guard
-    assert set(CASES) <= expected
+    assert set(CASES) == expected  # all 32 outcome strings
 
 
 @pytest.fixture(scope="module")
@@ -109,7 +109,8 @@ def test_q_e2_12_each_outcome_is_reached(base_run, monkeypatch, outcome):
     flagged = env.state()["flagged"]
     assert ("c001" in flagged) == (outcome == "flagged")
     assert env.state()["round"] == 1
-    if outcome.startswith("void:") and outcome not in ("void:workspace_failed", "void:interrupted"):
+    if outcome.startswith("void:") and outcome not in ("void:workspace_failed", "void:interrupted",
+                                                       "void:evidence_modified"):
         assert env.state()["stop"] is not None or code == evolve.HOLD
         if outcome != "void:proposer_failed":
             assert any(e["candidate"] == "c001" for e in env.spend()["entries"])  # the spend stays

@@ -446,7 +446,7 @@ Every candidate is kept in the archive with its evidence, whatever the outcome, 
 | `void:interrupted` | Host crash in `select` or `propose` | no | no | no | |
 | `void:workspace_failed` | `new_version.sh` failed | no | no | no | Run stops, exit 2 |
 | `void:proposer_failed` | Session did not start | no | no | no | Two in a row stop the run |
-| `void:evidence_modified` | Diff guard | no | no | no | Run stops for the operator |
+| `void:evidence_modified` | Diff guard | no | no | no | Run stops for the operator, exit 2 |
 | `void:canary_infra` | G1.2, G1.4 | no | no | no | |
 | `void:infra_broken` | G2.3, G2.4 | no | no | no | |
 | `void:treatment_unscored` | G2.5 | no | no | no | |

@@ -113,7 +113,7 @@ decorum/evolver/runs/<run-id>/
     fingerprints.jsonl           one line per evaluate.sh call, written by backend.py (section 5.16)
     c000/eval/noise-<n>/         the --out folder of noise call n (EA-49)
     <cNNN>/proposer/             TASK.md  failure-digest.md  session-1.jsonl  session-2.jsonl
-                                 evidence-digest.json  workspace.diff
+                                 evidence-digest.json  workspace.diff  diff-guard-1.json  diff-guard-2.json
                                  hook-requests/ (copied from the workspace's out/hook-requests/)
                                  result-1.json  result-2.json  (each written last, EA-45)
     <cNNN>/stage0/try-1/ try-2/  the host's own copy of the version as tried (<version_name>/, with the
@@ -246,7 +246,7 @@ Rules:
 
   | State | Order of writes |
   |---|---|
-  | `propose`, `repair` | 1 the spend entry; 2 the snapshot `candidates/<id>/version/` and `meta.version_sha256`; 3 `proposal.md` and `check_plan.json`; 4 `workspace.diff` and `hook-requests/`; 5 `meta.proposer` and `meta.isolation_level`; 6 `result-N.json`, last, as the stage marker |
+  | `propose`, `repair` | 1 the spend entry; 2 the snapshot `candidates/<id>/version/` and `meta.version_sha256`; 3 `proposal.md` and `check_plan.json`; 4 `workspace.diff`, `diff-guard-N.json` (the diff guard's records and the changed paths, read by stage 0 try N so a rebuilt workspace loses no finding) and `hook-requests/`; 5 `meta.proposer` and `meta.isolation_level`; 6 `result-N.json`, last, as the stage marker |
   | `full` | Before either call starts, ONE atomic write of `state.json` that carries `full_start { candidate, sentinel_treatment[], sentinel_always[] }`, the advanced `sentinel_cursor` and the incremented `full_passes_started`. On resume, a `full_start` that names the current candidate is reused: nothing is picked or counted twice |
   | `confirm` | `meta.confirm { tasks[], skipped }` is written before the call (with `skipped: true` and no call when ACC-1 to ACC-3 do not all hold); a retry call writes `meta.confirm.retry_tasks` before it starts |
   | any state that collects | 1 the spend entry (final value); 2 the attempt folders; 3 the `meta.json` block of the state; 4 `tasks/index.md` and `history.md`; 5 `meta.stage` advanced |
@@ -272,7 +272,7 @@ Rules:
 
   | `reason` | Set when | Blocks |
   |---|---|---|
-  | `model_changed` | A line of `host/fingerprints.jsonl` has `model_changed: true`: the model ids the provider returned for a call differ from `state.models_baseline` (set by the first paid call of the run) | Every paid state from the next one on (the candidate stays `in_progress`), the next noise call, `finalists`. During `test` it does not stop the window; the fact is reported per attempt (`05` section 14) |
+  | `model_changed` | A line of `host/fingerprints.jsonl` has `model_changed: true`: the provider returned for a call a model id outside `state.models_baseline` (set by the first paid call of the run) or outside what the call requested (section 5.16; a requested model that never answered is no change) | Every paid state from the next one on (the candidate stays `in_progress`), the next noise call, `finalists`. During `test` it does not stop the window; the fact is reported per attempt (`05` section 14) |
   | `noise_health` | A health check of `05` XP-13 fails after the noise run, or a noise call stops with `too_many_invalid` | `run` (the rounds do not start), `finalists` |
   | `sentinel_drift` | The drift trigger of `03` G2.6 fires | Nothing in the round in progress: the parent re-run (G2.7) and the round run to RECORD. Then the next SELECT, and `finalists` |
 
@@ -718,7 +718,7 @@ Calls on `faux` and `fake` write a line too, so the tests can drive it.
 | `out`, `bucket`, `candidate` | The call (out folder relative to the run folder), its spend bucket, the candidate or arm |
 | `backend`, `started_at`, `ended_at` | |
 | `models_requested`, `thinking_levels`, `models_returned[]` | The model ids and thinking levels asked for (from `results.json`, sync row 14), and the distinct ids the provider returned in the session files |
-| `model_changed` | True when `models_returned` differs from `state.models_baseline`; it sets `state.hold` with reason `model_changed` (EA-46) |
+| `model_changed` | True when `models_returned` holds an id it should not: one outside `state.models_baseline`, or (when the call's requested ids are in the baseline's form) one outside the requested ids. Returned ids within both are no change, also when a requested model never answered. It sets `state.hold` with reason `model_changed` (EA-46). `backend.models_changed` is the one rule; the hold and the per-pass report of `05` section 14 use it too |
 | `harness_commit`, `kernel_sha256` | |
 
 ---
@@ -822,7 +822,7 @@ file, `decorum/evolver/splits/<datasets.evolve>` (a dataset argument is always a
   | 3 | `stopped: "too_many_invalid"` | Collect what finished; the gate decides (G2.4). In a noise call: collect, do not start the next pass, set the hold `noise_health` and exit 4. In `fresh`: the fresh pass is pending (EA-51) |
   | 3 | `stopped: "max_cost"` | Collect; `void:budget`; stop the run (exit 3). In a noise call: collect and stop the run with `stop.reason: budget` (no candidate is void). In `fresh`: collect; the version stays flagged and is scored on what it has; the run stops with `stop.reason: budget` (EA-51) |
   | 2 | any | Stop the run with exit 2; the candidate stays `in_progress` for a later resume. In a noise call the pass stays incomplete and is resumed |
-  | 1 or timeout | any | One `--resume` call. If that also fails: the call is **infra-broken** (the gate maps it to a void outcome). An infra-broken noise call stops `noise` with exit 1 and is resumed by the next `evolve.py noise`; an infra-broken fresh call makes the fresh pass pending (EA-51) |
+  | 1 or timeout | any | One `--resume` call. The resume is counted by exits, persisted in `host/<cNNN>/eval/<stage>-<n>.exits.json`: it is used up only when a run exits with a failure, so a host kill during a run re-issues the same run and a killed and restarted state reaches the decision of an uninterrupted one. If that also fails: the call is **infra-broken** (the gate maps it to a void outcome). An infra-broken noise call stops `noise` with exit 1 and is resumed by the next `evolve.py noise`; an infra-broken fresh call makes the fresh pass pending (EA-51) |
 
   A `results.json` that is missing, fails the schema, or names a different version or kernel hash is handled as
   exit 1. A `results.json` with `unlocked: true` is never collected: it stops the run with exit 2 (EA-39).
@@ -964,8 +964,9 @@ the pilot 1 x 20 trials, $30, cap $39); a main test arm is 3 x 30 trials ($135, 
   and `evolve.log`; it is the only way the cap changes, and a setup run refuses it.
 - **EA-51 Fresh pass pending (D4).** `state.fresh_pending` lists flagged versions whose fresh pass did not
   complete. A fresh call that is infra-broken or stops with `too_many_invalid` sets `meta.fresh.state` to
-  `pending` and adds the id; the round goes on to RECORD. Before the next SELECT the host retries each pending
-  fresh pass once (the same call with `--resume`). A complete retry sets `done`; a second failure sets `failed`,
+  `pending` and adds the id; the round goes on to RECORD. Before the next SELECT, and before the run stops for
+  any reason other than `budget` or the operator's `STOP` file (so the finalists are not scored provisionally
+  for want of a retry), the host retries each pending fresh pass once (the same call with `--resume`). A complete retry sets `done`; a second failure sets `failed`,
   removes the id, and the pass is not tried again. A fresh pass that is not admitted, or that stops with exit 3
   `max_cost`, leaves the version flagged and pending, scored on what it has (`03` SC-2), and stops the run with
   `stop.reason: budget`; its retry is still available if the cap is raised. A pending or failed fresh pass
@@ -1123,7 +1124,9 @@ required.
   - Network: the container's network allows egress only to the model API endpoint (`proposer.api_host`, port
     443). If that allow-list cannot be built on the host, the fallback is: no WebFetch or WebSearch tool, and
     shell network access denied by the CLI's sandbox setting.
-  - Before each session `proposer.probe_isolation` measures the level and the host records it in
+  - Before each session, and before every other paid state and at `init`, `proposer.probe_isolation` measures
+    the level (with `proposer.kind: fake`, the configured level, section 6.5), `isolation_refusal` applies the rule
+    below (exit 2), and the host records it in
     `meta.isolation_level` and `result-N.json` (and, at `init`, in `state.isolation_level`):
 
     | `isolation_level` | Meaning |

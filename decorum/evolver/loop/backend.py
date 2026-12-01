@@ -398,19 +398,20 @@ class Backend:
 
 
 def models_changed(returned, baseline, requested: dict | None = None, mode: str = "forum") -> bool:
-    """EA-46, 05 section 14: whether the model ids a call (or one pass of it) returned differ from what it should
-    return. They must be a subset of `state.models_baseline`, and equal to the ids the call requested (its
-    `results.json` `models`; under `--mode single` only the manager's) when those are in the baseline's form;
-    otherwise, in forum mode, equal to the baseline. Nothing returned, or no baseline yet, is no change."""
+    """EA-46, 05 section 14: the one model-change rule of the run (the fingerprint line, the hold `model_changed`
+    of the loop and of `finalists.py`, and the per-pass report all use it). A call (or one pass of it) changed
+    model when it returned an id it should not have: one outside `state.models_baseline`, or, when the ids the
+    call requested (its `results.json` `models`; under `--mode single` only the manager's) are in the baseline's
+    form, one outside those. Returned ids that are a subset of the baseline and of what was requested are no
+    change, also when some requested model never answered (a forum call whose member never spoke). Nothing
+    returned, or no baseline yet, is no change. `mode` is kept for the callers; the requested ids already say it."""
     returned, baseline = set(returned or ()), set(baseline or ())
     if not returned or not baseline:
         return False
     if not returned <= baseline:
         return True
     wanted = {m for m in (requested or {}).values() if m}
-    if wanted and wanted <= baseline:
-        return returned != wanted
-    return mode == "forum" and returned != baseline
+    return bool(wanted) and wanted <= baseline and not returned <= wanted
 
 
 def trial_models(trial_dir: str | Path) -> set[str]:
@@ -447,16 +448,22 @@ def git_head(tree: Path) -> str | None:
 
 
 class EvaluateShBackend(Backend):
-    """`evaluate.sh` as a subprocess (EA-16 to EA-18). `check` and `new_version` arrive with the phase 1 scripts
-    (06 E4, E7)."""
+    """`evaluate.sh` as a subprocess (EA-16 to EA-18; 06 WE5.7): the command line of 02 section 6.3 in its own
+    process group with the timeout of EA-16 (`run_process_group`), `results.json` read with the required-field
+    check, one fingerprint line per call. `backend: faux` runs it with `--backend faux` (the rewards file is
+    `DECORUM_FAUX_REWARDS`, passed through in the environment) and takes no host lock.
+
+    `check` and `new_version` keep the fakes behind the frozen CLI until `phase1-m6a` (06 E4, WE7.1): they are
+    delegated to `commands`, an object with the same two methods (the loop passes `loop.fake.backend.FakeCommands`)."""
 
     def __init__(self, run_dir: Path, *, trial_margin_sec: float, poll_sec: float = 60.0,
-                 term_grace_sec: float = 30.0, **kwargs):
+                 term_grace_sec: float = 30.0, commands=None, **kwargs):
         super().__init__(run_dir, **kwargs)
         self.takes_lock = self.label != "faux"
         self.trial_margin_sec = trial_margin_sec
         self.poll_sec = poll_sec
         self.term_grace_sec = term_grace_sec
+        self.commands = commands
 
     def timeout_sec(self, req: EvalRequest) -> float:
         """EA-16: ceil(trials x (1 + retry_infra) / concurrency) x (wall_clock_sec + trial_margin_sec), with
@@ -482,3 +489,13 @@ class EvaluateShBackend(Backend):
                                          log_path=self.run_dir / "host" / "dry-run.log", timeout_sec=600,
                                          term_grace_sec=self.term_grace_sec)
         return 2 if exit_code is None else exit_code
+
+    def check(self, version_dir: Path, out_dir: Path, env: dict, workspace: bool = False) -> CheckResult:
+        if self.commands is None:
+            raise NotImplementedError("check.sh arrives with phase1-m6a (06 WE7.1)")
+        return self.commands.check(version_dir, out_dir, env, workspace)
+
+    def new_version(self, parent: str, name: str, dest: Path, cwd: Path) -> int:
+        if self.commands is None:
+            raise NotImplementedError("new_version.sh arrives with phase1-m6a (06 WE7.1)")
+        return self.commands.new_version(parent, name, dest, cwd)

@@ -52,7 +52,7 @@ Principles:
 | `loop/tests/fixtures/` | Evolver-only fixtures: two dataset files with resolvable task text and metadata, `summary.json` variants, stream-log samples. The stand-in `kernel.lock` is the contracts fixture | E0, E4 |
 | `loop/fake/scenarios/*.yaml` | Scripted backends and proposers, one file per behaviour under test | E1 |
 | Markers `needs_m3`, `needs_m4`, `needs_m6a` | Tests that need a phase 1 tag. `test_all.sh` deselects them until `git merge-base --is-ancestor <tag> HEAD` holds. Deselected is not skipped | E0 |
-| Marker `sim_full` | The 20,000-round simulation and the full MDE computation; `test_all.sh` runs the 2,000-round quick forms | E2 |
+| Marker `sim_full` | The 20,000-round simulation and the full MDE computation; `test_all.sh` runs the quick forms (4 to 12 rounds per acceptance scenario; 100 repetitions of 500 resamples for the MDE) | E2 |
 | `loop/tests/paid/run.py <Q-id> --max-cost-usd <x>` | The paid tests and the live container tests. Not collected by pytest. Needs `DECORUM_PAID_TESTS=1`; writes `runs/paid-tests/<Q-id>/report.json` | E4, E6 |
 
 Commands:

@@ -1070,7 +1070,8 @@ def failure_digest(run_dir: Path, parent_id: str, classes: Mapping[str, str]) ->
 
     # EP-33: table B gives up its smallest rows first; tables A and C are never cut.
     return next((text for n in range(len(rows_b), -1, -1)
-                 if len((text := render(n)).encode()) <= FAILURE_DIGEST_BYTES), render(0))
+                 if len((text := render(n)).encode()) <= FAILURE_DIGEST_BYTES),
+                render(0) + "(over the size budget even without table B: tables A and C are never cut)\n")
 
 
 def _expected(plan: Mapping | None) -> str:
@@ -1125,7 +1126,8 @@ def candidates_table(run_dir: Path, parent_id: str, scores: Mapping[str, Score])
     newest = min(len(rows), CANDIDATES_TABLE_ROWS)
     tries = [(newest, False), *((keep, True) for keep in range(newest, -1, -1))]
     return next((text for keep, counted in tries
-                 if len((text := render(keep, counted)).encode()) <= CANDIDATES_TABLE_BYTES), render(0, True))
+                 if len((text := render(keep, counted)).encode()) <= CANDIDATES_TABLE_BYTES),
+                render(0, True) + "(the size budget cannot be met: no row is shown)\n")
 
 
 # --------------------------------------------------------------------------------------------------------------------
