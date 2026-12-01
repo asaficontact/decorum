@@ -488,6 +488,12 @@ def real_dry_launch(tmp_path: Path, backend: str, version: str, rule_mode: str, 
     return p.stdout, (a, b)
 
 
+def base_version() -> str:
+    """The base version folder the tree holds: `v000-base0` from phase1-m3, replaced by `v000-base` (Forum v2) at
+    phase1-m4."""
+    return "v000-base" if (REPO_ROOT / "decorum" / "versions" / "v000-base").is_dir() else "v000-base0"
+
+
 def pier_line(stdout: str) -> str:
     """The shell-quoted command that starts Pier (cli.md 7.2, `dry run`): `pier run ...` before the stop file of 7.5,
     the same arguments after the adapter's Pier entry point (`.../pier-launch run ...`) from phase1-m4."""
@@ -497,7 +503,7 @@ def pier_line(stdout: str) -> str:
 
 @pytest.mark.needs_m3
 def test_q_e5_5a_dry_launch_through_run_baseline(tmp_path):
-    stdout, (a, b) = real_dry_launch(tmp_path, "local", "v000-base0", "all=enforce", 2)
+    stdout, (a, b) = real_dry_launch(tmp_path, "local", base_version(), "all=enforce", 2)
     pier = pier_line(stdout)
     assert f"-i {a}" in pier and f"-i {b}" in pier and "-n 2" in pier and "--job-name attempt-1" in pier
     assert "version=" in pier
@@ -512,7 +518,7 @@ def test_q_e5_5b_dry_launch_with_a_per_rule_mode(tmp_path):
 @pytest.mark.needs_m3
 @pytest.mark.needs_prime
 def test_q_e5_7_dry_launch_through_run_prime(tmp_path):
-    stdout, (a, b) = real_dry_launch(tmp_path, "prime", "v000-base0", "all=enforce", 10)
+    stdout, (a, b) = real_dry_launch(tmp_path, "prime", base_version(), "all=enforce", 10)
     plan = json.loads(next(x for x in stdout.splitlines() if x.startswith("plan: "))[len("plan: "):])
     assert {"version", "dataset", "tasks", "concurrency", "rule_mode", "job"} <= set(plan)
     assert plan["tasks"] == [a, b] and plan["concurrency"] == 10
