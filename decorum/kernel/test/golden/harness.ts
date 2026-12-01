@@ -12,7 +12,7 @@ import { createAssistantMessageEventStream, fauxProvider } from "@earendil-works
 import type { AssistantMessageEventStream, Context, Provider } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { registerFaux } from "../../src/faux.ts";
-import type { ForumEvent } from "../../src/forum.ts";
+import type { LegacyEvent as ForumEvent } from "../../src/modes/legacy_trace.ts";
 import { resolveModel } from "../../src/models.ts";
 import { AGENT_MARKER_RE } from "../../src/constants.ts";
 import type { Rulebook } from "../../src/rulebook.ts";

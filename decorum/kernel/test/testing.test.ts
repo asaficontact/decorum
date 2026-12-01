@@ -1,6 +1,6 @@
 // The rule-test harness (W1.4): testing.ts at the handler level, natively and through the sandbox.
 // The v900-fixture rule tests (decorum/evolver/contracts/fixtures/v900-fixture/rules/*.test.ts) and the
-// v000-base0 rule tests exercise it further.
+// v000-base rule tests exercise it further.
 import assert, { AssertionError } from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -152,23 +152,23 @@ test("makeState: defaults per entry, merged rulebook, limits and histories cappe
 	assert.equal(s.minutesSince(NOW), 10);
 });
 
-test("makeState reads ../rulebook.yaml of the test file; a legacy rulebook has no thread types (type \"legacy\")", () => {
-	const dir = join(TMP, "v-legacy");
+test("makeState reads ../rulebook.yaml of the test file (v000-base's base-1 rulebook); a thread defaults to its first thread type", () => {
+	const dir = join(TMP, "v-base1");
 	mkdirSync(join(dir, "rules"), { recursive: true });
-	copyFileSync(join(REPO, "base_forum", "rulebooks", "base-0.yaml"), join(dir, "rulebook.yaml"));
+	copyFileSync(join(REPO, "decorum", "versions", "v000-base", "rulebook.yaml"), join(dir, "rulebook.yaml"));
 	const testing = new URL("../src/testing.ts", import.meta.url).href;
 	writeFileSync(
 		join(dir, "rules", "probe.test.ts"),
 		`import assert from "node:assert/strict";
 import { test } from "node:test";
 import { makeState } from ${JSON.stringify(testing)};
-test("legacy", () => {
+test("base-1", () => {
 	const s = makeState({ threads: [{ id: "T1" }] });
-	assert.equal(s.rulebook.name, "base-0");
-	assert.equal(s.rulebook.forum.visibility, "all");
-	assert.equal(s.rulebook.forum["budget.max_live_workers"], 4);
-	assert.deepEqual(s.rulebook.thread_types, {});
-	assert.equal(s.thread("T1").type, "legacy");
+	assert.equal(s.rulebook.name, "base-1");
+	assert.equal(s.rulebook.forum["team.max_live"], 4);
+	assert.deepEqual(Object.keys(s.rulebook.thread_types), ["general", "work"]);
+	assert.equal(s.rulebook.thread_types.work["thread.join"], "assigned");
+	assert.equal(s.thread("T1").type, "general");
 });
 `,
 	);
@@ -178,6 +178,11 @@ test("legacy", () => {
 	const r = spawnSync(process.execPath, ["--test", "--test-reporter=tap", join(dir, "rules", "probe.test.ts")], { encoding: "utf8", timeout: 60_000, env });
 	assert.equal(r.status, 0, r.stdout + r.stderr);
 	assert.match(r.stdout, /# pass 1/);
+	// a rulebook in the base-0 format of M1 to M3 (v000-base0's, deleted at M4 W4.14) is refused, naming the file
+	copyFileSync(join(REPO, "base_forum", "rulebooks", "base-0.yaml"), join(dir, "rulebook.yaml"));
+	const old = spawnSync(process.execPath, ["--test", "--test-reporter=tap", join(dir, "rules", "probe.test.ts")], { encoding: "utf8", timeout: 60_000, env });
+	assert.notEqual(old.status, 0);
+	assert.match(old.stdout + old.stderr, /unknown top-level section "visibility"/);
 });
 
 test("callHandler natively and through the sandbox gives the same outcomes", () => {

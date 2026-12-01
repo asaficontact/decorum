@@ -39,63 +39,6 @@ import { headSha } from "./workspace.ts";
 export { buildLegacySummary } from "./modes/legacy_trace.ts";
 export type { LegacySummary, LegacySummaryInputs } from "./modes/legacy_trace.ts";
 
-export function buildSummary(rt: ForumRuntime, x: { startedIso: string; baseSha: string | null; endReason: string; autoCommitted: boolean; commitsUndone: number }): Summary {
-	const agents = [...rt.agents.values()];
-	const sum = (f: (u: Usage) => number) => agents.reduce((s, a) => s + f(a.usage), 0);
-	const refusals = rt.forum.events.flatMap((e) => (e.kind === "refusal" ? [{ agent: e.agent, tool: e.tool, rule: e.rule, reason: e.reason, at: e.at }] : []));
-	const endMs = rt.o.now();
-	return {
-		decorum_version: VERSION,
-		mode: rt.o.mode,
-		rulebook: rt.rulebook,
-		models: {
-			authority: modelId(rt.o.authorityModel),
-			worker: rt.o.mode === "single" ? null : modelId(rt.o.workerModel),
-			authority_thinking: rt.o.authorityThinking,
-			worker_thinking: rt.o.mode === "single" ? null : rt.o.workerThinking,
-		},
-		repo: rt.o.repo,
-		started_at: x.startedIso,
-		ended_at: new Date(endMs).toISOString(),
-		duration_sec: Math.round((endMs - rt.startedAtMs) / 100) / 10,
-		end_reason: x.endReason,
-		base_sha: x.baseSha,
-		final_sha: headSha(rt.o.repo),
-		auto_committed: x.autoCommitted,
-		commit_policy: rt.o.commitPolicy,
-		commits_undone: x.commitsUndone,
-		cost_usd: sum((u) => u.costUsd),
-		tokens: { input: sum((u) => u.input), output: sum((u) => u.output), cache_read: sum((u) => u.cacheRead), cache_write: sum((u) => u.cacheWrite) },
-		llm_calls: sum((u) => u.llmCalls),
-		authority_wakes: rt.authorityWakes,
-		agents: agents.map((a) => {
-			const asg = a.role !== "authority" ? rt.forum.assignmentOf(a.name) : undefined;
-			return {
-				name: a.name,
-				role: a.role,
-				model: a.model,
-				thinking: a.thinking,
-				cwd: a.cwd,
-				branch: a.branch ?? null,
-				session_file: a.session.sessionFile ? relative(rt.o.outDir, a.session.sessionFile) : null,
-				usage: a.usage,
-				assignment: asg ? { thread: asg.thread, persona: asg.persona, instructions: asg.instructions, status: asg.status, summary: asg.summary, evidence: asg.evidence } : null,
-				errors: a.errors,
-			};
-		}),
-		forum: {
-			threads: rt.forum.threads().length,
-			posts: rt.forum.events.filter((e) => e.kind === "post").length,
-			assignments: rt.forum.assignments().length,
-			refusals: refusals.length,
-			events: rt.forum.events.length,
-		},
-		refusals,
-		evomas: rt.evomas,
-		errors: rt.errors,
-	};
-}
-
 export function log(rt: ForumRuntime, line: string): void {
 	rt.o.log(`[${new Date(rt.o.now()).toISOString()}] ${line}`);
 }
@@ -285,13 +228,12 @@ export function traceV2(rt: Pick<ForumRuntime, "legacy" | "trace">): boolean {
 }
 
 /**
- * A kernel `note` (TR-4: a tool error that is not a rule decision; K-7 refusals; kernel messages): schema 2 once the
- * trace started, the base-0 forum's note row before that, nothing in the comparison modes (their trace is frozen).
- * `agent` is the agent the note is about, or `kernel`.
+ * A kernel `note` (TR-4: a tool error that is not a rule decision; K-7 refusals; kernel messages) in forum mode's
+ * schema 2 trace; nothing in the comparison modes (their trace is frozen). `agent` is the agent the note is about,
+ * or `kernel`.
  */
 export function traceNote(rt: ForumRuntime, agent: string, text: string, fields: ActionFields = {}): void {
 	if (traceV2(rt)) rt.trace.emit({ kind: "note", agent, text, ...fields });
-	else if (rt.legacy === null) rt.forum.note(agent, text);
 }
 
 // ---------------------------------------------------------------------------------------------------------

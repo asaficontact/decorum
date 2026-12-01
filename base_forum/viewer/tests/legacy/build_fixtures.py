@@ -326,6 +326,8 @@ def content_hash(benchmark: str, tasks: list[str]) -> str:  # scripts/datasets.p
 
 
 def run_scripted(mode: str, workers: int | None, scratch: Path) -> Path:
+    # From M4 (W4.14) v000-base0 is gone and forum mode writes trace schema 2: rebuilding reproduces the comparison
+    # modes' legacy fixtures, but a forum run is now a schema 2 trial, not the frozen schema 1 fixture.
     repo, work, out = scratch / mode / "repo", scratch / mode / "work", scratch / mode / "out"
     repo.mkdir(parents=True)
     g = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True)  # noqa: E731
@@ -335,7 +337,7 @@ def run_scripted(mode: str, workers: int | None, scratch: Path) -> Path:
     g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
     (scratch / "instruction.md").write_text(INSTRUCTION)
     args = ["node", str(RUNTIME / "src" / "main.ts"), "run", "--instruction-file", str(scratch / "instruction.md"),
-            "--repo", str(repo), "--out", str(out), "--mode", mode, "--version-dir", str(RUNTIME.parent / "versions" / "v000-base0"),
+            "--repo", str(repo), "--out", str(out), "--mode", mode, "--version-dir", str(RUNTIME.parent / "versions" / "v000-base"),
             "--authority-thinking", "high", "--worker-thinking", "high", "--work-dir", str(work),
             "--commit-policy", "leave", "--faux", "smoke"]  # fmt: skip
     if workers:

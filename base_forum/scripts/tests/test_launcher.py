@@ -28,7 +28,6 @@ import retry_failed as rf  # noqa: E402
 
 ROOT = SCRIPTS.parents[1]
 CONTRACTS = ROOT / "decorum" / "evolver" / "contracts"
-BASE0 = ROOT / "decorum" / "versions" / "v000-base0"
 BASE = ROOT / "decorum" / "versions" / "v000-base"
 
 RUN_BASELINE = SCRIPTS / "run_baseline.sh"
@@ -302,7 +301,7 @@ REFUSALS = [
     ({"DATASET": "{tmp}/missing.json"}, "is not a dataset name or a valid dataset file"),
     ({"DATASET": "no-such-dataset"}, "is not a dataset name or a valid dataset file"),
     ({"RULEBOOK": "base-0"}, "RULEBOOK is no longer read: set VERSION"),
-    ({"RULEBOOK": "{tmp}/r.yaml", "VERSION": "v000-base0"}, "RULEBOOK is no longer read: set VERSION"),
+    ({"RULEBOOK": "{tmp}/r.yaml", "VERSION": "v000-base"}, "RULEBOOK is no longer read: set VERSION"),
     ({"VERSION": "v999-nope"}, "VERSION: no version 'v999-nope': give a version name ("),
     ({"VERSION": "{tmp}/splits"}, "has no manifest.json"),
 ]
@@ -410,10 +409,10 @@ def test_version_is_a_name_or_a_folder_path(tmp_path: Path) -> None:
     evaluate.sh passes); a relative path is resolved where the launcher runs."""
     b, _ = tripwire_bin(tmp_path)
     fixture = CONTRACTS / "fixtures" / "v900-fixture"
-    for value in ("v000-base0", str(BASE0)):
+    for value in ("v000-base", str(BASE)):
         r = launch(tmp_path, b, DRY_RUN="1", VERSION=value, JOB_NAME="n")
         assert r.returncode == 0, r.stderr
-        assert kwargs_of(pier_line(r.stdout))["version"] == ("v000-base0" if value == "v000-base0" else str(BASE0))
+        assert kwargs_of(pier_line(r.stdout))["version"] == ("v000-base" if value == "v000-base" else str(BASE))
     copy = tmp_path / "versions" / "v900-fixture"
     shutil.copytree(fixture, copy)
     r = launch(tmp_path, b, DRY_RUN="1", VERSION="versions/v900-fixture")
@@ -469,7 +468,7 @@ def test_single_mode_records_no_member_and_a_pier_failure_keeps_its_exit_code(tm
     b, _ = tripwire_bin(tmp_path, ok=("pier", "docker"))
     common = {"FAUX": "smoke", "DEEPSWE_DIR": str(task_root(tmp_path)), "TASKS": str(tmp_path / "t.tsv")}
     (tmp_path / "t.tsv").write_text("task\nb-2\n")
-    r = launch(tmp_path, b, MODE="single", JOB_NAME="single-1", VERSION=str(BASE0), **common)
+    r = launch(tmp_path, b, MODE="single", JOB_NAME="single-1", VERSION=str(BASE), **common)
     assert r.returncode == 0, r.stderr
     d = json.loads((tmp_path / "out/jobs/single-1/config.json").read_text())["decorum"]
     assert d["models"]["member"] is None and d["thinking"]["member"] is None and d["mode"] == "single"

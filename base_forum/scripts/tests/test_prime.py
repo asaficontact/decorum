@@ -591,8 +591,9 @@ def fake_decorum(root):
              "kernel/package.json": (RUNTIME_DIR / "package.json").read_text(),
              "kernel/package-lock.json": (RUNTIME_DIR / "package-lock.json").read_text(),
              "kernel/test/runtime.test.ts": "// not snapshotted\n", "kernel/node_modules/pkg/index.js": "no",
-             "versions/v000-base0/rulebook.yaml": "visibility: all\n",
-             "versions/v000-base0/rules/posting.ts": "// rule\n"}
+             # the real base-1 rulebook: the adapter accepts the legacy kwarg only with the default version's bytes
+             "versions/v000-base/rulebook.yaml": (RUNTIME_DIR.parent / "versions" / "v000-base" / "rulebook.yaml").read_text(),
+             "versions/v000-base/rules/thread.post.ts": "// rule\n"}
     for rel, text in files.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text(text)
@@ -607,7 +608,7 @@ def test_prime_snapshot_and_upload_cover_the_tree_the_pier_adapter_stages(tmp_pa
     monkeypatch.setattr(agent, "RUNTIME_DIR", decorum / "kernel")
     staged = agent.stage_tree(tmp_path / "pier-stage", decorum)
     assert {"kernel/src/tools/shared.ts", "kernel/src/modes/evomas.ts", "kernel/src/templates/manager.njk",
-            "version/rules/posting.ts"} <= set(staged)
+            "version/rules/thread.post.ts"} <= set(staged)
     job, env = plan(tmp_path)
     snapshot = sorted(p.relative_to(job / ".runtime").as_posix() for p in (job / ".runtime").rglob("*") if p.is_file())
     assert "kernel/package-lock.json" in staged  # staged since M3, so `hash kernel` in a sandbox covers it (V-3)
@@ -632,4 +633,6 @@ def test_prime_snapshot_of_the_repository_holds_every_kernel_source_file(tmp_pat
     assert sorted(p.relative_to(job / ".runtime/kernel/src").as_posix() for p in (job / ".runtime/kernel/src").rglob("*") if p.is_file()) == expected
     for name in ("package.json", "package-lock.json"):
         assert (job / ".runtime/kernel" / name).read_bytes() == (RUNTIME_DIR / name).read_bytes()
-    assert (job / ".runtime/version").is_dir() == (RUNTIME_DIR.parent / "versions/v000-base0").is_dir()
+    assert (job / ".runtime/version").is_dir() == (RUNTIME_DIR.parent / "versions/v000-base").is_dir()
+    # the snapshot's rulebook is the version's own, so the adapter accepts the legacy kwarg (W4.14)
+    assert (job / ".runtime/rulebook.yaml").read_bytes() == (RUNTIME_DIR.parent / "versions/v000-base/rulebook.yaml").read_bytes()

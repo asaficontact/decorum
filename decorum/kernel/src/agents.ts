@@ -15,8 +15,8 @@ import type { HookEvents, HookName, JsonValue } from "./api.ts";
 import { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { AgentSession, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { AGENT_TOOLS_DEFAULT, LAST_TEXT_MAX_CHARS, MODEL_RETRIES_MAX, PI_AGENT_DIR, SESSIONS_DIR } from "./constants.ts";
-import { reclaimSteered, reclaimSteers } from "./delivery.ts";
-import type { ForumEvent } from "./forum.ts";
+import { reclaimSteered } from "./delivery.ts";
+import type { LegacyEvent as ForumEvent } from "./modes/legacy_trace.ts";
 import type { RecordAt } from "./hooks.ts";
 import { actorOf, recordToolCall, recordToolResult, toolPaths } from "./hooks.ts";
 import { checkBudget, limitsOf, state, stop } from "./limits.ts";
@@ -244,7 +244,6 @@ export async function runPrompt(rt: ForumRuntime, a: AgentHandle, text: string):
 		a.running = false;
 		// forum v2 keeps steered texts in its mailbox (delivery.ts); the comparison modes in the handle
 		reclaimSteered(rt, a.name);
-		reclaimSteers(rt, a);
 	}
 }
 
@@ -252,12 +251,6 @@ export function liveWorkers(rt: ForumRuntime): number {
 	let n = 0;
 	for (const a of rt.agents.values()) if (a.role === "worker" && a.loop) n++;
 	return n;
-}
-
-export function workerStatusLine(rt: ForumRuntime): string {
-	const ws = [...rt.agents.values()].filter((a) => a.role === "worker");
-	if (!ws.length) return "Workers: none.";
-	return `Workers: ${ws.map((w) => `${w.name} ${w.loop ? "working" : (rt.forum.assignmentOf(w.name)?.status ?? "idle")}`).join(", ")}.`;
 }
 
 export function modelId(m: Model<any>): string {

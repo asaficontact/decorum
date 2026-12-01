@@ -483,40 +483,11 @@ export function rulebookViewFromData(raw: unknown, file: string): RulebookView {
 
 /**
  * Reads and checks the structure of a rulebook file (no rule needed), for the rule-test harness (testing.ts reads
- * `../rulebook.yaml` of a test file). TRANSITIONAL: a base-0-format file (v000-base0's, until the integrator deletes
- * that folder) still reads as the legacy view (no thread types), so its rule tests keep running; the forum path
- * (loadForumVersion, checkVersionDir, completeRulebook, the CLI) refuses that format. Throws RuleConfigError.
+ * `../rulebook.yaml` of a test file). The base-0 format of M1 to M3 is refused (R-17), as everywhere since
+ * v000-base0 was deleted (W4.14). Throws RuleConfigError.
  */
 export function readRulebookView(file: string): RulebookView {
-	const raw = readRulebookData(file);
-	if (isObject(raw) && !("forum" in raw) && !("thread_types" in raw) && !("limits" in raw) && "name" in raw) return legacyViewFromData(raw, file);
-	return rulebookViewFromData(raw, file);
-}
-
-/** The base-0 format as a view (K-12: top-level keys are forum keys, `budget.<key>` for the budget's other keys). */
-function legacyViewFromData(raw: { readonly [k: string]: unknown }, file: string): RulebookView {
-	const fail = (problem: string): never => {
-		throw new RuleConfigError(`${file}: ${problem}`, file, null);
-	};
-	const forum: { [k: string]: RuleValue } = {};
-	let budget: { readonly [k: string]: unknown } = {};
-	for (const [k, v] of Object.entries(raw)) {
-		if (k === "name" || k === "description" || k === "norms") continue;
-		if (k === "budget" && isObject(v)) {
-			budget = v;
-			for (const [bk, bv] of Object.entries(v)) if (!LIMIT_KEYS.includes(bk)) forum[`budget.${bk}`] = bv as RuleValue;
-		} else if (isScalar(v)) forum[k] = v as RuleValue;
-		else fail(`${k}: not a value`);
-	}
-	const limit = (k: string) => (typeof budget[k] === "number" ? (budget[k] as number) : null);
-	return {
-		name: String(raw.name),
-		description: typeof raw.description === "string" ? raw.description : "",
-		limits: { usd_per_trial: limit("usd_per_trial"), wall_clock_sec: limit("wall_clock_sec") },
-		forum,
-		thread_types: {},
-		norms: typeof raw.norms === "string" ? raw.norms : "",
-	};
+	return rulebookViewFromData(readRulebookData(file), file);
 }
 
 function readRulebookData(file: string): unknown {

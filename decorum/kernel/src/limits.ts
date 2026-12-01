@@ -70,8 +70,8 @@ export function startWallTimer(rt: ForumRuntime): void {
 const NORMAL_ENDS: readonly string[] = ["authority_done", "manager_done"];
 
 /**
- * Stop the trial. A stop that is not the normal end leaves a row: in the comparison modes (and base-0 forum mode)
- * today's refusal row; in schema 2 a `limit_stop` for a limit (`limits.*`), a kernel `note` for anything else
+ * Stop the trial. A stop that is not the normal end leaves a row: in the comparison modes today's refusal row; in
+ * schema 2 a `limit_stop` for a limit (`limits.*`), a kernel `note` for anything else
  * (`signal`, `manager_wake_limit`, ...). `rt.stopped` keeps the name given (trace.ts forumEndReason maps it).
  */
 export function stop(rt: ForumRuntime, rule: string, reason: string, agent = "runtime", tool = "*"): void {
@@ -85,7 +85,7 @@ export function stop(rt: ForumRuntime, rule: string, reason: string, agent = "ru
 			const limit = limitName(rule);
 			if (limit.startsWith("limits.")) rt.trace.emit({ kind: "limit_stop", limit, reason });
 			else rt.trace.emit({ kind: "note", agent: "kernel", text: `stopping: ${rule}: ${reason}` });
-		} else rt.forum.refusal(agent, tool, rule, reason);
+		}
 	}
 	log(rt, `stopping: ${rule}: ${reason}`);
 	rt.abort.abort();
@@ -115,15 +115,10 @@ export async function stopAll(rt: ForumRuntime, reason: string): Promise<void> {
 	for (const a of rt.agents.values()) {
 		if (a.role === "authority" || a.role === "aggregator" || a.finished) continue;
 		// mode branch (W4.19): the comparison modes log to the frozen legacy trace
-		if (rt.legacy !== null) {
-			if (rt.legacy.assignmentOf(a.name)) {
-				a.finished = true;
-				rt.legacy.finish(a.name, "stopped", `(stopped: ${reason}) ${a.lastText}`.trim());
-			}
-		} else if (!traceV2(rt) && rt.forum.assignmentOf(a.name)) {
-			// base-0 forum mode only; in schema 2 member_loop.ts finalizeMembers closes the members (stream C)
+		// in forum mode member_loop.ts finalizeMembers closes the members
+		if (rt.legacy !== null && rt.legacy.assignmentOf(a.name)) {
 			a.finished = true;
-			rt.forum.finish(a.name, "stopped", `(stopped: ${reason}) ${a.lastText}`.trim());
+			rt.legacy.finish(a.name, "stopped", `(stopped: ${reason}) ${a.lastText}`.trim());
 		}
 	}
 }

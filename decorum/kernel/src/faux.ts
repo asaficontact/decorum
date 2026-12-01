@@ -83,9 +83,7 @@ export type AgentIdentity =
 	| { readonly kind: "forum"; readonly name: string; readonly role: "manager" | "member" }
 	| { readonly kind: "coder"; readonly name: string }
 	| { readonly kind: "reader"; readonly name: "reader" }
-	| { readonly kind: "single"; readonly name: "single" }
-	// LEGACY (forum mode before M4's prompts carry the marker): delete with the base-0 forum at integration.
-	| { readonly kind: "legacy"; readonly name: string };
+	| { readonly kind: "single"; readonly name: "single" };
 
 function textOf(m: Context["messages"][number]): string {
 	const c = (m as { content: unknown }).content;
@@ -104,10 +102,6 @@ export function identifyAgent(ctx: Context): AgentIdentity {
 	const sys = String(ctx.systemPrompt ?? "");
 	const m = AGENT_MARKER_RE.exec(sys);
 	if (m) return { kind: "forum", name: m[1]!, role: m[2] as "manager" | "member" };
-	// LEGACY: the base-0 forum's prompts (no marker yet). Delete at integration, with the legacy smoke below.
-	const w = /worker "([a-z0-9-]+)"/.exec(sys);
-	if (w) return { kind: "legacy", name: w[1]! };
-	if (sys.includes('You are "authority"')) return { kind: "legacy", name: "authority" };
 	// EvoMAS's systems: a coding agent works in worktrees/<name>. Readers all get EvoMAS's one prompt, so they are
 	// told apart only by the reports their first message holds.
 	const v = /worktrees\/([a-z]+\d+)/.exec(sys);
@@ -150,7 +144,6 @@ export function fauxResponder(scripts: FauxScripts, onCall?: (agent: string) => 
 	return (ctx) => {
 		const who = identifyAgent(ctx);
 		onCall?.(who.name);
-		if (who.kind === "legacy") return legacyForumSmoke(who.name, ctx);
 		if (who.kind !== "forum") return comparisonSmoke(who, ctx);
 		const script = who.role === "manager" ? scripts.manager : (scripts.members?.[who.name] ?? scripts.members?.["*"]);
 		if (!script) return fauxMessage(say(`(no script for ${who.name})`));
@@ -179,38 +172,6 @@ function comparisonSmoke(who: Extract<AgentIdentity, { kind: "coder" | "reader" 
 	if (step === 0) return fauxAssistantMessage(fauxToolCall("write", { path: "DECORUM_SMOKE_single.md", content: "written by the single agent\n" }), { stopReason: "toolUse" });
 	if (step === 1) return fauxAssistantMessage(fauxToolCall("bash", { command: "git add -A && git commit -qm 'single: smoke' && git log --oneline -1" }), { stopReason: "toolUse" });
 	return fauxAssistantMessage("Done: wrote and committed the smoke file.");
-}
-
-/** LEGACY (C-9, the base-0 forum smoke): delete at integration, when forum mode is v2 and its prompts carry the marker. */
-function legacyForumSmoke(who: string, ctx: Context): AssistantMessage {
-	const step = ctx.messages.filter((m) => m.role === "assistant").length;
-	const seen = transcript(ctx);
-	if (who === "authority") {
-		if (step === 0) return fauxAssistantMessage([fauxToolCall("grep", { pattern: "a", limit: 1 }), fauxToolCall("find", { pattern: "*", limit: 1 })], { stopReason: "toolUse" });
-		if (step === 1) return fauxAssistantMessage(fauxToolCall("open_thread", { title: "Smoke files", goal: "Each worker writes its own smoke file." }), { stopReason: "toolUse" });
-		if (step === 2)
-			return fauxAssistantMessage(
-				fauxToolCall("assign_workers", {
-					thread: "T1",
-					workers: [
-						{ name: "w1", persona: "A careful writer.", instructions: "Write DECORUM_SMOKE_w1.md, post in T1, then finish." },
-						{ name: "w2", persona: "A terse writer.", instructions: "Write DECORUM_SMOKE_w2.md, post in T1, then finish." },
-						{ name: "w3", persona: "A quiet writer.", instructions: "Write DECORUM_SMOKE_w3.md, post in T1, then finish." },
-					],
-				}),
-				{ stopReason: "toolUse" },
-			);
-		const allDone = ["w1", "w2", "w3"].every((w) => seen.includes(`${w} finished its assignment`));
-		if (!allDone) return fauxAssistantMessage(fauxToolCall("wait", { timeout_sec: 60 }), { stopReason: "toolUse" });
-		if (!seen.includes("authority: smoke"))
-			return fauxAssistantMessage(fauxToolCall("bash", { command: "git add -A && git commit -qm 'authority: smoke' && git log --oneline -1" }), { stopReason: "toolUse" });
-		if (!seen.includes("Closed T1")) return fauxAssistantMessage(fauxToolCall("close_thread", { thread: "T1", summary: "Both files written." }), { stopReason: "toolUse" });
-		return fauxAssistantMessage(fauxText("Done: both workers wrote their files; committed."));
-	}
-	if (step === 0) return fauxAssistantMessage(fauxToolCall("write", { path: `DECORUM_SMOKE_${who}.md`, content: `written by ${who}\n` }), { stopReason: "toolUse" });
-	if (step === 1) return fauxAssistantMessage(fauxToolCall("post", { thread: "T1", text: `${who}: wrote DECORUM_SMOKE_${who}.md` }), { stopReason: "toolUse" });
-	if (step === 2) return fauxAssistantMessage(fauxToolCall("finish", { summary: `${who} wrote its file.` }), { stopReason: "toolUse" });
-	return fauxAssistantMessage("Finished.");
 }
 
 // ---------------------------------------------------------------------------------------------------------

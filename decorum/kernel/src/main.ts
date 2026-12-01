@@ -250,18 +250,13 @@ async function main(argv: string[]): Promise<number> {
 	return 0;
 }
 
-/** Is the parsed rulebook data the base-0 format of M1 to M3 (K-12)? Only v000-base0 still has it. */
-const isLegacyRulebook = (raw: unknown): boolean =>
-	typeof raw === "object" && raw !== null && !Array.isArray(raw) && !("forum" in raw) && !("thread_types" in raw) && !("limits" in raw);
-
 /**
  * The run's rulebook. Forum mode: the whole version, loaded and checked (loadForumVersion: rules, R-17 to R-22,
  * --set, --rule-mode, role cards, playbook); `rulebook` is its comparison-mode view for the parts of the runtime
  * that still read the legacy shape. Single, vote and peer review load no rule (K-6): rulebook.yaml is read with its
  * structure and YAML checks, --set is applied, and the legacy shape gives them today's budget and limits; only
- * `all=enforce` is accepted. TRANSITIONAL: a base-0-format rulebook (v000-base0, deleted at M4 integration) is still
- * read through rulebook.ts with the budget flags, so the pinned comparison-mode goldens keep their recorded rulebook;
- * --set and a rule mode other than enforce are refused for it.
+ * `all=enforce` is accepted. A rulebook in the base-0 format of M1 to M3 is refused (R-17; v000-base0, the last
+ * version in it, was deleted at M4, W4.14); the budget flags are `--set` aliases (R-25).
  */
 async function loadRunRulebook(
 	versionDir: string,
@@ -279,30 +274,6 @@ async function loadRunRulebook(
 			throw new ConfigError(`--rule-mode: ${why}; only all=enforce is accepted (cli.md 5.2).`);
 		return modes;
 	};
-	if (isLegacyRulebook(raw)) {
-		enforceOnly(`${file} is in the base-0 format of M1 to M3, which runs no rule mode`);
-		// Only the four budget keys can be set on it (the budget flags and their --set spellings, R-25 aliases).
-		const BUDGET_OF: Record<string, "min_workers_total" | "max_workers_total" | "max_live_workers" | "usd_per_trial"> = {
-			"forum.team.min": "min_workers_total",
-			"forum.team.max": "max_workers_total",
-			"forum.team.max_live": "max_live_workers",
-			"limits.usd_per_trial": "usd_per_trial",
-		};
-		const budget: Partial<Record<(typeof BUDGET_OF)[string], number>> = {};
-		for (const entry of sets) {
-			const eq = entry.indexOf("=");
-			const key = eq < 0 ? entry : entry.slice(0, eq);
-			const field = BUDGET_OF[key];
-			if (field === undefined) throw new ConfigError(`--set ${entry}: ${file} is in the base-0 format of M1 to M3; --set needs a section 6.1 rulebook (v000-base), except the budget keys ${Object.keys(BUDGET_OF).join(", ")}.`);
-			const text = entry.slice(eq + 1).trim();
-			const n = Number(text);
-			if (text === "" || !Number.isFinite(n)) throw new ConfigError(`--set ${entry}: must be a number, got "${text}".`);
-			budget[field] = n;
-		}
-		const { loadRulebook, withBudget } = await import("./rulebook.ts");
-		const rulebook = withBudget(loadRulebook(file), budget);
-		return { rulebook, forumVersion: null };
-	}
 	if (mode === "forum") {
 		// K-11: only hooks.ts loads rule files; its loader's rules are handed to the registry by file.
 		const { loadRules } = await import("./hooks.ts");
@@ -373,12 +344,7 @@ async function isConfigError(e: unknown): Promise<boolean> {
 	} catch {
 		return false; // a module that cannot load (no node_modules) is a crash, exit 1
 	}
-	try {
-		const { RulebookError } = await import("./rulebook.ts"); // the transitional base-0 path; gone with v000-base0
-		return e instanceof RulebookError;
-	} catch {
-		return false;
-	}
+	return false;
 }
 
 main(process.argv.slice(2)).then(

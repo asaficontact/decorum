@@ -492,11 +492,6 @@ export function wakeMember(rt: ForumRuntime, name: string, cause: string): boole
 	return true;
 }
 
-/** @deprecated base-0 delivery.ts (stream B replaces it) wakes a worker with this; forum v2 uses wakeMember. */
-export function revive(rt: ForumRuntime, w: AgentHandle): void {
-	wakeMember(rt, w.name, "post");
-}
-
 /**
  * After a member became idle or a task closed: retry task starts, retry held resumes, and wake the manager when
  * no member is live any more (its `wait` returns; 1.2 `wait`).

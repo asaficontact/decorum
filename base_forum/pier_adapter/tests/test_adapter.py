@@ -207,7 +207,7 @@ def test_command_carries_both_models_and_the_version(tmp_path):
     # Q-M3-3: `_command` uses --version-dir, the uploaded version folder, and never --rulebook (B-1, W3.1).
     assert "--version-dir /installed-agent/decorum/version " in cmd and "--rulebook" not in cmd
     # whatever the version is called, the kernel runs the one staged as version/
-    assert "--version-dir /installed-agent/decorum/version " in make(tmp_path, version=str(VERSIONS_DIR / "v000-base0"))._command()
+    assert "--version-dir /installed-agent/decorum/version " in make(tmp_path, version=str(RUNTIME_DIR.parent / "evolver" / "contracts" / "fixtures" / "v900-fixture"))._command()
     single = make(tmp_path, cls=DecorumSingle)._command()
     assert "--mode single" in single and "--worker-model" not in single
     assert DecorumSingle.name() == "decorum-single"
@@ -510,20 +510,25 @@ def test_trajectory_from_a_real_smoke_trial(tmp_path):
     g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
     out = tmp_path / "out"
     subprocess.run(
-        ["node", str(RUNTIME_DIR / "src" / "main.ts"), "run", "--version-dir", str(VERSIONS_DIR / "v000-base0"), "--instruction", "Write smoke files.", "--repo", str(repo),
+        ["node", str(RUNTIME_DIR / "src" / "main.ts"), "run", "--version-dir", str(VERSIONS_DIR / "v000-base"), "--instruction", "Write smoke files.", "--repo", str(repo),
          "--out", str(out), "--faux", "smoke", "--work-dir", str(tmp_path / "work")],
         check=True, capture_output=True, timeout=120,
     )  # fmt: skip
     summary = json.loads((out / "summary.json").read_text())
+    # Q-M4-24: a base-1 forum v2 trial (trace schema 2); members are linked from the manager's tool call by spawned_by
+    assert summary["schema_version"] == 2
     t = build_trajectory(summary, out, agent_name="decorum-forum", version="test")
     Trajectory.model_validate(t.to_json_dict())  # the schema Pier's viewer reads
-    assert t.agent.model_name == "faux/authority"
-    assert [s.trajectory_id for s in t.subagent_trajectories or []] == ["w1", "w2", "w3"]
-    assign = next(st for st in t.steps if st.tool_calls and st.tool_calls[0].function_name == "assign_workers")
-    refs = assign.observation.results[0].subagent_trajectory_ref
-    assert [r.trajectory_id for r in refs] == ["w1", "w2", "w3"]
+    assert t.agent.model_name == "faux/manager"
+    assert [s.trajectory_id for s in t.subagent_trajectories or []] == ["m1", "m2", "m3"]
+    spawning = [st for st in t.steps if st.observation and any(r.subagent_trajectory_ref for r in st.observation.results)]
+    assert len(spawning) == 1, "one manager tool call (the accepted submit_plan) spawned all three members"
+    assert spawning[0].tool_calls[0].function_name == "submit_plan"
+    refs = [r for res in spawning[0].observation.results for r in (res.subagent_trajectory_ref or [])]
+    assert [r.trajectory_id for r in refs] == ["m1", "m2", "m3"]
+    assert {m["spawned_by"] for m in summary["members"]} == {spawning[0].tool_calls[0].tool_call_id}
     assert t.final_metrics.total_cost_usd == pytest.approx(summary["cost_usd"])
-    assert t.final_metrics.extra["end_reason"] == "authority_done"
+    assert t.final_metrics.extra["end_reason"] == "manager_done"
     assert t.final_metrics.total_steps == sum(len(x.steps) for x in [t, *t.subagent_trajectories])
 
 
@@ -563,10 +568,10 @@ def test_the_rulebook_kwarg_is_replaced_by_version(tmp_path):
     with pytest.raises(ValueError, match="The kwarg rulebook is replaced by version"):
         make(tmp_path, rulebook=str(other))
     legacy = tmp_path / "rulebook.yaml"
-    # the Prime runner (deferred) passes base-0's rulebook with no version: that is v000-base0, which it snapshots
-    legacy.write_bytes((VERSIONS_DIR / "v000-base0" / "rulebook.yaml").read_bytes())
+    # the Prime runner (deferred) passes its snapshot's copy of the default version's rulebook with no version kwarg
+    legacy.write_bytes((VERSIONS_DIR / "v000-base" / "rulebook.yaml").read_bytes())
     forum = make(tmp_path, rulebook=str(legacy))
-    assert forum.version_name == "v000-base0"
+    assert forum.version_name == "v000-base"
     # the kernel still runs the uploaded version folder: the legacy kwarg changes nothing on the command line
     assert forum.rulebook_path == legacy and forum._command() == make(tmp_path)._command()
     assert make(tmp_path).rulebook_path == VERSIONS_DIR.resolve() / "v000-base" / "rulebook.yaml"
@@ -632,7 +637,7 @@ def test_kernel_exit_json_holds_the_kernels_exit_code(tmp_path, good):
     """Q-M3-9: the trial's agent/decorum/kernel_exit.json has the kernel's exit code, 0, and 2 on a bad version. The
     adapter's own command runs against the staged B-2 tree, with the sandbox's paths moved under tmp_path."""
     version = tmp_path / "v001-test"
-    shutil.copytree(VERSIONS_DIR / "v000-base0", version)
+    shutil.copytree(VERSIONS_DIR / "v000-base", version, ignore=shutil.ignore_patterns("*.test.ts"))
     if not good:
         (version / "rulebook.yaml").write_text("no_such_section: {}\n")
     forum = make(tmp_path / "logs", model_name=None, worker_model=None, faux="smoke", version=str(version), repo=str(tmp_path / "repo"))

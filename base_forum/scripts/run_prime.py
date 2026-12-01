@@ -134,7 +134,7 @@ def task_paths(e):
 
 
 def agent_config(e):
-    kw = {"rulebook": e.get("RULEBOOK", "base-0"),
+    kw = {"rulebook": e.get("RULEBOOK", "v000-base"),  # replaced by the snapshot's rulebook.yaml in plan()
           "worker_model": e.get("WORKER_MODEL", "moonshotai/kimi-k2.7-code"),
           "authority_thinking": e.get("AUTHORITY_THINKING", "max"),
           "worker_thinking": e.get("WORKER_THINKING", "high"), "commit": False}
@@ -172,19 +172,20 @@ def create_plan(e):
     job = Path(e.get("JOBS_DIR", BASE / "jobs")) / name
     job.mkdir(parents=True, exist_ok=False)
     import shutil
-    from decorum_pier.agent import RUNTIME_DIR, _resolve_rulebook, stage_tree
+    from decorum_pier.agent import DEFAULT_VERSION, RUNTIME_DIR, _resolve_rulebook, stage_tree
     # The snapshot mirrors decorum/ as the Pier upload stages it (kernel/src/**, kernel/package.json, the version
     # folder), plus the lockfile the install reads and the rulebook.
     runtime = job / ".runtime"
     runtime.mkdir()
-    # Prime still runs v000-base0 with base-0's rulebook (its M4 default flip, W4.14/W4.24, is deferred).
-    legacy = RUNTIME_DIR.parent / "versions" / "v000-base0"
-    stage_tree(runtime, RUNTIME_DIR.parent, legacy if legacy.is_dir() else None)
+    # Prime runs the default version (v000-base from M4, after v000-base0 was deleted, W4.14) and passes the legacy
+    # kwarg `rulebook` with a copy of that version's rulebook.yaml; its VERSION / rule-mode work (W4.24) is deferred.
+    version = RUNTIME_DIR.parent / "versions" / DEFAULT_VERSION
+    stage_tree(runtime, RUNTIME_DIR.parent, version if version.is_dir() else None)
     shutil.copy(RUNTIME_DIR / "package-lock.json", runtime / "kernel" / "package-lock.json")
-    shutil.copy(_resolve_rulebook(e.get("RULEBOOK", "base-0")), runtime / "rulebook.yaml")
+    shutil.copy(_resolve_rulebook(e["RULEBOOK"]) if e.get("RULEBOOK") else version / "rulebook.yaml", runtime / "rulebook.yaml")
     agent["kwargs"]["rulebook"] = str((runtime / "rulebook.yaml").resolve())
     cfg = {"backend": "prime", "job_name": name, "n_concurrent_trials": concurrency,
-           "rulebook_name": e.get("RULEBOOK", "base-0"),
+           "rulebook_name": e.get("RULEBOOK", DEFAULT_VERSION),
            "agents": [agent], "datasets": [{"path": str(tasks[0].parent), "task_names": [p.name for p in tasks]}],
            "prime": {"team_id": e.get("PRIME_TEAM_ID") or None, "region": e.get("PRIME_REGION") or None},
            "retry": {"max_retries": 0}, "n_attempts": 1}

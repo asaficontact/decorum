@@ -290,10 +290,9 @@ test("rulebookViewFromData: the phase 1 format (v900-fixture); the legacy base-0
 	assert.equal(v900.forum["task.verify"], "test_run");
 	assert.deepEqual(Object.keys(v900.thread_types), ["general", "work"]);
 	assert.equal(v900.thread_types.general!["thread.notify"], "mentions");
-	// The forum path refuses the base-0 format; readRulebookView (the rule-test harness) still reads it until v000-base0 goes.
-	const base0 = join(REPO, "decorum", "versions", "v000-base0");
-	assert.match(configError(() => checkVersionDir(base0, loadRuleFile)).message, /unknown top-level section "visibility" \(R-17\)/);
-	assert.deepEqual(readRulebookView(join(base0, "rulebook.yaml")).thread_types, {});
+	// The base-0 format (v000-base0's, deleted at M4 W4.14) is refused everywhere, the rule-test harness included.
+	const base0 = join(REPO, "base_forum", "rulebooks", "base-0.yaml");
+	assert.match(configError(() => readRulebookView(base0)).message, /unknown top-level section "visibility" \(R-17\)/);
 	const bad = (raw: unknown) => configError(() => rulebookViewFromData(raw, "rb.yaml")).message;
 	const ok = { name: "x", limits: { usd_per_trial: 1, wall_clock_sec: null }, forum: {}, thread_types: { work: { description: "W.", auto_open: false, auto_join: false } }, norms: "" };
 	rulebookViewFromData(ok, "rb.yaml");
