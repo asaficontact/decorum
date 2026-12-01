@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { gitOut, gitRepo, tempDir } from "./helpers.ts";
@@ -119,4 +119,70 @@ test("--mode peer-review --faux smoke runs creators, reviewers, revisers and an 
 	assert.equal(s.evomas.reserve, 0.45, "peer review keeps 45% for its three read-only layers by default");
 	assert.equal(s.evomas.aggregator.same_as, "creator1");
 	assert.equal(gitOut(repo, "status", "--porcelain"), "?? DECORUM_SMOKE_creator1.md");
+});
+
+// ---------- rulebook check (R-24, K-8, Q-M1-7) ----------
+
+const V0 = join(import.meta.dirname, "..", "..", "versions", "v000-base0");
+
+/** A copy of v000-base0 with `rules/<name>` replaced (or added) by `text`; `null` deletes the file. */
+function versionWith(changes: Record<string, string | null>): string {
+	const dir = tempDir("decorum-version-");
+	cpSync(V0, dir, { recursive: true, filter: (src) => !src.endsWith(".test.ts") });
+	for (const [name, text] of Object.entries(changes)) {
+		const file = join(dir, name);
+		if (text === null) rmSync(file);
+		else writeFileSync(file, text);
+	}
+	return dir;
+}
+
+const ruleText = (key: string, o: { value?: string; dflt?: string; describe?: string; on?: string; tail?: string } = {}) =>
+	`import type { RuleFactory } from "../../../kernel/src/api.ts";
+const rule: RuleFactory = ({ allow }) => ({
+  key: "${key}",
+  scope: ["forum"],
+  enforcement: "prevented",
+  value: ${o.value ?? '{ kind: "enum", values: ["all", "participants"] }'},
+  default: ${o.dflt ?? '"all"'},
+  describe: ${o.describe ?? '{ all: "All.", participants: "Participants." }'},
+  on: ${o.on ?? '{ "thread.read": () => allow() }'},
+});
+export default rule;
+${o.tail ?? ""}`;
+
+test("rulebook check: v000-base0 passes (exit 0)", () => {
+	const r = cli(["rulebook", "check", "--version-dir", V0]);
+	assert.equal(r.code, 0, r.err);
+	assert.match(r.out, /ok: 7 rules \(authority, budget\.max_live_workers, budget\.max_workers_total, budget\.min_workers_total, closing, posting, visibility\)/);
+});
+
+test("rulebook check: each registry error exits 2 naming the file (Q-M1-7)", () => {
+	const cases: Array<[string, Record<string, string | null>, string, RegExp]> = [
+		["default outside the schema", { "rules/visibility.ts": ruleText("visibility", { dflt: '"some"' }) }, "rules/visibility.ts", /default/],
+		["unknown hook name", { "rules/visibility.ts": ruleText("visibility", { on: '{ "thread.peek": () => allow() }' }) }, "rules/visibility.ts", /thread\.peek/],
+		["missing describe for a value", { "rules/visibility.ts": ruleText("visibility", { describe: '{ all: "All." }' }) }, "rules/visibility.ts", /participants/],
+		["file name not equal to key", { "rules/visibility.ts": null, "rules/visible.ts": ruleText("visibility") }, "rules/visible.ts", /visibility/],
+		["default export not last", { "rules/visibility.ts": ruleText("visibility", { tail: "const after = 1;\n" }) }, "rules/visibility.ts", /export default/],
+		["a value import", { "rules/visibility.ts": `import { x } from "./posting.ts";\n${ruleText("visibility")}` }, "rules/visibility.ts", /import/],
+		["a rulebook value outside the spec", { "rulebook.yaml": readFileSync(join(V0, "rulebook.yaml"), "utf8").replace(/^visibility: all/m, "visibility: some") }, "rulebook.yaml", /forum\.visibility: "some"/],
+	];
+	for (const [what, changes, file, re] of cases) {
+		const dir = versionWith(changes);
+		const r = cli(["rulebook", "check", "--version-dir", dir]);
+		assert.equal(r.code, 2, `${what}: ${r.out}${r.err}`);
+		assert.ok(r.err.includes(join(dir, file)), `${what}: names ${file}: ${r.err}`);
+		assert.match(r.err, re, what);
+	}
+	// a duplicate key cannot pass the key = file name check through the CLI; registry.test.ts covers it with a loader
+	const missing = cli(["rulebook", "check"]);
+	assert.equal(missing.code, 2);
+	assert.match(missing.err, /--version-dir is required/);
+});
+
+test("a broken rule file in the version folder stops a forum trial before it starts: exit 2 naming the file (R-16)", () => {
+	const dir = versionWith({ "rules/posting.ts": ruleText("posting", { dflt: '"nobody"' }) });
+	const r = cli(["run", "--instruction", "x", "--repo", gitRepo(), "--out", tempDir(), "--work-dir", tempDir(), "--faux", "smoke"], { DECORUM_VERSION_DIR: dir });
+	assert.equal(r.code, 2, r.err);
+	assert.ok(r.err.includes(join(dir, "rules", "posting.ts")), r.err);
 });
