@@ -58,7 +58,7 @@ const USAGE = `usage: decorum-forum run --version-dir DIR --instruction-file F -
   [--workers N] [--instance-id ID] [--aggregator-reserve F]   (vote, peer-review: N agents per layer, the task's id,
                                                                the read-only layers' share 0-0.9)
   [--manager-thinking LEVEL] [--member-thinking LEVEL]        (aliases: --authority-thinking, --worker-thinking)
-  [--work-dir DIR] [--faux smoke] [--commit-policy commit|leave] [--wall-clock-sec N] [--max-authority-wakes N]
+  [--work-dir DIR] [--faux smoke|deadlock] [--commit-policy commit|leave] [--wall-clock-sec N] [--max-authority-wakes N]
   [--set SECTION.KEY=VALUE]...                                (forum.<key>, thread_types.<type>.<key>, limits.<key>)
   [--rule-mode all=enforce|all=describe_only|RULE-KEY=describe_only]...
   [--min-workers N] [--max-workers N] [--max-live-workers N] [--budget-usd X]
@@ -198,10 +198,13 @@ async function main(argv: string[]): Promise<number> {
 	let authoritySpec = authorityModelFlag;
 	let workerSpec = workerModelFlag;
 	if (v.faux) {
-		if (v.faux !== "smoke") throw new ConfigError(`--faux knows only "smoke".`);
-		registerFaux(modelRuntime);
-		authoritySpec = "faux/authority";
-		workerSpec = "faux/worker";
+		if (v.faux !== "smoke" && v.faux !== "deadlock") throw new ConfigError(`--faux knows smoke and deadlock, not "${v.faux}".`);
+		if (v.faux === "deadlock" && mode !== "forum") throw new ConfigError(`--faux deadlock is a forum-mode script.`);
+		registerFaux(modelRuntime, v.faux);
+		// Forum mode: the scripted manager and members (faux.ts, marker identification); the comparison modes keep
+		// the authority and worker scripts their pinned goldens were recorded with.
+		authoritySpec = mode === "forum" ? "faux/manager" : "faux/authority";
+		workerSpec = mode === "forum" ? "faux/member" : "faux/worker";
 	}
 	if (!authoritySpec) throw new ConfigError(`--manager-model (or --authority-model) is required.\n${USAGE}`);
 	if (mode !== "single" && !workerSpec) throw new ConfigError(`--member-model (or --worker-model) is required in ${mode} mode.`);
