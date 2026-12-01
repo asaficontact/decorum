@@ -83,6 +83,9 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
   head: every suite green, zero skips (runtime 313, typecheck 1, adapter 37, scripts 187, viewer-py 127,
   viewer-node 19, contracts 26, evolver 874, gate 59). Tags `evolver-e4`, `evolver-e5`; PR to `main` opened.
 
+- 2026-12-01: phase 1 pasted the guide text (three blocks and corrections C-1 to C-10) into `phase1/m4` (dc6031e);
+  their gate suite with the documentation test passes.
+
 ## Decisions made where the docs are silent
 
 1. Import convention for the loop package (above). Recorded in `loop/__init__.py`.
