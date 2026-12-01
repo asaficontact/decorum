@@ -54,9 +54,12 @@ function renderTeams(d) {
   const has = (role) => staffed.filter((t) => t.team.some((w) => w.role === role)).length;
   const sentTasks = staffed.filter((t) => t.sent_back).length;
   const sent = staffed.reduce((a, t) => a + t.sent_back, 0);
+  // the words of the run's trials: a manager and members (schema 2, from M4), or an authority and workers
+  const s2 = tasks.some((t) => t.schema === 2);
+  const LEAD = s2 ? "manager" : "authority", MEMBERS = s2 ? "members" : "workers";
   const lede = [];
   if (staffed.length) {
-    lede.push(`The authority staffed ${plural(staffed.length, "task")} with ${sizes[0] === sizes.at(-1) ? sizes[0] : `${sizes[0]} to ${sizes.at(-1)}`} workers${sizes[0] === sizes.at(-1) ? "" : ` (median ${median})`}.`);
+    lede.push(`The ${LEAD} staffed ${plural(staffed.length, "task")} with ${sizes[0] === sizes.at(-1) ? sizes[0] : `${sizes[0]} to ${sizes.at(-1)}`} ${MEMBERS}${sizes[0] === sizes.at(-1) ? "" : ` (median ${median})`}.`);
     const an = (r) => (/^[aeiou]/.test(r) ? `an ${r}` : `a ${r}`);
     const list = (xs) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
     const every = ROLES.map(([r]) => r).filter((r) => has(r) === staffed.length);
@@ -65,7 +68,7 @@ function renderTeams(d) {
     if (every.length) bits.push(`Every team had ${list(every.map(an))}`);
     if (some.length) bits.push(`${list(some.map((r) => `${has(r)} had ${an(r)}`))}`);
     if (bits.length) lede.push(bits.join("; ").replace(/^./, (c) => c.toUpperCase()) + ".");
-    lede.push(sent ? `The authority sent work back ${plural(sent, "time")}, in ${plural(sentTasks, "task")}.` : "The authority never sent work back.");
+    lede.push(sent ? `The ${LEAD} sent work back ${plural(sent, "time")}, in ${plural(sentTasks, "task")}.` : `The ${LEAD} never sent work back.`);
   } else lede.push("No task in this run has a team yet.");
   $("ta-lede").textContent = lede.join(" ");
 
@@ -78,8 +81,8 @@ function renderTeams(d) {
   const m = d.setup?.models || {};
   const r = d.run;
   row("Benchmark", `${BENCH_WORD[r.benchmark] || r.benchmark || "unknown"}, ${plural(r.planned, "task")}`);
-  row("Authority", r.faux ? "scripted" : `${m.authority || r.authority_model}${m.authority_thinking ? `, thinking ${m.authority_thinking}` : ""}`);
-  row("Workers", r.faux ? "scripted" : `${m.worker || r.worker_model}${m.worker_thinking ? `, thinking ${m.worker_thinking}` : ""}`);
+  row(s2 ? "Manager" : "Authority", r.faux ? "scripted" : `${m.authority || r.authority_model}${m.authority_thinking ? `, thinking ${m.authority_thinking}` : ""}`);
+  row(s2 ? "Members" : "Workers", r.faux ? "scripted" : `${m.worker || r.worker_model}${m.worker_thinking ? `, thinking ${m.worker_thinking}` : ""}`);
   row("Version", r.version);
   row("Rulebook", rb.name || r.rulebook);
   if (bud.min_workers_total != null || bud.max_workers_total != null) row("Team size", `${bud.min_workers_total || 0} to ${bud.max_workers_total ?? "any"} workers, at most ${bud.max_live_workers ?? "any"} at once`);
@@ -87,7 +90,7 @@ function renderTeams(d) {
   row("Workspace", rb.workspace === "shared" ? "one shared checkout" : rb.workspace === "isolated" ? "a worktree per worker" : rb.workspace);
   row("Budget per task", bud.usd_per_trial != null ? money(bud.usd_per_trial) : null);
   row("Time per task", bud.wall_clock_sec ? clock(bud.wall_clock_sec) : null);
-  row("Commits", d.setup?.commit_policy === "leave" ? "nobody commits; the grader reads the working tree" : d.setup?.commit_policy === "commit" ? "the authority commits" : null);
+  row("Commits", d.setup?.commit_policy === "leave" ? "nobody commits; the grader reads the working tree" : d.setup?.commit_policy === "commit" ? `the ${LEAD} commits` : null);
 
   // result by team size
   const lo = Math.min(bud.min_workers_total || sizes[0] || 1, sizes[0] || 99), hi = Math.max(bud.max_workers_total || 0, sizes.at(-1) || 0);
@@ -370,8 +373,11 @@ function renderInsights() {
   const passed = graded.filter((t) => t.reward >= 1);
   const staffed = tasks.filter((t) => t.team.length);
   const threads = staffed.flatMap((t) => t.thread_list);
+  // a mix of schema 1 and schema 2 runs names both leads; schema 2 alone, the manager and its members
+  const s2 = staffed.filter((t) => t.schema === 2).length, lead = !s2 ? "the authority" : s2 === staffed.length ? "the manager" : "the lead (manager or authority)";
+  const members = !s2 ? "workers" : s2 === staffed.length ? "members" : "members or workers";
   $("in-lede").textContent = runs.length
-    ? `${plural(runs.length, "run")}, ${plural(tasks.length, "task")}: ${passed.length} of ${graded.length} graded tasks passed. Teams averaged ${fmt1(mean(staffed.map((t) => t.team.length)))} workers and ${fmt1(mean(staffed.map((t) => t.threads)))} threads; the authority sent work back in ${staffed.filter((t) => t.sent_back).length} of ${staffed.length} tasks.`
+    ? `${plural(runs.length, "run")}, ${plural(tasks.length, "task")}: ${passed.length} of ${graded.length} graded tasks passed. Teams averaged ${fmt1(mean(staffed.map((t) => t.team.length)))} ${members} and ${fmt1(mean(staffed.map((t) => t.threads)))} threads; ${lead} sent work back in ${staffed.filter((t) => t.sent_back).length} of ${staffed.length} tasks.`
     : "No runs selected. Pick a benchmark or tick a run above.";
   const benches = [...new Set(runs.map((d) => d.run.benchmark).filter((b) => b && b !== "Replay"))];
   $("in-banner").textContent = `${plural(tasks.length, "task")} in ${plural(runs.length, "run")}${benches.length > 1 ? `, from ${benches.length} benchmarks (their tasks are not comparable)` : ""}, one attempt each. These views describe what happened. At this size they cannot show that a team shape or setting causes a result: a single run of a task varies by several points, and bigger teams also spend more.`;

@@ -167,6 +167,39 @@ def test_summarize_does_not_throw_on_an_unknown_kind(every_kind: Path) -> None:
     assert summary_rows(p.stdout)[0]["validity"] == "valid"
 
 
+KERNEL_JOBS = {  # the kernel's own trials dropped into the viewer's schema 2 fixtures (build_fixtures.py there)
+    "faux-smoke-v000-base-20261201T100000Z": ("smoke-task", "1.00", "3/3", "manager_done"),
+    "faux-deadlock-v000-base-20261201T110000Z": ("smoke-task", "0.00", "3/3", "manager_done"),
+    "faux-rules-v000-base-20261201T120000Z": ("smoke-task", "1.00", "3/3", "manager_done"),
+    "faux-deepswe-forum-v000-base-20261201T075006Z": ("onedump-dump-encryption-pipeline", "0.00", "3/3", "manager_done"),
+    "base1-hard20-20261201": ("instance_NodeBB__NodeBB-087e6020e490b4a1759f38c1ad03869511928263-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e",
+                              "1.00", "3/4", "limits.usd_per_trial"),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("job", list(KERNEL_JOBS))
+def test_watch_and_summarize_read_the_kernels_own_trials(staged: Path, job: str) -> None:
+    """Q-M5-3 on real kernel output: the scripted trials, the Docker smoke trial and a real trial."""
+    task, reward, tasks, end = KERNEL_JOBS[job]
+    w = run(["watch.py", str(staged / "pier-jobs" / job), "--once"], staged)
+    assert w.returncode == 0 and not w.stderr, w.stderr
+    assert "v000-base" in w.stdout and "base-1" in w.stdout and f"trial ended: {end}" in w.stdout
+    s = run(["summarize.py", str(staged / "pier-jobs" / job)], staged)
+    assert s.returncode == 0 and not s.stderr, s.stderr
+    [row] = summary_rows(s.stdout)
+    assert (row["task"], row["reward"], row["tasks"], row["validity"], row["end_reason"]) == (task, reward, tasks, "valid", end)
+    assert "1 schema 2 trial(s) of version v000-base: 0 invalid" in s.stdout
+
+
+def test_watch_prints_the_kernels_refusal_and_deferrals_with_their_rule_values(staged: Path) -> None:
+    out = run(["watch.py", str(staged / "pier-jobs" / "faux-rules-v000-base-20261201T120000Z"), "--once", "--quiet"], staged).stdout
+    lines = out.splitlines()
+    assert [x for x in lines if all(f in x for f in ("kernel", "task.start", '"deps_done"', "K3", "still open: K1"))]
+    for m, k, r in (("m1", "K1", "R1"), ("m2", "K2", "R2"), ("m3", "K3", "R3")):
+        assert [x for x in lines if all(f in x for f in (m, "close_task", k, "task.close", '"manager"'))], k
+        assert [x for x in lines if all(f in x for f in ("manager", r, "approved"))], r
+
+
 # ---------- trace_schema.py (W5.1) ----------
 
 

@@ -1,0 +1,266 @@
+{
+  "about": "Q-M5-6: the trial folder written by the M4 Docker smoke (FAUX=smoke, a DeepSWE task, Docker), redacted. It opens in the viewer backend with its plan (three tasks), its members (m1, m2 implementer, m3 tester) and its decisions (none under base-1); graded by the task's verifier (reward 0, 0 of 82 f2p).",
+  "job": "faux-deepswe-forum-v000-base-20261201T075006Z",
+  "trial": "onedump-dump-encryption-pipeline__Da4sTgx",
+  "overview": {
+    "status": "finished",
+    "reward": 0.0,
+    "graded_by": "pier",
+    "schema": 2,
+    "valid": true,
+    "validity": "valid",
+    "infra_reason": null,
+    "rule_mode": "enforce",
+    "rule_modes": {},
+    "version": "v000-base",
+    "rulebook": "base-1",
+    "mode": "forum",
+    "end_reason": "manager_done",
+    "workers": 3,
+    "threads": 4,
+    "posts": 3,
+    "refusals": 0,
+    "deferrals": 0,
+    "requests": 0,
+    "rule_errors": 0,
+    "plan_tasks": 3,
+    "tasks_closed": 3,
+    "cost_usd": 0.1258,
+    "problem": null,
+    "task": "onedump-dump-encryption-pipeline",
+    "tests": {
+      "f2p_passed": 0,
+      "f2p_total": 82,
+      "p2p_passed": 6,
+      "p2p_total": 6
+    }
+  },
+  "detail": {
+    "agents": [
+      {
+        "name": "manager",
+        "role": "manager",
+        "role_card": null,
+        "state": "finished",
+        "tasks": [],
+        "thread": null,
+        "model": "faux/manager",
+        "calls": 16
+      },
+      {
+        "name": "m1",
+        "role": "member",
+        "role_card": "implementer",
+        "state": "idle",
+        "tasks": [
+          "K1"
+        ],
+        "thread": "T2",
+        "model": "faux/member",
+        "calls": 6
+      },
+      {
+        "name": "m2",
+        "role": "member",
+        "role_card": "implementer",
+        "state": "idle",
+        "tasks": [
+          "K2"
+        ],
+        "thread": "T3",
+        "model": "faux/member",
+        "calls": 6
+      },
+      {
+        "name": "m3",
+        "role": "member",
+        "role_card": "tester",
+        "state": "idle",
+        "tasks": [
+          "K3"
+        ],
+        "thread": "T4",
+        "model": "faux/member",
+        "calls": 6
+      }
+    ],
+    "plan": {
+      "revision": 1,
+      "team": [
+        {
+          "name": "m1",
+          "role_card": "implementer",
+          "persona": null
+        },
+        {
+          "name": "m2",
+          "role_card": "implementer",
+          "persona": null
+        },
+        {
+          "name": "m3",
+          "role_card": "tester",
+          "persona": null
+        }
+      ],
+      "tasks": [
+        {
+          "id": "K1",
+          "title": "Smoke file K1",
+          "state": "closed",
+          "owner": "m1",
+          "collaborators": [],
+          "depends_on": [],
+          "thread": "T2",
+          "created_by": "manager",
+          "closed_by": "m1"
+        },
+        {
+          "id": "K2",
+          "title": "Smoke file K2",
+          "state": "closed",
+          "owner": "m2",
+          "collaborators": [],
+          "depends_on": [],
+          "thread": "T3",
+          "created_by": "manager",
+          "closed_by": "m2"
+        },
+        {
+          "id": "K3",
+          "title": "Smoke file K3",
+          "state": "closed",
+          "owner": "m3",
+          "collaborators": [],
+          "depends_on": [
+            "K1"
+          ],
+          "thread": "T4",
+          "created_by": "manager",
+          "closed_by": "m3"
+        }
+      ]
+    },
+    "threads": [
+      {
+        "id": "T1",
+        "type": "general",
+        "title": "general",
+        "status": "open",
+        "participants": [
+          "manager",
+          "m1",
+          "m2",
+          "m3"
+        ],
+        "tasks": [],
+        "posts": 0
+      },
+      {
+        "id": "T2",
+        "type": "work",
+        "title": "Work on K1",
+        "status": "closed",
+        "participants": [
+          "manager",
+          "m1"
+        ],
+        "tasks": [
+          "K1"
+        ],
+        "posts": 1
+      },
+      {
+        "id": "T3",
+        "type": "work",
+        "title": "Work on K2",
+        "status": "closed",
+        "participants": [
+          "manager",
+          "m2"
+        ],
+        "tasks": [
+          "K2"
+        ],
+        "posts": 1
+      },
+      {
+        "id": "T4",
+        "type": "work",
+        "title": "Work on K3",
+        "status": "closed",
+        "participants": [
+          "manager",
+          "m3"
+        ],
+        "tasks": [
+          "K3"
+        ],
+        "posts": 1
+      }
+    ],
+    "decisions": [],
+    "decisions_by_rule": {},
+    "requests": [],
+    "rule_errors": [],
+    "validity": {
+      "valid": true,
+      "validity": "valid",
+      "infra_reason": null,
+      "rule_mode": "enforce",
+      "rule_modes": {}
+    },
+    "rulebook": {
+      "name": "base-1"
+    },
+    "unknown_kinds": []
+  },
+  "team": {
+    "reward": 0.0,
+    "threads": 4,
+    "posts_authority": 0,
+    "posts_workers": 3,
+    "refusals": 0,
+    "deferrals": 0,
+    "requests": 0,
+    "rule_errors": 0,
+    "plan_tasks": 3,
+    "tasks_closed": 3,
+    "valid": true,
+    "validity": "valid",
+    "rule_mode": "enforce",
+    "lead": "manager",
+    "team": [
+      {
+        "worker": "m1",
+        "role_card": "implementer",
+        "tasks": [
+          "K1"
+        ],
+        "thread": "T2",
+        "posts": 1,
+        "finished": true
+      },
+      {
+        "worker": "m2",
+        "role_card": "implementer",
+        "tasks": [
+          "K2"
+        ],
+        "thread": "T3",
+        "posts": 1,
+        "finished": true
+      },
+      {
+        "worker": "m3",
+        "role_card": "tester",
+        "tasks": [
+          "K3"
+        ],
+        "thread": "T4",
+        "posts": 1,
+        "finished": true
+      }
+    ]
+  }
+}

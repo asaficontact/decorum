@@ -1,0 +1,62 @@
+{
+    "task": {
+        "path": "/redacted/decorum-p1-smoke4/base_forum/.swebench-pro/pier-tasks/instance_NodeBB__NodeBB-087e6020e490b4a1759f38c1ad03869511928263-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e",
+        "git_url": null,
+        "git_commit_id": null,
+        "name": null,
+        "ref": null,
+        "overwrite": false,
+        "download_dir": null,
+        "source": "pier-tasks"
+    },
+    "trial_name": "instance_NodeBB__NodeBB-087e6020__HGhxsX3",
+    "trials_dir": "/redacted/decorum-phase1-jobs/base1-hard20-20261201",
+    "timeout_multiplier": 1.0,
+    "agent_timeout_multiplier": null,
+    "verifier_timeout_multiplier": null,
+    "agent_setup_timeout_multiplier": null,
+    "environment_build_timeout_multiplier": null,
+    "agent": {
+        "name": null,
+        "import_path": "decorum_pier:DecorumForum",
+        "model_name": "moonshotai/kimi-k3",
+        "override_timeout_sec": null,
+        "override_setup_timeout_sec": null,
+        "max_timeout_sec": null,
+        "kwargs": {
+            "version": "v000-base",
+            "authority_thinking": "max",
+            "commit": false,
+            "wall_clock_sec": 2880,
+            "worker_model": "moonshotai/kimi-k2.7-code",
+            "worker_thinking": "high",
+            "dataset": "swe-pro-hard-mix-20-14vh-4h-2m@8d02c6a1daca",
+            "budget_usd": 2.3
+        },
+        "env": {}
+    },
+    "environment": {
+        "type": "docker",
+        "import_path": null,
+        "force_build": false,
+        "delete": true,
+        "cpu_enforcement_policy": "auto",
+        "memory_enforcement_policy": "auto",
+        "override_cpus": null,
+        "override_memory_mb": null,
+        "override_storage_mb": null,
+        "override_gpus": null,
+        "suppress_override_warnings": false,
+        "mounts": null,
+        "env": {},
+        "kwargs": {}
+    },
+    "verifier": {
+        "override_timeout_sec": null,
+        "max_timeout_sec": null,
+        "env": {},
+        "disable": false
+    },
+    "artifacts": [],
+    "job_id": "99b29a5e-1a6f-410a-86dd-eb2e80f9be51"
+}

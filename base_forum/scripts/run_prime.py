@@ -82,8 +82,11 @@ def save(path: Path, value):
 
 
 def settings(env=None):
+    """The environment over the env file's values. A missing env file holds nothing (a fresh checkout has none): the
+    viewer's New run sheet still opens, and a Prime launch still stops on the missing PRIME_API_KEY."""
     env = dict(os.environ if env is None else env)
-    return {**read_env_file(Path(env.get("ENV_FILE", BASE / ".env"))), **env}
+    path = Path(env.get("ENV_FILE", BASE / ".env"))
+    return {**(read_env_file(path) if path.is_file() else {}), **env}
 
 
 def connection_status(env=None):
