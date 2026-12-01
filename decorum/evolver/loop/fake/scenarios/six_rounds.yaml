@@ -5,12 +5,14 @@
 # shows the plan's signature (task.verify refuse at task.close) on every task and passes every task, unless its
 # entry says otherwise.
 #   r1 c001 from c000: flagged. It fixes N1 and N2 but never passes N3 and N4 (score 18, from its fresh pass).
-#   r2 c002 from c001: rejected at stage 0 after its repair turn (the leaking patch, unrepaired).
+#   r2 c002 from c001: rejected:leak_task_id at stage 0 after its repair turn (the leaking patch, unrepaired).
+#   From r3 on the proposer applies the non_activating patch (the good one is already in c001); the trial knobs
+#   below still decide the activation counts.
 #   r3 c003 from c001: rejected:canary_no_activation (no signature).
 #   r4 c004 from c001: rejected:fix_not_repeated at stage 3 (both confirmation trials are rule errors).
 #   r5 c005 from c001: void:treatment_unscored (both treatment tasks infra_invalid in the full pass). c001 is
 #      stalled by c003 and c004 and c000 (13.8) is more than 1.0 below it, so c001 stays the parent (all_stalled).
-#   r6 c006 from c001: flagged, the second generation.
+#   r6 c006 from c001: flagged, the second generation; one rule error in its fresh pass (score 19).
 seed: 11
 label: faux
 versions:
@@ -41,7 +43,9 @@ calls:
     rule_error_on: [[instance_fixture__alpha-d32543a4da9075890404429d0c9254dab8a92e48-v0000000000000000000000000000000000000000, 1], [instance_fixture__beta-2222222222222222222222222222222222222222-v0000000000000000000000000000000000000000, 1]]
   host/c005/eval/full-1:
     infra_error_on: [[instance_fixture__alpha-d32543a4da9075890404429d0c9254dab8a92e48-v0000000000000000000000000000000000000000, 1, 2], [instance_fixture__beta-2222222222222222222222222222222222222222-v0000000000000000000000000000000000000000, 1, 2]]
-rounds:
+  host/c006/eval/fresh-1:  # its score is its fresh pass, 19, not its stage 2 total, 20 (SC-1, Q-E2-20)
+    rule_error_on: [[instance_fixture__beta-d1c67eb15978c863a8a04d75bbc1e4d99d92a891-v0000000000000000000000000000000000000000, 1]]
+rounds:  # c001 holds the good patch, so its children use another one (non_activating sets task.verify off)
   - {}
   - {proposer: {knobs: [leak]}}
-  - {}
+  - {proposer: {patch: non_activating}}

@@ -71,6 +71,16 @@ def write_evidence(archive: Archive, *cids: str) -> None:
     digest.write_history(archive.run_dir)
 
 
+def proposer_inputs(archive: Archive, cid: str) -> dict:
+    """The failure digest of the parent and the candidates table (04 sections 7.3, 7.4; EP-28, EP-32, EP-33), the
+    parent's classes as in its `tasks/index.md`, every flagged version's SC-2 score."""
+    parent = archive.get(cid)["parent"]
+    scores = {m["id"]: version_score(archive, m["id"]) for m in archive.all() if m["id"] != cid}
+    return {"failure_digest": digest.failure_digest(archive.run_dir, parent, version_classes(archive, parent)),
+            "candidates_table": digest.candidates_table(archive.run_dir, parent,
+                                                        {c: s for c, s in scores.items() if s is not None})}
+
+
 def noise_health(archive: Archive, classes: dict[str, str]) -> dict:
     """The health checks of `05` XP-13 over `c000`'s noise attempts: `{ checks[], passed }`."""
     noise = [a for a in archive.attempts(selection.BASE) if a["stage"] == "noise"]

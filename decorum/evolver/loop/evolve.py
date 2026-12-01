@@ -672,11 +672,16 @@ def _ensure_workspace(ctx: Ctx, cid: str) -> Path:
 
 
 def _context(ctx: Ctx, cid: str) -> dict:
+    """What a proposer session is told (the Proposer seam; E4 renders `TASK.md` from it): the round, the versions,
+    the parent's never-passed tasks, and the failure digest and candidates table of 04 sections 7.3 and 7.4,
+    computed at PROPOSE (the digest is also saved as `host/<id>/proposer/failure-digest.md`)."""
     meta = ctx.archive.get(cid)
     treatment = meta["s_snapshot"]["never"][:2] or ctx.dataset["tasks"][:2]
+    inputs = decisions.proposer_inputs(ctx.archive, cid)
+    write_text_atomic(_proposer_dir(ctx, cid) / "failure-digest.md", inputs["failure_digest"])
     return {"candidate": cid, "round": meta["round"], "parent": meta["parent_version_name"],
             "child": meta["version_name"], "treatment": treatment,
-            "repos": {t: m["repo"] for t, m in ctx.dataset["task_meta"].items()}}
+            "repos": {t: m["repo"] for t, m in ctx.dataset["task_meta"].items()}, **inputs}
 
 
 def _snapshot(ctx: Ctx, cid: str, ws: Path) -> None:
