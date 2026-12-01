@@ -171,6 +171,7 @@
         <p class="note" id="t-note" hidden></p>
         <p class="attempt" id="t-attempt" hidden></p>
         <p class="problem" id="t-problem" hidden></p>
+        <p class="invalid-banner" id="t-invalid" role="status" hidden></p>
         <details class="task" id="t-task" hidden>
           <summary>The task as given to the authority</summary>
           <div class="task-text" id="t-task-text"></div>
@@ -181,6 +182,8 @@
         <h3>Team</h3>
         <div id="team" class="team-grid"></div>
       </section>
+
+      <section class="plan" id="plan" hidden aria-label="The plan"></section>
 
       <section class="refusals" id="refusals" hidden aria-label="Refused by the rulebook"></section>
 
@@ -216,6 +219,7 @@
   <p id="rd-text"></p>
   <div class="rd-actions"><button type="button" id="rd-cancel">Cancel</button><button type="button" class="primary" id="rd-go">Retry</button></div>
 </dialog>
+<script src="trace2.js"></script>
 <script src="app.js"></script>
 <dialog class="start-dialog" id="name-dialog" aria-labelledby="nd-title">
   <h3 id="nd-title">Save</h3>
