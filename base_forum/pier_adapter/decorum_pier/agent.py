@@ -82,6 +82,13 @@ REMOTE_VERSION = f"{REMOTE}/version"
 OUT = "/logs/agent/decorum"
 # The adapter's trial record of the kernel's exit (contracts/layouts.md 8.2, 8.5).
 KERNEL_EXIT = f"{OUT}/kernel_exit.json"
+# The team's own code change at trial end, written before the verifier runs (for the Evolver's evidence; not a grade):
+# `git diff --binary <base>` of the working tree, untracked files included and .gitignore respected, capped in size.
+# Optional: absent when the repository had no commit or the diff step failed. Not yet in contracts/layouts.md.
+AGENT_LOGS = "/logs/agent"
+FINAL_DIFF = f"{AGENT_LOGS}/final.diff"
+FINAL_DIFF_META = f"{AGENT_LOGS}/final_diff.json"
+FINAL_DIFF_MAX_BYTES = 5_000_000
 
 # Where each provider's API lives, for the run-time network allowlist, and the key pi reads for it.
 PROVIDERS: dict[str, tuple[list[str], list[str]]] = {
@@ -602,6 +609,7 @@ done
                 if value := self._get_env(key):
                     env[key] = value
         await self.exec_as_root(environment, command=f"mkdir -p {OUT} && chmod a+r {REMOTE}/instruction.md")
+        base = await self._base_sha(environment)
         try:
             await self.exec_as_agent(
                 environment,
@@ -610,6 +618,52 @@ done
             )
         except NonZeroAgentExitCodeError as e:
             raise NonZeroAgentExitCodeError(f"decorum runtime failed; see agent/decorum/stdout.txt. {e}") from e
+        finally:
+            await self._record_final_diff(environment, base)
+
+    # ---------- the team's final code change (agent/final.diff) ----------
+
+    def _git(self) -> str:
+        return f"git -c safe.directory='*' -C {shlex.quote(self.repo)}"
+
+    async def _base_sha(self, environment: BaseEnvironment) -> str | None:
+        """HEAD of the repository before the kernel starts, or None (no git, no commit). Never raises."""
+        try:
+            r = await self.exec_as_root(environment, command=f"{self._git()} rev-parse --verify -q HEAD", timeout_sec=60)
+        except Exception as e:
+            self.logger.warning(f"decorum: no base commit, agent/final.diff is not recorded ({e})")
+            return None
+        sha = (getattr(r, "stdout", "") or "").strip()
+        return sha if re.fullmatch(r"[0-9a-f]{40}([0-9a-f]{24})?", sha) else None
+
+    def _final_diff_command(self, base: str) -> str:
+        """Shell that writes agent/final.diff and agent/final_diff.json. It leaves the repository untouched: a temporary
+        index, and new objects in a temporary object folder with the repository's own as an alternate."""
+        git, q = self._git(), shlex.quote
+        return (
+            f"t=$(mktemp -d) && trap 'rm -rf \"$t\"' EXIT && "
+            f"objs=$(cd {q(self.repo)} && cd \"$({git} rev-parse --git-path objects)\" && pwd) && "
+            f"export GIT_INDEX_FILE=\"$t/index\" GIT_OBJECT_DIRECTORY=\"$t/objects\" GIT_ALTERNATE_OBJECT_DIRECTORIES=\"$objs\" && "
+            f"mkdir -p \"$t/objects\" && {git} read-tree {q(base)} && {git} add -A >/dev/null 2>&1 && "
+            f"{git} diff --cached --binary --no-color --no-ext-diff {q(base)} > \"$t/full.diff\" && "
+            f"n=$(wc -c < \"$t/full.diff\" | tr -d ' ') && head -c {FINAL_DIFF_MAX_BYTES} \"$t/full.diff\" > {FINAL_DIFF} && "
+            f"files=$({git} diff --cached --name-only {q(base)} | wc -l | tr -d ' ') && "
+            f"head=$({git} rev-parse HEAD) && "
+            f"if [ \"$n\" -gt {FINAL_DIFF_MAX_BYTES} ]; then tr=true; else tr=false; fi && "
+            f"printf '{{\"schema_version\": 1, \"base_sha\": \"%s\", \"head_sha\": \"%s\", \"bytes\": %s, "
+            f"\"max_bytes\": {FINAL_DIFF_MAX_BYTES}, \"truncated\": %s, \"files\": %s}}\\n' "
+            f"{q(base)} \"$head\" \"$n\" \"$tr\" \"$files\" > {FINAL_DIFF_META} && "
+            f"chmod a+r {FINAL_DIFF} {FINAL_DIFF_META}"
+        )
+
+    async def _record_final_diff(self, environment: BaseEnvironment, base: str | None) -> None:
+        """Write the team's code change before the verifier runs. Best effort: a failure is logged, never raised."""
+        if base is None:
+            return
+        try:
+            await self.exec_as_root(environment, command=self._final_diff_command(base), timeout_sec=120)
+        except Exception as e:
+            self.logger.warning(f"decorum: agent/final.diff not recorded ({e})")
 
     # ---------- after the run ----------
 
