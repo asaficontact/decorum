@@ -179,6 +179,10 @@ function renderTeams(d) {
       el("td", "num", t.cost_usd ? money(t.cost_usd) : "–"), el("td", "num", t.duration_sec ? clock(t.duration_sec) : "–"));
     body.append(tr);
   }
+  if (tasks.some((t) => t.schema === 2)) { // schema 2 (from M4): members declare a role card; the manager reopens a task to send it back
+    $("ta-note").textContent = `Roles are the members' role cards. “Sent back” counts the manager reopening a member's task; “Refused” counts the rulebook's refusals. In this table the manager stands where an older run's authority stands, and members where its workers stand. With ${plural(gradedTasks.length, "graded task")}, these charts describe this run; they do not show that a team shape causes a result.`;
+    return;
+  }
   $("ta-note").textContent = `Roles are guessed from each worker's persona and thread title (reviewer, tester, investigator; anything else counts as an implementer); hover a name for its persona. “Sent back” counts the authority posting in a worker's thread after that worker had finished. With ${plural(gradedTasks.length, "graded task")}, these charts describe this run; they do not show that a team shape causes a result.`;
 }
 
@@ -530,8 +534,8 @@ $("in-search-form").addEventListener("submit", async (e) => {
       const li = el("li", "in-hit");
       const top = el("div", "in-hit-top");
       const who = el("span", "who", h.author || "?");
-      who.style.setProperty("--c", h.role === "authority" ? "var(--a0)" : ROLE_COLOR[h.role] || "var(--a7)");
-      top.append(who, el("span", "ta-sub", `${h.role && h.role !== "authority" ? `${h.role}, ` : ""}${h.kind} in “${h.thread_title || h.thread}”`));
+      who.style.setProperty("--c", h.role === "authority" || h.role === "manager" ? "var(--a0)" : ROLE_COLOR[h.role] || "var(--a7)");
+      top.append(who, el("span", "ta-sub", `${h.role && h.role !== "authority" && h.role !== "manager" ? `${h.role}, ` : ""}${h.kind} in “${h.thread_title || h.thread}”`));
       const where = el("button", "row-link in-hit-where", `${h.title || h.task}`);
       where.type = "button";
       where.addEventListener("click", () => openTask(h.job, h.trial));
