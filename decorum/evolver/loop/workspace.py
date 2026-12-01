@@ -63,7 +63,7 @@ HOOK_REQUEST = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.md")
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 GIT_NAME = re.compile(r"\.git|git~[0-9]+")  # after stripping trailing dots and spaces, any case (NTFS/HFS aliases)
 OUTPUTS = ("proposal.md", "check_plan.json")  # read back from out/ (EA-45 step 3)
-CLI_CONFIG_DIR = ".claude"  # the CLI's configuration folder under the synthetic HOME (EA-32 a)
+CLI_CONFIG_DIRS = (".claude", ".codex")  # each CLI's empty configuration folder under the synthetic HOME
 
 # Limits on what the host reads back from the session's writable folders (decisions of E4; 02 section 5.1 has no
 # keys for them). A child beyond them gets no version hash, so stage 0 rejects it.
@@ -275,7 +275,7 @@ def create(src: Sources, cid: str, *, parent_name: str, parent_dir: Path, base_d
         _refuse_host_paths(ws.evidence, (main, src.root.resolve(), Path.home().resolve()))
         # 7. Empty out/, tmp/, home/ (with the CLI's empty configuration folder); TASK.md, render_session.py;
         #    read-only modes outside the four writable folders (linked evidence files keep the archive's modes).
-        for d in (ws.out, ws.tmp, ws.home / CLI_CONFIG_DIR):
+        for d in (ws.out, ws.tmp, *(ws.home / name for name in CLI_CONFIG_DIRS)):
             d.mkdir(parents=True)
         (path / "TASK.md").write_text(task_text, encoding="utf-8")
         shutil.copyfile(src.render_session, path / "render_session.py")

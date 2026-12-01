@@ -22,7 +22,7 @@ LOGS = E4 / "logs"
 KEY = "sk-proposer-test-value"
 PRICES = {"claude-test-1": {"input": 3.0, "output": 15.0, "cache_read": 0.3, "cache_write": 3.75}}
 ALLOW_LIST = {"PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR", "DECORUM_NODE_MODULES", "ANTHROPIC_API_KEY",
-              "CLAUDE_CONFIG_DIR"}  # 02 EA-32 a, spelled out here independently of proposer.ALLOW_LIST
+              "CLAUDE_CONFIG_DIR"}  # 02 EA-32 a, spelled out here independently of proposer.allow_list
 
 
 @pytest.fixture(scope="module")
@@ -65,7 +65,7 @@ def test_q_e4_2_only_the_allow_list_with_synthetic_home_and_tmpdir(ws, tmp_path,
     for k, v in planted.items():
         monkeypatch.setenv(k, v)
     env = proposer.build_env(support.config(), ws, launch(tmp_path, level=level))
-    assert set(env) == ALLOW_LIST == set(proposer.ALLOW_LIST)
+    assert set(env) == ALLOW_LIST == set(proposer.allow_list(support.config()))
     assert not set(planted.values()) & set(env.values())
     assert env["ANTHROPIC_API_KEY"] == KEY
     if level == "host_user":
@@ -89,21 +89,30 @@ def test_q_e4_2_the_session_sees_only_the_allow_list(ws, tmp_path, key, monkeypa
     assert seen - {"__CF_USER_TEXT_ENCODING"} <= ALLOW_LIST  # macOS adds that one name to every process
 
 
-@pytest.mark.parametrize("trial", ["MOONSHOT_API_KEY=sk-proposer-test-value\n",
-                                   "export OTHER_KEY='sk-proposer-test-value' # same value\n",
-                                   "ANTHROPIC_API_KEY=sk-a-trial-key\n"])
-def test_q_e4_2_a_collision_with_the_trial_env_file_refuses_before_any_session(ws, tmp_path, key, monkeypatch,
-                                                                              trial):
+@pytest.mark.parametrize("trial, worker", [
+    ("MOONSHOT_API_KEY=sk-proposer-test-value\n", None),  # the proposer key is the trials' key
+    ("export MOONSHOT_API_KEY='sk-proposer-test-value' # same value\n", None),
+    ("MOONSHOT_API_KEY=sk-moon\n", "anthropic/claude-x"),  # trials on Anthropic: the CLI's key name is a trial key
+])
+def test_q_e4_2_a_collision_with_a_trial_key_refuses_before_any_session(ws, tmp_path, key, monkeypatch, trial,
+                                                                         worker):
     use_cli(monkeypatch, "record")
+    if worker:
+        monkeypatch.setenv("WORKER_MODEL", worker)
     lt = launch(tmp_path, trial=trial)
     with pytest.raises(proposer.EnvironmentRefused):
         proposer.run(ws, support.config(), lt)
     assert not (ws.out / "calls.jsonl").exists() and not lt.log.exists()
 
 
+def test_q_e4_2_other_values_of_the_trial_env_file_are_not_trial_keys(ws, tmp_path, key):
+    """EA-32 b as amended: only the trial models' key variables count, not every value of the file."""
+    proposer.build_env(support.config(), ws, launch(tmp_path, trial=f"OTHER_KEY={KEY}\nMOONSHOT_API_KEY=sk-moon\n"))
+
+
 def test_q_e4_2_a_missing_key_or_trial_env_file_refuses(ws, tmp_path, monkeypatch):
     monkeypatch.delenv("DECORUM_PROPOSER_API_KEY", raising=False)
-    with pytest.raises(proposer.EnvironmentRefused, match="not set"):
+    with pytest.raises(proposer.EnvironmentRefused, match="set neither"):
         proposer.build_env(support.config(), ws, launch(tmp_path))
     monkeypatch.setenv("DECORUM_PROPOSER_API_KEY", KEY)
     lt = launch(tmp_path)

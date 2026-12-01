@@ -1,0 +1,6 @@
+#!/usr/bin/env python3
+"""Stand-in Codex CLI (07 Q-E4-4): exits before its first event, as a CLI that cannot start does."""
+import sys
+
+print("Error: no Codex credentials were found", file=sys.stderr)
+sys.exit(1)

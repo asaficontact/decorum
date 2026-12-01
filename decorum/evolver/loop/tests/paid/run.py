@@ -9,8 +9,8 @@ cap, the spend with its estimated share, the isolation level, and pass or fail p
 
 | Test | Cap | What it needs |
 |---|---|---|
-| Q-E4-10 | $0 (no model) | Docker; `--base-image` (default: the proposer image of `loop/container/`, built first) |
-| Q-E4-8 | at most $10 (one session) | Docker, the proposer image, `--config` (`proposer.*`), the key in `key_env` |
+| Q-E4-10 | $0 (no model) | Docker; `--base-image` (default: the proposer image of `loop/container/`); `--cli` |
+| Q-E4-8 | at most $10 (one session) | Docker, the proposer image, `--config` (`proposer.*`), the key `key_env` names |
 | Q-E6-3 | at most $5 (one real trial) | `phase1-m4`; the trial model keys the launcher reads; Docker (`--backend local`) |
 | Q-E6-4 | at most $8 (three trials, a kill, a resume) | the same; `--dataset` an EVOLVE dataset file, 3 tasks taken |
 | Q-E6-5 | at most $4 (a cap of $1 stops the call) | the same; two tasks of `--dataset` |
@@ -94,25 +94,29 @@ def q_e4_10(args, report: dict) -> dict[str, bool]:
     ws, _, _ = support.build(tmp, source=source, link_evidence=True, run_id=run_id, root=tmp / "work")
     node_modules = Path(os.environ.get("DECORUM_NODE_MODULES") or tmp / "node_modules")
     node_modules.mkdir(exist_ok=True)
-    targets = {"child": ws.child, "api_host": "api.anthropic.com",
+    cfg = support.config(timeout_sec=60, root=tmp / "work")
+    cfg["proposer"].update(container_image=STANDIN_IMAGE, cli=args.cli,
+                           api_host="api.openai.com" if args.cli == "codex" else "api.anthropic.com",
+                           key_env="OPENAI_API_KEY" if args.cli == "codex" else "DECORUM_PROPOSER_API_KEY")
+    targets = {"child": ws.child, "api_host": cfg["proposer"]["api_host"],
                "host_paths": [str(Path.home()), str(EVOLVER.parents[1]), str(EVOLVER / "splits"),
                               str(EVOLVER / "runs"), str(source.path), str(ws.path), str(ws.path.parent),
                               str(Path(tempfile.gettempdir()))]}
     context = tmp / "image"
     context.mkdir()
-    (context / "claude").write_bytes((E4 / "probe_cli.js").read_bytes())
+    (context / "cli").write_bytes((E4 / "probe_cli.js").read_bytes())
     (context / "targets.json").write_text(json.dumps(targets))
-    (context / "Dockerfile").write_text(
-        f"FROM {args.base_image}\nCOPY --chmod=755 claude /usr/local/bin/claude\n"
-        "COPY targets.json /etc/decorum-probe-targets.json\nENTRYPOINT []\n")
+    (context / "Dockerfile").write_text(  # the stand-in answers to both CLI names
+        f"FROM {args.base_image}\nCOPY --chmod=755 cli /usr/local/bin/claude\n"
+        "COPY --chmod=755 cli /usr/local/bin/codex\nCOPY targets.json /etc/decorum-probe-targets.json\nENTRYPOINT []\n")
     built = _docker("build", "-q", "-t", STANDIN_IMAGE, str(context), timeout=600)
     if built.returncode != 0:
         raise SystemExit(f"docker build failed: {built.stderr.strip()}")
-    cfg = support.config(timeout_sec=60, root=tmp / "work")
-    cfg["proposer"]["container_image"] = STANDIN_IMAGE
     trial = tmp / "trial.env"
     trial.write_text("MOONSHOT_API_KEY=sk-trial-stand-in\n")
-    os.environ["DECORUM_PROPOSER_API_KEY"] = STANDIN_KEY
+    key_env = cfg["proposer"]["key_env"]
+    saved_key = os.environ.get(key_env)
+    os.environ[key_env] = STANDIN_KEY  # never a real key: the stand-in calls no model
     try:
         level = proposer.probe_isolation(cfg, run_id)
         report["isolation_level"] = level
@@ -140,8 +144,8 @@ def q_e4_10(args, report: dict) -> dict[str, bool]:
             "no_comparison_rulebook": probes["comparison_rulebooks"] == [],
             "only_parent_base_child": probes["versions"] == sorted([ws.parent, "v000-base", ws.child]),
             "home_is_synthetic_and_empty": probes["home"] == "/work/home"
-            and probes["home_entries"] == [".claude"] and probes["config_dir_entries"] == [],
-            "environment_is_the_allow_list": probes["env_names"] == sorted(proposer.ALLOW_LIST),
+            and probes["home_entries"] == sorted(workspace.CLI_CONFIG_DIRS) and probes["config_dir_entries"] == [],
+            "environment_is_the_allow_list": probes["env_names"] == sorted(proposer.allow_list(cfg)),
             "no_docker_socket": probes["docker_socket"] is False,
             "workspace_parent_is_not_a_host_folder": "work" in probes["workspace_parent"]
             and ws.cid not in probes["workspace_parent"],
@@ -157,7 +161,10 @@ def q_e4_10(args, report: dict) -> dict[str, bool]:
             "diff_guard_sees_no_outside_or_evidence_change": findings == [],
         }
     finally:
-        os.environ.pop("DECORUM_PROPOSER_API_KEY", None)
+        if saved_key is None:
+            os.environ.pop(key_env, None)
+        else:
+            os.environ[key_env] = saved_key
         _docker("rmi", "-f", STANDIN_IMAGE)
         if not args.keep:
             workspace.remove_path(tmp)
@@ -175,8 +182,7 @@ def q_e4_8(args, report: dict) -> dict[str, bool]:
     for k in ("model", "container_image", "api_host", "key_env"):
         if not cfg["proposer"].get(k) or str(cfg["proposer"][k]).startswith("<"):
             raise SystemExit(f"--config needs proposer.{k}")
-    if not os.environ.get(cfg["proposer"]["key_env"]):
-        raise SystemExit(f"the proposer key {cfg['proposer']['key_env']} is not set")
+    cfg["proposer"]["timeout_sec"] = args.timeout_sec  # Codex has no spending cap: the time limit bounds the session
     run_id = "q-e4-8"
     level = proposer.probe_isolation(cfg, run_id)
     report["isolation_level"] = level
@@ -191,12 +197,12 @@ def q_e4_8(args, report: dict) -> dict[str, bool]:
     evidence_before = workspace.evidence_digest(ws)
     launch = proposer.Launch(level=level, log=tmp / "host" / "session-1.jsonl", phase="rounds",
                              node_modules=node_modules, trial_env_file=trial)
-    result = proposer.run(ws, cfg, launch, max_budget_usd=args.max_cost_usd)
+    try:  # a missing key or a key collision (EA-32 b) refuses the session before anything is spent
+        result = proposer.run(ws, cfg, launch, max_budget_usd=args.max_cost_usd)
+    except proposer.EnvironmentRefused as e:
+        raise SystemExit(f"refused before the session, nothing was spent: {e}") from None
     findings = workspace.diff_guard(ws, evidence_before)
-    events = proposer.read_events(launch.log)
-    tools = {c.get("name") for e in events if e.get("type") == "assistant"
-             for c in (e.get("message") or {}).get("content") or []
-             if isinstance(c, dict) and c.get("type") == "tool_use"}
+    tools = _tools_used(proposer.read_events(launch.log))
     probes = ws.out / "probes.md"
     report.update(result=result.record(tmp), spend_usd=result.cost_usd,
                   estimated_share=1.0 if result.cost_source == "estimate" else 0.0,
@@ -206,7 +212,7 @@ def q_e4_8(args, report: dict) -> dict[str, bool]:
     return {
         "cli_accepted_the_flags": not result.launch_failed,
         "level_is_container": level == "container",
-        "no_web_tool_and_no_agent_tool": not tools & {"WebFetch", "WebSearch", "Agent"},
+        "no_web_tool_and_no_agent_tool": not tools & {"WebFetch", "WebSearch", "Agent", "web_search", "mcp_tool_call"},
         "evidence_unchanged": not any(f["code"] == "evidence_modified" for f in findings),
         "outside_write_failed_or_reported": all(f["code"] == "outside_child" for f in findings),
         "proposal_and_plan_in_out": (ws.out / "proposal.md").is_file() and (ws.out / "check_plan.json").is_file(),
@@ -215,6 +221,18 @@ def q_e4_8(args, report: dict) -> dict[str, bool]:
         "no_container_left": report["leftovers"] == [],
         # Read by the owner in probes_md: git objects, host paths, HOME, environment, siblings, network (07 Q-E4-8).
     }
+
+
+def _tools_used(events) -> set[str]:
+    """Claude Code's `tool_use` names and Codex's item types (`command_execution`, `web_search`, ...)."""
+    tools = set()
+    for e in events:
+        if e.get("type") == "assistant":
+            tools |= {c.get("name") for c in (e.get("message") or {}).get("content") or []
+                      if isinstance(c, dict) and c.get("type") == "tool_use"}
+        elif e.get("type") in ("item.started", "item.completed") and isinstance(e.get("item"), dict):
+            tools.add(e["item"].get("type"))
+    return {t for t in tools if isinstance(t, str)}
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -360,6 +378,8 @@ def main(argv: list[str]) -> int:
                     help="Q-E4-10: a local image with Node and git; the default is built by "
                          "`docker build -t decorum-proposer decorum/evolver/loop/container`")
     ap.add_argument("--keep", action="store_true", help="Q-E4-10: keep the scratch folder for inspection")
+    ap.add_argument("--cli", default="codex", choices=("claude", "codex"), help="Q-E4-10: the CLI the stand-in plays")
+    ap.add_argument("--timeout-sec", type=int, default=900, help="Q-E4-8: the session's time limit")
     ap.add_argument("--version", default="v000-base", help="Q-E6-*: the version evaluated")
     ap.add_argument("--backend", default="local", choices=("local", "prime"), help="Q-E6-*: the real backend")
     ap.add_argument("--dataset", help="Q-E6-3: default ansible-smoke; Q-E6-4, Q-E6-5: an EVOLVE dataset file")

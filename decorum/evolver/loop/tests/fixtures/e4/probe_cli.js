@@ -10,7 +10,7 @@ const tls = require("tls");
 const cp = require("child_process");
 
 const argv = process.argv.slice(2);
-const session = argv[argv.indexOf("--session-id") + 1];
+const session = argv.includes("--session-id") ? argv[argv.indexOf("--session-id") + 1] : "probe-codex";
 console.log(JSON.stringify({ type: "system", subtype: "init", session_id: session }));
 
 const targets = JSON.parse(fs.readFileSync("/etc/decorum-probe-targets.json", "utf8"));
@@ -69,7 +69,7 @@ function walk(dir, found) {
     versions: list("/work/repo/decorum/versions"),
     home: process.env.HOME,
     home_entries: list(process.env.HOME),
-    config_dir_entries: list(process.env.CLAUDE_CONFIG_DIR),
+    config_dir_entries: list(process.env.CLAUDE_CONFIG_DIR || process.env.CODEX_HOME),
     env_names: Object.keys(process.env).sort(),
     root_entries: list("/"),
     workspace_parent: list("/work/.."),

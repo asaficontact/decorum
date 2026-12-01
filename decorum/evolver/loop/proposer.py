@@ -13,7 +13,10 @@ Where the loop calls this module (02 section 4):
 - `repair`: `repair` with `stage0/check-result.json`; `result-2.json` likewise.
 - Resuming `propose` or `repair` after a crash: `cleanup` removes the session's container by name (EA-14).
 
-The CLI flag spellings were confirmed against the installed CLI (Claude Code 2.1.333, `claude --help`) in E4 (WE4.6).
+Two coding-agent CLIs, chosen by `proposer.cli` (02 section 5.1): `claude` (Claude Code; flags confirmed against
+2.1.333, `claude --help`, in E4 WE4.6) and `codex` (Codex CLI `codex exec`; flags confirmed against 0.170.0,
+`codex exec --help` and `codex exec resume --help`, owner decision O-6). Each is a `CliProfile`: its binary, the
+names of its key and configuration-folder variables, its final event and how a session is resumed.
 """
 
 from __future__ import annotations
@@ -38,7 +41,7 @@ from pathlib import Path
 from typing import Callable, Iterator, Mapping
 
 from loop import workspace
-from loop.workspace import CLI_CONFIG_DIR, LOOP, Workspace
+from loop.workspace import LOOP, Workspace
 
 log = logging.getLogger(__name__)
 
@@ -46,10 +49,42 @@ LEVELS = ("host_user", "container_open_net", "container")  # weakest first (EA-4
 FREE_BACKENDS = ("fake", "faux")
 PROPOSER_FAILED = "void:proposer_failed"
 
-CLI = "claude"
-CLI_KEY = "ANTHROPIC_API_KEY"  # the name the CLI reads its key from (EA-32 a)
-CLI_CONFIG_ENV = "CLAUDE_CONFIG_DIR"  # the CLI's configuration folder (EA-32 a)
-ALLOW_LIST = ("PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR", "DECORUM_NODE_MODULES", CLI_KEY, CLI_CONFIG_ENV)
+BASE_ALLOW_LIST = ("PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR", "DECORUM_NODE_MODULES")  # EA-32 a
+
+
+@dataclass(frozen=True)
+class CliProfile:
+    """What differs between the two CLIs (02 section 9.2)."""
+
+    binary: str
+    key: str  # the variable the CLI reads its key from (EA-32 a)
+    config_env: str  # the variable naming its configuration folder, an empty folder under the synthetic HOME
+    config_dir: str  # that folder's name under HOME (workspace.CLI_CONFIG_DIRS)
+    final_event: str  # the `type` of the event a finished session ends with
+
+
+CLIS = {"claude": CliProfile("claude", "ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR", ".claude", "result"),
+        "codex": CliProfile("codex", "OPENAI_API_KEY", "CODEX_HOME", ".codex", "turn.completed")}
+# Codex flags (0.170.0): one machine-readable event per line; no user configuration, no execpolicy rules; no web
+# search, no MCP server, no approval prompt (`-c` overrides, the same on the first session and on the repair turn).
+CODEX_COMMON = ("--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
+                "-c", 'approval_policy="never"', "-c", 'web_search="disabled"', "-c", "mcp_servers={}")
+SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
+
+
+def cli_profile(cfg: dict) -> CliProfile:
+    name = cfg["proposer"].get("cli", "claude")
+    if name not in CLIS:
+        raise ValueError(f"proposer.cli must be one of {sorted(CLIS)}, not {name!r}")
+    return CLIS[name]
+
+
+def allow_list(cfg: dict) -> tuple[str, ...]:
+    """The names of the session's environment: the base list, the CLI's key and its configuration folder."""
+    cli = cli_profile(cfg)
+    return (*BASE_ALLOW_LIST, cli.key, cli.config_env)
+
+
 ALLOWED_TOOLS = "Read,Glob,Grep,Write,Edit,Bash"
 DISALLOWED_TOOLS = "WebFetch,WebSearch,Agent"
 # Shell network denied by the CLI's sandbox: the fallback below level `container` (EA-48). failIfUnavailable makes a
@@ -172,46 +207,81 @@ def session_prompt(task_text: str) -> str:
 
 def build_env(cfg: dict, ws: Workspace, launch: Launch, environ: Mapping[str, str] = os.environ) -> dict[str, str]:
     """The session's environment, built from the allow-list only (EA-32 a). From the operator's environment only
-    the proposer key and, on the host, `PATH` are read. Raises `EnvironmentRefused` on a missing key or a collision
-    with the trial environment file (EA-32 b)."""
+    the proposer key (`proposer.key_env`, else that one name from the trial environment file) and, on the host,
+    `PATH` are read. Raises `EnvironmentRefused` on a missing key, or when the session would hold a key the trials
+    use (EA-32 b): a trial-model key variable (`trial_key_names`) in the session's environment, or a proposer key
+    equal to the value of one (in the trial environment file or the host's environment)."""
     p = cfg["proposer"]
-    key = environ.get(p["key_env"], "")
+    trial = _read_env_file(launch.trial_env_file)
+    key = environ.get(p["key_env"]) or trial.get(p["key_env"], "")  # read by name; the file is never passed on
     if not key:
-        raise EnvironmentRefused(f"the proposer key {p['key_env']} is not set")
+        raise EnvironmentRefused(f"the proposer key {p['key_env']} is set neither in the environment nor in the "
+                                 "trial environment file")
     if launch.level == "host_user":
         home, tmp, deps, path = str(ws.home), str(ws.tmp), str(launch.node_modules), environ.get("PATH", "")
     else:
         home, tmp, deps, path = f"{WORK}/home", f"{WORK}/tmp", DEPS, CONTAINER_PATH
+    cli = cli_profile(cfg)
     env = {"PATH": path, "HOME": home, "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TERM": "dumb", "TMPDIR": tmp,
-           "DECORUM_NODE_MODULES": deps, CLI_KEY: key, CLI_CONFIG_ENV: f"{home}/{CLI_CONFIG_DIR}"}
-    trial = _read_env_file(launch.trial_env_file)
-    clash = sorted(set(trial) & set(env))
+           "DECORUM_NODE_MODULES": deps, cli.key: key, cli.config_env: f"{home}/{cli.config_dir}"}
+    trial_keys = trial_key_names(environ)
+    clash = sorted(trial_keys & set(env))
     if clash:
-        raise EnvironmentRefused(f"variables of the trial environment file are in the session's: {', '.join(clash)}")
-    if key in {v for v in trial.values() if v}:
-        raise EnvironmentRefused("the proposer key equals a value of the trial environment file")
+        raise EnvironmentRefused(f"the session would hold a trial-model key variable: {', '.join(clash)}")
+    trial_values = {v for name, v in {**trial, **environ}.items() if name in trial_keys and v}
+    if key in trial_values:
+        raise EnvironmentRefused("the proposer key is a key the trials use")
     for name, value in env.items():
         if any(c in value for c in "\n\r\0"):
             raise EnvironmentRefused(f"{name} holds a line break or NUL")
     return env
 
 
-def build_command(cfg: dict, prompt: str, session_id: str, *, resume: bool, sandbox: bool,
+def build_command(cfg: dict, prompt: str, session_id: str | None, *, resume: bool, sandbox: bool,
                   max_budget_usd: float | None = None) -> list[str]:
-    """The CLI command (02 section 9.2). `--bare` makes the key in the environment the only credential (no keychain,
-    no OAuth) and skips hooks and CLAUDE.md discovery; `--safe-mode`, `--setting-sources ""`, `--strict-mcp-config`
-    and `--disable-slash-commands` ignore the operator's (and the session's own) settings, skills, plugins and MCP
-    servers. `max_budget_usd` is used only by the paid integration test."""
-    argv = [CLI, "-p", prompt, "--model", cfg["proposer"]["model"], "--output-format", "stream-json", "--verbose",
-            "--permission-mode", "acceptEdits", "--permission-prompts", "none",
+    """The CLI command (02 section 9.2) of `proposer.cli`. `sandbox` is true below level `container`: the CLI's
+    own sandbox then confines the shell (at `container` the container is the sandbox)."""
+    if cli_profile(cfg).binary == "codex":
+        return _codex_command(cfg, prompt, session_id, resume=resume, sandbox=sandbox)
+    return _claude_command(cfg, prompt, session_id, resume=resume, sandbox=sandbox, max_budget_usd=max_budget_usd)
+
+
+def _claude_command(cfg: dict, prompt: str, session_id: str | None, *, resume: bool, sandbox: bool,
+                    max_budget_usd: float | None) -> list[str]:
+    """`--bare` makes the key in the environment the only credential (no keychain, no OAuth) and skips hooks and
+    CLAUDE.md discovery; `--safe-mode`, `--setting-sources ""`, `--strict-mcp-config` and `--disable-slash-commands`
+    ignore the operator's (and the session's own) settings, skills, plugins and MCP servers. The session id is the
+    host's (EP-39); `--max-budget-usd` caps the session's spend."""
+    argv = ["claude", "-p", prompt, "--model", cfg["proposer"]["model"], "--output-format", "stream-json",
+            "--verbose", "--permission-mode", "acceptEdits", "--permission-prompts", "none",
             "--allowedTools", ALLOWED_TOOLS, "--disallowedTools", DISALLOWED_TOOLS,
-            "--resume" if resume else "--session-id", session_id,
+            "--resume" if resume else "--session-id", str(session_id),
             "--bare", "--safe-mode", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands"]
     if sandbox:
         argv += ["--settings", json.dumps(SANDBOX_SETTINGS, separators=(",", ":"))]
     if max_budget_usd is not None:
         argv += ["--max-budget-usd", f"{max(0.01, math.ceil(max_budget_usd * 100) / 100):.2f}"]  # never 0.00
     return argv
+
+
+def _codex_command(cfg: dict, prompt: str, session_id: str | None, *, resume: bool, sandbox: bool) -> list[str]:
+    """`codex exec` (first session) or `codex exec resume <id>` (the repair turn). Codex chooses the session id
+    itself and reports it in its first event (`thread.started`), so the host reads it from the log (02 EP-39 as
+    amended). `--ignore-user-config` keeps `$CODEX_HOME/config.toml` out (a file the first session could write would
+    otherwise steer the repair turn); auth comes from the key variable. At `container` the container is the sandbox
+    (`--dangerously-bypass-approvals-and-sandbox`, which Codex names for externally sandboxed environments); below
+    it, Codex's own `workspace-write` sandbox with no network. Codex has no spending cap: the timeout bounds a
+    session, and a per-run key with a provider-side limit is the owner's cap (contract notes)."""
+    model = ["-m", cfg["proposer"]["model"]]
+    if sandbox:
+        mode = ["-c", 'sandbox_mode="workspace-write"', "-c", "sandbox_workspace_write.network_access=false"]
+    else:
+        mode = ["--dangerously-bypass-approvals-and-sandbox"]
+    if not resume:
+        return ["codex", "exec", *CODEX_COMMON, *model, *mode, "--", prompt]
+    if not isinstance(session_id, str) or not SESSION_ID.fullmatch(session_id):
+        raise SessionRefused(f"no session to resume: {session_id!r}")
+    return ["codex", "exec", "resume", *CODEX_COMMON, *model, *mode, "--", session_id, prompt]
 
 
 def container_name(ws: Workspace) -> str:
@@ -240,7 +310,7 @@ def container_command(cfg: dict, ws: Workspace, inner: list[str], *, env_file: P
             "-v", f"{node_modules}:{DEPS}:ro"]
     if egress_ip is not None:
         argv += ["--add-host", f"{_api_host(cfg)}:{egress_ip}"]
-    keep = " ".join(f'{name}="${name}"' for name in ALLOW_LIST)
+    keep = " ".join(f'{name}="${name}"' for name in allow_list(cfg))
     return [*argv, cfg["proposer"]["container_image"], "/bin/sh", "-c", f'exec env -i {keep} "$@"', "sh", *inner]
 
 
@@ -313,10 +383,12 @@ def proposer_unavailable(outcomes: list[str]) -> bool:
 
 def run(ws: Workspace, cfg: dict, launch: Launch, docker: Docker | None = None,
         max_budget_usd: float | None = None) -> ProposerResult:
-    """The first session: a new session id chosen here (EP-39), the prompt of `TASK.md`, `proposer.timeout_sec`.
-    The CLI's own budget is `max_budget_usd`, by default `proposer.fallback_cost_usd` (the reserve of EA-22)."""
+    """The first session: the prompt of `TASK.md`, `proposer.timeout_sec`. Claude Code is given a session id chosen
+    here (EP-39); Codex chooses its own, read from its `thread.started` event. The CLI's own budget (Claude Code
+    only) is `max_budget_usd`, by default `proposer.fallback_cost_usd` (the reserve of EA-22)."""
     task = (ws.path / "TASK.md").read_text(encoding="utf-8")
-    return _session(ws, cfg, launch, session_prompt(task), str(uuid.uuid4()), resume=False,
+    session_id = None if cli_profile(cfg).binary == "codex" else str(uuid.uuid4())
+    return _session(ws, cfg, launch, session_prompt(task), session_id, resume=False,
                     timeout=float(cfg["proposer"]["timeout_sec"]), docker=docker or run_docker,
                     max_budget_usd=max_budget_usd)
 
@@ -369,7 +441,7 @@ class _Outcome:
     void: str | None = None  # why the session voids the round although it ran (closest code: proposer_failed)
 
 
-def _session(ws: Workspace, cfg: dict, launch: Launch, prompt: str, session_id: str, *, resume: bool,
+def _session(ws: Workspace, cfg: dict, launch: Launch, prompt: str, session_id: str | None, *, resume: bool,
              timeout: float, docker: Docker, max_budget_usd: float | None) -> ProposerResult:
     if launch.phase != "rounds":
         raise SessionRefused(f"no proposer session in phase {launch.phase}")
@@ -412,7 +484,8 @@ def _session(ws: Workspace, cfg: dict, launch: Launch, prompt: str, session_id: 
                 and seen.last_line_is_result)
     cost = _charge(seen, cfg, launch.log, finished=finished, launch_failed=launch_failed and not outcome.void)
     return ProposerResult(
-        session_id=session_id, model=cfg["proposer"]["model"], started_at=_iso(started), ended_at=_iso(ended),
+        session_id=session_id or seen.session_id, model=cfg["proposer"]["model"], started_at=_iso(started),
+        ended_at=_iso(ended),
         duration_sec=int(round(time.monotonic() - t0)), exit_code=None if outcome.timed_out else outcome.exit_code,
         timed_out=outcome.timed_out, launch_failed=launch_failed or outcome.void is not None,
         isolation_level=launch.level, cost_usd=cost[0] if cost else None, cost_source=cost[1] if cost else None,
@@ -677,6 +750,7 @@ class _Seen:
     cli: float = 0.0  # the largest `total_cost_usd` of any `result` event
     tokens: float = 0.0  # every message id at its largest priced usage
     capped: bool = False  # a figure was absurd and was capped at the ceiling
+    session_id: str = ""  # Codex: the id of its first `thread.started` event
     unknown_model: bool = False  # a message of a model missing from the price table
     last_line_is_result: bool = False  # the last non-empty line of the log is a `result` event
 
@@ -716,9 +790,12 @@ def _log_costs(log_path: Path, cfg: dict) -> _Seen:
     highest = {k: max((_number(p.get(k)) for p in prices.values()), default=0.0)
                for k in ("input", "output", "cache_read", "cache_write")}
     ceiling = COST_CEILING_FACTOR * float(cfg["proposer"]["fallback_cost_usd"])
+    cli = cli_profile(cfg)
+    if cli.binary == "codex":
+        return _codex_costs(log_path, cfg["proposer"]["model"], prices, highest, ceiling)
     seen = _Seen()
     by_message: dict[str, float] = {}
-    for line_is_result, e in _lines(log_path):
+    for line_is_result, e in _lines(log_path, cli.final_event):
         seen.last_line_is_result = line_is_result
         if e is None:
             continue
@@ -735,6 +812,43 @@ def _log_costs(log_path: Path, cfg: dict) -> _Seen:
             by_message[key] = max(by_message.get(key, 0.0), _capped(_usage_cost(msg["usage"], price), ceiling, seen))
     seen.tokens = _capped(sum(by_message.values()), ceiling, seen)
     return seen
+
+
+def _codex_costs(log_path: Path, model: str, prices: dict, highest: dict, ceiling: float) -> _Seen:
+    """Codex's stream (`codex exec --json`): `thread.started` names the session; each turn ends with
+    `turn.completed` and its `usage`; there is no cost field. Every turn is priced with the configured model's
+    prices (the events do not name the model), at the table's highest prices when the model is missing (and the
+    fallback is then a floor). Turns are summed: a line a session forges can only add to the charge."""
+    seen = _Seen()
+    known = model in prices
+    price = prices[model] if known else highest
+    turns = 0.0
+    for line_is_result, e in _lines(log_path, "turn.completed"):
+        seen.last_line_is_result = line_is_result
+        if e is None:
+            continue
+        seen.events += 1
+        if e.get("type") == "thread.started" and not seen.session_id and isinstance(e.get("thread_id"), str) \
+                and SESSION_ID.fullmatch(e["thread_id"]):
+            seen.session_id = e["thread_id"]
+        if line_is_result and isinstance(e.get("usage"), dict):
+            seen.unknown_model = seen.unknown_model or not known
+            turns += _capped(_codex_usage_cost(e["usage"], price), ceiling, seen)
+    seen.tokens = _capped(turns, ceiling, seen)
+    return seen
+
+
+def _codex_usage_cost(usage: dict, price: Mapping) -> float:
+    """OpenAI usage: `input_tokens` includes the cached ones; reasoning is billed as output, counted from
+    `total_tokens` when `output_tokens` leaves it out."""
+    inp, cached = _number(usage.get("input_tokens")), _number(usage.get("cached_input_tokens"))
+    out, reasoning = _number(usage.get("output_tokens")), _number(usage.get("reasoning_output_tokens"))
+    if reasoning and _number(usage.get("total_tokens")) >= inp + out + reasoning:
+        out += reasoning  # reasoning reported apart from the output
+    total = (max(inp - cached, 0.0) * _number(price.get("input")) + min(cached, inp) * _number(price.get("cache_read"))
+             + _number(usage.get("cache_write_input_tokens")) * _number(price.get("cache_write"))
+             + out * _number(price.get("output"))) / 1e6
+    return total if math.isfinite(total) else math.inf
 
 
 def _usage_cost(usage: dict, price: Mapping) -> float:
@@ -764,8 +878,8 @@ def _capped(x: float, ceiling: float, seen: _Seen) -> float:
     return x
 
 
-def _lines(log_path: Path) -> Iterator[tuple[bool, dict | None]]:
-    """For each non-empty line of a stream log: (is a `result` event, the event or None when not one)."""
+def _lines(log_path: Path, final_event: str = "result") -> Iterator[tuple[bool, dict | None]]:
+    """For each non-empty line of a stream log: (is the CLI's final event, the event or None when not one)."""
     try:
         f = open(log_path, "rb")
     except FileNotFoundError:
@@ -779,7 +893,7 @@ def _lines(log_path: Path) -> Iterator[tuple[bool, dict | None]]:
             except (ValueError, RecursionError):
                 e = None
             e = e if isinstance(e, dict) and "type" in e else None
-            yield (e is not None and e.get("type") == "result"), e
+            yield (e is not None and e.get("type") == final_event), e
 
 
 def read_events(log_path: Path) -> Iterator[dict]:
@@ -920,6 +1034,24 @@ def _read_env_file(path: Path) -> dict[str, str]:
         if k:
             env[k] = v
     return env
+
+
+# The trial models' providers and their key variables, as phase 1's launcher reads them (run_baseline.sh: the env-file
+# check of AUTHORITY_MODEL and WORKER_MODEL; contracts/cli.md section 7.2, B-8). The launcher's own defaults apply when
+# the host environment sets no model (evaluate.sh sets none).
+TRIAL_MODEL_DEFAULTS = {"AUTHORITY_MODEL": "moonshotai/kimi-k3", "WORKER_MODEL": "moonshotai/kimi-k2.7-code"}
+PROVIDER_KEYS = {"moonshotai": "MOONSHOT_API_KEY", "moonshotai-cn": "MOONSHOT_API_KEY",
+                 "openrouter": "OPENROUTER_API_KEY", "kimi-coding": "KIMI_API_KEY"}
+
+
+def trial_key_names(environ: Mapping[str, str]) -> set[str]:
+    """The key variables the trials use (EA-32 b): one per trial model's provider, the launcher's table first, else
+    the provider's conventional `<PROVIDER>_API_KEY` (the name LiteLLM reads)."""
+    names = set()
+    for setting, default in TRIAL_MODEL_DEFAULTS.items():
+        provider = (environ.get(setting) or default).split("/", 1)[0]
+        names.add(PROVIDER_KEYS.get(provider) or re.sub(r"[^A-Z0-9]", "_", provider.upper()) + "_API_KEY")
+    return names
 
 
 def _iso(t: datetime) -> str:

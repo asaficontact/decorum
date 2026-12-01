@@ -9,13 +9,15 @@ eval: { concurrency_full: 4, concurrency_sentinel: 1, concurrency_small: 3,   # 
         concurrency_total: 5,                   # cap on the sum over all calls of one window (EA-52); about 10 on prime
         retry_infra: 1, abort_after_invalid: 3, trial_margin_sec: 600,
         fallback_trial_cost_usd: 1.50, lock_path: ~/.decorum/evaluate.lock }
-proposer: { kind: claude_code,                  # claude_code | fake
-            model: <model id>, key_env: DECORUM_PROPOSER_API_KEY, timeout_sec: 2700, repair_timeout_sec: 900,
-            prices: {},                         # model id -> {input, output, cache_read, cache_write} USD per million tokens
+proposer: { kind: claude_code,                  # claude_code (a real CLI session, proposer.py) | fake
+            cli: codex,                         # claude | codex: the coding-agent CLI (owner decision O-6)
+            model: gpt-6.2-sol, key_env: OPENAI_API_KEY, timeout_sec: 2700, repair_timeout_sec: 900,
+            prices: { gpt-6.2-sol: { input: 4.00, output: 15.00, cache_read: 0.20, cache_write: 5.00 } },
+                                                # USD per million tokens; OpenAI's long-context rates, an upper bound
             fallback_cost_usd: 10.00,
             isolation_level: container,         # the level this run requires: container | container_open_net | host_user
             isolation_accepted: false,          # true only with the owner's written acceptance in preregistration.md
-            container_image: <image>, api_host: <model API host> }            # EA-48
+            container_image: <image>, api_host: api.openai.com }            # EA-48
 limits: { rule_files: 2, rulebook_keys: 3, changed_lines: 150 }
 gates: { sentinels_treatment: 2, sentinels_always: 3,        # 5 parent trials per round (SENT-2, SENT-3)
          drift_flips: 2, drift_rate_min: 0.80, drift_rate_trials: 9,          # drift trigger (G2.6)

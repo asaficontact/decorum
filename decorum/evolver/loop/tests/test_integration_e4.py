@@ -270,7 +270,8 @@ def test_e4_session_through_the_loop_at_host_user(tmp_path, monkeypatch):
     (tree / "base_forum").mkdir()
     (tree / "base_forum" / ".env").write_text("MOONSHOT_API_KEY=sk-trial-value\n")
     cfg = config(tmp_path, stop={"max_rounds": 1},
-                 proposer={"kind": "claude_code", "isolation_level": "host_user", "isolation_accepted": True})
+                 proposer={"kind": "claude_code", "cli": "claude", "isolation_level": "host_user",
+                           "isolation_accepted": True})
     env = ready(tmp_path, monkeypatch, cfg)
     assert env.evolve("run") == evolve.OK
     assert env.decision("c001")["outcome"] == "flagged", env.decision("c001")["summary"]

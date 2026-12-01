@@ -62,7 +62,7 @@ def test_q_e4_9_mounts_only_the_workspace_with_four_writable_folders(ws, tmp_pat
     assert argv[image_at + 1:image_at + 3] == ["/bin/sh", "-c"] and argv[image_at + 4:] == ["sh", *inner]
     script = argv[image_at + 3]  # exec env -i NAME="$NAME"... "$@": the allow-list, nothing of the image's ENV
     assert script.startswith("exec env -i ") and script.endswith(' "$@"')
-    assert script.split()[3:-1] == [f'{n}="${n}"' for n in proposer.ALLOW_LIST]
+    assert script.split()[3:-1] == [f'{n}="${n}"' for n in proposer.allow_list(cfg)]
     values_checked = {i + 1 for i, a in enumerate(argv) if a in ("-v", "-w", "--tmpfs")}
     others = [a for i, a in enumerate(argv[:image_at]) if a.startswith("/") and i not in values_checked]
     assert others == [str(env_file)]  # read by the docker client; never mounted

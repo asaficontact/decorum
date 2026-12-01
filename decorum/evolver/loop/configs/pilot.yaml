@@ -3,9 +3,9 @@
 # from the agreed protocol that the owner signs in preregistration.md (05 XP-43). Every key not changed below has the
 # value of loop/config.yaml (loop/tests/test_e8_configs.py checks this).
 #
-# Before `evolve.py init --run r1 --config decorum/evolver/loop/configs/pilot.yaml` the operator fills the four
-# proposer placeholders (proposer.model, proposer.prices, proposer.container_image, proposer.api_host). init freezes
-# this file; after that nothing in it changes (02 section 5.1).
+# The proposer is the Codex CLI on gpt-6.2-sol (owner decision O-6). Before `evolve.py init --run r1 --config
+# decorum/evolver/loop/configs/pilot.yaml` the operator fills the one proposer placeholder, proposer.container_image
+# (the image built from loop/container/). init freezes this file; after that nothing in it changes (02 section 5.1).
 run: { slug: r1, seed: 20261201, kind: main,
        tier: pilot }                            # signed deviation (05 XP-43; P1-N3)
 datasets: { evolve: evolve-20, validation: validation-20, test: test-30 }   # dataset files under decorum/evolver/splits/
@@ -18,13 +18,15 @@ eval: { concurrency_full: 4, concurrency_sentinel: 1, concurrency_small: 3,
         concurrency_total: 5,
         retry_infra: 1, abort_after_invalid: 3, trial_margin_sec: 600,
         fallback_trial_cost_usd: 1.50, lock_path: ~/.decorum/evaluate.lock }
-proposer: { kind: claude_code,
-            model: <model id>, key_env: DECORUM_PROPOSER_API_KEY, timeout_sec: 2700, repair_timeout_sec: 900,
-            prices: {},                         # model id -> {input, output, cache_read, cache_write} USD per million tokens
+proposer: { kind: claude_code,                  # claude_code (a real CLI session, proposer.py) | fake
+            cli: codex,                         # claude | codex: the coding-agent CLI (owner decision O-6)
+            model: gpt-6.2-sol, key_env: OPENAI_API_KEY, timeout_sec: 2700, repair_timeout_sec: 900,
+            prices: { gpt-6.2-sol: { input: 4.00, output: 15.00, cache_read: 0.20, cache_write: 5.00 } },
+                                                # USD per million tokens; OpenAI's long-context rates, an upper bound
             fallback_cost_usd: 10.00,
             isolation_level: container,         # paid rounds require container (02 EA-48)
             isolation_accepted: false,          # true only with the owner's line in preregistration.md
-            container_image: <image>, api_host: <model API host> }
+            container_image: <image>, api_host: api.openai.com }
 limits: { rule_files: 2, rulebook_keys: 3, changed_lines: 150 }
 gates: { sentinels_treatment: 2, sentinels_always: 3,
          drift_flips: 2, drift_rate_min: 0.80, drift_rate_trials: 9,
