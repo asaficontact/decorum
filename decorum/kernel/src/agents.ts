@@ -323,6 +323,14 @@ export function traceDirTarget(tool: string, input: unknown, cwd: string, dirs: 
 	return null;
 }
 
+/**
+ * H-18 (P1, W4.23): forum mode (schema 2) detects files changed by `bash` (git status before and after each call)
+ * and passes them as `tool.result` `paths`, counting such calls in `edits.by_tool.bash`. While this is true the
+ * reference guide must say so: trial.ts passes `limitsOfEnforcement: SHELL_EDIT_DETECTION ?
+ * [SHELL_EDIT_DETECTION_SENTENCE] : []` (prompts.ts) to the reference guide context.
+ */
+export const SHELL_EDIT_DETECTION = true;
+
 /** One `git status` view of a checkout: repository-relative path -> status, size and mtime. */
 export type DirtySnapshot = Map<string, string>;
 
@@ -411,7 +419,7 @@ async function startToolWatch(rt: ForumRuntime, agent: string, cwd: string, call
 		}
 	}
 	ws.set(callId, w);
-	if (tool === "bash" && traceV2(rt)) w.before = await gitDirtySnapshot(cwd);
+	if (tool === "bash" && SHELL_EDIT_DETECTION && traceV2(rt)) w.before = await gitDirtySnapshot(cwd);
 }
 
 /** The first 2,000 characters of a tool result's text (H-18 `output_head`). */
