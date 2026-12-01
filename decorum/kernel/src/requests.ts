@@ -10,6 +10,7 @@
 
 import type { Actor, HookName, IsoTime, RequestView } from "./api.ts";
 import type { Outcome } from "./hooks.ts";
+import { digestLine } from "./prompts.ts";
 import type { TimerHandle } from "./scheduler.ts";
 import type { NewSchema2Event, RequestState, Schema2Event } from "./trace.ts";
 
@@ -141,8 +142,8 @@ export class Requests {
 			rule: rec.rule,
 			question: rec.question,
 		});
-		const asks = `${requestAction(rec.hook, rec)}${rec.question === null ? "" : ` (${rec.question})`}`;
-		host.tell(rec.approver, ev, `[${rec.id}] ${rec.requester} asks to ${asks}. Rule: ${rec.rule}. Answer with decide.`);
+		const action = `${requestAction(rec.hook, rec)}${rec.question === null ? "" : ` (${rec.question})`}`;
+		host.tell(rec.approver, ev, digestLine.request(rec.id, rec.requester, action, rec.rule));
 		this.timers.set(rec.id, host.setTimeout(() => this.close(rec, "expired", null, null), host.timeoutSec() * 1000));
 		return rec;
 	}
@@ -241,10 +242,10 @@ export class Requests {
 			note,
 		});
 		const line =
-			state === "approved" ? `[${r.id}] approved by ${r.approver}${note ? `: ${note}` : ""}`
-			: state === "rejected" ? `[${r.id}] rejected${note ? `: ${note}` : ""}`
-			: state === "expired" ? `[${r.id}] expired`
-			: `[${r.id}] approved, then refused: ${reason}`;
+			state === "approved" ? digestLine.requestApproved(r.id, r.approver)
+			: state === "rejected" ? digestLine.requestRejected(r.id, note)
+			: state === "expired" ? digestLine.requestExpired(r.id)
+			: digestLine.requestApprovedThenRefused(r.id, reason);
 		host.tell(r.requester, ev, line);
 		// F-21: both parties are told of an expiry; the approver learns the other outcomes from its decide call.
 		if (state === "expired" && r.approver !== r.requester) host.tell(r.approver, ev, line);

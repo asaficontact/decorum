@@ -10,7 +10,7 @@ import type { ForumEvent } from "./forum.ts";
 import type { Notification, NotifyFrom } from "./hooks.ts";
 import { actionFieldsOf, actorOf, addRuleTextChars, KERNEL_ACTOR, threadRef } from "./hooks.ts";
 import { revive } from "./member_loop.ts";
-import { digest, renderDigest } from "./prompts.ts";
+import { digest, digestLine, renderDigest } from "./prompts.ts";
 import type { Schema2Event, Schema2Kind } from "./trace.ts";
 import { errorText } from "./trace.ts";
 import type { ForumRuntime } from "./trial.ts";
@@ -204,17 +204,9 @@ export function reclaimSteered(rt: ForumRuntime, name: string): void {
 	if (back.length) mb.items.unshift(...back);
 }
 
-/** The digest of some inbox items (digest.md.j2). */
+/** The digest of some inbox items (digest.md.j2); `items` must not be empty. */
 export function renderInbox(items: readonly InboxItem[], status: string | null): string {
-	const lines = items.map((i) => i.line);
-	try {
-		return renderDigest({ lines, status });
-	} catch (e) {
-		// Until stream E's renderer lands: the same text as digest.md.j2.
-		if (!(e instanceof Error) || !e.message.startsWith("not implemented")) throw e;
-		const head = `[forum] ${lines.length === 1 ? "New message" : `${lines.length} new messages`}:`;
-		return [head, ...lines].join("\n") + (status ? `\n\n${status}` : "");
-	}
+	return renderDigest({ lines: items.map((i) => i.line), status });
 }
 
 /** The member status line (wait timeouts, the manager's digests): each member's state and current task. */
@@ -261,36 +253,32 @@ export function threadInfo(rt: ForumRuntime, id: string): ThreadInfo | null {
 	};
 }
 
-/** The digest line of an event for one recipient (04 section 1.5). */
-export function digestLine(ev: Schema2Event, recipient: string): string {
+/** The digest line of an event for one recipient (04 section 1.5; prompts.ts digestLine). */
+export function lineFor(ev: Schema2Event, recipient: string): string {
 	switch (ev.kind) {
 		case "post":
-			return `[${ev.post.thread}] ${ev.post.author}: ${ev.post.text}`;
+			return digestLine.post(ev.post.thread, ev.post.author, ev.post.text);
 		case "task_assigned":
 			if (ev.claim) return `[${ev.task}] claimed by ${ev.assignee}`;
-			return `[${ev.task}] assigned to ${ev.assignee === recipient ? "you" : ev.assignee} by ${ev.actor?.name ?? MANAGER}`;
+			if (ev.assignee === recipient) return digestLine.taskAssigned(ev.task, ev.actor?.name ?? MANAGER);
+			return `[${ev.task}] assigned to ${ev.assignee} by ${ev.actor?.name ?? MANAGER}`;
 		case "task_closed":
-			return `[${ev.task}] closed by ${ev.by}: ${ev.summary}${ev.evidence ? `\nEvidence: ${ev.evidence}` : ""}`;
+			return digestLine.taskClosed(ev.task, ev.by, ev.summary, ev.evidence);
 		case "task_stalled":
-			return `[${ev.task}] ${ev.member} stopped without closing it: ${ev.last_text}`;
+			return digestLine.taskStalled(ev.task, ev.member, ev.last_text);
 		case "task_reopened":
-			return `[${ev.task}] reopened by ${ev.by}: ${ev.reason}`;
+			return digestLine.taskReopened(ev.task, ev.by, ev.reason);
 		case "task_cancelled":
 			return `[${ev.task}] cancelled by ${ev.by}: ${ev.reason}`;
 		case "thread_closed":
-			return `[${ev.thread.id}] closed by ${ev.actor?.name ?? MANAGER}: ${ev.thread.closing_summary ?? ""}`;
+			return digestLine.threadClosed(ev.thread.id, ev.actor?.name ?? MANAGER, ev.thread.closing_summary ?? "");
 		case "notification":
-			return `[rule ${ev.rule}] ${ev.text}`;
+			return digestLine.notification(ev.rule, ev.text);
 		case "note":
 			return `[note] ${ev.agent}: ${ev.text}`;
 		default:
 			return `[${ev.kind}]`;
 	}
-}
-
-/** F-29: what a recipient that may not read the thread receives instead of the post. */
-export function unreadableNotice(thread: string): string {
-	return `You were mentioned in ${thread}, which you may not read.`;
 }
 
 /**
@@ -370,10 +358,10 @@ export function routeMessage(rt: ForumRuntime, msg: RoutedMessage, event: Schema
 	const fields = { actor, thread: info === null ? null : threadRef(info.id, info.type), task };
 	const routing = rt.bus().route(msg, fields, defaultRouting(rt, msg, event), (n) => isKnownAgent(rt, n));
 	const send = (name: string, wake: boolean) => {
-		let item: InboxItem = { seq: event.seq, kind: event.kind, line: digestLine(event, name), event };
+		let item: InboxItem = { seq: event.seq, kind: event.kind, line: lineFor(event, name), event };
 		if (msg.kind === "post" && info !== null && !info.participants.includes(name)) {
 			const read = rt.bus().probe("thread.read", { actor: actorOf(name), thread: threadRef(info.id, info.type), task: null });
-			if (read.effect === "refuse" && event.kind === "post") item = { ...item, line: unreadableNotice(info.id), event: { ...event, post: { ...event.post, text: "" } } };
+			if (read.effect === "refuse" && event.kind === "post") item = { ...item, line: digestLine.mentionWithoutRead(info.id), event: { ...event, post: { ...event.post, text: "" } } };
 		}
 		if (wake) deliverTo(rt, name, item);
 		else queueTo(rt, name, item);
@@ -480,7 +468,7 @@ export function notify(rt: ForumRuntime, n: Notification, from: NotifyFrom): Sch
 		st.caps.set(capKey(r), { last: now, count: (c?.count ?? 0) + 1 });
 		if (!isKnownAgent(rt, r)) continue;
 		addRuleTextChars(rt, r, n.text.length);
-		const item: InboxItem = { seq: ev.seq, kind: "notification", line: digestLine(ev, r), event: ev };
+		const item: InboxItem = { seq: ev.seq, kind: "notification", line: lineFor(ev, r), event: ev };
 		if (queued) queueTo(rt, r, item);
 		else deliverTo(rt, r, item);
 	}
@@ -523,19 +511,21 @@ export function waitFor(rt: ForumRuntime, agent: string, timeoutSec: number, sig
 		const rec = rt.members.get(agent);
 		const wasWorking = rec !== undefined && rec.state === "working";
 		if (wasWorking) rec.state = "waiting";
-		const done = (out: string) => {
+		// The member is `working` again before the result is written, so a status line shows it so.
+		const done = (out: () => string) => {
 			rt.scheduler.clearTimeout(timer);
 			mb.waiter = null;
 			signal?.removeEventListener("abort", onAbort);
 			rt.abort.signal.removeEventListener("abort", onAbort);
 			if (wasWorking && rec.state === "waiting") rec.state = "working";
-			resolve(out);
+			resolve(out());
 		};
-		const onAbort = () => done(`Stopped while waiting${rt.stopped ? `: ${rt.stopReason}` : "."}`);
-		const timer = rt.scheduler.setTimeout(() => done(`No forum message in ${timeoutSec} s. ${memberStatusLine(rt)}`), timeoutSec * 1000);
+		const onAbort = () => done(() => `Stopped while waiting${rt.stopped ? `: ${rt.stopReason}` : "."}`);
+		const timer = rt.scheduler.setTimeout(() => done(() => `No forum message in ${timeoutSec} s. ${memberStatusLine(rt)}`), timeoutSec * 1000);
 		mb.waiter = () => {
 			if (agent !== MANAGER) dstate(rt).quiescentKey = null;
-			done(renderInbox(mb.items.splice(0, mb.items.length), agent === MANAGER ? memberStatusLine(rt) : null));
+			const items = mb.items.splice(0, mb.items.length);
+			done(() => renderInbox(items, agent === MANAGER ? memberStatusLine(rt) : null));
 		};
 		signal?.addEventListener("abort", onAbort, { once: true });
 		rt.abort.signal.addEventListener("abort", onAbort, { once: true });

@@ -174,9 +174,9 @@ test("TR-5: a notify-only handler counts allow and notify; a throwing handler co
 		rule: "t.throws",
 		hook: "tool.call",
 		code: "threw",
-		message: "boom",
+		message: "Error: boom",
 	});
-	assert.match(f.logLines.join("\n"), /rule_error t\.throws tool\.call threw \(actor m1\): boom/);
+	assert.match(f.logLines.join("\n"), /rule_error t\.throws tool\.call threw \(actor m1\): Error: boom/);
 	assert.equal(f.trace.of("notification").length, 1);
 	assert.equal(f.stats.rules["n.notes"]!.chars, "saw read".length);
 });
@@ -197,7 +197,8 @@ test("F-13a: a probe counts only probe_evaluations, logs no decision and drops n
 	assert.equal(f.stats.rules["r.refuser"]!.probe_evaluations, 0);
 	assert.deepEqual(f.stats.rules["r.refuser"]!.by_hook["task.assign"], { evaluations: 1, allow: 0, refuse: 1, defer: 0, notify: 1, route: 0, errors: 0 });
 	assert.deepEqual(f.trace.kinds(), ["decision", "notification"]);
-	assert.throws(() => f.bus.promote(o, { agent: MANAGER, tool: "x" }), /probe/);
+	assert.throws(() => f.bus.promote(o, { agent: MANAGER, tool: "x" }), /twice/);
+	assert.throws(() => f.bus.promote(f.bus.evaluate("task.assign", fields), { agent: MANAGER, tool: "x" }), /probe/);
 });
 
 test("observers see every handler call, probes included, with the effects returned (accepted or not)", () => {

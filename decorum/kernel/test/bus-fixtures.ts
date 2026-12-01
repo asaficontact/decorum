@@ -42,10 +42,16 @@ export default rule;
 	return loadRuleSource(text, null);
 }
 
+/** The schema 2 event(s) whose `kind` can be K (some members carry two kinds). */
+export type OfKind<K> = Schema2Event extends infer E ? (E extends { kind: infer EK } ? (K extends EK ? E & { kind: K } : never) : never) : never;
+
 /** A trace that numbers events like TraceLog (stream D's is a stub until it lands). */
 export class FakeTrace {
 	readonly events: Schema2Event[] = [];
-	constructor(private readonly now: () => number) {}
+	private readonly now: () => number;
+	constructor(now: () => number) {
+		this.now = now;
+	}
 	emit<E extends NewSchema2Event>(ev: E): E & { seq: number; at: string } {
 		const full = { seq: this.events.length + 1, at: new Date(this.now()).toISOString(), ...ev } as unknown as E & { seq: number; at: string };
 		this.events.push(full as unknown as Schema2Event);
@@ -57,8 +63,8 @@ export class FakeTrace {
 	kinds(): string[] {
 		return this.events.map((e) => e.kind);
 	}
-	of<K extends Schema2Event["kind"]>(kind: K): Array<Extract<Schema2Event, { kind: K }>> {
-		return this.events.filter((e) => e.kind === kind) as Array<Extract<Schema2Event, { kind: K }>>;
+	of<K extends Schema2Event["kind"]>(kind: K): Array<OfKind<K>> {
+		return this.events.filter((e) => e.kind === kind) as Array<OfKind<K>>;
 	}
 }
 
