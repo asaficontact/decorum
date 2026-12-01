@@ -246,6 +246,9 @@ def test_q_e5_4_splits_are_git_ignored_and_no_result_file_is_an_input():
 @pytest.mark.needs_m3
 def test_q_e5_4_real_benchmark_and_datasets_py_save(tmp_path):
     """On the whole-benchmark file (layouts.md 6.4, W3.9); task text from SWEPRO_DIR or the checkout's clone."""
+    root = dataset_file.task_root("swebenchpro")
+    if not root.is_dir():  # an environment without the benchmark clone, not a fault in the code under test
+        pytest.skip(f"no SWE-bench Pro task folders at {root}: set SWEPRO_DIR or clone base_forum/.swebench-pro")
     faults = tmp_path / "faults.txt"
     faults.write_text("")
     out = tmp_path / "splits"
