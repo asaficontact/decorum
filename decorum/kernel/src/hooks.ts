@@ -70,6 +70,15 @@ export function loadRules(dir: string): SandboxRule[] {
 }
 
 /**
+ * Loads one rule file through the sandbox, with the static checks of R-10, R-11 and R-16f and the declaration checks
+ * (key = file name included). Throws RuleConfigError naming the file. For the gate (gate.ts: step 4's rule source
+ * checks, step 8's default check); K-11 keeps sandbox.ts behind this module.
+ */
+export function loadRule(file: string): SandboxRule {
+	return loadRuleFile(file);
+}
+
+/**
  * `rulebook check --version-dir <dir>` (R-24, K-8): loads every rule file of the folder through the sandbox and
  * checks rulebook.yaml's values against the rules and the kernel options. Throws RuleConfigError naming the file.
  */
@@ -220,6 +229,8 @@ export interface HookObservation {
 	readonly ms: number;
 	/** The event as the handler saw it. */
 	readonly event: HookEvents[HookName];
+	/** The state view's data as the handler received it: the JSON text of a StateData (state.ts; W6.2 corpus). */
+	readonly stateJson: string;
 }
 
 export type HookObserver = (o: HookObservation) => void;
@@ -508,6 +519,7 @@ export class HookBus {
 				errors: errors.map((e) => e.code),
 				ms: raw.ms,
 				event,
+				stateJson,
 			};
 			for (const o of [...this.observers]) o(observation);
 		}

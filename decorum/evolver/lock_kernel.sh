@@ -9,9 +9,11 @@
 #   2. Runs the kernel tests (in decorum/kernel: `npm test`); refuses (exit 1) when they fail.
 #   3. Regenerates what the lock covers and the gate compares with: the forum goldens
 #      (`GOLDEN_RECORD=1 node test/golden/record.ts forum`; the pinned comparison-mode goldens are never re-recorded,
-#      and the script refuses if their bytes changed), the event-and-state corpus (E-8), and the root's frozen copy
-#      decorum/kernel/test/golden/v000-base-frozen/ (rulebook.yaml, playbook/, team/ of decorum/versions/v000-base;
-#      gate step 3 compares the root with it, cli.md 3.1). All of them lie under decorum/kernel, a hash-locked path.
+#      and the script refuses if their bytes changed), the event-and-state corpus (E-8: `node test/golden/corpus.ts
+#      record` writes test/golden/corpus.jsonl), and the root's frozen copy decorum/kernel/test/golden/v000-base-frozen/
+#      (manifest.json, rulebook.yaml, rules/, playbook/, team/ of decorum/versions/v000-base; gate step 3 compares the
+#      root with it, cli.md 3.1, and step 9 runs it as the root's run A, E-6a). All of them lie under decorum/kernel, a
+#      hash-locked path.
 #   4. Refuses (exit 1) while any hash-locked path holds an uncommitted change or a file git does not track
 #      (untracked or ignored; node_modules excepted; layouts.md 4.7): the hashes must be those of the lock commit.
 #      A regeneration that changed a file therefore stops here: review and commit the change, then run again.
@@ -101,21 +103,26 @@ regenerate_forum_goldens() {
   (cd "$KERNEL" && GOLDEN_RECORD=1 node test/golden/record.ts forum) >&2 || refuse "re-recording the forum goldens failed"
 }
 
-# PENDING (W6.2): the event-and-state corpus recorder (E-8) does not exist yet, so a real lock cannot be taken. Wire
-# the recorder here when W6.2 lands: corpus_recorder_ready checks it exists (before the slow golden re-recording),
-# regenerate_corpus runs it.
+# The event-and-state corpus (W6.2, E-8): test/golden/corpus.ts records it from the gate's scripted scenarios run
+# against v000-base (it needs forum v2) and refuses to write a recording that misses a hook (Q-M6-3).
+CORPUS_RECORDER="test/golden/corpus.ts"
 corpus_recorder_ready() {
-  refuse "the corpus recorder (W6.2, E-8: kernel/test/golden/corpus.jsonl) is not implemented yet"
+  [ -f "$KERNEL/$CORPUS_RECORDER" ] || refuse "the corpus recorder $CORPUS_RECORDER is missing (W6.2, E-8)"
+  [ -f "$KERNEL/src/gate_scenarios.ts" ] || refuse "the gate's scenarios (src/gate_scenarios.ts) are missing (W6.2, E-8)"
 }
 regenerate_corpus() {
-  refuse "the corpus recorder (W6.2, E-8: kernel/test/golden/corpus.jsonl) is not implemented yet"
+  say "re-recording the event-and-state corpus (test/golden/corpus.ts record -> test/golden/corpus.jsonl)"
+  (cd "$KERNEL" && node "$CORPUS_RECORDER" record) >&2 || refuse "re-recording the corpus failed"
 }
 
 refresh_frozen_copy() {
+  # The whole root version folder: step 3 compares the root's rulebook limits and norms, playbook/ and team/ with it;
+  # step 9 runs it (rules/ and rulebook.yaml) as the root's run A (E-6a).
   local src="$ROOT/decorum/versions/v000-base" dst="$ROOT/$FROZEN_COPY"
   rm -rf "$dst" && mkdir -p "$dst" || refuse "cannot rewrite $FROZEN_COPY"
-  cp "$src/rulebook.yaml" "$dst/rulebook.yaml" && cp -R "$src/playbook" "$dst/playbook" && cp -R "$src/team" "$dst/team" \
-    || refuse "copying v000-base's rulebook.yaml, playbook/ and team/ to $FROZEN_COPY failed"
+  cp "$src/manifest.json" "$dst/manifest.json" && cp "$src/rulebook.yaml" "$dst/rulebook.yaml" && cp -R "$src/rules" "$dst/rules" \
+    && cp -R "$src/playbook" "$dst/playbook" && cp -R "$src/team" "$dst/team" \
+    || refuse "copying v000-base (manifest.json, rulebook.yaml, rules/, playbook/, team/) to $FROZEN_COPY failed"
 }
 
 PINNED_BEFORE="$(pinned_digest)"

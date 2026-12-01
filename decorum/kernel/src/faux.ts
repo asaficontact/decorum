@@ -30,6 +30,8 @@ import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@ear
 import type { AssistantMessage, Context } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { AGENT_MARKER_RE } from "./constants.ts";
+import type { HookObserver } from "./hooks.ts";
+import type { Scheduler } from "./scheduler.ts";
 import type { RuntimeOptions } from "./trial.ts";
 
 const COST = { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 0 };
@@ -437,6 +439,10 @@ export interface FauxTrialOptions {
 	readonly instruction: string;
 	readonly wallClockSec: number;
 	readonly commitPolicy: "commit" | "leave";
+	/** The trial's clock and timers (default the real ones). The gate's corpus recorder (W6.2) runs a faster clock. */
+	readonly scheduler?: Scheduler;
+	/** Observes every handler evaluation of the trial's hook bus (HookBus.observe; W6.2 corpus recorder). */
+	readonly observe?: HookObserver;
 }
 
 function scratch(prefix: string): string {
@@ -505,8 +511,11 @@ export function scriptedRuntimeOptions(o: {
 	} as unknown as RuntimeOptions;
 }
 
-/** One forum trial with scripted agents (testing.ts runScriptedTrial): returns its output folder and repository. */
-export async function runFauxTrial(o: FauxTrialOptions): Promise<{ readonly outDir: string; readonly repo: string }> {
+/**
+ * One forum trial with scripted agents (testing.ts runScriptedTrial): returns its output folder, its repository and
+ * its work folder (all three scratch folders under the temporary folder; the caller may remove them).
+ */
+export async function runFauxTrial(o: FauxTrialOptions): Promise<{ readonly outDir: string; readonly repo: string; readonly workDir: string }> {
 	const provider = `faux-scripted-${process.pid}-${++nProviders}`;
 	const work = scratch("decorum-scripted-work-");
 	const modelRuntime = await ModelRuntime.create({ authPath: join(work, "auth.json"), modelsPath: join(work, "models.json") });
@@ -523,6 +532,8 @@ export async function runFauxTrial(o: FauxTrialOptions): Promise<{ readonly outD
 		workDir: join(work, "decorum-work"),
 	});
 	const { ForumRuntime } = await import("./trial.ts");
-	await new ForumRuntime(options).run();
-	return { outDir, repo };
+	const rt = new ForumRuntime(o.scheduler === undefined ? options : { ...options, scheduler: o.scheduler });
+	if (o.observe !== undefined) rt.hooks?.observe(o.observe);
+	await rt.run();
+	return { outDir, repo, workDir: work };
 }
