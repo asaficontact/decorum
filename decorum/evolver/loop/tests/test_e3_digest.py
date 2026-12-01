@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import shutil
 from collections import Counter
@@ -557,12 +558,55 @@ def rebuild(run_dir: Path) -> dict[str, bytes]:
     return texts
 
 
-def test_q_e3_4_rebuild_is_independent_of_file_system_order(synthetic_run, monkeypatch):
+class _Listing:
+    """What `os.scandir` returns: an iterator of entries that is also a context manager."""
+
+    def __init__(self, entries: list):
+        self._entries = iter(entries)
+
+    def __iter__(self):
+        return self._entries
+
+    def __next__(self):
+        return next(self._entries)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc) -> bool:
+        return False
+
+    def close(self) -> None:
+        pass
+
+
+def shuffle_listings(monkeypatch, seed: int) -> None:
+    """`os.listdir` and `os.scandir` (which `os.walk`, `Path.glob` and `Path.iterdir` use) list every folder in a
+    random order: no rebuilt file may depend on the file system's order."""
+    rng = random.Random(seed)
+    real_listdir, real_scandir = os.listdir, os.scandir
+
+    def listdir(path="."):
+        names = real_listdir(path)
+        rng.shuffle(names)
+        return names
+
+    def scandir(path="."):
+        with real_scandir(path) as it:
+            entries = list(it)
+        rng.shuffle(entries)
+        return _Listing(entries)
+
+    monkeypatch.setattr(os, "listdir", listdir)
+    monkeypatch.setattr(os, "scandir", scandir)
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_q_e3_4_rebuild_is_independent_of_file_system_order(synthetic_run, monkeypatch, seed):
     """Q-E3-4: index.md, history.md, task_classes.json (and the digest, the candidates table and the rule-activity
-    table) rebuilt from disk give the same bytes when the file system lists entries in another order."""
+    table) rebuilt from disk give the same bytes when the file system lists entries in a random order."""
     first = rebuild(synthetic_run)
-    real_listdir = os.listdir
-    monkeypatch.setattr(os, "listdir", lambda p=".": list(reversed(real_listdir(p))))
+    shuffle_listings(monkeypatch, seed)
     assert rebuild(synthetic_run) == first
 
 

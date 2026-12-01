@@ -17,6 +17,7 @@ from e1_support import TASKS, config, ready, scenario
 from loop import decisions, digest
 from loop.archive import Archive, ArchiveError
 from six_rounds_support import OUTCOMES, six_rounds
+from test_e3_digest import shuffle_listings
 
 RESULTS = json.loads((FIXTURES / "results-complete.json").read_text())
 TRIALS = ("trial-decisions", "trial-failed", "trial-rule-error", "trial-no-summary")
@@ -72,14 +73,13 @@ def test_q_e3_1_layout_is_exact(run):
 # ------------------------------------------------------------------------------------------------------ Q-E3-4
 def test_q_e3_4_rebuilt_from_disk_to_the_same_bytes(run, monkeypatch):
     """Q-E3-4: `history.md`, every `tasks/index.md` and `task_classes.json` rebuild to the same bytes, also with
-    the file system listing its folders in reverse order."""
+    the file system listing its folders in a random order (`os.listdir` and `os.scandir`)."""
     archive = Archive(run.run_dir)
     ids = ["c000", *OUTCOMES]
     paths = [run.run_dir / "history.md", run.run_dir / "task_classes.json",
              *(run.run_dir / "candidates" / c / "tasks" / "index.md" for c in ids)]
     before = {p: p.read_bytes() for p in paths}
-    listdir = os.listdir
-    monkeypatch.setattr(digest.os, "listdir", lambda path: list(reversed(sorted(listdir(path)))))
+    shuffle_listings(monkeypatch, 7)
     decisions.write_evidence(archive, *ids)
     decisions.write_task_classes(archive)  # written once: the same inputs leave it as it is
     assert {p: p.read_bytes() for p in paths} == before
