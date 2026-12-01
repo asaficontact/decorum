@@ -72,6 +72,24 @@ def is_pre_phase1(config: dict) -> bool:
     return isinstance(kwargs, dict) and "rulebook" in kwargs and "version" not in kwargs
 
 
+def restore_decorum(job: Path, before: dict) -> None:
+    """Put the job's `decorum` record (B-6, contracts/layouts.md 9.3) back if Pier dropped it.
+
+    Pier reads config.json into its own model on resume, ignoring members it does not know, and writes it back when
+    the resumed job starts, so the record the launcher added would be lost.
+    """
+    if "decorum" not in before:
+        return
+    path = job / "config.json"
+    now = read_json(path)
+    if not isinstance(now, dict) or now.get("decorum") == before["decorum"]:
+        return
+    now["decorum"] = before["decorum"]
+    tmp = path.with_name(".config.json.tmp")
+    tmp.write_text(json.dumps(now, indent=4) + "\n")
+    os.replace(tmp, path)
+
+
 def pre_phase1_message(job: Path) -> str:
     return (
         f"retry_failed: {job} was created before phase 1 (its config.json names a rulebook and no version), and the "
@@ -570,6 +588,7 @@ def main(argv: list[str]) -> int:
         code = subprocess.call(cmd, cwd=cwd, env=env)
     finally:
         lock.unlink(missing_ok=True)
+        restore_decorum(job, config)
     after = {r["task"]: r for r in classify(job)}
     print("\nafter the retry:")
     for r in todo:

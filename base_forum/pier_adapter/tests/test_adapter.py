@@ -20,7 +20,18 @@ import pytest
 from pier.models.trajectories import Trajectory
 
 from decorum_pier import agent as agent_module
-from decorum_pier.agent import RUNTIME_DIR, DecorumForum, DecorumPeerReview, DecorumSingle, DecorumVote, _evomas_metadata, stage_tree
+from decorum_pier.agent import (
+    RUNTIME_DIR,
+    VERSIONS_DIR,
+    DecorumForum,
+    DecorumPeerReview,
+    DecorumSingle,
+    DecorumVote,
+    _evomas_metadata,
+    host_hashes,
+    resolve_version,
+    stage_tree,
+)
 from decorum_pier.atif import build_trajectory
 
 
@@ -187,13 +198,16 @@ def test_allowlist_is_only_the_model_providers(tmp_path):
     assert make(tmp_path, model_name=None, worker_model=None, faux="smoke").network_allowlist().domains == []
 
 
-def test_command_carries_both_models_and_the_rulebook(tmp_path):
+def test_command_carries_both_models_and_the_version(tmp_path):
     cmd = make(tmp_path, authority_thinking="max")._command()
     assert "--mode forum" in cmd
     assert "--authority-model moonshotai/kimi-k3" in cmd
     assert "--worker-model moonshotai/kimi-k2.7-code" in cmd
     assert "--authority-thinking max" in cmd
-    assert "--rulebook /installed-agent/decorum/rulebook.yaml" in cmd
+    # Q-M3-3: `_command` uses --version-dir, the uploaded version folder, and never --rulebook (B-1, W3.1).
+    assert "--version-dir /installed-agent/decorum/version " in cmd and "--rulebook" not in cmd
+    # whatever the version is called, the kernel runs the one staged as version/
+    assert "--version-dir /installed-agent/decorum/version " in make(tmp_path, version=str(VERSIONS_DIR / "v000-base0"))._command()
     single = make(tmp_path, cls=DecorumSingle)._command()
     assert "--mode single" in single and "--worker-model" not in single
     assert DecorumSingle.name() == "decorum-single"
@@ -304,8 +318,8 @@ def test_configuration_errors_are_named(tmp_path):
         DecorumForum(logs_dir=tmp_path, model_name="moonshotai/kimi-k3")
     with pytest.raises(ValueError, match="-m provider/model-id"):
         DecorumForum(logs_dir=tmp_path, worker_model="moonshotai/kimi-k2.7-code")
-    with pytest.raises(ValueError, match="No rulebook 'nope'.*base-0"):
-        make(tmp_path, rulebook="nope")
+    with pytest.raises(ValueError, match="No version 'nope': give a version name \\(.*v000-base0.*\\) or the path of a version folder"):
+        make(tmp_path, version="nope")
     with pytest.raises(ValueError, match="authority_thinking"):
         make(tmp_path, authority_thinking="huge")
     with pytest.raises(ValueError, match="Unknown provider"):
@@ -330,10 +344,15 @@ def fake_decorum(root: Path, *, version: bool = True) -> Path:
     }
     if version:
         files |= {
+            "versions/v000-base0/manifest.json": json.dumps({"name": "v000-base0"}),
             "versions/v000-base0/rulebook.yaml": "visibility: all\n",
             "versions/v000-base0/rules/posting.ts": "// rule\n",
             "versions/v000-base0/rules/posting.test.ts": "// rule test\n",
-            "versions/v001-other/rules/x.ts": "// another version: not staged before M3\n",
+            "versions/v001-other/manifest.json": json.dumps({"name": "v001-other"}),
+            "versions/v001-other/rulebook.yaml": "visibility: own\n",
+            "versions/v001-other/rules/x.ts": "// another version: staged only when chosen\n",
+            "versions/v001-other/playbook/README.md": "# playbook\n",
+            "prompts/manager.md": "the manager's prompt\n",
         }
     for rel, text in files.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -344,6 +363,7 @@ def fake_decorum(root: Path, *, version: bool = True) -> Path:
 
 
 STAGED = [
+    "kernel/package-lock.json",
     "kernel/package.json",
     "kernel/src/main.ts",
     "kernel/src/modes/evomas.ts",
@@ -351,17 +371,32 @@ STAGED = [
     "kernel/src/templates/manager.njk",
     "kernel/src/tools/shared.ts",
 ]
+STAGED_PROMPTS = ["prompts/manager.md"]
 STAGED_VERSION = [
-    "versions/v000-base0/rulebook.yaml",
-    "versions/v000-base0/rules/posting.test.ts",
-    "versions/v000-base0/rules/posting.ts",
+    "version/manifest.json",
+    "version/rulebook.yaml",
+    "version/rules/posting.test.ts",
+    "version/rules/posting.ts",
+]
+STAGED_OTHER = [
+    "version/manifest.json",
+    "version/playbook/README.md",
+    "version/rulebook.yaml",
+    "version/rules/x.ts",
 ]
 
 
 def test_stage_tree_is_recursive_includes_non_typescript_files_and_the_version_folder(tmp_path):
+    """B-2: kernel/src/**, kernel/package.json (and the lockfile, so `hash kernel` in the sandbox covers what the
+    host's covers), prompts/** and the chosen version folder as version/**."""
     decorum = fake_decorum(tmp_path / "decorum")
-    assert stage_tree(tmp_path / "stage", decorum) == sorted(STAGED + STAGED_VERSION)
+    assert stage_tree(tmp_path / "stage", decorum) == sorted(STAGED + STAGED_PROMPTS + STAGED_VERSION)
     assert (tmp_path / "stage/kernel/src/templates/manager.njk").read_text() == "{{ not typescript }}\n"
+    # the chosen version is staged as version/, whatever it is called, and no other version is staged
+    other = stage_tree(tmp_path / "stage2", decorum, decorum / "versions/v001-other")
+    assert other == sorted(STAGED + STAGED_PROMPTS + STAGED_OTHER)
+    # a staged tree (the Prime snapshot of B-4 has the same layout) stages to itself
+    assert stage_tree(tmp_path / "stage3", tmp_path / "stage2") == other
 
 
 def test_stage_tree_without_a_version_folder_stages_the_kernel_alone(tmp_path):
@@ -371,9 +406,12 @@ def test_stage_tree_without_a_version_folder_stages_the_kernel_alone(tmp_path):
 
 def test_stage_tree_of_the_repository_stages_every_kernel_source_file(tmp_path):
     src = RUNTIME_DIR / "src"
-    expected = {f"kernel/src/{p.relative_to(src).as_posix()}" for p in src.rglob("*") if p.is_file()} | {"kernel/package.json"}
+    expected = {f"kernel/src/{p.relative_to(src).as_posix()}" for p in src.rglob("*") if p.is_file()} | {"kernel/package.json", "kernel/package-lock.json"}
     version = RUNTIME_DIR.parent / "versions/v000-base0"
-    expected |= {f"versions/v000-base0/{p.relative_to(version).as_posix()}" for p in version.rglob("*") if p.is_file()}
+    expected |= {f"version/{p.relative_to(version).as_posix()}" for p in version.rglob("*") if p.is_file()}
+    prompts = RUNTIME_DIR.parent / "prompts"
+    if prompts.is_dir():
+        expected |= {f"prompts/{p.relative_to(prompts).as_posix()}" for p in prompts.rglob("*") if p.is_file()}
     staged = stage_tree(tmp_path / "stage")
     assert set(staged) == expected
     assert "kernel/src/main.ts" in staged and "kernel/src/api.ts" in staged
@@ -399,28 +437,61 @@ class FakeEnvironment:
         shutil.copytree(source, self.uploaded)
 
 
-def test_setup_uploads_the_staged_tree_and_links_node_modules_under_the_kernel(tmp_path, monkeypatch):
-    monkeypatch.setattr(agent_module, "DECORUM_DIR", fake_decorum(tmp_path / "decorum"))
-    forum = make(tmp_path / "logs")
+def fake_hashes(calls: list):
+    def hashes(version_dir, decorum_dir):
+        calls.append((Path(version_dir), Path(decorum_dir)))
+        return {"kernel_sha256": "k" * 64, "version_sha256": "v" * 64}
+    return hashes
+
+
+@pytest.mark.parametrize("version", [None, "v001-other", "path"])
+def test_setup_uploads_the_b2_layout_checks_the_version_and_hashes_it_on_the_host(tmp_path, monkeypatch, version):
+    """Q-M3-3: the remote layout of B-2 (kernel/, prompts/, version/ under /installed-agent/decorum), the setup check,
+    and both hashes taken on the host before the trial runs."""
+    decorum = fake_decorum(tmp_path / "decorum")
+    monkeypatch.setattr(agent_module, "DECORUM_DIR", decorum)
+    monkeypatch.setattr(agent_module, "VERSIONS_DIR", decorum / "versions")
+    calls: list = []
+    monkeypatch.setattr(agent_module, "host_hashes", fake_hashes(calls))
+    kw = {} if version is None else {"version": str(decorum / "versions/v001-other") if version == "path" else version}
+    forum = make(tmp_path / "logs", **kw)
     env = FakeEnvironment(forum.name(), tmp_path / "uploaded")
     asyncio.run(forum.setup(env))
     uploaded = sorted(p.relative_to(env.uploaded).as_posix() for p in env.uploaded.rglob("*") if p.is_file())
-    assert uploaded == sorted(STAGED + STAGED_VERSION + ["rulebook.yaml"])
+    want = STAGED_VERSION if version is None else STAGED_OTHER
+    assert uploaded == sorted(STAGED + STAGED_PROMPTS + want)
+    chosen = (decorum / "versions" / ("v000-base0" if version is None else "v001-other")).resolve()
+    assert calls == [(chosen, decorum)]
+    assert (forum.kernel_sha256, forum.version_sha256) == ("k" * 64, "v" * 64)
     link = env.commands[-1]
     assert "ln -sfn /opt/decorum/deps/node_modules /installed-agent/decorum/kernel/node_modules" in link
-    assert "import('/installed-agent/decorum/kernel/src/rulebook.ts')" in link
-    assert "loadRulebook('/installed-agent/decorum/rulebook.yaml')" in link
+    assert link.endswith(
+        "&& /opt/decorum/node/bin/node /installed-agent/decorum/kernel/src/main.ts rulebook check "
+        "--version-dir /installed-agent/decorum/version"
+    )
     assert forum._command().startswith("/opt/decorum/node/bin/node /installed-agent/decorum/kernel/src/main.ts run ")
 
 
+def test_the_setup_check_is_rulebook_check_of_the_uploaded_version(tmp_path):
+    """B-2: `node kernel/src/main.ts rulebook check --version-dir /installed-agent/decorum/version`."""
+    forum = make(tmp_path)
+    assert forum._check_command() == (
+        "/opt/decorum/node/bin/node /installed-agent/decorum/kernel/src/main.ts rulebook check "
+        "--version-dir /installed-agent/decorum/version"
+    )
+
+
 def test_decorum_root_locates_the_kernel_and_the_rulebooks(tmp_path):
-    code = "from decorum_pier import agent as a; print(a.RUNTIME_DIR); print(a.RULEBOOKS_DIR)"
+    code = "from decorum_pier import agent as a; print(a.RUNTIME_DIR); print(a.RULEBOOKS_DIR); print(a.VERSIONS_DIR)"
     clean = {k: v for k, v in os.environ.items() if k not in ("DECORUM_ROOT", "DECORUM_BASE_FORUM_DIR")}
     run = lambda env: subprocess.run([sys.executable, "-c", code], env={**clean, **env}, capture_output=True, text=True, check=True).stdout.split()
     default = run({})
     assert Path(default[0]) == Path(__file__).resolve().parents[3] / "decorum" / "kernel"
     assert Path(default[1]) == Path(__file__).resolve().parents[2] / "rulebooks"
-    assert run({"DECORUM_ROOT": str(tmp_path)}) == [str(tmp_path / "decorum/kernel"), str(tmp_path / "base_forum/rulebooks")]
+    assert Path(default[2]) == Path(__file__).resolve().parents[3] / "decorum" / "versions"
+    assert run({"DECORUM_ROOT": str(tmp_path)}) == [
+        str(tmp_path / "decorum/kernel"), str(tmp_path / "base_forum/rulebooks"), str(tmp_path / "decorum/versions")
+    ]
     assert run({"DECORUM_ROOT": str(tmp_path), "DECORUM_BASE_FORUM_DIR": str(tmp_path / "bf")})[1] == str(tmp_path / "bf/rulebooks")
 
 
@@ -438,7 +509,7 @@ def test_trajectory_from_a_real_smoke_trial(tmp_path):
     g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
     out = tmp_path / "out"
     subprocess.run(
-        ["node", str(RUNTIME_DIR / "src" / "main.ts"), "run", "--instruction", "Write smoke files.", "--repo", str(repo),
+        ["node", str(RUNTIME_DIR / "src" / "main.ts"), "run", "--version-dir", str(VERSIONS_DIR / "v000-base0"), "--instruction", "Write smoke files.", "--repo", str(repo),
          "--out", str(out), "--faux", "smoke", "--work-dir", str(tmp_path / "work")],
         check=True, capture_output=True, timeout=120,
     )  # fmt: skip
@@ -453,3 +524,131 @@ def test_trajectory_from_a_real_smoke_trial(tmp_path):
     assert t.final_metrics.total_cost_usd == pytest.approx(summary["cost_usd"])
     assert t.final_metrics.extra["end_reason"] == "authority_done"
     assert t.final_metrics.total_steps == sum(len(x.steps) for x in [t, *t.subagent_trajectories])
+
+
+# ---------- the version kwarg, the hashes and the trial record (W3.3, Q-M3-3, Q-M3-9) ----------
+
+CONTRACTS = RUNTIME_DIR.parent / "evolver" / "contracts"
+needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+
+
+def test_version_is_a_name_under_decorum_versions_or_a_folder_path(tmp_path, monkeypatch):
+    base = (VERSIONS_DIR / "v000-base0").resolve()
+    assert make(tmp_path).version_dir == base, "default v000-base0 until M4"
+    assert make(tmp_path, version="v000-base0").version_dir == base
+    fixture = CONTRACTS / "fixtures" / "v900-fixture"
+    forum = make(tmp_path, version=str(fixture))
+    assert forum.version_dir == fixture.resolve() and forum.version_name == "v900-fixture"
+    # a relative path is a path too, resolved once
+    monkeypatch.chdir(CONTRACTS)
+    assert make(tmp_path, version="fixtures/v900-fixture").version_dir == fixture.resolve()
+    # an unknown name lists the known versions
+    with pytest.raises(ValueError) as e:
+        make(tmp_path, version="v999-nope")
+    assert "No version 'v999-nope'" in str(e.value) and "v000-base0" in str(e.value)
+    with pytest.raises(ValueError, match="not-a-folder"):
+        make(tmp_path, version=str(tmp_path / "not-a-folder"))
+    # a version name wins over a folder of the same name where Pier runs
+    (tmp_path / "v000-base0").mkdir()
+    monkeypatch.chdir(tmp_path)
+    assert resolve_version("v000-base0") == base
+
+
+def test_the_rulebook_kwarg_is_replaced_by_version(tmp_path):
+    """cli.md 7.2: `version` replaces the kwarg `rulebook`. A different rulebook is refused naming `version`; only the
+    Prime runner's legacy copy of the version's own rulebook (W3.4 deferred) is accepted."""
+    other = tmp_path / "other.yaml"
+    other.write_text("visibility: own\n")
+    with pytest.raises(ValueError, match="The kwarg rulebook is replaced by version"):
+        make(tmp_path, rulebook=str(other))
+    legacy = tmp_path / "rulebook.yaml"
+    legacy.write_bytes((VERSIONS_DIR / "v000-base0" / "rulebook.yaml").read_bytes())
+    forum = make(tmp_path, rulebook=str(legacy))
+    # the kernel still runs the uploaded version folder: the legacy kwarg changes nothing on the command line
+    assert forum.rulebook_path == legacy and forum._command() == make(tmp_path)._command()
+    assert make(tmp_path).rulebook_path == VERSIONS_DIR.resolve() / "v000-base0" / "rulebook.yaml"
+
+
+@needs_node
+def test_host_hashes_are_the_kernels_hash_command_and_match_the_reference(tmp_path):
+    """Both hashes come from `node decorum/kernel/src/main.ts hash`; they equal contracts/tests/reference_hash.py (V-3) and, for
+    the contract fixture, the value its job config records."""
+    # no __pycache__ under the hash-locked contracts/tests (test_all.sh sets PYTHONDONTWRITEBYTECODE for the same reason)
+    sys.path.insert(0, str(CONTRACTS / "tests"))
+    sys.dont_write_bytecode, before = True, sys.dont_write_bytecode
+    try:
+        import reference_hash
+    finally:
+        sys.path.pop(0)
+        sys.dont_write_bytecode = before
+    fixture = CONTRACTS / "fixtures" / "v900-fixture"
+    hashes = host_hashes(fixture)
+    assert hashes["version_sha256"] == reference_hash.hash_version(fixture)
+    assert hashes["version_sha256"] == json.loads((CONTRACTS / "fixtures" / "job-config.json").read_text())["decorum"]["version_sha256"]
+    assert hashes["kernel_sha256"] == reference_hash.hash_kernel(RUNTIME_DIR.parent)
+    with pytest.raises(RuntimeError, match="hash version .* failed"):
+        host_hashes(tmp_path / "missing")
+
+
+def test_the_trial_metadata_records_the_version_and_both_hashes(tmp_path, monkeypatch):
+    """The version and the hashes are in the trial's metadata (result.json agent_result.metadata.decorum), also when
+    the kernel wrote no summary."""
+    calls: list = []
+    monkeypatch.setattr(agent_module, "host_hashes", fake_hashes(calls))
+    forum = make(tmp_path, dataset="fixture-2@1a28e53ed940")
+    forum._compute_hashes()
+    forum._compute_hashes()
+    assert len(calls) == 1, "computed once per trial"
+    context = SimpleNamespace(metadata=None)
+    forum.populate_context_post_run(context)
+    assert context.metadata["decorum"] == {
+        "version": "v000-base0",
+        "version_dir": str((VERSIONS_DIR / "v000-base0").resolve()),
+        "version_sha256": "v" * 64,
+        "kernel_sha256": "k" * 64,
+        "dataset": "fixture-2@1a28e53ed940",
+    }
+
+
+def test_the_kernel_runs_under_pipefail_and_its_exit_code_is_recorded(tmp_path):
+    """layouts.md 8.5: tee'd to stdout.txt, under pipefail, and kernel_exit.json written as soon as it exits."""
+    forum = make(tmp_path)
+    cmd = forum._run_command()
+    assert cmd.startswith("set -o pipefail; " + forum._command() + " 2>&1 | tee /logs/agent/decorum/stdout.txt; rc=$?; ")
+    assert "> /logs/agent/decorum/kernel_exit.json" in cmd and cmd.endswith('exit "$rc"')
+
+
+@pytest.mark.skipif(
+    shutil.which("node") is None or shutil.which("bash") is None or not (RUNTIME_DIR / "node_modules").exists(),
+    reason="needs node, bash and npm ci in decorum/kernel/",
+)
+@pytest.mark.parametrize("good", [True, False], ids=["exit-0", "bad-version-exit-2"])
+def test_kernel_exit_json_holds_the_kernels_exit_code(tmp_path, good):
+    """Q-M3-9: the trial's agent/decorum/kernel_exit.json has the kernel's exit code, 0, and 2 on a bad version. The
+    adapter's own command runs against the staged B-2 tree, with the sandbox's paths moved under tmp_path."""
+    version = tmp_path / "v001-test"
+    shutil.copytree(VERSIONS_DIR / "v000-base0", version)
+    if not good:
+        (version / "rulebook.yaml").write_text("no_such_section: {}\n")
+    forum = make(tmp_path / "logs", model_name=None, worker_model=None, faux="smoke", version=str(version), repo=str(tmp_path / "repo"))
+    remote, out, work = tmp_path / "installed-agent/decorum", tmp_path / "logs/agent/decorum", tmp_path / "work"
+    stage_tree(remote, RUNTIME_DIR.parent, forum.version_dir)
+    (remote / "kernel/node_modules").symlink_to(RUNTIME_DIR / "node_modules")
+    (remote / "instruction.md").write_text("Write smoke files.\n")
+    out.mkdir(parents=True)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    g = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True)
+    g("init", "-q")
+    (repo / "README").write_text("x\n")
+    g("add", "-A")
+    g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
+    cmd = (forum._run_command().replace("/opt/decorum/node/bin/node", shutil.which("node"))
+           .replace("/installed-agent/decorum", str(remote)).replace("/logs/agent/decorum", str(out))
+           .replace("/tmp/decorum-work", str(work)))  # fmt: skip
+    r = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, timeout=180)
+    want = 0 if good else 2
+    assert r.returncode == want, r.stdout + r.stderr
+    assert json.loads((out / "kernel_exit.json").read_text()) == {"exit_code": want}
+    assert (out / "stdout.txt").exists()
+    assert (out / "summary.json").exists() == good

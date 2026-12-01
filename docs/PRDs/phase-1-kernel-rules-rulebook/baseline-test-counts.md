@@ -98,3 +98,49 @@ Q-M1-9 Docker smoke: `FAUX=smoke N_TASKS=1 run_baseline.sh` (DeepSWE `onedump-du
 base-0) passed on this branch with no change. It ended with `end_reason=authority_done`, the authority and 3
 workers, 1 thread and 3 posts. The trace (`agent/decorum/{summary.json,forum.jsonl,runtime.log,sessions/}` and
 `agent/trajectory.json`) is in the trial folder.
+
+## After M3 (branch `phase1/m3-complete`, from `phase1/main` `3d7eb11`)
+
+`phase1/main` at `3d7eb11` already held M1 with its fixes, the early M3 pieces (`hash.ts`, `manifest.ts`, the
+`v000-base0` manifest, W3.6 viewer, W3.7 retry), M5's readers and M6a's version scripts and gate. This branch merges
+`phase1/m3-launch` (W3.3, W3.5, W3.8, W3.9: adapter `version`, B-2 layout, launcher `VERSION`, job record) and adds
+the kernel half of W3.1 (`--version-dir`, `main.ts hash`, the version check at trial start) and the adapter flip.
+W3.4 and the Prime parts of W3.7 and W3.9 are deferred (`future-work/prime-support.md`). Run on 2026-12-01 on
+macOS with Node 22.22.3, `GOLDEN_PROCS=2`. Every suite passes with zero skips; the M0 goldens are unchanged (pinned).
+
+| Suite | Passed | Failed | Skipped | Change on this branch |
+|---|---|---|---|---|
+| runtime | 313 | 0 | 0 | +8 |
+| typecheck | 1 | 0 | 0 | |
+| adapter | 37 | 0 | 0 | +10 |
+| scripts | 187 | 0 | 0 | +14 |
+| viewer-py | 127 | 0 | 0 | |
+| viewer-node | 19 | 0 | 0 | |
+| contracts | 26 | 0 | 0 | |
+| evolver | 14 | 0 | 0 | (no `needs_m3` test exists yet) |
+| gate | 59 | 0 | 0 | |
+
+What this branch added (per file; pytest counts from `--collect-only` at `3d7eb11` and here):
+
+| Suite | File | Tests | Work item |
+|---|---|---|---|
+| runtime | `test/cli.test.ts` | +6 (10 to 16) | W3.1: `--rulebook` refused; Q-M3-1 through the CLI (each broken folder exits 2 before the trial; a kernel-hash mismatch warns and runs); the version's `rulebook.yaml` is what runs and v000-base0's equals base-0; `main.ts hash` parity and exit codes; `main.ts hash` without `node_modules` |
+| runtime | `test/hash.test.ts` | +1 (14 to 15) | Q-M3-2: the committed vectors and fixture folders through `main.ts hash` (the test `test/hash-docker-check.sh` runs on Linux) |
+| runtime | `test/hooks.test.ts` | +1 | Q-M3-7: `api.ts` pinned to the file tagged `phase1-contracts` |
+| adapter | `tests/test_adapter.py` | +10 (27 to 37) | W3.3, W3.9 (from `phase1/m3-launch`, then flipped): `version` kwarg, B-2 layout, setup `rulebook check`, host hashes, trial metadata, `kernel_exit.json` 0 and 2 |
+| scripts | `tests/test_launcher.py` | +13 (40 to 53) | W3.5, W3.8 (from `phase1/m3-launch`): `VERSION`, `RULEBOOK` refusal, the job record |
+| scripts | `tests/test_retry_failed.py` | +1 (22 to 23) | the `decorum` record survives a retry |
+
+Changed without a count change: `test/golden.test.ts` and `test/golden/harness.ts` (the CLI smoke passes
+`--version-dir`; the harness builds the smoke rulebook from v000-base0's `rulebook.yaml`), `test/mutation.test.ts`,
+`test/sandbox.test.ts` and `test/helpers.ts` (the test-only `DECORUM_TEST_VERSION_DIR` replaces the kernel's
+`DECORUM_VERSION_DIR`), `tests/test_prime.py` (the snapshot carries the lockfile; the Prime command runs
+`--version-dir`), `tests/test_gate_scripts.py` (`main.ts hash`).
+
+By hand: `bash decorum/kernel/test/hash-docker-check.sh` passed (Node 24.21.0, Debian). Q-M3-8 Docker smoke:
+`FAUX=smoke N_TASKS=1 CONCURRENCY=1 VERSION=v000-base0 run_baseline.sh` (DeepSWE
+`onedump-dump-encryption-pipeline`, forum) passed: `end_reason=authority_done`, `agent/decorum/kernel_exit.json`
+`{"exit_code": 0}`, the job `config.json` `decorum` member valid against `job-config-schema`, and the trial metadata
+hashes equal to `main.ts hash kernel` and `hash version` on the host. The kernel inside the Linux sandbox printed the
+V-4 warning (v000-base0's manifest records kernel `75ee3d615d57`) naming its own kernel hash `ee7958db2640`, the
+host's value: the kernel hash agrees across macOS and Linux.

@@ -246,5 +246,5 @@ def test_new_version_failures_leave_nothing(tree: Tree):
 
 def test_hash_commands_print_one_line(tree: Tree):
     for args in (["kernel"], ["version", str(tree.version("v000-base"))], ["tree", str(tree.p("decorum/prompts"))]):
-        r = subprocess.run(["node", str(tree.p("decorum/kernel/src/hash.ts")), *args], capture_output=True, text=True, env=tree.env)
+        r = subprocess.run(["node", str(tree.p("decorum/kernel/src/main.ts")), "hash", *args], capture_output=True, text=True, env=tree.env)
         assert r.returncode == 0 and re.fullmatch(r"[0-9a-f]{64}\n", r.stdout), (args, r.stdout, r.stderr)
