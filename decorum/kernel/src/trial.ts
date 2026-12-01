@@ -45,7 +45,7 @@ import {
 	renderRefusal,
 } from "./prompts.ts";
 import type { Rulebook } from "./rulebook.ts";
-import { legacyRulebookView } from "./rulebook.ts";
+import { BASE_RULEBOOK, legacyRulebookView } from "./rulebook.ts";
 import type { Scheduler, TimerHandle } from "./scheduler.ts";
 import { realScheduler } from "./scheduler.ts";
 import { buildReferenceGuide } from "./tools/guide.ts";
@@ -70,7 +70,8 @@ export interface RuntimeOptions {
 	repo: string;
 	outDir: string;
 	mode: Mode;
-	rulebook: Rulebook;
+	/** The legacy (base-0) rulebook: the comparison modes' budget. Forum mode takes its limits from the version; optional there. */
+	rulebook?: Rulebook;
 	/**
 	 * Forum mode: the version folder whose rules/ the trial loads at start (main.ts `--version-dir`, B-1). Required in
 	 * forum mode; the other modes load no rules (K-6) and ignore it. main.ts has already checked the folder
@@ -82,6 +83,11 @@ export interface RuntimeOptions {
 	workerModel: Model<any>;
 	authorityThinking: ThinkingLevel;
 	workerThinking: ThinkingLevel;
+	/** Forum v2 names (D-5) of the four above; when given they win (faux.ts scriptedRuntimeOptions sends both). */
+	managerModel?: Model<any>;
+	memberModel?: Model<any>;
+	managerThinking?: ThinkingLevel;
+	memberThinking?: ThinkingLevel;
 	/** Where isolated worktrees and pi's private agent dir go. Default: <outDir>/../decorum-work under /tmp. */
 	workDir?: string;
 	/** How many times the authority may be woken after ending its turn. */
@@ -327,7 +333,7 @@ export class ForumRuntime {
 	readonly toolCalls = new Map<string, ToolCallRecord[]>();
 	/** Tool calls recorded and still running, by pi's tool call id. */
 	readonly pendingToolCalls = new Map<string, ToolCallRecord>();
-	readonly o: Required<Omit<RuntimeOptions, "workDir" | "log" | "now" | "scheduler" | "versionDir" | "set" | "ruleModes" | "ports">> & {
+	readonly o: Required<Omit<RuntimeOptions, "workDir" | "log" | "now" | "scheduler" | "versionDir" | "set" | "ruleModes" | "ports" | "rulebook" | "managerModel" | "memberModel" | "managerThinking" | "memberThinking">> & {
 		workDir: string;
 		now: () => number;
 		log: (line: string) => void;
@@ -376,6 +382,13 @@ export class ForumRuntime {
 	private tickTimer: TimerHandle | null = null;
 
 	constructor(opts: RuntimeOptions) {
+		opts = {
+			...opts,
+			authorityModel: opts.managerModel ?? opts.authorityModel,
+			workerModel: opts.memberModel ?? opts.workerModel,
+			authorityThinking: opts.managerThinking ?? opts.authorityThinking ?? "off",
+			workerThinking: opts.memberThinking ?? opts.workerThinking ?? "off",
+		};
 		const scheduler = opts.scheduler ?? realScheduler;
 		const now = opts.now ?? (() => scheduler.now());
 		this.o = {
@@ -397,7 +410,7 @@ export class ForumRuntime {
 		// Trial start: the version loads before anything is written; a broken rule file is a configuration error (exit 2, R-16).
 		if (opts.mode === "forum" && !opts.versionDir) throw new Error("ForumRuntime: forum mode needs the version folder (versionDir; main.ts --version-dir).");
 		this.versionDir = opts.mode === "forum" ? opts.versionDir! : null;
-		let rulebook = opts.rulebook;
+		let rulebook = opts.rulebook ?? BASE_RULEBOOK;
 		if (this.versionDir !== null) {
 			this.registry = this.ports.loadVersion(this.versionDir, { set: this.o.set, ruleModes: this.o.ruleModes });
 			this.ruleModes = this.registry.ruleModes;
