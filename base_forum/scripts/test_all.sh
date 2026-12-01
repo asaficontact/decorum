@@ -6,7 +6,8 @@
 #   base_forum/scripts/test_all.sh --list             # the suite names
 #
 # It prints the pass count of each suite and fails (exit 1) on any failed, errored or SKIPPED test, and on a suite
-# that cannot run (a missing tool is a failure, never a skip). Deselected is not skipped: Evolver tests marked
+# that cannot run (a missing tool is a failure, never a skip). The failures of each failed suite (node: its `not ok`
+# lines; pytest: one FAILED/ERROR line per test, from its JUnit report) are printed again above the summary. Deselected is not skipped: Evolver tests marked
 # needs_m3, needs_m4 or needs_m6a are deselected until the tag phase1-m3, phase1-m4 or phase1-m6a is an ancestor of
 # HEAD, and tests marked sim_full are deselected always (run them by hand: docs/PRDs/phase-2-evolver/07-test-plan.md).
 #
@@ -68,14 +69,21 @@ pytest_suite() {
   local xml="$TMP/$suite.xml" rc
   echo "== $suite"
   (cd "$dir" && "${prefix[@]}" python -m pytest -q -rs -p no:cacheprovider --junitxml="$xml" "$@"); rc=$?
-  if [ ! -f "$xml" ]; then record "$suite" 0 1 0 "$rc"; return; fi
-  read -r passed failed skipped < <(python3 - "$xml" <<'PY'
+  if [ ! -f "$xml" ]; then echo "pytest wrote no report (exit $rc)" >"$TMP/$suite.failures"; record "$suite" 0 1 0 "$rc"; return; fi
+  read -r passed failed skipped < <(python3 - "$xml" "$TMP/$suite.failures" <<'PY'
 import sys, xml.etree.ElementTree as ET
 root = ET.parse(sys.argv[1]).getroot()
 suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
 t = sum(int(s.get("tests", 0)) for s in suites)
 f = sum(int(s.get("failures", 0)) + int(s.get("errors", 0)) for s in suites)
 k = sum(int(s.get("skipped", 0)) for s in suites)
+with open(sys.argv[2], "w") as out:
+    for case in root.iter("testcase"):
+        for child in case:
+            if child.tag in ("failure", "error"):
+                message = (child.get("message") or "").splitlines()
+                name = "::".join(x for x in (case.get("classname"), case.get("name")) if x)
+                print(f"{'FAILED' if child.tag == 'failure' else 'ERROR'} {name} - {message[0] if message else ''}"[:400], file=out)
 print(t - f - k, f, k)
 PY
 )
@@ -94,6 +102,8 @@ node_suite() {
   passed=$(sed -n 's/^# pass \([0-9]*\)$/\1/p' "$out" | tail -1); failed=$(sed -n 's/^# fail \([0-9]*\)$/\1/p' "$out" | tail -1)
   skipped=$(sed -n 's/^# skipped \([0-9]*\)$/\1/p' "$out" | tail -1); todo=$(sed -n 's/^# todo \([0-9]*\)$/\1/p' "$out" | tail -1)
   record "$suite" "${passed:-0}" "${failed:-1}" "$(( ${skipped:-0} + ${todo:-0} ))" "$rc"
+  grep -E '^[[:space:]]*not ok ' "$out" >"$TMP/$suite.failures"
+  if [ "$rc" -ne 0 ] && [ ! -s "$TMP/$suite.failures" ]; then tail -n 40 "$out" >"$TMP/$suite.failures"; fi
 }
 
 # Marker expression for the Evolver suite: deselect what needs a phase 1 tag that HEAD does not contain yet.
@@ -135,6 +145,11 @@ for suite in "${SUITES[@]}"; do
     gate)
       pytest_suite gate "$ROOT" uv run --no-project "${PY_TEST_DEPS[@]}" -- decorum/evolver/tests ;;
   esac
+done
+
+# The failures again, gathered here because a long suite's output scrolls them away (and $TMP goes on exit).
+for suite in "${SUITES[@]}"; do
+  if [ -s "$TMP/$suite.failures" ]; then echo; echo "== $suite failures"; cat "$TMP/$suite.failures"; fi
 done
 
 echo

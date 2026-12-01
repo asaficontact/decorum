@@ -70,9 +70,9 @@ import {
 } from "./registry.ts";
 import {
 	acceptEffects,
-	errorText,
 	loadRuleFile as loadSandboxedRuleFile,
 	normalizeResult,
+	thrownText,
 	type RuleFault,
 	type SandboxRule,
 } from "./sandbox.ts";
@@ -275,7 +275,7 @@ export function callHandler<H extends HookName, V extends RuleValue>(
 		try {
 			result = normalizeResult(handler(ev, view, frozenValue), RULE_TEXT_MAX_CHARS);
 		} catch (e) {
-			result = { effects: [], errors: [{ code: "threw", message: errorText(e, RULE_TEXT_MAX_CHARS) }] };
+			result = { effects: [], errors: [{ code: "threw", message: thrownText(e, RULE_TEXT_MAX_CHARS) }] };
 		}
 		const ms = performance.now() - t0;
 		raw = ms > HANDLER_TIMEOUT_MS ? { effects: [], errors: [{ code: "timeout", message: `ran longer than ${HANDLER_TIMEOUT_MS} ms` }], ms } : { ...result, ms };
@@ -583,7 +583,7 @@ function resolveFactory(factory: RuleFactory<RuleValue> | ((...args: never[]) =>
 	try {
 		rule = (factory as RuleFactory<RuleValue>)(makeEffectConstructors());
 	} catch (e) {
-		throw new RuleLoadError(`rule: the factory threw: ${errorText(e, RULE_TEXT_MAX_CHARS)}`);
+		throw new RuleLoadError(`rule: the factory threw: ${thrownText(e, RULE_TEXT_MAX_CHARS)}`);
 	}
 	const l = registerNative(rule);
 	loaded.set(factory, l);

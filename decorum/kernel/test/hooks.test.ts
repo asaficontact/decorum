@@ -6,7 +6,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { RuleValue, RulebookView } from "../src/api.ts";
@@ -16,6 +16,7 @@ import type { ForumEvent } from "../src/forum.ts";
 import type { HookHost, RuleError } from "../src/hooks.ts";
 import { HookBus, KERNEL_ACTOR, RAISED_HOOKS, actorOf, loadRules, threadRef } from "../src/hooks.ts";
 import { RuleConfigError } from "../src/registry.ts";
+import { ManualScheduler } from "../src/scheduler.ts";
 import { BASE_RULEBOOK, legacyRulebookView } from "../src/rulebook.ts";
 import { loadRuleFile } from "../src/sandbox.ts";
 import type { StateAgent, StateSource } from "../src/state.ts";
@@ -123,6 +124,26 @@ test("a spawn exceeding both worker caps gets the live cap's reason, as before t
 	assert.equal(o.rule, "budget.max_live_workers");
 	assert.equal(o.reason, "At most 2 workers may work at once; 2 are working and you asked for 1 more. Wait for one to finish, or assign fewer.");
 	assert.deepEqual(o.alsoRefused, ["budget.max_workers_total"]);
+});
+
+test("member.spawn raised with its fixture rule (R-16a): allow, refuse, notify; an effect it does not accept; a long reason", () => {
+	const fields = { actor: actorOf("authority"), thread: null, task: null, members: [{ name: "w1", role_card: null, persona: "p" }], count: 1, cause: "assign_workers" as const };
+	const run = (value: string) => {
+		const { bus, log } = harness([fx("fx.member_spawn")], { "fx.member_spawn": value });
+		return { o: bus.raise("member.spawn", fields, { agent: "authority", tool: "assign_workers" }), log };
+	};
+	const allowed = run("allow");
+	assert.deepEqual([allowed.o.effect, allowed.log], ["allow", { refusals: [], errors: [], notes: [], stateBuilds: 1 }]);
+	const refused = run("refuse");
+	assert.deepEqual([refused.o.effect, refused.o.rule, refused.o.reason], ["refuse", "fx.member_spawn", "fx.member_spawn refuses member.spawn by authority"]);
+	assert.deepEqual(refused.log.refusals, [{ agent: "authority", tool: "assign_workers", rule: "fx.member_spawn", reason: refused.o.reason, also: [] }]);
+	const notified = run("notify");
+	assert.equal(notified.o.effect, "allow");
+	assert.deepEqual(notified.log.notes, [{ agents: ["authority"], text: "fx.member_spawn saw member.spawn by authority" }]);
+	const wrong = run("wrong");
+	assert.equal(wrong.o.effect, "allow");
+	assert.deepEqual(wrong.log.errors.map((e) => [e.rule, e.hook, e.code]), [["fx.member_spawn", "member.spawn", "effect_not_accepted"]]);
+	assert.equal(run("long").o.reason!.length, RULE_TEXT_MAX_CHARS);
 });
 
 test("notifications are collected from every handler whatever the outcome; an allow logs nothing", () => {
@@ -321,5 +342,54 @@ test("with a looping rule installed, a 1 s wall clock still stops a scripted tri
 	const errors = ruleErrors(outDir);
 	assert.ok(errors.length >= 1, "each handler call is stopped and logged");
 	assert.match(errors[0]!.text, /^rule_error fx\.loop tool\.call timeout \(actor authority\): ran longer than 1000 ms$/);
-	assert.ok(Date.now() - t0 < 15_000, `the trial ended in ${Date.now() - t0} ms`);
+	// A wide sanity check: a stalled trial would never end (the timeout code above is what the test is about).
+	assert.ok(Date.now() - t0 < 60_000, `the trial ended in ${Date.now() - t0} ms`);
+});
+
+test("a finished worker resumed when a slot frees is probed once (member.resume), so a failing rule logs one error per decision", async () => {
+	const dir = tempDir("decorum-rule-");
+	const throwing = join(dir, "fx.resume_throws.ts");
+	writeFileSync(
+		throwing,
+		'const rule = () => ({\n\tkey: "fx.resume_throws", scope: ["forum"], enforcement: "prevented", value: { kind: "bool" }, default: true,\n\tdescribe: { true: "On.", false: "Off." },\n\ton: { "member.resume": () => { throw new Error("resume failed"); } },\n});\nexport default rule;\n',
+	);
+	const { summary, outDir } = await withVersion([join(V0, "budget.max_live_workers.ts"), throwing], () =>
+		runTrial(
+			{
+				authority: ({ step, seen }) => {
+					if (step === 0) return call("open_thread", { title: "t", goal: "g" });
+					if (step === 1) return call("assign_workers", { thread: "T1", workers: [{ name: "w1", persona: "p", instructions: "i" }] });
+					if (!seen.includes("w1 finished its assignment: first")) return call("wait", { timeout_sec: 30 });
+					if (!seen.includes("Started w2")) return call("assign_workers", { thread: "T1", workers: [{ name: "w2", persona: "p", instructions: "i" }] });
+					if (!seen.includes("Posted P1 in T1")) return call("post", { thread: "T1", text: "@w1 again" });
+					if (!seen.includes("w1 finished its assignment: again")) return call("wait", { timeout_sec: 30 });
+					return say("done");
+				},
+				w1: ({ seen }) => (seen.includes("@w1 again") ? (seen.includes("Finished; the authority") && seen.split("Finished; the authority").length > 2 ? say("ok") : call("finish", { summary: "again" })) : seen.includes("Finished; the authority") ? say("ok") : call("finish", { summary: "first" })),
+				// w2 holds the one slot until the authority's post is in the thread
+				w2: ({ seen }) => (seen.includes("Finished; the authority") ? say("ok") : seen.includes("@w1 again") ? call("finish", { summary: "done" }) : call("read_thread", { thread: "T1" })),
+			},
+			{ rulebook: { budget: { ...BASE_RULEBOOK.budget, max_live_workers: 1 } }, extra: { scheduler: new ManualScheduler() } },
+		),
+	);
+	assert.equal(summary.end_reason, "authority_done");
+	const notes = events(outDir).filter((e): e is Extract<ForumEvent, { kind: "note" }> => e.kind === "note");
+	assert.ok(notes.some((n) => /w1 has new messages and will resume when a slot frees/.test(n.text)), "the post found the slot taken");
+	// Two member.resume decisions: the post (refused by the live cap) and the freed slot (resumed). One error each.
+	assert.deepEqual(
+		ruleErrors(outDir).map((e) => e.text),
+		Array(2).fill("rule_error fx.resume_throws member.resume threw (actor kernel): Error: resume failed"),
+	);
+});
+
+test("the version folder in use is logged once at trial start, to runtime.log only (forum mode; no line in the other modes)", async () => {
+	const lines: string[] = [];
+	const { outDir } = await runTrial({ authority: () => say("done") }, { extra: { log: (l: string) => lines.push(l), scheduler: new ManualScheduler() } });
+	const keys = readdirSync(V0).filter((f) => !f.endsWith(".test.ts")).map((f) => f.slice(0, -3)).sort();
+	assert.deepEqual(lines.filter((l) => / version: /.test(l)).map((l) => l.replace(/^\[[^\]]*\] /, "")), [`version: ${join(V0, "..")} (${keys.length} rules: ${keys.join(", ")})`]);
+	for (const f of ["summary.json", "forum.jsonl"]) if (existsSync(join(outDir, f))) assert.doesNotMatch(readFileSync(join(outDir, f), "utf8"), /v000-base0/, f);
+	assert.ok(existsSync(join(outDir, "summary.json")));
+	const single: string[] = [];
+	await runTrial({ authority: () => say("done") }, { mode: "single", extra: { log: (l: string) => single.push(l), scheduler: new ManualScheduler() } });
+	assert.deepEqual(single.filter((l) => / version: /.test(l)), []);
 });

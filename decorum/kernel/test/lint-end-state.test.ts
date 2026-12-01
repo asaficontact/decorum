@@ -1,6 +1,5 @@
-// Kernel lints that hold only at the end of M1, once task E (W1.3/1.5/1.7/1.8) has wired the hook bus and deleted
-// enforce.ts (phase 1 W1.9, Q-M1-8, 02-architecture.md K-1, K-11). Committed as `.pending` so the suite stays green
-// on the tree before E; rename to lint-end-state.test.ts when E lands (or fold these tests into lint.test.ts).
+// Kernel lints of the end state of M1, now that the hook bus is wired and enforce.ts is deleted (phase 1 W1.9,
+// Q-M1-8, 02-architecture.md K-1, K-11).
 
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";

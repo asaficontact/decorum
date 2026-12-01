@@ -4,11 +4,9 @@
 // check the mutant still loads through the rule sandbox and allows, then run only the paired tests in a child
 // `node --test --test-name-pattern=...` with VERSION_DIR_ENV pointing at the copy, and assert they fail. A baseline
 // run of the same tests against an unmutated copy must pass, so a failure is the mutation's and not the copy's.
-//
-// Needs task E's wiring (rules loaded from the version folder, with VERSION_DIR_ENV read where the fixed path
-// `join(KERNEL_ROOT, "..", "versions", "v000-base0")` resolves; 05-implementation-plan.md risk 4). Committed as
-// `.pending` until E lands: rename to mutation.test.ts, and change VERSION_DIR_ENV if E named the variable
-// differently. Cost: one child per rule plus one baseline, run one after another, only the paired tests.
+// VERSION_DIR_ENV is read where the fixed path `join(KERNEL_ROOT, "..", "versions", "v000-base0")` resolves
+// (hooks.ts versionDir; 05-implementation-plan.md risk 4). Cost: one child per rule plus one baseline, run one
+// after another, only the paired tests.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";

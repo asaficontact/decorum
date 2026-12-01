@@ -165,11 +165,16 @@ export interface HookHost {
 export class HookBus {
 	/** The hooks raised so far, probes included (Q-M1-3 counts these across the suite). */
 	readonly raised = new Set<HookName>();
-	/** The last STATE_HISTORY_MAX real refusals, oldest first (S-9; each carries `effect`, never `outcome`). */
+	/**
+	 * The last STATE_HISTORY_MAX real refusals, oldest first (S-9; each carries `effect`, never `outcome`). A
+	 * decision's `seq` is the TRACE seq: the `seq` of its `refusal` row in forum.jsonl (HookHost.refusal), not the
+	 * `seq` of the hook event that was refused (the bus's own counter, `HookBus.seq`). The two spaces differ.
+	 */
 	readonly decisions: DecisionView[] = [];
 	/** The rules, in rule-key order (F-6). */
 	readonly rules: readonly SandboxRule[];
 	private readonly host: HookHost;
+	/** The hook-event seq space: `EventBase.seq`, monotonic per trial over every raise and probe (not the trace's seq). */
 	private seq = 0;
 
 	constructor(rules: readonly SandboxRule[], host: HookHost) {
@@ -333,7 +338,11 @@ export function forumHookHost(rt: ForumRuntime): HookHost {
 	};
 }
 
-/** Records a tool call an agent makes (S-10b), once the `tool.call` hook allowed it. */
+/**
+ * Records a tool call an agent makes (S-10b), once the `tool.call` hook allowed it. The record's `seq` (and `at`)
+ * are those of the `tool.call` hook event (agents.ts passes `o.event.seq`): the HOOK-EVENT seq space of
+ * `HookBus.seq`, not the trace seq that `DecisionView.seq` uses. A tool call writes no trace row of its own.
+ */
 export function recordToolCall(rt: ForumRuntime, agent: string, callId: string, record: ToolCallRecord): void {
 	let list = rt.toolCalls.get(agent);
 	if (list === undefined) rt.toolCalls.set(agent, (list = []));
