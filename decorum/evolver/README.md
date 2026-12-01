@@ -258,6 +258,10 @@ python3 decorum/evolver/loop/make_splits.py --seed "<seed string>" --dataset-rev
   # --dev-tasks <dataset file> for every set of tasks run during development (default: the October hard set)
 ```
 
+A repository whose runnable tasks (after the XP-3 exclusions, environment faults included) cannot fill the smallest
+XP-4 quota of any split is left out of all three and listed as its own row of `exclusions` ("too few runnable
+tasks for an XP-4 quota"); this clarifies `05` XP-4, which assumed every repository could be placed.
+
 ## State of this draft
 
 Parts not finished when the draft was written, each marked in the text where a command depends on it:

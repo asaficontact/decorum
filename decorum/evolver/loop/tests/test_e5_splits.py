@@ -102,9 +102,10 @@ def test_q_e5_4_sizes_disjoint_exclusions_and_strata(bench):
                          "exclusions"}
     assert (lock["seed_string"], lock["dataset_revision"]) == (SEED, "synthetic-1")
     assert re.fullmatch(r"[0-9a-f]{40}", lock["script_commit"])
-    assert len(lock["exclusions"]) == 4 and all(set(e) == {"what", "from", "reason", "count"}
+    assert len(lock["exclusions"]) == 5 and all(set(e) == {"what", "from", "reason", "count"}
                                                 for e in lock["exclusions"])
-    assert [e["count"] for e in lock["exclusions"]] == [14, 1, 6, 2]
+    assert [e["count"] for e in lock["exclusions"]] == [14, 1, 6, 2, 0]
+    assert lock["exclusions"][4]["what"].endswith(": none")
     for s, (slug, size) in SPLITS.items():
         f = out / f"{slug}.json"
         data = load(f)
@@ -165,6 +166,44 @@ def test_q_e5_4_quotas_and_median_draw():
     assert make_splits.draw("s", by_size, 6) is None  # 3 from a lower half of 2: not possible
     assert make_splits.sha_order("s", ["a", "b", "c"]) == sorted(
         "abc", key=lambda x: hashlib.sha256(f"s:{x}".encode()).hexdigest())
+
+
+def test_q_e5_4_a_repository_too_small_for_any_quota_is_excluded_as_its_own_row(bench):
+    """Clarification of XP-4: a repository whose runnable tasks cannot fill the smallest quota of any split."""
+    data, meta = load(bench["bench"]), bench["meta"]
+    tiny = [f"instance_org__tiny-{hashlib.sha1(f'tiny{i}'.encode()).hexdigest()}-vnan" for i in range(4)]
+    for i, t in enumerate(tiny):
+        meta[t] = {"repo": "org/tiny", "language": "ts", "patch_lines": 10 + i}
+        (bench["swepro"] / "v2" / "tasks" / t).mkdir(parents=True)
+        (bench["swepro"] / "v2" / "tasks" / t / "instruction.md").write_text(f"Fix the bug of {t}.\n")
+    write_dataset(bench["bench"], data["name"], data["tasks"] + tiny, meta)
+    out = bench["tmp"] / "four"  # four runnable tasks fill a quota of 4 (two from each half): it takes part
+    assert run_splits(bench, out).returncode == 0
+    assert load(out / "splits.lock.json")["exclusions"][4]["count"] == 0
+    bench["faults_file"].write_text("\n".join(bench["faults"] + tiny[:3]) + "\n")
+    out = bench["tmp"] / "one"  # one runnable task fills no quota: before the rule, no assignment existed
+    p = run_splits(bench, out)
+    assert p.returncode == 0, p.stderr
+    lock = load(out / "splits.lock.json")
+    row = lock["exclusions"][4]
+    assert row == {"what": "the repositories whose eligible tasks cannot fill the smallest XP-4 quota of any split: "
+                           "org/tiny (4 tasks, 1 eligible)", "from": ["evolve", "validation", "test"],
+                   "reason": "too few runnable tasks for an XP-4 quota", "count": 1}
+    assert lock["exclusions"][3]["count"] == 5 and "org/tiny" not in lock["repositories"]
+    assert not set(tiny) & {t for ts in split_tasks(out).values() for t in ts}
+    assert {s: len(t) for s, t in split_tasks(out).items()} == {"evolve": 20, "validation": 20, "test": 30}
+
+
+def test_q_e5_4_too_few_bound_and_repeat():
+    def pools(**sizes):
+        return {s: {r: [f"{r}{i}" for i in range(n)] for r, n in sizes.items()} for s in ("evolve", "validation", "test")}
+    # 9 repositories: a split holds at most 5, so the smallest quotas are 4, 4 and 6; 3 tasks fill none of them
+    big = {f"r{i}": 40 for i in range(8)}
+    assert make_splits.too_few("s", pools(**big, small=3), sorted([*big, "small"])) == ["small"]
+    assert make_splits.too_few("s", pools(**big, small=4), sorted([*big, "small"])) == []
+    # 7 repositories: at most 3 per split (quotas 6, 6, 10); dropping a 5 leaves 6 (at most 2: quotas 10, 10, 15)
+    mid = {f"r{i}": 40 for i in range(5)}
+    assert make_splits.too_few("s", pools(**mid, five=5, nine=9), sorted([*mid, "five", "nine"])) == ["five", "nine"]
 
 
 def test_q_e5_4_several_development_sets_are_all_held_out(bench):

@@ -12,7 +12,10 @@ file of task ids (one per line, `#` lines ignored) whose image does not build or
 verifier. Every draw orders candidates by SHA-256 of `<seed>:<candidate>` (no random generator):
 
 1. XP-3: drop the smoke tasks and the env faults from every split; the smoke repository and the dev tasks from
-   VALIDATION and TEST.
+   VALIDATION and TEST. Then (a clarification of XP-4) drop from every split each repository whose eligible tasks
+   cannot fill, by step 3, the smallest quota any split could give it (n // (R - 4) for a split of n tasks and R
+   repositories, the other two splits holding two each), repeating until none drops; it is its own row of
+   `exclusions`, reason "too few runnable tasks for an XP-4 quota".
 2. XP-2, XP-4 step 1: every repository with an eligible task goes whole to one split. Among the assignments in
    which each split has at least two languages, no repository supplies more than half of it and every repository
    can fill its quota (step 2 and 3 below), the one first in SHA-256 order of its canonical text
@@ -80,6 +83,27 @@ def draw(seed: str, by_size: list[str], quota: int) -> list[str] | None:
     return sha_order(seed, lower)[:n_lower] + sha_order(seed, upper)[:quota - n_lower]
 
 
+def too_few(seed: str, eligible: dict[str, dict[str, list[str]]], repos: list[str]) -> list[str]:
+    """The repositories that can fill no split's smallest possible quota (clarification of XP-4), in name order.
+
+    With R repositories and every other split holding at least two (XP-4 step 1: two languages), a split of n
+    tasks holds at most R - 2 * (splits - 1) repositories, so no repository's quota there is below n // that. A
+    repository whose eligible tasks cannot give that smallest quota by step 3 in any split is in no assignment;
+    it is excluded from every split, and the bound is computed again for the repositories left until none drops.
+    """
+    short: set[str] = set()
+    while True:
+        live = [r for r in repos if r not in short]
+        most = len(live) - 2 * (len(SPLITS) - 1)
+        if most < 2:  # no assignment at all; build() refuses
+            return sorted(short)
+        new = {r for r in live if not any(eligible[s].get(r) and draw(seed, eligible[s][r], size // most) is not None
+                                          for s, _, size in SPLITS)}
+        if not new:
+            return sorted(short)
+        short |= new
+
+
 @dataclass
 class Plan:
     splits: dict[str, list[str]]  # split -> task ids, in id order
@@ -125,6 +149,17 @@ def build(seed: str, bench: Dataset, smoke: Dataset, dev: list[Dataset], env_fau
             if t not in everywhere and (split == "evolve" or t not in held_out):
                 eligible[split].setdefault(repo_of[t], []).append(t)
     repos = sorted({r for by_repo in eligible.values() for r in by_repo})
+    short = too_few(seed, eligible, repos)
+    dropped = {t for r in short for by_repo in eligible.values() for t in by_repo.get(r, [])}
+    exclusions.append(
+        {"what": "the repositories whose eligible tasks cannot fill the smallest XP-4 quota of any split: "
+                 + (", ".join(f"{r} ({sum(repo_of[t] == r for t in bench.tasks)} tasks, "
+                              f"{sum(repo_of[t] == r for t in dropped)} eligible)" for r in short) or "none"),
+         "from": all_splits, "reason": "too few runnable tasks for an XP-4 quota", "count": len(dropped)})
+    for by_repo in eligible.values():
+        for r in short:
+            by_repo.pop(r, None)
+    repos = [r for r in repos if r not in short]
     language = {}
     for r in repos:
         langs = {bench.task_meta[t]["language"] for t in bench.tasks if repo_of[t] == r}
