@@ -36,6 +36,8 @@ interface Mailbox {
 	items: InboxItem[];
 	/** Set while the agent is inside `wait`: returns its wait with whatever the inbox holds. */
 	waiter: (() => void) | null;
+	/** Set while the manager is inside `wait`: returns its wait with the no-work notice (releaseIdleWait). */
+	release?: (() => void) | null;
 	/** Texts handed to pi's steering queue in the current run, with their items (taken back if pi never delivered them). */
 	steered: Array<{ readonly text: string; readonly items: readonly InboxItem[] }>;
 }
@@ -405,8 +407,7 @@ export function waitFor(rt: ForumRuntime, agent: string, timeoutSec: number, sig
 	const status = agent === MANAGER ? memberStatusLine(rt) : null;
 	if (mb.items.length) return Promise.resolve(renderInbox(mb.items.splice(0, mb.items.length), status));
 	if (rt.stopped) return Promise.resolve(`The trial is stopping: ${rt.stopReason}`);
-	if (agent === MANAGER && [...rt.members.values()].every((m) => m.current_task === null && m.state !== "working" && m.state !== "waiting"))
-		return Promise.resolve(`No member has a task in progress, so no message will arrive. Continue, or end your turn. ${memberStatusLine(rt)}`);
+	if (agent === MANAGER && noMemberWorks(rt)) return Promise.resolve(noWorkNotice(rt));
 	return new Promise((resolve) => {
 		const rec = rt.members.get(agent);
 		const wasWorking = rec !== undefined && rec.state === "working";
@@ -415,6 +416,7 @@ export function waitFor(rt: ForumRuntime, agent: string, timeoutSec: number, sig
 		const done = (out: () => string) => {
 			rt.scheduler.clearTimeout(timer);
 			mb.waiter = null;
+			mb.release = null;
 			signal?.removeEventListener("abort", onAbort);
 			rt.abort.signal.removeEventListener("abort", onAbort);
 			if (wasWorking && rec.state === "waiting") rec.state = "working";
@@ -427,10 +429,29 @@ export function waitFor(rt: ForumRuntime, agent: string, timeoutSec: number, sig
 			const items = mb.items.splice(0, mb.items.length);
 			done(() => renderInbox(items, agent === MANAGER ? memberStatusLine(rt) : null));
 		};
+		if (agent === MANAGER) mb.release = () => done(() => noWorkNotice(rt));
 		signal?.addEventListener("abort", onAbort, { once: true });
 		rt.abort.signal.addEventListener("abort", onAbort, { once: true });
 		checkQuiescence(rt);
 	});
+}
+
+/** True when no member has a task in progress and none is working or waiting: no message can arrive for the manager. */
+function noMemberWorks(rt: ForumRuntime): boolean {
+	return [...rt.members.values()].every((m) => m.current_task === null && m.state !== "working" && m.state !== "waiting");
+}
+
+function noWorkNotice(rt: ForumRuntime): string {
+	return `No member has a task in progress, so no message will arrive. Continue, or end your turn. ${memberStatusLine(rt)}`;
+}
+
+/**
+ * The manager's `wait` returns at once when no member has work (1.2 `wait`), also when the last member goes idle
+ * while the manager is already inside `wait` (member_loop.ts onMemberIdle): otherwise only its timeout would end it.
+ */
+export function releaseIdleWait(rt: ForumRuntime): void {
+	const mb = box(rt, MANAGER);
+	if (mb.release && mb.items.length === 0 && noMemberWorks(rt)) mb.release();
 }
 
 /** Whether `agent` is inside `wait` now. */

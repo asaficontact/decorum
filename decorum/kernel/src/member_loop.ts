@@ -24,7 +24,7 @@ import type { AgentHandle, Usage } from "./agents.ts";
 import { runPrompt } from "./agents.ts";
 import { MANAGER, WORKTREES_DIR } from "./constants.ts";
 import type { InboxItem } from "./delivery.ts";
-import { inboxOf, setWaker, takeInbox } from "./delivery.ts";
+import { inboxOf, releaseIdleWait, setWaker, takeInbox } from "./delivery.ts";
 import { memberPromptContext } from "./prompts.ts";
 import type { TaskRecord } from "./plan.ts";
 import type { RecordAt } from "./hooks.ts";
@@ -508,7 +508,10 @@ export function onMemberIdle(rt: ForumRuntime): void {
 			wakeMember(rt, rec.name, "post");
 		}
 	}
-	if (liveMembers(rt) === 0) rt.ports.wakeManager(rt);
+	if (liveMembers(rt) === 0) {
+		rt.ports.wakeManager(rt);
+		releaseIdleWait(rt);
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------------
