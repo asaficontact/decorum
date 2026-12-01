@@ -1,0 +1,196 @@
+"""E3 end to end (07 section 3, E3): Q-E3-1 (the layout, exactly), Q-E3-4 (index, history, task classes rebuilt to the
+same bytes) and Q-E3-6 (failure digest and candidates table at PROPOSE) on a `six_rounds` run; Q-E3-2 (attempt
+writing) and Q-E3-5 (only EVOLVE reaches the evidence) through the real `archive.add_attempts`."""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+import shutil
+from pathlib import Path
+
+import pytest
+
+from conftest import FIXTURES
+from e1_support import TASKS, config, ready, scenario
+from loop import decisions, digest
+from loop.archive import Archive, ArchiveError
+from six_rounds_support import OUTCOMES, six_rounds
+
+RESULTS = json.loads((FIXTURES / "results-complete.json").read_text())
+TRIALS = ("trial-decisions", "trial-failed", "trial-rule-error", "trial-no-summary")
+DECOY = "DECORUM-FIXTURE-DECOY-VERIFIER-OUTPUT"
+CANDIDATE = {"version", "proposal.md", "check_plan.json", "meta.json", "decision.json", "stage0", "tasks"}
+
+
+@pytest.fixture(scope="module")
+def run(tmp_path_factory):
+    return six_rounds(tmp_path_factory.mktemp("e3-six-rounds"))
+
+
+def files(root: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+# ------------------------------------------------------------------------------------------------------ Q-E3-1
+def test_q_e3_1_layout_is_exact(run):
+    """Q-E3-1 (02 section 2.2; EA-4, EA-6): the layout checker finds nothing; each candidate holds exactly its
+    files; every attempt folder holds `attempt.json` and `trial.md`, and a traced one `summary.json`,
+    `forum.jsonl` and `sessions/<agent>.jsonl`; nothing of `host/` is inside `candidates/`; sentinel and re-run
+    attempts are under the parent; the run level has `history.md`, `spend.json`, `state.json`."""
+    assert digest.check_layout(run.run_dir) == []
+    assert {"history.md", "spend.json", "state.json", "task_classes.json"} <= {p.name for p in run.run_dir.iterdir()}
+    candidates = run.run_dir / "candidates"
+    assert {p.name for p in (candidates / "c000").iterdir()} == {"version", "meta.json", "tasks"}
+    for cid in OUTCOMES:
+        assert {p.name for p in (candidates / cid).iterdir()} == CANDIDATE, cid
+        assert [p.name for p in (candidates / cid / "stage0").iterdir()] == ["check-result.json"]
+        assert (candidates / cid / "tasks" / "index.md").is_file()
+    folders = list(candidates.glob("*/tasks/*/attempt-*"))
+    assert folders
+    for folder in folders:
+        names = {p.name for p in folder.iterdir()}
+        assert {"attempt.json", "trial.md"} <= names <= {"attempt.json", "trial.md", "summary.json", "forum.jsonl",
+                                                          "sessions"}
+        if "summary.json" in names:
+            sessions = {p.name for p in (folder / "sessions").iterdir()}
+            assert "manager.jsonl" in sessions and all(n.endswith(".jsonl") for n in sessions)
+        else:  # only an infra trial has no trace (c005's two treatment tasks)
+            assert json.loads((folder / "attempt.json").read_text())["validity"] == "infra_invalid"
+    assert sum(not (f / "summary.json").exists() for f in folders) == 2
+    assert not list(candidates.rglob("eval")) and not list(candidates.rglob("results.json"))
+    for path in candidates.glob("*/tasks/*/attempt-*/attempt.json"):
+        record = json.loads(path.read_text())
+        assert record["candidate"] == path.parents[3].name
+        if record["stage"] == "sentinel" or record["for_candidate"]:
+            assert record["candidate"] in ("c000", "c001") and record["for_candidate"] != record["candidate"]
+    for task_dir in candidates.glob("*/tasks/*/"):
+        assert task_dir.name in TASKS and (task_dir / "task.md").is_file()
+
+
+# ------------------------------------------------------------------------------------------------------ Q-E3-4
+def test_q_e3_4_rebuilt_from_disk_to_the_same_bytes(run, monkeypatch):
+    """Q-E3-4: `history.md`, every `tasks/index.md` and `task_classes.json` rebuild to the same bytes, also with
+    the file system listing its folders in reverse order."""
+    archive = Archive(run.run_dir)
+    ids = ["c000", *OUTCOMES]
+    paths = [run.run_dir / "history.md", run.run_dir / "task_classes.json",
+             *(run.run_dir / "candidates" / c / "tasks" / "index.md" for c in ids)]
+    before = {p: p.read_bytes() for p in paths}
+    listdir = os.listdir
+    monkeypatch.setattr(digest.os, "listdir", lambda path: list(reversed(sorted(listdir(path)))))
+    decisions.write_evidence(archive, *ids)
+    decisions.write_task_classes(archive)  # written once: the same inputs leave it as it is
+    assert {p: p.read_bytes() for p in paths} == before
+
+
+def test_q_e3_4_history_index_and_task_classes(run):
+    """Q-E3-4 (02 sections 5.8 to 5.10): one history row per attempt, sorted by candidate, task, attempt, with
+    results PASS, FAIL, RULE_ERROR, INFRA; one index row per EVOLVE task; task_classes.json written once with the
+    totals 14, 13, 15, 14, 13 and mean 13.8."""
+    archive = Archive(run.run_dir)
+    rows = [line.split(" | ") for line in (run.run_dir / "history.md").read_text().splitlines()[2:]]
+    attempts = [a for c in ["c000", *OUTCOMES] for a in archive.attempts(c)]
+    assert len(rows) == len(attempts)
+    keys = [(r[0].lstrip("| "), r[3], int(r[4])) for r in rows]
+    assert keys == sorted(keys) and {r[6] for r in rows} <= {"PASS", "FAIL", "RULE_ERROR", "INFRA"}
+    assert {"PASS", "FAIL", "RULE_ERROR", "INFRA"} <= {r[6] for r in rows}
+    for cid in ["c000", *OUTCOMES]:
+        index = (run.run_dir / "candidates" / cid / "tasks" / "index.md").read_text().splitlines()
+        assert len(index) == 4 + len(TASKS) and index[2].startswith("| task | class | parent_class |")
+    record = json.loads((run.run_dir / "task_classes.json").read_text())
+    assert record["totals"] == [14, 13, 15, 14, 13] and record["mean"] == 13.8 and record["passes"] == 5
+    assert record["counts"] == {"always": 12, "never": 4, "flaky": 4, "unknown": 0}
+    assert record["health"]["passed"] is True
+    assert (run.run_dir / "host" / "rule-activity.md").read_text().startswith("# Rule activity of c000")
+
+
+# ------------------------------------------------------------------------------------------------------ Q-E3-6
+def test_q_e3_6_failure_digest_and_candidates_table_at_propose(run):
+    """Q-E3-6 (04 sections 7.3, 7.4; EP-33): each round's failure digest of its parent is saved at PROPOSE as
+    `host/<id>/proposer/failure-digest.md`; the digest and the candidates table rebuild to the same bytes and
+    together stay under 12 KB."""
+    archive = Archive(run.run_dir)
+    for cid in OUTCOMES:
+        saved = run.run_dir / "host" / cid / "proposer" / "failure-digest.md"
+        assert saved.read_text().startswith(f"Attempts of {run.meta(cid)['parent']}:")
+    inputs = decisions.proposer_inputs(archive, "c006")
+    assert inputs == decisions.proposer_inputs(archive, "c006")
+    assert "c001 <- parent" in inputs["candidates_table"]
+    assert len((inputs["failure_digest"] + inputs["candidates_table"]).encode()) < 12_000
+
+
+# ------------------------------------------------------------------------------------------------ Q-E3-2, Q-E3-5
+def fixture_results(env, tmp_path: Path) -> dict:
+    """`results-complete.json` as a noise call of `c000` in this run: its trial folders (with their decoy
+    `verifier/`) copied to a job folder, the run's dataset and hashes."""
+    jobs = tmp_path / "jobs"
+    for name in TRIALS:
+        shutil.copytree(FIXTURES / name, jobs / name)
+    results = copy.deepcopy(RESULTS)
+    state, meta = env.state(), env.meta("c000")
+    results.update(dataset=f"{state['dataset']['name']}@{state['dataset']['hash']}",
+                   version_sha256=meta["version_sha256"], kernel_sha256=state["kernel_sha256"])
+    for entry in results["attempts"]:
+        for trial in entry["trials"]:
+            trial["trial_dir"] = str(jobs / trial["trial_dir"])
+    return results
+
+
+def test_q_e3_2_attempts_through_add_attempts(tmp_path, monkeypatch):
+    """Q-E3-2 (EA-5, EA-14, EA-19): through `archive.add_attempts` only the fixed list is copied, sessions are
+    flattened, no verifier file or reward reaches `runs/`; `attempt.json` has the fields of 02 section 5.6 with
+    `pass: null` for the infra trial and the key `source`; a second collection adds nothing; a changed source file
+    is never copied over a finished folder; one folder per trial; no absolute host path in a copied file."""
+    env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 1}), scenario())
+    archive = Archive(env.run_dir)
+    results = fixture_results(env, tmp_path)
+    out = "host/c000/eval/noise-9"
+    written = archive.add_attempts("c000", results, "noise", archive.evolve_ref(), out=out)
+    assert len(written) == 4
+    for folder in written:
+        assert {p.name for p in folder.iterdir()} <= {"attempt.json", "trial.md", "summary.json", "forum.jsonl",
+                                                      "sessions"}
+        for path in folder.rglob("*"):
+            if path.is_file():
+                text = path.read_text(errors="replace")
+                assert DECOY not in text and str(tmp_path) not in text and str(Path.home()) not in text
+        for session in (folder / "sessions").glob("*"):
+            assert session.is_file() and session.suffix == ".jsonl"
+    records = [json.loads((f / "attempt.json").read_text()) for f in written]
+    assert all(r["source"]["out"] == out and set(r["source"]) == {"out", "attempt_index", "task", "job"}
+               for r in records)
+    infra = [r for r in records if r["validity"] == "infra_invalid"]
+    assert len(infra) == 1 and infra[0]["pass"] is None and infra[0]["scored"] is False
+    before = files(env.run_dir / "candidates")
+    assert archive.add_attempts("c000", results, "noise", archive.evolve_ref(), out=out) == []
+    summary = Path(results["attempts"][0]["trials"][0]["trial_dir"]) / "summary.json"
+    summary.write_text(summary.read_text().replace('"rule_errors": 0', '"rule_errors": 0 ', 1))
+    assert archive.add_attempts("c000", results, "noise", archive.evolve_ref(), out=out) == []
+    assert files(env.run_dir / "candidates") == before
+    # The fake keeps its raw trial folders (verifier/ included) in its job folders under host/, where evaluate.sh's
+    # job folders would be outside runs/ (EA-5); none of it is in the evidence.
+    evidence = [p for p in env.run_dir.rglob("*") if p.relative_to(env.run_dir).parts[0] != "host"]
+    assert not [p for p in evidence if p.name in ("verifier", "reward.json", "test-output.txt")]
+
+
+def test_q_e3_5_only_evolve_reaches_the_evidence(tmp_path, monkeypatch):
+    """Q-E3-5 (02 section 12): `add_attempts` refuses results of another dataset, and a trial of a task outside
+    the EVOLVE split writes nothing."""
+    env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 1}), scenario())
+    archive = Archive(env.run_dir)
+    results = fixture_results(env, tmp_path)
+    before = files(env.run_dir / "candidates")
+    other = {**results, "dataset": "validation-20@000000000000"}
+    with pytest.raises(ArchiveError, match="EVOLVE"):
+        archive.add_attempts("c000", other, "noise", archive.evolve_ref(), out="host/c000/eval/noise-9")
+    with pytest.raises(ArchiveError, match="EVOLVE"):
+        archive.add_attempts("c000", results, "noise", "validation-20@000000000000", out="host/c000/eval/noise-9")
+    outsider = copy.deepcopy(results)
+    outsider["attempts"] = [{**outsider["attempts"][0], "trials": [
+        {**outsider["attempts"][0]["trials"][0], "task": "instance_heldout__zeta-" + "9" * 40}]}]
+    with pytest.raises(ValueError, match="not a task of the EVOLVE dataset"):
+        archive.add_attempts("c000", outsider, "noise", archive.evolve_ref(), out="host/c000/eval/noise-9")
+    assert files(env.run_dir / "candidates") == before
+    assert "zeta" not in (env.run_dir / "history.md").read_text()

@@ -7,7 +7,7 @@ import os
 
 import pytest
 
-from e1_support import NEVER, TASKS, Env, config, max_cost_flags, ready, scenario
+from e1_support import ACTIVATION, NO_ACTIVATION, NEVER, TASKS, Env, config, max_cost_flags, ready, scenario
 from loop import evolve
 from loop.archive import Archive, ArchiveError
 
@@ -53,8 +53,9 @@ def test_q_e1_5_b_cap_reached_before_full(tmp_path, monkeypatch):
 def test_q_e1_5_c_cap_reached_inside_a_call(tmp_path, monkeypatch):
     """Q-E1-5 (c): the full pass reaches its `--max-cost-usd` (45) and stops with `max_cost`: exit 3 handled as
     void:budget; it overshoots its cap by at most one trial."""
-    scen = paid(versions={"*": {"cost_usd": 3.0},
-                          "v000-base": {"cost_usd": 1.0, "tasks": {t: {"rewards": [0, 0]} for t in NEVER}}})
+    scen = paid(versions={"*": {"cost_usd": 3.0, "activation": ACTIVATION},
+                          "v000-base": {"cost_usd": 1.0, "activation": NO_ACTIVATION,
+                                        "tasks": {t: {"rewards": [0, 0]} for t in NEVER}}})
     env = ready(tmp_path, monkeypatch, scen=scen)
     assert env.evolve("run") == evolve.CAP
     assert env.decision("c001")["outcome"] == "void:budget"
@@ -92,8 +93,8 @@ def test_q_e1_6_cost_never_recorded_as_zero(tmp_path, monkeypatch, capsys):
     estimated share."""
     zero = [[TASKS[2], 1], [TASKS[3], 1]]
     scen = paid(calls={"host/c000/eval/noise-1": {"zero_cost_on": zero}},
-                rounds=[{"stage0": ["no_change"], "proposer": {"knobs": ["no_cost_field"]}},
-                        {"stage0": ["no_change"], "proposer": {"knobs": ["timeout"]}}])
+                rounds=[{"proposer": {"knobs": ["no_cost_field", "no_change"]}},
+                        {"proposer": {"knobs": ["timeout", "no_change"]}}])
     env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 2}), scen)
     noise = next(e for e in env.spend()["entries"] if e["id"] == "c000:noise:1")
     assert (noise["estimated_trials"], noise["trials"], noise["usd"]) == (2, 20, 18 * 1.0 + 2 * 1.5)
@@ -156,7 +157,7 @@ def test_q_e1_12_raise_cap(tmp_path, monkeypatch):
     noise = NOISE_PASSES * len(TASKS) * 1.0
     cap = RESERVED + noise + 50
     env = ready(tmp_path, monkeypatch, config(tmp_path, budget={"run_usd": cap}, stop={"max_rounds": 1}),
-                paid(rounds=[{"stage0": ["no_change"]}]))
+                paid(proposer={"knobs": ["no_change"]}))
     assert env.evolve("run") == evolve.CAP
     before = env.state()
     assert env.evolve("raise-cap", "--usd", "1500") == evolve.ENV

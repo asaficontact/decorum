@@ -118,7 +118,8 @@ def test_q_e1_4_kill_at_every_state_and_resume(every_state, point):
     for out in case.run_dir.glob("host/*/eval/*"):
         assert [p.name for p in (out / "jobs").iterdir()] == ["attempt-1"]  # no call was resumed or repeated
     if point == "full:after_full_start":
-        assert case.state()["full_passes_started"] == 1 and case.state()["sentinel_cursor"] == {"c000": 3}
+        assert case.state()["full_passes_started"] == 1
+        assert case.state()["sentinel_cursor"] == baseline.state()["sentinel_cursor"]  # picked once (SENT-2)
 
 
 def test_q_e1_10_log_and_status(tmp_path, monkeypatch, capsys):

@@ -1,0 +1,78 @@
+# The reference model of the simulations (03 section 8, D10; 06 WE2.10 and WE2.11). Design-review parameters,
+# not measurements. Shared by the acceptance simulation (WE2.10, Q-E2-13) and the minimum-detectable-effect
+# simulation (WE2.11, Q-E2-22); read it through `loop/tests/sim/reference_model.py`, never by hand.
+#
+# Tasks: 20 EVOLVE tasks in three classes. A stable task has a fixed pass probability `p`; a flaky task draws its
+# `p` from U(p_uniform[0], p_uniform[1]) once per simulated run (03 section 8: "drawn ... once per simulated run").
+# Task ids are made up; the class is the prefix (sp stable-pass, sf stable-fail, fl flaky).
+schema_version: 1
+source: "03 section 8 (D10), 06 WE2.10: design-review parameters"
+
+classes:
+  stable_pass: {p: 0.97}
+  stable_fail: {p: 0.03}
+  flaky: {p_uniform: [0.3, 0.7]}
+
+tasks:                      # 10 stable-pass, 4 stable-fail, 6 flaky, in this order
+  - {id: sp-01, class: stable_pass}
+  - {id: sp-02, class: stable_pass}
+  - {id: sp-03, class: stable_pass}
+  - {id: sp-04, class: stable_pass}
+  - {id: sp-05, class: stable_pass}
+  - {id: sp-06, class: stable_pass}
+  - {id: sp-07, class: stable_pass}
+  - {id: sp-08, class: stable_pass}
+  - {id: sp-09, class: stable_pass}
+  - {id: sp-10, class: stable_pass}
+  - {id: sf-01, class: stable_fail}
+  - {id: sf-02, class: stable_fail}
+  - {id: sf-03, class: stable_fail}
+  - {id: sf-04, class: stable_fail}
+  - {id: fl-01, class: flaky}
+  - {id: fl-02, class: flaky}
+  - {id: fl-03, class: flaky}
+  - {id: fl-04, class: flaky}
+  - {id: fl-05, class: flaky}
+  - {id: fl-06, class: flaky}
+
+# Candidates relative to the parent (03 section 8): task id -> the candidate's pass probability on that task;
+# every task not listed keeps the parent's probability. "One stable-fail task and one flaky task" are the first
+# task of each class, so the change is the same in every simulated run.
+candidates:
+  "null": {}                                          # same pass probabilities as the parent
+  fix-2: {sf-01: 0.9, fl-01: 0.9}                     # one stable-fail and one flaky task raised to 0.9
+  fix-3: {sf-01: 0.9, fl-01: 0.9, sf-02: 0.9}         # fix-2 plus a second stable-fail task raised to 0.9
+  harm-2: {sp-01: 0.3, sp-02: 0.3}                    # two stable-pass tasks dropped to 0.3; nothing fixed
+  trade: {sf-01: 0.9, fl-01: 0.9, sp-01: 0.3, sp-02: 0.3}   # fix-2 and harm-2 together
+
+# The minimum detectable effect of the TEST (05 section 11, XP-40; 06 WE2.11; 07 Q-E2-22). Used only by
+# `loop/tests/sim/mde.py`.
+mde:
+  tasks: 30                 # TEST tasks per simulated experiment, each drawn uniformly with replacement from the
+                            # 20 tasks above (a flaky task draws its own p per experiment)
+  designs:                  # passes per arm: the full protocol (3) and the pilot (2)
+    full: 3
+    pilot: 2
+  power: 0.80               # the MDE is the smallest true effect detected with at least this share
+  level: 0.95               # two-sided percentile interval of the paired bootstrap (05 section 11)
+  resamples: 10000          # bootstrap resamples (05 section 11)
+  # Effects that differ between tasks: the winner's pass probability on task i is
+  #   logit p_W(i) = logit p_B(i) + beta + heterogeneity_sd_logit * z_i,  z_i ~ N(0, 1) drawn per task,
+  # so tasks near the ceiling gain little, stable-fail and flaky tasks gain most, and some tasks lose. beta is
+  # solved so that the expected effect over the task population, mean of p_W - p_B, is the stated effect. An
+  # effect of 0 is no effect at all: p_W = p_B on every task (the null of Q-E2-22).
+  effect:
+    model: logit_shift
+    heterogeneity_sd_logit: 1.0
+  # A second effect model (05 XP-40 reports both, the conservative one first): sparse fixes, the shape of the
+  # candidates fix-2 and fix-3 above. Each task whose pass probability is below p_fixed goes to p_fixed with
+  # probability q (drawn per task), q solved so that the expected effect is the stated effect; the largest
+  # reachable effect is q = 1, 29.4 points.
+  sparse_effect:
+    model: sparse_fix
+    p_fixed: 0.9
+    effects_pp: [0, 29, 1]
+  effects_pp: [0, 30, 1]    # true effects scanned, percentage points: from, to (inclusive), step
+  reps: 2000                # simulated experiments per effect and design (sim_full)
+  seed: 20261201            # run.seed of config.yaml
+  null_two_sided_max: 0.06  # 07 Q-E2-22: with no effect, at most this share of intervals may exclude zero
