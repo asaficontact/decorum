@@ -9,20 +9,20 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
 |---|---|
 | Updated | 2026-12-01 |
 | Branch base | `phase1-contracts` (`1fa23a9`) |
-| Last tag | `evolver-e1` |
-| In progress | Final integration (`evolver/integrate`: E4 and E5 part 2 into the loop); E7/E8 free commands (`evolver/e7-commands`); stop-file follow-up (`evolver/e5-stopfile`); milestone reviews of E2 (coverage + adversarial) and E3 |
-| Next | Merge the three branches; final review of the whole branch; tags `evolver-e2` to `evolver-e5`; PR `evolver/main` -> `main` |
-| Phase 1 tags seen | `phase1-contracts`, `phase1-m0` |
+| Last tag | `evolver-e3` (also `evolver-e1`, `evolver-e2`) |
+| In progress | Final integration (`evolver/integrate`: E4 and E5 part 2 into the loop, E7/E8 command wiring, E2/E3 review follow-ups) |
+| Next | Merge the integration; final review of the whole branch; tags `evolver-e4`, `evolver-e5`; full `test_all.sh`; PR `evolver/main` -> `main` |
+| Phase 1 tags seen | `phase1-contracts`, `phase1-m0`, `phase1-m1`, `phase1-m3` (merged into `evolver/main`) |
 
 ## Milestones
 
 | Milestone | State | Tag | Runnable | Evaluator verdict |
 |---|---|---|---|---|
 | E1 archive, fake backend, loop skeleton | merged (PR #14) | `evolver-e1` | `init`, `run`, `noise`, `status`, `raise-cap`, `release-hold` on fakes; kill anywhere and resume | GO round 2 (32-run kill fuzz clean) |
-| E2 selection, gates, acceptance, simulation | merged: pure code (#15), loop wiring with promote/readjudicate (#24), acceptance simulation (#25: null false accept 2.2% / 5.9% pilot / 0.3%, SIM-5 not triggered); MDE (#23) | | whole rounds with real gates on fakes; promote; readjudicate; simulation; MDE | pure code GO; milestone review running |
-| E3 evidence | merged (#16) and end to end on `six_rounds` (#24) | | full evidence folder from fake trials | standalone GO; milestone review running |
+| E2 selection, gates, acceptance, simulation | done | `evolver-e2` | whole rounds with real gates on fakes; promote; readjudicate; acceptance simulation; MDE | GO: coverage + adversarial |
+| E3 evidence | done (#16, #24, e3-fixes merged); follow-up tracked: terminal collection of pending infra trials | `evolver-e3` | full evidence folder from fake trials; held-out leak test end to end | GO round 2 |
 | E4 workspace, real proposer | merged (#26); loop integration running; Q-E4-10 to rerun when Docker is up; paid Q-E4-8 awaits the owner | | real exported workspace, container command, isolation gate | GO after 4 review rounds (kill safety, cost, Linux chmod) |
-| E5 `evaluate.sh`, collector, splits | standalone part merged (PR #20); loop over faux (WE5.7) next | | `evaluate.sh --backend faux`, dry runs | GO (round 2) |
+| E5 `evaluate.sh`, collector, splits | merged (#20), stop file (R-E-2) merged; `needs_m3` tests green at `phase1-m3` (Q-E5-5 (a) dry launch through `run_baseline.sh`; Q-E5-4 real splits 20/20/30, byte-identical to `datasets.py save`); loop over faux in integration | | `evaluate.sh --backend faux|local`, dry runs | GO (round 2) |
 | E6 real trials | waits for `phase1-m4` | | | |
 | E7 real gate, setup check | waits for `phase1-m6a` | | | |
 | E8, E9 | E9 code merged (#23); E8 configs, pre-registration template, runbook merged (#22); E7/E8 free commands building; paid steps only on the owner's go-ahead | | `finalists`, `test`, `report` on fakes | E9 GO (round 2) |
@@ -57,6 +57,13 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
   unknown parent as part of the session, so the host could SIGKILL unrelated processes of the operator; this very
   likely contributed to the machine crash of 2026-11-30. Fixed in `df3b944` (tracked parent and start time only;
   the host, its ancestors and pid 1 never killed); a third review is checking every kill path.
+
+- 2026-12-01: `phase1-m1` and `phase1-m3` merged into `evolver/main`. At M3 the `needs_m3` tests run and pass;
+  phase 1's W3.9 upgraded `ansible-smoke.json` to the new dataset form, so a test that used it as an old-form
+  example now builds its own. The real-splits test needs the SWE-bench Pro task folders locally
+  (`base_forum/.swebench-pro`, fetched by `run_baseline.sh`, or `SWEPRO_DIR`). Tags `evolver-e2`, `evolver-e3`.
+  Merged: the stop-file follow-up (collect.py), the E7/E8 free commands (setup-check, order gates, hand-over,
+  audit, pre-flight), the E3 review fixes (stale infra attempt after resume, fsync, held-out leak test end to end).
 
 ## Decisions made where the docs are silent
 
