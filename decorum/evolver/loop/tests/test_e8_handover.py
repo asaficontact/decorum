@@ -89,3 +89,13 @@ def test_q_e8_6_needs_a_complete_noise_run(tmp_path, monkeypatch, capsys):
     assert env.evolve("init") == 0
     assert cli(env, "handover") == 1
     assert "the noise run is not complete" in capsys.readouterr().err
+
+
+def test_q_e8_6_missing_split_files_refuse_the_bundle(tmp_path, monkeypatch, capsys):
+    """Without the VALIDATION or TEST split file the held-out scan cannot be made: exit 2, nothing written."""
+    env = ready(tmp_path, monkeypatch, config(tmp_path))
+    (env.tree / "decorum" / "evolver" / "splits" / "test-30.json").unlink()
+    assert cli(env, "handover") == 2
+    assert "test-30.json (TEST) is missing or unreadable" in capsys.readouterr().err
+    assert not (env.run_dir / "host" / "handover").exists()
+    assert not (env.run_dir / "host" / ".handover.tmp").exists()

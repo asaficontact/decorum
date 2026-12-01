@@ -32,7 +32,7 @@ import json
 import os
 import re
 import subprocess
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 PREREGISTRATION = Path("docs/PRDs/phase-2-evolver/preregistration.md")
@@ -52,41 +52,64 @@ SIGNATURE_KEYS = {
 }
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
-_PLACEHOLDER = re.compile(r"[<>_]{2,}|^<.*>$|^_+$|^(tbd|todo|n/?a|none|-)$", re.IGNORECASE)
-_FENCE = re.compile(r"^\s*```+\s*([A-Za-z0-9_-]*)\s*$")
+_PLACEHOLDER = re.compile(r"[<>?_]|^(tbd|todo|n/?a|none|-)$", re.IGNORECASE)
+_LETTER = re.compile(r"[^\W\d_]")
+_FENCE = re.compile(r"^( {0,3})(`{3,}|~{3,})[ \t]*([^`\s]*)[ \t]*$")
+_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
 _GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
 
 
 # ------------------------------------------------------------------------------------------------ signatures
+def _without_comments(text: str) -> str:
+    """The text with every HTML comment (`<!-- ... -->`, an unclosed one to the end) blanked, lines kept: a block
+    inside a comment is not shown, so it is not signed."""
+    return _COMMENT.sub(lambda m: "\n" * m.group(0).count("\n"), text)
+
+
 def signature_blocks(text: str) -> dict[str, list[list[str]]]:
     """Every fenced block whose info string is `signature-1` or `signature-2`, as its raw lines (an unclosed
-    block runs to the end of the file and is refused by `read_signature`)."""
+    block runs to the end of the file and is refused by `read_signature`).
+
+    Strict Markdown fences: a signature block opens with exactly three backticks at the start of a line and closes
+    with exactly three backticks at the start of a line. A fence indented by four spaces or a tab is an indented
+    code block, not a fence; a block inside another fenced block or an HTML comment is not a signature; a closing
+    fence must use the opening fence's character and at least its length (CommonMark), so "````signature-1" closed
+    by "```" never closes."""
     blocks: dict[str, list[list[str]]] = {}
-    lines = text.splitlines()
+    lines = _without_comments(text).splitlines()
     i = 0
     while i < len(lines):
         m = _FENCE.match(lines[i])
         if not m:
             i += 1
             continue
-        info, body, i = m.group(1), [], i + 1
-        closed = False
+        indent, fence, info = m.group(1), m.group(2), m.group(3)
+        body, i, closed = [], i + 1, False
         while i < len(lines):
-            if _FENCE.match(lines[i]) and not _FENCE.match(lines[i]).group(1):
-                closed = True
+            c = _FENCE.match(lines[i])
+            if c and not c.group(3) and c.group(2)[0] == fence[0] and len(c.group(2)) >= len(fence):
+                closed = c.group(1) == "" and c.group(2) == "```"
                 i += 1
                 break
             body.append(lines[i])
             i += 1
         if info in SIGNATURE_KEYS:
+            if indent or fence != "```":
+                body = body + ["<not a plain ``` fence at the start of the line>"]
             blocks.setdefault(info, []).append(body if closed else body + ["<unclosed block>"])
     return blocks
 
 
-def read_signature(text: str, kind: str) -> tuple[dict | None, str | None]:
+def today() -> date:
+    """The latest calendar date anywhere on the host's clock (local or UTC): a signature dated later is refused."""
+    return max(datetime.now(timezone.utc).date(), datetime.now().date())
+
+
+def read_signature(text: str, kind: str, today_: date | None = None) -> tuple[dict | None, str | None]:
     """The signature `kind` (`signature-1` or `signature-2`) of `preregistration.md`: (its fields, None), or
-    (None, why it is not a signature). Each key once, in order, with a non-empty value that is not a placeholder;
-    dates `YYYY-MM-DD`, hashes 64 lowercase hex; nothing else in the block but blank lines."""
+    (None, why it is not a signature). Each key once, in order, with a non-empty value that is not a placeholder
+    (no `<`, `>`, `?`, `_`; `signed_by` holds at least two letters); dates `YYYY-MM-DD`, not after today; hashes
+    64 lowercase hex; nothing else in the block but blank lines."""
     blocks = signature_blocks(text).get(kind, [])
     if not blocks:
         return None, f"preregistration.md has no {kind} block"
@@ -102,15 +125,18 @@ def read_signature(text: str, kind: str) -> tuple[dict | None, str | None]:
             wanted = keys[n] if n < len(keys) else "nothing more"
             return None, f"{kind}: line {n + 1} is {line.strip()!r}, expected {wanted!r} (keys {', '.join(keys)}, " \
                          "in that order)"
-        if not value or _PLACEHOLDER.search(value):
+        if not value or _PLACEHOLDER.search(value) or (key == "signed_by" and len(_LETTER.findall(value)) < 2):
             return None, f"{kind}: {key} is empty or a placeholder"
         fields[key] = value
     missing = [k for k in keys if k not in fields]
     if missing:
         return None, f"{kind}: missing {', '.join(missing)}"
+    limit = (today_ or today()).isoformat()
     for key in ("date", "setup_check_passed"):
         if key in fields and not _valid_day(fields[key]):
             return None, f"{kind}: {key} {fields[key]!r} is not a date YYYY-MM-DD"
+        if key in fields and fields[key] > limit:
+            return None, f"{kind}: {key} {fields[key]} is after today ({limit})"
     for key in ("splits_sha256", "kernel_sha256"):
         if not _HEX64.fullmatch(fields[key]):
             return None, f"{kind}: {key} is not 64 lowercase hex"
@@ -129,12 +155,15 @@ def _valid_day(text: str) -> bool:
     return True
 
 
-def signature_problems(tree: Path, kind: str) -> list[str]:
-    """Why signature `kind` does not hold in `tree`: absent, malformed, or naming other hashes than the files."""
+def signature_problems(tree: Path, kind: str, cfg: dict | None = None, today_: date | None = None) -> list[str]:
+    """Why signature `kind` does not hold in `tree`: absent, malformed, dated after today, naming other hashes than
+    the files, or dated before the setup-check passes it follows (05 section 18): signature 1 not before part (a)
+    passed; signature 2 not before (b1) and (b2) passed, nor before (c) when `cfg` plans comparison arms, and its
+    `setup_check_passed` not before the day (a), (b1) and (b2) had all passed."""
     path = tree / PREREGISTRATION
     if not path.is_file():
         return [f"{PREREGISTRATION} is missing (05 section 18)"]
-    fields, why = read_signature(path.read_text(encoding="utf-8", errors="replace"), kind)
+    fields, why = read_signature(path.read_text(encoding="utf-8", errors="replace"), kind, today_)
     if fields is None:
         return [why]
     problems = []
@@ -148,7 +177,26 @@ def signature_problems(tree: Path, kind: str) -> list[str]:
         problems.append(f"{KERNEL_LOCK} is missing or unreadable, so {kind} kernel_sha256 cannot be compared")
     elif kernel != fields["kernel_sha256"]:
         problems.append(f"{kind}: kernel_sha256 differs from {KERNEL_LOCK}")
+    days = _pass_days(tree)
+    follows = ("a",) if kind == "signature-1" else ("b1", "b2") + (("c",) if comparison_versions(cfg or {}) else ())
+    for part in follows:
+        if part in days and fields["date"] < days[part]:
+            problems.append(f"{kind}: dated {fields['date']}, before setup-check part ({part}) passed on {days[part]}")
+    if kind == "signature-2":
+        all_passed = max((days[p] for p in ("a", "b1", "b2") if p in days), default=None)
+        if all_passed and fields["setup_check_passed"] < all_passed:
+            problems.append(f"signature-2: setup_check_passed {fields['setup_check_passed']} is before the day parts "
+                            f"(a), (b1) and (b2) had all passed ({all_passed})")
     return problems
+
+
+def _pass_days(tree: Path) -> dict[str, str]:
+    """The UTC day (YYYY-MM-DD) of each part's recorded pass."""
+    try:
+        parts = read_setup_record(tree).get("parts") or {}
+    except (OSError, ValueError):
+        return {}
+    return {p: str(e.get("at"))[:10] for p, e in parts.items() if e.get("passed") is True and e.get("at")}
 
 
 def _locked_kernel(tree: Path) -> str | None:
@@ -188,7 +236,8 @@ def read_setup_record(tree: Path) -> dict:
 
 def part_problems(tree: Path, part: str, backend: str | None = None) -> list[str]:
     """Part `part` of the setup check is recorded as passed. For b1, b2 and c the pass must have been on
-    `backend` (a pass on the fake backend proves nothing for a paid run)."""
+    `backend` (a pass on the fake backend proves nothing for a paid run) and at the kernel of the present
+    `kernel.lock` (a pass at another lock proves nothing for this one)."""
     try:
         record = read_setup_record(tree)
     except (OSError, ValueError) as e:
@@ -201,6 +250,11 @@ def part_problems(tree: Path, part: str, backend: str | None = None) -> list[str
         return [f"setup-check part ({part}) is recorded as failed at {entry.get('at')} ({where})"]
     if part != "a" and backend is not None and entry.get("backend") != backend:
         return [f"setup-check part ({part}) passed on backend {entry.get('backend')}, not on this run's {backend}"]
+    if part != "a":
+        lock = _locked_kernel(tree)
+        if entry.get("kernel_sha256") is None or entry.get("kernel_sha256") != lock:
+            return [f"setup-check part ({part}) passed at kernel {str(entry.get('kernel_sha256'))[:12]}, not at the "
+                    f"kernel of the present kernel.lock {str(lock)[:12]}"]
     return []
 
 
@@ -218,8 +272,10 @@ def comparison_versions(cfg: dict) -> list[str]:
 
 
 def comparison_problems(tree: Path, cfg: dict) -> list[str]:
-    """Each planned comparison rulebook has its hash line in `preregistration.md` (the last line naming it with a
-    64-hex hash and a date, as `finalists.freeze_check` reads it), and the folder, when present, has that hash."""
+    """Each planned comparison rulebook (05 XP-42): its folder `decorum/versions/<name>` exists; its hash line in
+    `preregistration.md` (the last line naming it with a 64-hex hash and a date, as `finalists.freeze_check` reads
+    it) names the folder's `hash version`; and setup-check part (c), its canary, passed on that same hash, on this
+    run's backend and at the present lock. A plan without comparison arms (the pilot) needs none of this."""
     from loop import finalists, hashes
 
     names = comparison_versions(cfg)
@@ -229,35 +285,50 @@ def comparison_problems(tree: Path, cfg: dict) -> list[str]:
     if not path.is_file():
         return [f"{PREREGISTRATION} is missing"]
     text = path.read_text(encoding="utf-8", errors="replace")
-    problems = []
+    problems = part_problems(tree, "c", cfg.get("backend"))
+    c_passed = not problems
+    canaried = (read_setup_record(tree)["parts"]["c"].get("hash_version") or {}) if c_passed else {}
     for name in names:
+        folder = tree / "decorum" / "versions" / name
+        if not folder.is_dir():
+            problems.append(f"decorum/versions/{name} is missing, so the hash of the comparison rulebook {name} "
+                            "cannot be checked (05 XP-42)")
+            continue
+        actual = hashes.hash_version(folder)
         recorded, day = finalists.recorded_hash(text, name)
         if recorded is None or day is None:
             problems.append(f"preregistration.md has no dated hash line for the comparison rulebook {name} (05 XP-42)")
-            continue
-        folder = tree / "decorum" / "versions" / name
-        if folder.is_dir() and hashes.hash_version(folder) != recorded:
+        elif recorded != actual:
             problems.append(f"the hash of {name} in preregistration.md differs from decorum/versions/{name}")
+        if c_passed and canaried.get(name) != actual:
+            problems.append(f"setup-check part (c) did not canary {name} at its present hash (05 XP-42)")
     return problems
 
 
 # ------------------------------------------------------------------------------------------------- the gate
 def applies(cfg: dict, environ=os.environ) -> bool:
-    """The gate applies to a main run on a paid backend, or to every main run with `DECORUM_ORDER_GATE=1`."""
-    if (cfg.get("run") or {}).get("kind") != "main":
+    """The gate applies to a main or setup run on a paid backend, or to every such run with
+    `DECORUM_ORDER_GATE=1`."""
+    if (cfg.get("run") or {}).get("kind") not in ("main", "setup"):
         return False
     return cfg.get("backend") not in FREE_BACKENDS or environ.get(FORCE_ENV) == "1"
 
 
 def problems(tree: Path, cfg: dict, command: str) -> list[str]:
-    """Everything that keeps `command` (`noise` or `run`) from starting under 05 XP-41 and section 18."""
+    """Everything that keeps `command` (`noise` or `run`) from starting under 05 XP-41 and section 18. In a setup
+    run (`run.kind: setup`) `noise` and `run` are part (b2)'s work: they need the preconditions of
+    `setup-check --part b2` (`setup_check.preconditions`), however they are started."""
     if command not in ("noise", "run"):
         raise ValueError(f"no order gate for {command}")
-    found = part_problems(tree, "a") + tag_problems(tree) + signature_problems(tree, "signature-1")
+    if (cfg.get("run") or {}).get("kind") == "setup":
+        from loop import setup_check
+
+        return setup_check.preconditions(tree, cfg, "b2")
+    found = part_problems(tree, "a") + tag_problems(tree) + signature_problems(tree, "signature-1", cfg)
     if command == "run":
         backend = cfg.get("backend")
         found += part_problems(tree, "b1", backend) + part_problems(tree, "b2", backend)
-        found += comparison_problems(tree, cfg) + signature_problems(tree, "signature-2")
+        found += comparison_problems(tree, cfg) + signature_problems(tree, "signature-2", cfg)
     return found
 
 
@@ -269,4 +340,23 @@ def refusal(tree: Path, cfg: dict, command: str, environ=os.environ) -> str | No
     if not found:
         return None
     what = "the noise run" if command == "noise" else "a round"
+    if (cfg.get("run") or {}).get("kind") == "setup":
+        return f"{what} of the setup run may not start: it needs the preconditions of setup-check --part b2: " + \
+            "; ".join(found)
     return f"{what} may not start yet (05 XP-41, section 18): " + "; ".join(found)
+
+
+def setup_init_refusal(run_id: str, cfg: dict, environ=os.environ) -> str | None:
+    """`init` of a setup run (`run.kind: setup`) on a paid backend (or with `DECORUM_ORDER_GATE=1`): only as the run
+    folder `setup`, and only with the run, datasets, noise, stop and budget sections of `loop/configs/setup.yaml`
+    (02 section 5.1), so a setup run never spends beyond the $60 of 05 section 5 or outside the setup check."""
+    if (cfg.get("run") or {}).get("kind") != "setup" or not applies(cfg, environ):
+        return None
+    from loop import setup_check
+
+    found = [] if run_id == SETUP_RUN else [f"a setup run's id is {SETUP_RUN}, not {run_id} (05 section 5)"]
+    printed = setup_check.printed_setup_sections()
+    differ = [k for k in setup_check.SETUP_SECTIONS if cfg.get(k) != printed.get(k)]
+    if differ:
+        found.append(f"its {', '.join(differ)} differ from loop/configs/setup.yaml (02 section 5.1)")
+    return ("a setup run is refused: " + "; ".join(found)) if found else None

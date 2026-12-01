@@ -66,6 +66,8 @@ def test_q_e8_1_everything_the_tree_can_show_passes(tmp_path, monkeypatch):
     st = env.state()
     preregistration(env.tree, sig1=sig1(env.tree), extra_lines=(
         "Fixed split seed string: decorum-e7-test-seed", f"guides_commit: {st['guides_commit']}"))
+    prereg = env.tree / "docs" / "PRDs" / "phase-2-evolver" / "preregistration.md"
+    prereg.write_text(_fill(prereg.read_text()).replace("Tier: **pilot**", "Tier: **full**"))
     failed = [c for c in preflight.preflight(env.run_dir, env.tree) if c["pass"] is False]
     # only what a fake test configuration cannot be: one of loop/configs/*.yaml, with prices for its model
     assert [c["check"] for c in failed] == ["config.yaml is one of loop/configs/*.yaml (proposer placeholders aside)",
@@ -114,3 +116,60 @@ def test_q_e8_1_the_mde_placeholder_fails(tmp_path, monkeypatch):
 
 def test_q_e8_1_the_real_protocol_documents_hold_no_placeholder(repo_root):
     assert preflight._documents(repo_root, {"guides_commit": None})[0]["pass"] is True
+
+
+def _items(tree, cfg, **kw) -> dict:
+    return {c["check"]: c for c in preflight.preregistration_items(tree, cfg, **kw)}
+
+
+def _fill(text: str) -> str:
+    return (text.replace("- Analysis-code commit (`loop/finalists.py`): ______________",
+                         "- Analysis-code commit (`loop/finalists.py`): 1234abcd5678")
+            .replace("`meta.json`): ______________ (required", "`meta.json`): container (required")
+            .replace("Null false accept per scenario: ______ / ______ / ______.",
+                     "Null false accept per scenario: 2.2% / 5.9% / 0.3%.")
+            .replace("Signed (owner): ________________________  Date: ____________",
+                     "Signed (owner): Ada Owner  Date: 2026-11-21"))
+
+
+def test_q_e8_1_the_preregistration_items(tmp_path):
+    """The analysis-code commit, the XP-13 remedy, the XP-19 branch, the unscored rule, isolation_level, the E2
+    figures and the SIM-5 decision, the tier and the signed pilot deviation: unfilled in the template, filled
+    after; the owner's own signatures are listed as manual."""
+    from e7_support import TEMPLATE, preregistration
+
+    tree = tmp_path / "tree"
+    pilot = {"run": {"tier": "pilot"}}
+    report = tmp_path / "acceptance.json"
+    report.write_text(json.dumps({"sim5": {"threshold": 0.15, "exceeded": []}}))
+    preregistration(tree)
+    items = _items(tree, pilot, sim_report=report)
+    failed = sorted(k for k, c in items.items() if c["pass"] is False)
+    assert failed == sorted(["preregistration.md: the analysis-code commit (finalists.py) is filled",
+                             "preregistration.md records the isolation_level shown by the setup check",
+                             "preregistration.md records the E2 null false accept of the three scenarios",
+                             "the pilot deviation (05 XP-43) is signed and dated"])
+    assert items["preregistration.md states the XP-13 remedy"]["pass"] is True
+    assert items["preregistration.md states the XP-19 branch"]["pass"] is True
+    assert items["preregistration.md states the one rule for unscored trials (XP-26)"]["pass"] is True
+    assert items["preregistration.md records the owner's choice of tier, the run's own"]["pass"] is True
+    assert items["the owner's decision if null false accept exceeded 15% (SIM-5)"]["pass"] is True
+    assert items["the signatures and the deviation are the owner's own"]["pass"] is None
+    path = tree / "docs" / "PRDs" / "phase-2-evolver" / "preregistration.md"
+    path.write_text(_fill(TEMPLATE.read_text()))
+    items = _items(tree, pilot, sim_report=report)
+    assert [k for k, c in items.items() if c["pass"] is False] == []
+    assert items["the pilot deviation (05 XP-43) is signed and dated"]["detail"] == "Ada Owner, 2026-11-21"
+    # the full tier is not what the file records; a scenario above 15% needs the owner's decision
+    assert _items(tree, {"run": {"tier": "full"}}, sim_report=report)[
+        "preregistration.md records the owner's choice of tier, the run's own"]["pass"] is False
+    report.write_text(json.dumps({"sim5": {"threshold": 0.15, "exceeded": ["B"]}}))
+    assert _items(tree, pilot, sim_report=report)[
+        "the owner's decision if null false accept exceeded 15% (SIM-5)"]["pass"] is False
+    assert _items(tree, pilot, sim_report=tmp_path / "none.json")[
+        "the owner's decision if null false accept exceeded 15% (SIM-5)"]["pass"] is None
+
+
+def test_q_e8_1_the_e2_report_has_no_scenario_above_15_percent():
+    report = json.loads(preflight.SIM_REPORT.read_text())
+    assert report["sim5"]["exceeded"] == [] and max(report["sim5"]["null_false_accept"].values()) < 0.15
