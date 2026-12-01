@@ -51,10 +51,11 @@ Phase 1 makes the rules editable. It does not search them. A search must work un
   twice.
 - **G2** Accept a change only on evidence that a rule decision the proposer predicted occurred on a task that
   the change fixed, and that the fix repeats.
-- **G3** Keep the false-accept rate low enough that six rounds give a real expected gain (*design-review
-  simulation*, not reproduced: about 11% false accept; about +1.6 tasks of 20 expected true gain over 6 rounds
-  with a healthy proposer). E2 measures the rate on the real gate code; above 15% in any scenario the owner
-  decides before E8 (O-E7).
+- **G3** Keep the false-accept rate low enough that six rounds give a real expected gain (false accept
+  by the E2 simulation on the real gate code, seed 20261201, 20,000 rounds per cell: 2.2% with the base as
+  parent, 5.9% in the pilot, 0.3% with a second-generation parent, `03` section 8; the expected true gain of
+  about +1.6 tasks of 20 over 6 rounds with a healthy proposer is a *design-review simulation*, not
+  reproduced). Above 15% in any scenario the owner would decide before E8 (O-E7); no scenario is.
 - **G4** Protect the claim: no held-out task, grade, verifier output or trial-model key ever reaches the
   proposer, and no benchmark identifier enters a rule.
 - **G5** Produce one pre-registered held-out comparison: the winner against the base, against the winner with
@@ -109,9 +110,11 @@ Phase 1 makes the rules editable. It does not search them. A search must work un
 - **Deterministic acceptance.** Four conditions (ACC-1 to ACC-4): total at least the parent's mean; a predicted
   fix with the expected rule decision on it; at most one always-passed task lost; the fix repeats and no loss
   repeats. Confirmation re-runs cover only qualifying fixes and lost tasks (`03` G3.2), and a fix repeats only
-  if the confirmation trial again shows the expected decision signature. *Design-review simulation*, not
-  reproduced: about 11% false accept; about 58% power for a true 2-task fix, about 73% for a 3-task fix; about
-  2% for a harmful change. E2's figures replace these (EV-24).
+  if the confirmation trial again shows the expected decision signature. E2 simulation of the real
+  gate code (seed 20261201, 20,000 rounds per cell; `03` section 8), base parent with 5 noise passes: 2.2% false
+  accept; 55.4% power for a true 2-task fix, 79.0% for a 3-task fix; 0.4% for a harmful change (13.4% when the
+  harm comes with a 2-task fix). Pilot base: 5.9%, 56.5%, 73.7%, 1.2%. Second-generation parent: 0.3%, 40.1%,
+  58.4%, 0.1% (EV-24).
 - **A declared prediction with two forms.** The check plan predicts either that a rule decision appears where
   the parent never showed it, or that a refusal or deferral the parent always showed is removed (EV-64).
 - **Sentinels.** Five trials of the parent run beside each full pass: 2 on the candidate's treatment tasks and
@@ -362,10 +365,10 @@ time, not run time.
 
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
-| The kernel lock (M6a) arrives after the 13 December report (by the estimates of section 10 it does) | High | High | The report states the design, the design-review simulation figures (labelled not reproduced) and the fake rounds; pilot tier afterwards; resolution R6 (phase 1 reports the baseline first); open question O-E3 |
+| The kernel lock (M6a) arrives after the 13 December report (by the estimates of section 10 it does) | High | High | The report states the design, the E2 acceptance-simulation figures, the design-review simulation figures that remain (labelled not reproduced) and the fake rounds; pilot tier afterwards; resolution R6 (phase 1 reports the baseline first); open question O-E3 |
 | The test cannot detect the expected effect: about +1.6 tasks of 20 (8 points) expected (*design-review simulation*, not reproduced) against a minimum detectable effect of about 13 points, computed in E2 with the real analysis code (EV-66; about 14 to 18 points by an independent check; the design review's 11 points is an optimistic approximation) | High | High for the claim | Stated before the run (`05` §19): the experiment can support "beat the base and one hand-written rulebook by a large margin" or "not detected"; intervals are always reported |
 | No candidate is flagged in 6 rounds | Medium | Medium | A valid result: the base is final and the report says so (`05` §8) |
-| A false accept is flagged (*design-review simulation*, not reproduced: about 11% per no-effect candidate; E2 measures it for three scenarios) | Medium | Medium | The fresh pass alone sets the score; VALIDATION picks the winner; the base can win, and then no evolved version goes to TEST; above 15% in any E2 scenario the owner decides before E8 |
+| A false accept is flagged (E2 simulation, seed 20261201, 20,000 rounds per cell: 2.2% per no-effect candidate with the base as parent, 5.9% in the pilot, 0.3% with a second-generation parent; `03` section 8) | Medium | Medium | The fresh pass alone sets the score; VALIDATION picks the winner; the base can win, and then no evolved version goes to TEST; above 15% in any E2 scenario the owner decides before E8 |
 | The gain comes from rule text in prompts, not enforcement | High | High for the claim | The `describe_only` arm, applied to the evolved delta only; its limits are stated in `05` §13 |
 | Provider or model drift between the noise run and later rounds | Medium | High | Parent sentinels each round (3 always-passed tasks, with a per-round and a cumulative trigger), drift re-run, a fingerprint per call and a hold on a changed model id (EV-63), pinned model snapshot, all test arms in one window |
 | A leak of held-out data or grades to the proposer | Low | Fatal for the claim | EV-39 to EV-43; the container and the exported copy of EV-61; `05` §15 checklist; AC-E6 |
@@ -415,7 +418,7 @@ time, not run time.
 |---|---|---|---|
 | O-E1 | Budget tier | Full (planned about $1,260, hard cap $1,400) or pilot (planned about $525, hard cap $600), each plus up to about $150 of integration, setup-check and comparison-canary spend. The pilot is a deviation from the agreed protocol that the owner must sign (EV-70). It has only a minimal VALIDATION (best flagged and base, 1 pass each), no `c-hand` arm, and a `describe_only` arm only if money remains (R11), so it tests "evolution improves on the base" only, and it has a substantial chance of flagging nothing | Before the noise run |
 | O-E2 | Is `c-hand` the one powered fixed comparison? | Yes (as agreed): `c-star` and `c-open` are descriptive at 1 pass. Or drop the optional arms. Or fund one of them at 3 passes (about $135 more) | Before signature 2 of the pre-registration (before round 1) |
-| O-E3 | Schedule position for 13 December (R5, R6, R23). By the estimates no Evolver result can exist on that date | (a) Keep the scope: the 13 December report holds the design, the design-review simulation figures (labelled as not reproduced) and the fake rounds; the pilot on the M4 and M6a kernel follows (results estimated for about 4 to 15 January 2027). (b) As (a), with the full protocol (about 12 to 25 January 2027). (c) Change the scope so that a real result can exist earlier; only the owner can do this. Under R6, if E7 or E8 slip, phase 1 reports the baseline, `c-star` and `c-open` on EVOLVE first (never `c-hand`; about $30 per pass, outside the protocol budget); the noise run may then start as EV-71 says; the Evolver team launches those passes, or the research lead if the team is unavailable (R10) | Now |
+| O-E3 | Schedule position for 13 December (R5, R6, R23). By the estimates no Evolver result can exist on that date | (a) Keep the scope: the 13 December report holds the design, the E2 acceptance-simulation figures, the design-review simulation figures that remain (labelled as not reproduced) and the fake rounds; the pilot on the M4 and M6a kernel follows (results estimated for about 4 to 15 January 2027). (b) As (a), with the full protocol (about 12 to 25 January 2027). (c) Change the scope so that a real result can exist earlier; only the owner can do this. Under R6, if E7 or E8 slip, phase 1 reports the baseline, `c-star` and `c-open` on EVOLVE first (never `c-hand`; about $30 per pass, outside the protocol budget); the noise run may then start as EV-71 says; the Evolver team launches those passes, or the research lead if the team is unavailable (R10) | Now |
 | O-E4 | Proposer model | One pinned model snapshot for the whole run. It may differ from the trial models. A stronger model costs more per session, but proposer sessions are a small share of planned spend | Before E4 ends |
 | O-E5 | Who signs the pre-registration, and who may read VALIDATION and TEST task text | Proposed: all three team members sign; only the person who builds the splits reads the lists | Before the noise run |
 | O-E6 | If the container's network allow-list cannot be built, do paid rounds run at `isolation_level` `container_open_net` or `host_user`? | Accept in writing in `preregistration.md`, with the fallback of EV-61 in force; or wait until `container` works | Before round 1 |

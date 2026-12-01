@@ -137,9 +137,11 @@ rulebook by a large margin", or it can report "not detected". It cannot support 
 fixed topologies. The minimum detectable effect is quoted with its label: 11 points at 3 passes and 14 in the
 pilot by the design-review approximation (one-sided 5%, no effect heterogeneity; optimistic); about 14 to 18
 and about 17 to 21 by an independent check with the pre-registered two-sided bootstrap; and about 13 and about
-16 points, the figures step E2 computed with the real analysis code, which replace the others. The acceptance figures of
-the design review (11% false accept, 58% and 73% power, 2% for a harmful change) are a design-review
-simulation, not reproduced; E2's figures replace them. The pilot is a deviation from the agreed protocol that
+16 points, the figures step E2 computed with the real analysis code, which replace the others. The acceptance figures are
+E2's simulation of the real gate code (seed 20261201, 20,000 rounds per cell; `03` section 8): false accept
+2.2% with the base as parent, 5.9% in the pilot, 0.3% with a second-generation parent; power 55.4% for a true
+2-task fix and 79.0% for a 3-task fix (pilot 56.5% and 73.7%); 0.4% for a harmful change (pilot 1.2%). They
+replace the design review's 11%, 58%, 73% and 2%. The pilot is a deviation from the agreed protocol that
 the owner must sign, and it has a substantial chance of flagging nothing.
 
 **Schedule position (estimates; an open decision for the owner).** Estimates say no real trial is possible
