@@ -1,95 +1,23 @@
-// The hook bus (W1.3; Q-M1-3, and Q-M1-4's wall clock against a looping rule): dispatch in rule-key order,
-// resolution (refuse > defer > allow), notifications, effect_not_accepted, probes (F-13a), the evaluate/record
-// split of trial.end, decision rows and state.decisions, the hooks M1 raises, and declared-only hooks. The bus is
-// driven directly with a recording host and the fixture rules of test/fixtures/rules (one per raised hook, one for a
-// declared-only hook), and through scripted trials against a version folder given to helpers.ts runTrial (TEST_VERSION_DIR_ENV) or as RuntimeOptions.versionDir.
+// The hook bus (M4 stream B: W4.5..W4.8, bus part of W4.13; Q-M4-2, Q-M4-6 bus part, TR-5 counts of Q-M4-20):
+// every hook raisable, R-6 thread resolution and scope (R-5..R-8b), resolution and the decision event (F-7, F-8,
+// TR-4a), per-handler counts (TR-5), probes and their promotion, describe_only (K-7a), rule_error events, observers,
+// the evaluate/record split of trial.end. Driven through a fake forum runtime (test/bus-fixtures.ts) and the real
+// forumHookHost, with rules written inline or taken from versions/v000-base.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { RuleValue, RulebookView } from "../src/api.ts";
+import type { HookName } from "../src/api.ts";
 import { HOOKS } from "../src/api.ts";
-import { RULE_TEXT_MAX_CHARS } from "../src/constants.ts";
-import type { ForumEvent } from "../src/forum.ts";
-import type { HookHost, RuleError } from "../src/hooks.ts";
-import { HookBus, KERNEL_ACTOR, RAISED_HOOKS, actorOf, loadRules, threadRef } from "../src/hooks.ts";
-import { RuleConfigError } from "../src/registry.ts";
-import { ManualScheduler } from "../src/scheduler.ts";
-import { BASE_RULEBOOK, legacyRulebookView } from "../src/rulebook.ts";
-import { loadRuleFile } from "../src/sandbox.ts";
-import type { StateAgent, StateSource } from "../src/state.ts";
-import { buildStateData } from "../src/state.ts";
-import { ForumRuntime } from "../src/trial.ts";
-import { call, runTrial, say, scriptedRuntime, tempDir, TEST_VERSION_DIR_ENV, V0_DIR } from "./helpers.ts";
+import { MANAGER, RULE_TEXT_MAX_CHARS } from "../src/constants.ts";
+import type { HookObservation } from "../src/hooks.ts";
+import { actorOf, KERNEL_ACTOR, ruleTextChars, threadRef } from "../src/hooks.ts";
+import { baseRule, fakeRuntime, member, rule, team } from "./bus-fixtures.ts";
 
-const FIXTURES = join(import.meta.dirname, "fixtures", "rules");
-const V0 = join(import.meta.dirname, "..", "..", "versions", "v000-base0", "rules");
-const NOW_MS = Date.parse("2026-12-02T12:00:00.000Z");
-const HOOK_STATUS = join(import.meta.dirname, "..", "..", "evolver", "contracts", "hook-status.md");
-
-const fx = (key: string) => join(FIXTURES, `${key}.ts`);
-const v0 = (key: string) => join(V0, `${key}.ts`);
-const BASE_FORUM = legacyRulebookView(BASE_RULEBOOK).forum;
-
-interface Logged {
-	refusals: Array<{ agent: string; tool: string; rule: string; reason: string; also: readonly string[] }>;
-	errors: Array<RuleError & { agent: string }>;
-	notes: Array<{ agents: readonly string[]; text: string }>;
-	stateBuilds: number;
-}
-
-const agent = (loop: boolean, waiting = false): StateAgent => ({ role: "worker", loop: loop || null, waiting: waiting || null, nudges: 0, usage: { costUsd: 0, llmCalls: 0 } });
-
-/** A bus over the given rule files and forum values, with a host that records what the bus asks it to do. */
-function harness(files: string[], forum: { [key: string]: RuleValue } = {}, src: Partial<StateSource> = {}) {
-	const view: RulebookView = { name: "t", description: "", limits: { usd_per_trial: null, wall_clock_sec: 60 }, forum: { ...BASE_FORUM, ...forum }, thread_types: {}, norms: "" };
-	const log: Logged = { refusals: [], errors: [], notes: [], stateBuilds: 0 };
-	let seq = 0;
-	const host: HookHost = {
-		manager: "authority",
-		now: () => NOW_MS,
-		rulebook: () => view,
-		stateData: (decisions) => {
-			log.stateBuilds++;
-			return buildStateData({
-				nowMs: NOW_MS,
-				startedAtMs: NOW_MS - 5000,
-				manager: "authority",
-				rulebook: view,
-				threads: [],
-				posts: () => [],
-				assignments: [],
-				agents: new Map(),
-				toolCalls: new Map(),
-				...src,
-				decisions,
-			});
-		},
-		refusal: (agent, tool, rule, reason, also) => {
-			log.refusals.push({ agent, tool, rule, reason, also });
-			return { seq: ++seq, at: new Date(NOW_MS).toISOString() };
-		},
-		ruleError: (agent, e) => log.errors.push({ agent, ...e }),
-		notify: (agents, text) => log.notes.push({ agents, text }),
-	};
-	return { bus: new HookBus(files.map((f) => loadRuleFile(f)), host), log };
-}
-
-const toolCall = (name: string, tool: string) => ({ actor: actorOf(name), thread: null, task: null, tool, input: { path: "a.py" }, paths: ["a.py"], mutating: tool === "write" || tool === "edit" });
-
-test("only the seven hooks hook-status.md marks raised from M1 can be raised; any other throws", () => {
-	const raisedFromM1 = [...readFileSync(HOOK_STATUS, "utf8").matchAll(/^\| H-\d+ \| `([a-z.]+)` \| raised from M1 \|$/gm)].map((m) => m[1]);
-	assert.deepEqual([...RAISED_HOOKS].sort(), raisedFromM1.sort());
-	const { bus } = harness([fx("fx.clock_tick")]);
-	for (const hook of HOOKS.filter((h) => !(RAISED_HOOKS as readonly string[]).includes(h)))
-		assert.throws(() => bus.evaluate(hook as never, { actor: KERNEL_ACTOR, thread: null, task: null } as never), /declared, raised from M4/, hook);
-	assert.throws(() => bus.evaluate("no.such" as never, {} as never), /not a hook/);
-});
-
-/** SHA-256 of decorum/kernel/src/api.ts at the tag phase1-contracts (MC). M1 to M3 do not touch api.ts (05 M3). */
+/** SHA-256 of decorum/kernel/src/api.ts at the tag phase1-contracts (MC). api.ts is frozen. */
 const API_TS_AT_PHASE1_CONTRACTS = "aa6e68670d47a780c7ffab556da7e6f96de4b208f91ae71d5e873730a5afaf02";
 
 test("Q-M3-7: api.ts is still the file tagged phase1-contracts (pinned hash; and the tag's bytes when the tag is in this clone)", () => {
@@ -100,156 +28,349 @@ test("Q-M3-7: api.ts is still the file tagged phase1-contracts (pinned hash; and
 	if (tagged.status === 0) assert.ok(tagged.stdout.equals(bytes), "api.ts equals the tagged file byte for byte");
 });
 
-test("a handler for a declared-only hook (clock.tick) loads and is never called", () => {
-	const { bus, log } = harness([fx("fx.clock_tick")]);
-	assert.deepEqual(bus.rules[0]!.info.hooks, ["clock.tick", "tool.call"]);
-	const o = bus.raise("tool.call", toolCall("w1", "read"), { agent: "w1", tool: "read" });
-	assert.equal(o.effect, "allow");
-	assert.deepEqual(log, { refusals: [], errors: [], notes: [], stateBuilds: 1 }, "its clock.tick handler throws if called");
-	assert.deepEqual([...bus.raised], ["tool.call"]);
+const toolCall = (name: string, tool = "write") => ({ actor: actorOf(name), thread: null, task: null, tool, input: { path: "a.py" }, paths: ["a.py"], mutating: tool === "write" || tool === "edit" });
+
+/** Minimal fields for each hook (the bus fills hook, seq, at, approved). */
+function fieldsFor(hook: HookName): Record<string, unknown> {
+	const base = { actor: actorOf("m1"), thread: null, task: null };
+	switch (hook) {
+		case "trial.start":
+			return { ...base, actor: KERNEL_ACTOR };
+		case "trial.end":
+			return { ...base, actor: actorOf(MANAGER), open_tasks: [] };
+		case "plan.submit":
+			return { ...base, actor: actorOf(MANAGER), plan: { tasks: [], team: [], threads: [] } };
+		case "plan.amend":
+			return { ...base, change: { kind: "cancel_task", task: "K1", reason: "r" } };
+		case "task.assign":
+			return { ...base, assignee: "m1", previous_owner: null, claim: true };
+		case "task.start":
+			return { ...base, actor: KERNEL_ACTOR, member: "m1", open_dependencies: [] };
+		case "task.close":
+			return { ...base, summary: "s", evidence: null, owner: "m1" };
+		case "member.spawn":
+			return { ...base, actor: KERNEL_ACTOR, members: [{ name: "m1", role_card: null, persona: null }], count: 1, cause: "task" };
+		case "member.resume":
+			return { ...base, actor: KERNEL_ACTOR, member: "m1", cause: "post" };
+		case "member.idle":
+			return { ...base, member: "m1", consecutive: 1, last_text: "" };
+		case "thread.create":
+			return { ...base, type: "work", title: "t", goal: "g", tasks: [] };
+		case "thread.join":
+			return { ...base, thread: threadRef("T1", "general"), member: "m1", cause: "self" };
+		case "thread.read":
+		case "thread.close":
+			return { ...base, thread: threadRef("T1", "general"), summary: "s" };
+		case "thread.post":
+			return { ...base, thread: threadRef("T1", "general"), text: "hi", mentions: [], kind: "note" };
+		case "message.route":
+			return { ...base, message: { kind: "post", seq: 1, thread: "T1", post: { id: "P1", author: "m1", at: "", kind: "note", mentions: [], chars: 2 } }, routing: { deliver: [], queue: [] } };
+		case "tool.call":
+			return toolCall("m1", "read");
+		case "tool.result":
+			return { ...base, tool: "read", input: {}, paths: [], paths_exact: true, is_error: false, output_head: "" };
+		case "usage.update":
+			return { ...base, delta_usd: 0.01 };
+		case "clock.tick":
+			return { ...base, actor: KERNEL_ACTOR, elapsed_sec: 30 };
+	}
+}
+
+test("W4.13: all 20 hooks are raisable and reach a handler for each; a name that is not a hook throws", () => {
+	const on = `{ ${HOOKS.map((h) => `${JSON.stringify(h)}: () => undefined`).join(", ")} }`;
+	const f = fakeRuntime([rule("fx.every", on)], { "fx.every": "on" });
+	team(f, ["m1", "working"]);
+	const seen: string[] = [];
+	f.bus.observe((o) => seen.push(o.hook));
+	for (const hook of HOOKS) f.bus.raise(hook, fieldsFor(hook) as never, { agent: "m1", tool: "t" });
+	assert.deepEqual(seen, [...HOOKS]);
+	assert.deepEqual([...f.bus.raised].sort(), [...HOOKS].sort());
+	assert.throws(() => f.bus.evaluate("no.such" as never, {} as never), /not a hook/);
 });
 
-test("refusal: rule-key order, the first refuser's reason, the others in also_refused, one row, a state.decisions entry with effect", () => {
-	const { bus, log } = harness([fx("fx.tool_call"), v0("authority")], { "fx.tool_call": "refuse" });
-	assert.deepEqual(bus.rules.map((r) => r.info.key), ["authority", "fx.tool_call"], "sorted by key, not by load order");
-	const o = bus.raise("tool.call", toolCall("authority", "write"), { agent: "authority", tool: "write" });
+test("F-7/F-8, TR-4a, TR-5: two refusals give one decision event with also_refused; a losing defer is in also_deferred; every handler return is counted", () => {
+	const a = rule("a.first", `{ "task.close": () => refuse("A says no") }`);
+	const b = rule("b.second", `{ "task.close": () => refuse("B says no") }`);
+	const c = rule("c.third", `{ "task.close": (e, s) => defer(s.manager, "ok?") }`);
+	const d = rule("d.fourth", `{ "task.close": () => undefined }`);
+	const f = fakeRuntime([d, c, b, a], { "a.first": "on", "b.second": "on", "c.third": "on", "d.fourth": "on" });
+	team(f, ["m1", "working"]);
+	f.forum.add({ id: "T2", type: "work", participants: [MANAGER, "m1"] });
+	f.plan.add({ id: "K1", owner: "m1", thread: "T2", state: "in_progress" });
+	const o = f.bus.raise("task.close", { actor: actorOf("m1"), thread: threadRef("T2", "work"), task: "K1", summary: "s", evidence: null, owner: "m1" }, { agent: "m1", tool: "close_task", toolCallId: "call_1" });
 	assert.equal(o.effect, "refuse");
-	assert.equal(o.rule, "authority");
-	assert.match(o.reason!, /^Under this rulebook the authority manages/);
-	assert.deepEqual(o.alsoRefused, ["fx.tool_call"]);
-	assert.deepEqual(log.refusals, [{ agent: "authority", tool: "write", rule: "authority", reason: o.reason, also: ["fx.tool_call"] }]);
-	assert.equal(bus.decisions.length, 1);
-	const d = bus.decisions[0]!;
-	assert.deepEqual(d, { seq: 1, at: "2026-12-02T12:00:00.000Z", rule: "authority", hook: "tool.call", effect: "refuse", actor: { name: "authority", role: "manager" }, task: null, thread: null });
-	assert.ok(!("outcome" in d), "S-9: effect, never outcome");
-	// a worker's write: authority allows, the fixture alone refuses, also_refused is empty and left out of the row
-	const w = bus.raise("tool.call", toolCall("w1", "write"), { agent: "w1", tool: "write" });
-	assert.deepEqual([w.rule, w.alsoRefused], ["fx.tool_call", []]);
-	assert.deepEqual(log.refusals[1]!.also, []);
+	assert.equal(o.rule, "a.first");
+	const decisions = f.trace.of("decision");
+	assert.equal(decisions.length, 1);
+	assert.deepEqual(
+		{ ...decisions[0], seq: 0, at: "" },
+		{
+			seq: 0,
+			at: "",
+			kind: "decision",
+			actor: { name: "m1", role: "member" },
+			task: "K1",
+			thread: "T2",
+			thread_type: "work",
+			rule: "a.first",
+			value: "on",
+			hook: "task.close",
+			effect: "refuse",
+			member: "m1",
+			reason: "A says no",
+			text_chars: 9,
+			tool: "close_task",
+			tool_call_id: "call_1",
+			request: null,
+			also_refused: ["b.second"],
+			also_deferred: ["c.third"],
+		},
+	);
+	const counts = (k: string) => f.stats.rules[k]!.by_hook["task.close"];
+	assert.deepEqual(counts("a.first"), { evaluations: 1, allow: 0, refuse: 1, defer: 0, notify: 0, route: 0, errors: 0 });
+	assert.deepEqual(counts("b.second"), { evaluations: 1, allow: 0, refuse: 1, defer: 0, notify: 0, route: 0, errors: 0 });
+	assert.deepEqual(counts("c.third"), { evaluations: 1, allow: 0, refuse: 0, defer: 1, notify: 0, route: 0, errors: 0 });
+	assert.deepEqual(counts("d.fourth"), { evaluations: 1, allow: 1, refuse: 0, defer: 0, notify: 0, route: 0, errors: 0 });
+	assert.equal(f.stats.rules["a.first"]!.chars, 9, "chars: the rule's own decision text");
+	assert.equal(f.stats.rules["b.second"]!.chars, 0, "an also_refused rule shows chars 0");
+	// The fold of the trace (TR-5): one decision counted for its rule and each also_* rule.
+	const fold: Record<string, { refuse: number; defer: number }> = {};
+	for (const ev of decisions) {
+		const add = (k: string, e: "refuse" | "defer") => ((fold[k] ??= { refuse: 0, defer: 0 })[e] += 1);
+		add(ev.rule, ev.effect);
+		for (const k of ev.also_refused) add(k, "refuse");
+		for (const k of ev.also_deferred) add(k, "defer");
+	}
+	for (const [k, v] of Object.entries(fold)) assert.deepEqual({ refuse: counts(k)!.refuse, defer: counts(k)!.defer }, v, k);
+	// S-9 and S-10c: one decision entry, an effect record per rule.
+	assert.deepEqual(f.bus.decisions.map((x) => [x.rule, x.effect, x.seq]), [["a.first", "refuse", decisions[0]!.seq]]);
+	assert.deepEqual(f.bus.effects.get("b.second")!.map((x) => x.effect), ["refuse"]);
+	assert.deepEqual(f.bus.effects.get("c.third")!.map((x) => x.effect), ["defer"]);
+	assert.equal(ruleTextChars(f.rt, "m1"), 9, "a decision on m1's action reached m1");
+	assert.equal(f.members.get("m1")!.rule_text_chars, 9);
 });
 
-test("a spawn exceeding both worker caps gets the live cap's reason, as before the hook bus (Q-M1-3)", () => {
-	const agents = new Map([["w1", agent(true)], ["w2", agent(true, true)]]);
-	const assignments = ["w1", "w2", "w3"].map((worker) => ({ worker, persona: "p", status: "working", assignedAt: "2026-12-02T11:59:00.000Z" }));
-	const { bus } = harness([v0("budget.max_workers_total"), v0("budget.max_live_workers")], { "budget.max_live_workers": 2, "budget.max_workers_total": 3 }, { agents, assignments });
-	const o = bus.evaluate("member.spawn", { actor: actorOf("authority"), thread: null, task: null, members: [{ name: "w4", role_card: null, persona: "p" }], count: 1, cause: "assign_workers" });
-	assert.equal(o.rule, "budget.max_live_workers");
-	assert.equal(o.reason, "At most 2 workers may work at once; 2 are working and you asked for 1 more. Wait for one to finish, or assign fewer.");
-	assert.deepEqual(o.alsoRefused, ["budget.max_workers_total"]);
+test("TR-5: a notify-only handler counts allow and notify; a throwing handler counts evaluations, errors and allow; stats exist for every handled hook", () => {
+	const n = rule("n.notes", `{ "tool.call": (e, s) => notify(s.manager, "saw " + e.tool), "member.resume": () => undefined }`);
+	const t = rule("t.throws", `{ "tool.call": () => { throw new Error("boom"); } }`);
+	const f = fakeRuntime([n, t], { "n.notes": "on", "t.throws": "on" });
+	team(f, ["m1", "working"]);
+	f.bus.raise("tool.call", toolCall("m1", "read"), { agent: "m1", tool: "read" });
+	assert.deepEqual(f.stats.rules["n.notes"]!.by_hook["tool.call"], { evaluations: 1, allow: 1, refuse: 0, defer: 0, notify: 1, route: 0, errors: 0 });
+	assert.deepEqual(f.stats.rules["n.notes"]!.by_hook["member.resume"], { evaluations: 0, allow: 0, refuse: 0, defer: 0, notify: 0, route: 0, errors: 0 });
+	assert.deepEqual(f.stats.rules["t.throws"]!.by_hook["tool.call"], { evaluations: 1, allow: 1, refuse: 0, defer: 0, notify: 0, route: 0, errors: 1 });
+	assert.equal(f.stats.rule_errors, 1);
+	assert.equal(f.stats.rules["t.throws"]!.errors, 1);
+	const [err] = f.trace.of("rule_error");
+	assert.deepEqual({ ...err, seq: 0, at: "" }, {
+		seq: 0,
+		at: "",
+		kind: "rule_error",
+		actor: { name: "m1", role: "member" },
+		task: null,
+		thread: null,
+		thread_type: null,
+		member: "m1",
+		rule: "t.throws",
+		hook: "tool.call",
+		code: "threw",
+		message: "boom",
+	});
+	assert.match(f.logLines.join("\n"), /rule_error t\.throws tool\.call threw \(actor m1\): boom/);
+	assert.equal(f.trace.of("notification").length, 1);
+	assert.equal(f.stats.rules["n.notes"]!.chars, "saw read".length);
 });
 
-test("member.spawn raised with its fixture rule (R-16a): allow, refuse, notify; an effect it does not accept; a long reason", () => {
-	const fields = { actor: actorOf("authority"), thread: null, task: null, members: [{ name: "w1", role_card: null, persona: "p" }], count: 1, cause: "assign_workers" as const };
-	const run = (value: string) => {
-		const { bus, log } = harness([fx("fx.member_spawn")], { "fx.member_spawn": value });
-		return { o: bus.raise("member.spawn", fields, { agent: "authority", tool: "assign_workers" }), log };
-	};
-	const allowed = run("allow");
-	assert.deepEqual([allowed.o.effect, allowed.log], ["allow", { refusals: [], errors: [], notes: [], stateBuilds: 1 }]);
-	const refused = run("refuse");
-	assert.deepEqual([refused.o.effect, refused.o.rule, refused.o.reason], ["refuse", "fx.member_spawn", "fx.member_spawn refuses member.spawn by authority"]);
-	assert.deepEqual(refused.log.refusals, [{ agent: "authority", tool: "assign_workers", rule: "fx.member_spawn", reason: refused.o.reason, also: [] }]);
-	const notified = run("notify");
-	assert.equal(notified.o.effect, "allow");
-	assert.deepEqual(notified.log.notes, [{ agents: ["authority"], text: "fx.member_spawn saw member.spawn by authority" }]);
-	const wrong = run("wrong");
-	assert.equal(wrong.o.effect, "allow");
-	assert.deepEqual(wrong.log.errors.map((e) => [e.rule, e.hook, e.code]), [["fx.member_spawn", "member.spawn", "effect_not_accepted"]]);
-	assert.equal(run("long").o.reason!.length, RULE_TEXT_MAX_CHARS);
-});
-
-test("notifications are collected from every handler whatever the outcome; an allow logs nothing", () => {
-	const { bus, log } = harness([fx("fx.tool_call"), v0("authority")], { "fx.tool_call": "notify" });
-	const o = bus.raise("tool.call", toolCall("authority", "edit"), { agent: "authority", tool: "edit" });
+test("F-13a: a probe counts only probe_evaluations, logs no decision and drops notifications; promote makes it a recorded raise", () => {
+	const r = rule("r.refuser", `{ "task.assign": (e, s) => [refuse("not " + e.assignee), notify(s.manager, "probed")] }`);
+	const f = fakeRuntime([r], { "r.refuser": "on" });
+	team(f, ["m1", "working"]);
+	const fields = { actor: actorOf(MANAGER), thread: null, task: "K1", assignee: "m1", previous_owner: null, claim: false };
+	const p = f.bus.probe("task.assign", fields);
+	assert.equal(p.effect, "refuse");
+	assert.deepEqual(p.notifications, []);
+	assert.equal(f.stats.rules["r.refuser"]!.probe_evaluations, 1);
+	assert.equal(f.stats.rules["r.refuser"]!.by_hook["task.assign"], undefined, "a probe adds no per-hook counts");
+	assert.deepEqual(f.trace.kinds(), []);
+	const o = f.bus.promote(p, { agent: MANAGER, tool: "submit_plan" });
 	assert.equal(o.effect, "refuse");
-	assert.deepEqual(log.notes, [{ agents: ["authority"], text: "fx.tool_call saw tool.call by authority" }]);
-	const before = log.refusals.length;
-	const allowed = bus.raise("tool.call", toolCall("w1", "edit"), { agent: "w1", tool: "edit" });
-	assert.equal(allowed.effect, "allow");
-	assert.equal(log.refusals.length, before, "an allow writes no row");
-	assert.equal(log.notes.length, 2, "the notify accompanies the allow too");
-	assert.equal(bus.decisions.length, 1);
+	assert.equal(f.stats.rules["r.refuser"]!.probe_evaluations, 0);
+	assert.deepEqual(f.stats.rules["r.refuser"]!.by_hook["task.assign"], { evaluations: 1, allow: 0, refuse: 1, defer: 0, notify: 1, route: 0, errors: 0 });
+	assert.deepEqual(f.trace.kinds(), ["decision", "notification"]);
+	assert.throws(() => f.bus.promote(o, { agent: MANAGER, tool: "x" }), /probe/);
 });
 
-test("the state view is built once per raise, and only when an active rule handles the hook", () => {
-	const { bus, log } = harness([fx("fx.thread_post"), fx("fx.task_close")]);
-	bus.raise("tool.call", toolCall("w1", "read"), { agent: "w1", tool: "read" });
-	assert.equal(log.stateBuilds, 0);
-	bus.raise("thread.post", { actor: actorOf("w1"), thread: threadRef("T1"), task: null, text: "hi", mentions: [], kind: "note" }, { agent: "w1", tool: "post" });
-	assert.equal(log.stateBuilds, 1);
+test("observers see every handler call, probes included, with the effects returned (accepted or not)", () => {
+	const r = rule("o.rule", `{ "tool.call": (e) => e.tool === "bash" ? route({ deliver: [], queue: [] }) : undefined }`);
+	const f = fakeRuntime([r], { "o.rule": "on" });
+	team(f, ["m1", "working"]);
+	const seen: HookObservation[] = [];
+	const stop = f.bus.observe((o) => seen.push(o));
+	f.bus.raise("tool.call", toolCall("m1", "read"), { agent: "m1", tool: "read" });
+	f.bus.probe("tool.call", toolCall("m1", "bash"));
+	stop();
+	f.bus.raise("tool.call", toolCall("m1", "read"), { agent: "m1", tool: "read" });
+	assert.deepEqual(seen.map((o) => [o.hook, o.probe, o.rule, o.value, o.effects, o.errors]), [
+		["tool.call", false, "o.rule", "on", ["allow"], []],
+		["tool.call", true, "o.rule", "on", ["route"], ["effect_not_accepted"]],
+	]);
+	assert.equal(seen[1]!.event.hook, "tool.call");
 });
 
-test("an effect the hook does not accept is discarded and logged effect_not_accepted; it is never converted", () => {
-	const { bus, log } = harness([fx("fx.thread_post")], { "fx.thread_post": "wrong" });
-	const o = bus.raise("thread.post", { actor: actorOf("w1"), thread: threadRef("T1"), task: null, text: "hi", mentions: [], kind: "note" }, { agent: "w1", tool: "post" });
-	assert.equal(o.effect, "allow");
-	assert.deepEqual(log.refusals, []);
-	assert.equal(log.errors.length, 1);
-	assert.deepEqual([log.errors[0]!.rule, log.errors[0]!.hook, log.errors[0]!.code, log.errors[0]!.agent], ["fx.thread_post", "thread.post", "effect_not_accepted", "w1"]);
+test("K-7a: a describe_only rule is not called and produces no count or event; per rule, the other refusing rule still refuses", () => {
+	const a = rule("a.refuse", `{ "tool.call": () => refuse("A") }`);
+	const b = rule("b.refuse", `{ "tool.call": () => refuse("B") }`);
+	const f = fakeRuntime([a, b], { "a.refuse": "on", "b.refuse": "on" });
+	team(f, ["m1", "working"]);
+	const seen: string[] = [];
+	f.bus.observe((o) => seen.push(o.rule));
+	f.setRuleModes({ rule_mode: "per_rule", rule_modes: { "a.refuse": "describe_only" } });
+	const o = f.bus.raise("tool.call", toolCall("m1"), { agent: "m1", tool: "write" });
+	assert.equal(o.rule, "b.refuse");
+	assert.deepEqual(o.alsoRefused, []);
+	assert.deepEqual(seen, ["b.refuse"], "the describe_only rule's handler is never called");
+	assert.equal(f.stats.rules["a.refuse"]!.by_hook["tool.call"]!.evaluations, 0);
+	f.setRuleModes({ rule_mode: "describe_only", rule_modes: { "a.refuse": "describe_only", "b.refuse": "describe_only" } });
+	assert.equal(f.bus.raise("tool.call", toolCall("m1"), { agent: "m1", tool: "write" }).effect, "allow", "under all=describe_only every action is allowed");
+	assert.deepEqual(seen, ["b.refuse"]);
+	assert.equal(f.trace.of("decision").length, 1);
 });
 
-test("a refusal reason is truncated to RULE_TEXT_MAX_CHARS (F-13)", () => {
-	const { bus } = harness([fx("fx.thread_read")], { "fx.thread_read": "long" });
-	const o = bus.evaluate("thread.read", { actor: actorOf("w1"), thread: threadRef("T1"), task: null });
+test("Q-M4-2 R-6: a thread-less hook uses the actor's current task's thread (and its type's value); the manager's tool call uses the forum value", () => {
+	const r = rule("s.scope", `{ "tool.call": (e, s, v) => refuse("value " + v + " thread " + (e.thread ? e.thread.id + "/" + e.thread.type : "none") + " task " + e.task) }`, {
+		scope: ["forum", "thread_type"],
+		values: ["forum_v", "work_v"],
+	});
+	const f = fakeRuntime([r], { "s.scope": "forum_v" }, { work: { "s.scope": "work_v" } });
+	team(f, ["m1", "working"], ["m2", "idle"]);
+	f.forum.add({ id: "T2", type: "work", participants: [MANAGER, "m1"] });
+	f.plan.add({ id: "K1", owner: "m1", thread: "T2", state: "in_progress" });
+	assert.equal(f.bus.raise("tool.call", toolCall("m1"), { agent: "m1", tool: "write" }).reason, "value work_v thread T2/work task K1");
+	assert.equal(f.bus.raise("tool.call", toolCall("m2"), { agent: "m2", tool: "write" }).reason, "value forum_v thread none task null", "no current task");
+	assert.equal(f.bus.raise("tool.call", toolCall(MANAGER), { agent: MANAGER, tool: "write" }).reason, "value forum_v thread none task null", "the manager");
+	// a kernel-actor member hook resolves from the member the event is about
+	const idle = rule("s.idle", `{ "member.resume": (e, s, v) => refuse(v + " " + (e.thread ? e.thread.id : "none")) }`, { scope: ["forum", "thread_type"], values: ["forum_v", "work_v"] });
+	const g = fakeRuntime([idle], { "s.idle": "forum_v" }, { work: { "s.idle": "work_v" } });
+	team(g, ["m1", "idle"]);
+	g.forum.add({ id: "T2", type: "work" });
+	g.plan.add({ id: "K1", owner: "m1", thread: "T2", state: "close_pending" });
+	assert.equal(g.bus.probe("member.resume", { actor: KERNEL_ACTOR, thread: null, task: null, member: "m1", cause: "post" }).reason, "work_v T2");
+});
+
+test("Q-M4-2 R-5/R-8a/R-18: thread.create resolves with the requested type; a thread-type-only rule is not called with no thread; no default fallback for a key the rulebook lacks", () => {
+	const create = rule("s.create", `{ "thread.create": (e, s, v) => refuse(v) }`, { scope: ["forum", "thread_type"], values: ["forum_v", "work_v"] });
+	const typeOnly = rule("s.typeonly", `{ "tool.call": () => refuse("type only") }`, { scope: ["thread_type"] });
+	const missing = rule("s.missing", `{ "tool.call": () => refuse("missing") }`);
+	const f = fakeRuntime([create, typeOnly, missing], { "s.create": "forum_v" }, { work: { "s.create": "work_v", "s.typeonly": "on" } });
+	team(f, ["m1", "working"]);
+	assert.equal(f.bus.raise("thread.create", { actor: actorOf("m1"), thread: null, task: null, type: "work", title: "t", goal: "g", tasks: [] }, { agent: "m1", tool: "open_thread" }).reason, "work_v");
+	assert.equal(f.bus.raise("thread.create", { actor: actorOf("m1"), thread: null, task: null, type: "general", title: "t", goal: "g", tasks: [] }, { agent: "m1", tool: "open_thread" }).reason, "forum_v");
+	assert.equal(f.trace.of("decision")[0]!.thread_type, "work", "a thread.create decision names the requested type");
+	assert.equal(f.bus.raise("tool.call", toolCall("m1"), { agent: "m1", tool: "write" }).effect, "allow", "s.typeonly has no thread; s.missing has no value");
+	f.forum.add({ id: "T2", type: "work" });
+	f.plan.add({ id: "K1", owner: "m1", thread: "T2", state: "in_progress" });
+	assert.equal(f.bus.raise("tool.call", toolCall("m1"), { agent: "m1", tool: "write" }).reason, "type only");
+});
+
+test("Q-M4-2: an object-valued key reaches the handler intact", () => {
+	const spec = { kind: "object", fields: { limit: { kind: "int", min: 0, max: null }, mode: { kind: "enum", values: ["a", "b"] } } };
+	const r = rule("s.object", `{ "tool.call": (e, s, v) => refuse(JSON.stringify(v)) }`, { spec, dflt: { limit: 1, mode: "a" } });
+	const f = fakeRuntime([r], { "s.object": { limit: 7, mode: "b" } });
+	team(f, ["m1", "working"]);
+	const o = f.bus.raise("tool.call", toolCall("m1"), { agent: "m1", tool: "write" });
+	assert.deepEqual(JSON.parse(o.reason!), { limit: 7, mode: "b" });
+	assert.deepEqual(f.trace.of("decision")[0]!.value, { limit: 7, mode: "b" });
+});
+
+test("F-13: a refusal reason over RULE_TEXT_MAX_CHARS is truncated; text_chars is its logged length", () => {
+	const r = rule("l.long", `{ "tool.call": () => refuse("x".repeat(600)) }`);
+	const f = fakeRuntime([r], { "l.long": "on" });
+	team(f, ["m1", "working"]);
+	const o = f.bus.raise("tool.call", toolCall("m1"), { agent: "m1", tool: "write" });
 	assert.equal(o.reason!.length, RULE_TEXT_MAX_CHARS);
+	assert.equal(f.trace.of("decision")[0]!.text_chars, RULE_TEXT_MAX_CHARS);
 });
 
-test("a probe (member.resume, F-13a) answers without logging a decision and drops notifications", () => {
-	const agents = new Map([["w1", agent(true)], ["w2", agent(false)]]);
-	const assignments = ["w1", "w2"].map((worker) => ({ worker, persona: "p", status: worker === "w2" ? "finished" : "working", assignedAt: "2026-12-02T11:59:00.000Z" }));
-	const { bus, log } = harness([v0("budget.max_live_workers"), fx("fx.member_resume")], { "budget.max_live_workers": 1, "fx.member_resume": "notify" }, { agents, assignments });
-	const o = bus.probe("member.resume", { actor: KERNEL_ACTOR, thread: null, task: null, member: "w2", cause: "post" });
-	assert.equal(o.effect, "refuse");
-	assert.equal(o.reason, "At most 1 workers may work at once; 1 are working.");
-	assert.deepEqual(o.notifications, []);
-	assert.deepEqual([log.refusals, log.notes, log.errors, bus.decisions], [[], [], [], []]);
-	assert.ok(bus.raised.has("member.resume"), "a probe raise counts as raised (hook-status.md)");
+test("F-11: an effect the hook does not accept is a rule_error, never converted; allow() is never discarded", () => {
+	const r = rule("w.wrong", `{ "member.idle": () => [allow(), refuse("no")], "tool.call": () => route({ deliver: [], queue: [] }) }`);
+	const f = fakeRuntime([r], { "w.wrong": "on" });
+	team(f, ["m1", "working"]);
+	assert.equal(f.bus.raise("member.idle", { actor: actorOf("m1"), thread: null, task: null, member: "m1", consecutive: 1, last_text: "" }, { agent: "m1", tool: "end_turn" }).effect, "allow");
+	assert.equal(f.bus.raise("tool.call", toolCall("m1"), { agent: "m1", tool: "write" }).effect, "allow");
+	assert.deepEqual(f.trace.of("rule_error").map((e) => [e.hook, e.code]), [["member.idle", "effect_not_accepted"], ["tool.call", "effect_not_accepted"]]);
+	assert.deepEqual(f.trace.of("decision"), []);
 });
 
-test("trial.end: evaluate changes nothing; record writes the end_turn row, or only the side effects at the wake limit", () => {
-	const { bus, log } = harness([v0("budget.min_workers_total"), fx("fx.trial_end")], { "budget.min_workers_total": 3, "fx.trial_end": "notify" });
-	const at = { agent: "authority", tool: "end_turn" };
-	const o = bus.evaluate("trial.end", { actor: actorOf("authority"), thread: null, task: null, open_tasks: [] });
-	assert.equal(o.effect, "refuse");
-	assert.match(o.reason!, /^Under this rulebook the task is done by a team of at least 3 workers, and you have started 0\./);
-	assert.deepEqual([log.refusals.length, log.notes.length, bus.decisions.length], [0, 0, 0]);
-	bus.record(o, at, { decision: false });
-	assert.deepEqual([log.refusals.length, log.notes.length, bus.decisions.length], [0, 1, 0]);
-	bus.record(o, at);
-	assert.deepEqual(log.refusals.map((r) => [r.agent, r.tool, r.rule]), [["authority", "end_turn", "budget.min_workers_total"]]);
-	assert.equal(bus.decisions[0]!.hook, "trial.end");
+test("trial.end: evaluate changes nothing; record logs the end_turn decision; decision:false (the wake limit) logs only rule errors and counts nothing", () => {
+	const r = rule("e.end", `{ "trial.end": () => refuse("not yet") }`);
+	const f = fakeRuntime([r], { "e.end": "on" });
+	team(f);
+	const fields = { actor: actorOf(MANAGER), thread: null, task: null, open_tasks: ["K1"] };
+	const d = f.bus.evaluate("trial.end", fields);
+	assert.equal(d.effect, "refuse");
+	assert.deepEqual(f.trace.kinds(), []);
+	f.bus.record(d, { agent: MANAGER, tool: "end_turn" });
+	assert.deepEqual(f.trace.of("decision").map((e) => [e.tool, e.member, e.reason]), [["end_turn", MANAGER, "not yet"]]);
+	assert.throws(() => f.bus.record(d, { agent: MANAGER, tool: "end_turn" }), /twice/);
+	const d2 = f.bus.evaluate("trial.end", fields);
+	f.bus.record(d2, { agent: MANAGER, tool: "end_turn" }, { decision: false });
+	assert.equal(f.trace.of("decision").length, 1);
+	assert.equal(f.stats.rules["e.end"]!.by_hook["trial.end"]!.evaluations, 1);
 });
 
-test("defer in M1: resolved per F-8, then treated as allow at the finish call site with a rule error", () => {
-	const { bus, log } = harness([fx("fx.task_close"), v0("closing")], { "fx.task_close": "defer", closing: "self" });
-	const fields = { actor: actorOf("w1"), thread: threadRef("T1"), task: null, summary: "done", evidence: null, owner: "w1" };
-	const o = bus.raise("task.close", fields, { agent: "w1", tool: "finish" });
-	assert.deepEqual([o.effect, o.rule, o.reason], ["defer", "fx.task_close", "fx.task_close asks the manager"]);
-	assert.deepEqual(log.refusals, []);
-	assert.deepEqual(log.errors.map((e) => [e.rule, e.code]), [["fx.task_close", "effect_not_accepted"]]);
-	// a refusal beats a defer, and the deferring rule is named in alsoDeferred
-	const { bus: b2 } = harness([fx("fx.task_close"), v0("closing")], { "fx.task_close": "defer", closing: "evidence" });
-	const r = b2.evaluate("task.close", fields);
-	assert.deepEqual([r.effect, r.rule, r.alsoDeferred], ["refuse", "closing", ["fx.task_close"]]);
+test("the state view a rule reads: plan, members (unspawned included), threads with type and tasks, decisions with effect, effects, usage by task", () => {
+	const r = rule("v.view", `{ "tool.call": (e, s) => refuse(JSON.stringify({
+		plan: Object.keys(s.plan.tasks), members: Object.values(s.members).map((m) => m.name + ":" + m.state + ":" + m.current_task),
+		thread: s.thread("T2") && [s.thread("T2").type, s.thread("T2").tasks, s.thread("T2").posts, s.posts("T2")[0].kind],
+		decisions: s.decisions.map((d) => d.rule + ":" + d.effect), effects: s.effects("v.view").length,
+		byTask: s.usage.by_task.K1 ? s.usage.by_task.K1.llm_calls : 0, requests: s.requests.length,
+		card: s.member("m1").role_card }) ) }`);
+	const f = fakeRuntime([r], { "v.view": "on" });
+	team(f, ["m1", "working"], ["m2", "unspawned"]);
+	f.members.get("m1")!.current_task = "K1";
+	f.members.get("m1")!.role_card = "tester";
+	f.forum.add({ id: "T2", type: "work", tasks: ["K1"], participants: [MANAGER, "m1"] });
+	f.forum.postsBy.set("T2", [{ id: "P1", thread: "T2", author: "m1", text: "hello", mentions: [], at: "2026-12-02T10:00:01.000Z", kind: "question" }]);
+	f.plan.add({ id: "K1", owner: "m1", thread: "T2", state: "in_progress", started_at: "2026-12-02T10:00:00.000Z" });
+	f.bus.raise("usage.update", { actor: actorOf("m1"), thread: null, task: null, delta_usd: 0.25 }, { agent: "m1", tool: "usage" });
+	const first = JSON.parse(f.bus.raise("tool.call", toolCall("m1"), { agent: "m1", tool: "write" }).reason!);
+	assert.deepEqual(first, {
+		plan: ["K1"],
+		members: ["m1:working:K1", "m2:unspawned:null"],
+		thread: ["work", ["K1"], 1, "question"],
+		decisions: [],
+		effects: 0,
+		byTask: 1,
+		requests: 0,
+		card: { name: "tester", tools: "inherit", thread_types: [] },
+	});
+	const second = JSON.parse(f.bus.raise("tool.call", toolCall("m1"), { agent: "m1", tool: "write" }).reason!);
+	assert.deepEqual([second.decisions, second.effects], [["v.view:refuse"], 1]);
+	assert.deepEqual(f.bus.usageByTask.get("K1"), { usd: 0.25, llm_calls: 1 });
 });
 
-test("the state view a rule reads holds the decisions (with effect), the members and the legacy thread type", () => {
-	const agents = new Map([["w1", agent(true)]]);
-	const assignments = [{ worker: "w1", persona: "p", status: "working", assignedAt: "2026-12-02T11:59:00.000Z" }, { worker: "w2", persona: "q", status: "working", assignedAt: "2026-12-02T11:59:30.000Z" }];
-	const threads = [{ id: "T1", title: "t", goal: "g", owner: "authority", participants: ["authority", "w1"], status: "open" as const, openedAt: "2026-12-02T11:58:00.000Z" }];
-	const posts = () => [{ id: "P1", author: "w1", text: "hello", mentions: [], at: "2026-12-02T11:59:10.000Z" }];
-	const { bus, log } = harness([fx("fx.thread_read"), fx("fx.thread_post")], { "fx.thread_read": "state", "fx.thread_post": "refuse" }, { agents, assignments, threads, posts });
-	bus.raise("thread.post", { actor: actorOf("w2"), thread: threadRef("T1"), task: null, text: "x", mentions: [], kind: "note" }, { agent: "w2", tool: "post" });
-	bus.raise("thread.read", { actor: actorOf("w1"), thread: threadRef("T1"), task: null }, { agent: "w1", tool: "read_thread" });
-	assert.deepEqual(JSON.parse(log.notes.at(-1)!.text), {
-		decisions: [["fx.thread_post", "thread.post", "refuse", false]],
-		members: [["w1", "working"], ["w2", "unspawned"]],
-		threads: [["T1", "legacy", 1]],
-		limits: [60, "all"],
+test("the state builder maps a MemberRecord (persona null -> empty string, tasks -> tasks_touched)", () => {
+	const r = rule("m.view", `{ "tool.call": (e, s) => refuse(JSON.stringify(s.member("m3"))) }`);
+	const f = fakeRuntime([r], { "m.view": "on" });
+	team(f, ["m1", "working"]);
+	f.members.set("m3", member("m3", "idle", { tasks: ["K1", "K2"], tasks_done: ["K1"], files_touched: ["a.py"], idle_turns: 2 }));
+	const v = JSON.parse(f.bus.raise("tool.call", toolCall("m1"), { agent: "m1", tool: "write" }).reason!);
+	assert.deepEqual(v, {
+		name: "m3",
+		role_card: null,
+		persona: "",
+		state: "idle",
+		current_task: null,
+		tasks_done: ["K1"],
+		tasks_touched: ["K1", "K2"],
+		files_touched: ["a.py"],
+		spawned_at: "2026-12-02T10:00:00.000Z",
+		last_active_at: null,
+		idle_turns: 2,
 	});
 });
 
-test("asynchronous rule errors (rejected promises from a rule's realm) are drained into the next raise's rule errors", () => {
+test("rule_error events always carry a hook from the enum and a key-pattern rule: an async error from a file path with no hook maps to the hook raised", () => {
 	const hooksUrl = new URL("../src/hooks.ts", import.meta.url).href;
 	const sandboxUrl = new URL("../src/sandbox.ts", import.meta.url).href;
 	const script = `
@@ -257,149 +378,42 @@ test("asynchronous rule errors (rejected promises from a rule's realm) are drain
 		import { HookBus, actorOf } from ${JSON.stringify(hooksUrl)};
 		import { trackRealm } from ${JSON.stringify(sandboxUrl)};
 		const ctx = createContext({}, { microtaskMode: "afterEvaluate" });
-		trackRealm(runInContext("Promise.prototype", ctx), { file: "fx.async.ts", key: "fx.async", lastHook: "tool.call" });
+		trackRealm(runInContext("Promise.prototype", ctx), { file: "/x/rules/fx.async.ts", key: null, lastHook: null });
 		runInContext("Promise.reject(new Error('dropped'));", ctx);
-		const errors = [];
-		const host = { manager: "authority", now: () => 0, rulebook: () => ({ forum: {}, thread_types: {} }), stateData: () => ({}),
-			refusal: () => ({ seq: 1, at: "" }), ruleError: (agent, e) => errors.push([agent, e.rule, e.hook, e.code]), notify: () => {} };
+		const events = [];
+		const stats = { rules: {}, rule_errors: 0 };
+		const host = { manager: "manager", now: () => 0, rulebook: () => ({ forum: {}, thread_types: {} }), ruleModes: () => ({ rule_mode: "enforce", rule_modes: {} }),
+			stats: () => stats, stateData: () => ({}), currentTask: () => null, emit: (ev) => (events.push(ev), { ...ev, seq: events.length, at: "" }),
+			log: () => {}, notify: () => null, requests: () => null, textChars: () => {} };
 		setTimeout(() => {
 			const bus = new HookBus([], host);
-			bus.raise("tool.call", { actor: actorOf("w1"), thread: null, task: null, tool: "read", input: {}, paths: [], mutating: false }, { agent: "w1", tool: "read" });
-			console.log(JSON.stringify(errors));
+			bus.raise("tool.call", { actor: actorOf("m1"), thread: null, task: null, tool: "read", input: {}, paths: [], mutating: false }, { agent: "m1", tool: "read" });
+			console.log(JSON.stringify([events.map((e) => [e.kind, e.rule, e.hook, e.code]), stats.rule_errors]));
 		}, 50);
 	`;
-	const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 60_000 });
+	const r = spawnSync(process.execPath, ["--max-old-space-size=256", "--input-type=module", "-e", script], { encoding: "utf8", timeout: 60_000 });
 	assert.equal(r.status, 0, r.stderr);
-	assert.deepEqual(JSON.parse(r.stdout.trim().split("\n").at(-1)!), [["w1", "fx.async", "tool.call", "threw"]]);
+	assert.deepEqual(JSON.parse(r.stdout.trim().split("\n").at(-1)!), [[["rule_error", "fx.async", "tool.call", "threw"]], 1]);
 });
 
-// ---------- the kernel: rules loaded at trial start, hooks raised by a trial ----------
-
-/** A version folder in a temp dir holding these rule files (copied), and runs `fn` with helpers.ts's TEST_VERSION_DIR_ENV set to it. */
-async function withVersion<T>(files: string[], fn: () => Promise<T>): Promise<T> {
-	const dir = tempDir("decorum-version-");
-	mkdirSync(join(dir, "rules"));
-	for (const f of files) copyFileSync(f, join(dir, "rules", f.split("/").at(-1)!));
-	const before = process.env[TEST_VERSION_DIR_ENV];
-	process.env[TEST_VERSION_DIR_ENV] = dir;
-	try {
-		return await fn();
-	} finally {
-		if (before === undefined) delete process.env[TEST_VERSION_DIR_ENV];
-		else process.env[TEST_VERSION_DIR_ENV] = before;
-	}
-}
-
-const events = (outDir: string): ForumEvent[] => readFileSync(join(outDir, "forum.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as ForumEvent);
-const ruleErrors = (outDir: string) => events(outDir).filter((e): e is Extract<ForumEvent, { kind: "note" }> => e.kind === "note" && e.agent === "kernel" && e.text.startsWith("rule_error "));
-
-test("forum mode loads v000-base0 at trial start; single, vote and peer review load no rules and raise no hooks (K-6)", async () => {
-	const { rt, authority, worker } = await scriptedRuntime({});
-	const make = (mode: "forum" | "single" | "vote" | "peer-review", versionDir: string | null = V0_DIR) =>
-		new ForumRuntime({ instruction: "x", repo: tempDir(), outDir: tempDir(), mode, rulebook: BASE_RULEBOOK, versionDir: versionDir ?? undefined, modelRuntime: rt, authorityModel: authority, workerModel: worker, authorityThinking: "off", workerThinking: "off", log: () => undefined });
-	assert.deepEqual(make("forum").hooks!.rules.map((r) => r.info.key), readdirSync(V0).filter((f) => !f.endsWith(".test.ts")).map((f) => f.slice(0, -3)).sort());
-	for (const mode of ["single", "vote", "peer-review"] as const) {
-		const runtime = make(mode);
-		assert.equal(runtime.hooks, null, mode);
-		assert.throws(() => runtime.bus(), /no hook is raised in/);
-	}
-	// a broken rule file stops the trial before anything runs, naming the file (exit 2 from the CLI, R-16)
-	const bad = tempDir();
-	mkdirSync(join(bad, "rules"));
-	writeFileSync(join(bad, "rules", "fx.bad.ts"), 'import { x } from "./y.ts";\nconst rule = () => x;\nexport default rule;\n');
-	assert.throws(() => make("forum", bad), (e: unknown) => e instanceof RuleConfigError && e.message.startsWith(join(bad, "rules", "fx.bad.ts")));
-	// forum mode without a version folder is a programming error (main.ts always passes --version-dir); the others need none
-	assert.throws(() => make("forum", null), /forum mode needs the version folder/);
-	assert.equal(make("single", null).versionDir, null);
-	assert.equal(loadRules(V0_DIR).length, 7);
+test("F-17 through the bus: a defer to a non-manager approver, or on the manager's own action, is a rule error and the action is allowed", () => {
+	const r = rule("d.bad", `{ "task.close": (e) => defer(e.actor.name === "manager" ? "manager" : "m2", "?") }`);
+	const f = fakeRuntime([r], { "d.bad": "on" });
+	team(f, ["m1", "working"], ["m2", "working"]);
+	const close = (who: string) => f.bus.raise("task.close", { actor: actorOf(who), thread: null, task: "K1", summary: "s", evidence: null, owner: "m1" }, { agent: who, tool: "close_task" });
+	assert.equal(close("m1").effect, "allow");
+	assert.equal(close(MANAGER).effect, "allow");
+	assert.deepEqual(f.trace.of("rule_error").map((e) => e.code), ["effect_not_accepted", "effect_not_accepted"]);
+	assert.equal(f.stats.rule_errors, 2, "the trial becomes rule_invalid (TR-5)");
+	assert.deepEqual(f.trace.of("request_opened"), []);
 });
 
-test("a forum trial raises its hooks through the bus; a declared-only handler in the version is never called", async () => {
-	const files = [...readdirSync(V0).filter((f) => !f.endsWith(".test.ts")).map((f) => join(V0, f)), fx("fx.clock_tick")];
-	const { summary, outDir, runtime } = await withVersion(files, () =>
-		runTrial(
-			{
-				authority: ({ step, seen }) => {
-					if (step === 0) return call("open_thread", { title: "t", goal: "g" });
-					if (step === 1) return call("assign_workers", { thread: "T1", workers: [{ name: "w1", persona: "p", instructions: "i" }] });
-					if (!seen.includes("w1 finished")) return call("wait", { timeout_sec: 30 });
-					return say("done");
-				},
-				w1: ({ step }) => {
-					if (step === 0) return call("read_thread", { thread: "T1" });
-					if (step === 1) return call("post", { thread: "T1", text: "hi" });
-					if (step === 2) return call("finish", { summary: "done" });
-					return say("ok");
-				},
-			},
-			{ rulebook: { budget: { ...BASE_RULEBOOK.budget, min_workers_total: 1 } } },
-		),
-	);
-	assert.equal(summary.end_reason, "authority_done");
-	assert.ok(runtime.hooks!.rules.some((r) => r.info.key === "fx.clock_tick"));
-	assert.deepEqual(ruleErrors(outDir), []);
-	assert.deepEqual([...runtime.hooks!.raised].sort(), ["member.spawn", "task.close", "thread.post", "thread.read", "tool.call", "trial.end"]);
-	assert.deepEqual(runtime.toolCalls.get("w1")!.map((c) => [c.tool, c.is_error]), [["read_thread", false], ["post", false], ["finish", false]]);
-	assert.equal(summary.refusals.length, 0);
-});
-
-test("with a looping rule installed, a 1 s wall clock still stops a scripted trial (Q-M1-4)", async () => {
-	const t0 = Date.now();
-	const { summary, outDir } = await withVersion([fx("fx.loop")], () =>
-		runTrial({ authority: () => call("ls", {}) }, { extra: { wallClockSec: 1 } }),
-	);
-	assert.equal(summary.end_reason, "budget.wall_clock_sec");
-	const errors = ruleErrors(outDir);
-	assert.ok(errors.length >= 1, "each handler call is stopped and logged");
-	assert.match(errors[0]!.text, /^rule_error fx\.loop tool\.call timeout \(actor authority\): ran longer than 1000 ms$/);
-	// A wide sanity check: a stalled trial would never end (the timeout code above is what the test is about).
-	assert.ok(Date.now() - t0 < 60_000, `the trial ended in ${Date.now() - t0} ms`);
-});
-
-test("a finished worker resumed when a slot frees is probed once (member.resume), so a failing rule logs one error per decision", async () => {
-	const dir = tempDir("decorum-rule-");
-	const throwing = join(dir, "fx.resume_throws.ts");
-	writeFileSync(
-		throwing,
-		'const rule = () => ({\n\tkey: "fx.resume_throws", scope: ["forum"], enforcement: "prevented", value: { kind: "bool" }, default: true,\n\tdescribe: { true: "On.", false: "Off." },\n\ton: { "member.resume": () => { throw new Error("resume failed"); } },\n});\nexport default rule;\n',
-	);
-	const { summary, outDir } = await withVersion([join(V0, "budget.max_live_workers.ts"), throwing], () =>
-		runTrial(
-			{
-				authority: ({ step, seen }) => {
-					if (step === 0) return call("open_thread", { title: "t", goal: "g" });
-					if (step === 1) return call("assign_workers", { thread: "T1", workers: [{ name: "w1", persona: "p", instructions: "i" }] });
-					if (!seen.includes("w1 finished its assignment: first")) return call("wait", { timeout_sec: 30 });
-					if (!seen.includes("Started w2")) return call("assign_workers", { thread: "T1", workers: [{ name: "w2", persona: "p", instructions: "i" }] });
-					if (!seen.includes("Posted P1 in T1")) return call("post", { thread: "T1", text: "@w1 again" });
-					if (!seen.includes("w1 finished its assignment: again")) return call("wait", { timeout_sec: 30 });
-					return say("done");
-				},
-				w1: ({ seen }) => (seen.includes("@w1 again") ? (seen.includes("Finished; the authority") && seen.split("Finished; the authority").length > 2 ? say("ok") : call("finish", { summary: "again" })) : seen.includes("Finished; the authority") ? say("ok") : call("finish", { summary: "first" })),
-				// w2 holds the one slot until the authority's post is in the thread
-				w2: ({ seen }) => (seen.includes("Finished; the authority") ? say("ok") : seen.includes("@w1 again") ? call("finish", { summary: "done" }) : call("read_thread", { thread: "T1" })),
-			},
-			{ rulebook: { budget: { ...BASE_RULEBOOK.budget, max_live_workers: 1 } }, extra: { scheduler: new ManualScheduler() } },
-		),
-	);
-	assert.equal(summary.end_reason, "authority_done");
-	const notes = events(outDir).filter((e): e is Extract<ForumEvent, { kind: "note" }> => e.kind === "note");
-	assert.ok(notes.some((n) => /w1 has new messages and will resume when a slot frees/.test(n.text)), "the post found the slot taken");
-	// Two member.resume decisions: the post (refused by the live cap) and the freed slot (resumed). One error each.
-	assert.deepEqual(
-		ruleErrors(outDir).map((e) => e.text),
-		Array(2).fill("rule_error fx.resume_throws member.resume threw (actor kernel): Error: resume failed"),
-	);
-});
-
-test("the version folder in use is logged once at trial start, to runtime.log only (forum mode; no line in the other modes)", async () => {
-	const lines: string[] = [];
-	const { outDir } = await runTrial({ authority: () => say("done") }, { extra: { log: (l: string) => lines.push(l), scheduler: new ManualScheduler() } });
-	const keys = readdirSync(V0).filter((f) => !f.endsWith(".test.ts")).map((f) => f.slice(0, -3)).sort();
-	assert.deepEqual(lines.filter((l) => / version: /.test(l)).map((l) => l.replace(/^\[[^\]]*\] /, "")), [`version: ${join(V0, "..")} (${keys.length} rules: ${keys.join(", ")})`]);
-	for (const f of ["summary.json", "forum.jsonl"]) if (existsSync(join(outDir, f))) assert.doesNotMatch(readFileSync(join(outDir, f), "utf8"), /v000-base0/, f);
-	assert.ok(existsSync(join(outDir, "summary.json")));
-	const single: string[] = [];
-	await runTrial({ authority: () => say("done") }, { mode: "single", extra: { log: (l: string) => single.push(l), scheduler: new ManualScheduler() } });
-	assert.deepEqual(single.filter((l) => / version: /.test(l)), []);
+test("v000-base thread.read refuses a non-participant under `participants` through the bus (a real rule file)", () => {
+	const f = fakeRuntime([baseRule("thread.read")], { "thread.read": "participants" });
+	team(f, ["m1", "working"], ["m2", "working"]);
+	f.forum.add({ id: "T2", type: "work", participants: [MANAGER, "m1"] });
+	const read = (who: string) => f.bus.raise("thread.read", { actor: actorOf(who), thread: threadRef("T2", "work"), task: null }, { agent: who, tool: "read_thread" }).effect;
+	assert.equal(read("m1"), "allow");
+	assert.equal(read("m2"), "refuse");
+	assert.equal(read(MANAGER), "allow");
 });
