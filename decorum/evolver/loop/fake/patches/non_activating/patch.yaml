@@ -1,0 +1,3 @@
+# The good rule file and test with task.verify left at its default, off (04 section 13).
+base: good
+rulebook: {task.verify: "off"}

@@ -1,0 +1,7 @@
+# Three new rule files and more than 150 changed lines (04 section 13): the good patch plus task.scope and
+# task.reopen, both turned on.
+base: good
+rulebook: {task.scope: "on", task.reopen: "on"}
+changes:
+  - {component: rule, key: task.scope, what: "Added rule task.scope.", why: "Tasks closed on generated files."}
+  - {component: rule, key: task.reopen, what: "Added rule task.reopen.", why: "Tasks closed on housekeeping."}
