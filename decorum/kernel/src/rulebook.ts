@@ -1,49 +1,17 @@
-// The typed rulebook. Every rule has a fixed set of values, a description an agent reads, and an
-// enforcement point: a rule file of the version folder (decorum/versions/v000-base0/rules, raised through hooks.ts),
-// or a kernel limit (limits.ts) or option (options.ts). Unknown keys and unknown values are refused, naming the line's key,
-// so a rulebook an optimizer writes can never silently mean something the runtime does not do.
+// LEGACY (M1 to M3; W4.2 removes it). The typed rulebook of the base-0 format (top-level `visibility`, `posting`,
+// `workspace`, `closing`, `authority`, `budget`). The kernel's CLI, the forum version loader and `rulebook check`
+// no longer use it: they read the section 6.1 format through registry.ts and options.ts. What the comparison modes
+// need (the legacy `Rulebook` shape, `comparisonRulebook`, `maxLiveWorkers`) lives in options.ts; this file keeps
+// the old functions only for the modules and tests other M4 streams have not switched over yet (trial.ts,
+// prompts.ts, limits.ts, tools/shared.ts, modes/legacy_trace.ts, test helpers and goldens) and for v000-base0. The
+// integrator deletes it with v000-base0 once nothing imports it.
 
 import { readFileSync } from "node:fs";
 import { parse } from "yaml";
 import type { RulebookView } from "./api.ts";
-import { rulebookViewFromData } from "./registry.ts";
+import type { Budget, Rulebook } from "./options.ts";
 
-export type Visibility = "all" | "participants";
-export type Posting = "all" | "participants";
-export type Workspace = "shared" | "isolated";
-export type Closing = "self" | "evidence";
-export type AuthorityRole = "manager" | "player";
-
-export interface Budget {
-	/** Dollars for the whole trial, all agents together. null = no cap. */
-	usd_per_trial: number | null;
-	/** Workers working at the same time. */
-	max_live_workers: number;
-	/** Workers started over the whole trial. null = no cap. */
-	max_workers_total: number | null;
-	/** Workers the authority must have started before it may end the trial (forum mode). 0 = none required. */
-	min_workers_total: number;
-	/** Seconds from start to forced finish. null = no cap. */
-	wall_clock_sec: number | null;
-}
-
-export interface Rulebook {
-	name: string;
-	description: string;
-	/** Which threads an agent may read. */
-	visibility: Visibility;
-	/** Which threads an agent may post in. */
-	posting: Posting;
-	/** Whether workers share the authority's checkout or each get a git worktree on its own branch. */
-	workspace: Workspace;
-	/** What a worker must give to finish its assignment. */
-	closing: Closing;
-	/** manager: the authority may not write or edit files, workers make every change; player: it may. */
-	authority: AuthorityRole;
-	budget: Budget;
-	/** Prompt-only norms: text every agent reads, enforced by nothing. */
-	norms: string;
-}
+export type { AuthorityRole, Budget, Closing, Posting, Rulebook, Visibility, Workspace } from "./options.ts";
 
 const CHOICES = {
 	visibility: ["all", "participants"],
@@ -183,13 +151,19 @@ export function describeRules(rb: Rulebook): string {
 }
 
 /**
- * The legacy rulebook as the rules read it (S-10, K-12; until M4): the mapping of registry.ts
- * `rulebookViewFromData` (top-level keys are forum keys, `budget.<key>` for the budget's other keys, no thread
- * types). The limits are taken as the rulebook holds them (parseRulebook already checked them; a dollar cap of 0
- * is valid here), so a runtime's effective wall clock reaches `state.limits` and `state.rulebook.limits`.
+ * The legacy rulebook as the rules read it (S-10, K-12; until M4): top-level keys are forum keys, `budget.<key>` for
+ * the budget's other keys, no thread types. The limits are taken as the rulebook holds them, so a runtime's
+ * effective wall clock reaches `state.limits` and `state.rulebook.limits`.
  */
 export function legacyRulebookView(rb: Rulebook): RulebookView {
 	const { usd_per_trial, wall_clock_sec, ...budget } = rb.budget;
-	const view = rulebookViewFromData({ ...rb, name: rb.name || BASE_RULEBOOK.name, budget }, `rulebook ${JSON.stringify(rb.name)}`);
-	return { ...view, name: rb.name, limits: { usd_per_trial, wall_clock_sec } };
+	const forum: { [k: string]: string | number | null } = {
+		visibility: rb.visibility,
+		posting: rb.posting,
+		workspace: rb.workspace,
+		closing: rb.closing,
+		authority: rb.authority,
+	};
+	for (const [k, v] of Object.entries(budget)) forum[`budget.${k}`] = v;
+	return { name: rb.name, description: rb.description, limits: { usd_per_trial, wall_clock_sec }, forum, thread_types: {}, norms: rb.norms };
 }

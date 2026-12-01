@@ -177,7 +177,9 @@ def create_plan(e):
     # folder), plus the lockfile the install reads and the rulebook.
     runtime = job / ".runtime"
     runtime.mkdir()
-    stage_tree(runtime, RUNTIME_DIR.parent)
+    # Prime still runs v000-base0 with base-0's rulebook (its M4 default flip, W4.14/W4.24, is deferred).
+    legacy = RUNTIME_DIR.parent / "versions" / "v000-base0"
+    stage_tree(runtime, RUNTIME_DIR.parent, legacy if legacy.is_dir() else None)
     shutil.copy(RUNTIME_DIR / "package-lock.json", runtime / "kernel" / "package-lock.json")
     shutil.copy(_resolve_rulebook(e.get("RULEBOOK", "base-0")), runtime / "rulebook.yaml")
     agent["kwargs"]["rulebook"] = str((runtime / "rulebook.yaml").resolve())

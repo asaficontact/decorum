@@ -1,7 +1,7 @@
 """The launcher contract of run_baseline.sh (decorum/evolver/contracts/cli.md section 7; phase 1 W3.5, W3.8, W3.9,
 Q-M3-5, Q-M3-9, and the Evolver team's R-E-1): VERSION (a name or a folder path; RULEBOOK refused naming VERSION),
 TASK_IDS with DATASET (a name or a dataset file path), the job folder that must not exist, the line
-`job: <absolute path>`, RULE_MODE refused until W4.24, CONCURRENCY, a dry run that needs no Pier, no Docker, no clone
+`job: <absolute path>`, RULE_MODE (W4.24, Q-M4-25), CONCURRENCY, a dry run that needs no Pier, no Docker, no clone
 and no env file, and the job config's `decorum` record (B-6, layouts.md 9.3).
 
 No Docker, no network, no key: Pier, Docker and git are stand-ins on PATH that record any call.
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -28,6 +29,7 @@ import retry_failed as rf  # noqa: E402
 ROOT = SCRIPTS.parents[1]
 CONTRACTS = ROOT / "decorum" / "evolver" / "contracts"
 BASE0 = ROOT / "decorum" / "versions" / "v000-base0"
+BASE = ROOT / "decorum" / "versions" / "v000-base"
 
 RUN_BASELINE = SCRIPTS / "run_baseline.sh"
 IDS = ["a-1", "b-2", "c-3"]
@@ -112,7 +114,7 @@ def launch(tmp_path: Path, bin_dir: Path, path_tail: str = ":/usr/bin:/bin", **e
 
 def pier_line(stdout: str) -> list[str]:
     [line] = [ln for ln in stdout.splitlines() if ln.startswith("pier run ")]
-    return line.split()
+    return shlex.split(line)  # the launcher prints it shell-quoted (printf %q)
 
 
 def job_lines(stdout: str) -> list[str]:
@@ -144,7 +146,7 @@ def test_dry_run_needs_no_pier_docker_git_or_env_file(tmp_path: Path) -> None:
     assert cmd[cmd.index("-n") + 1] == "4"
     assert cmd[cmd.index("-o") + 1] == str(jobs) and cmd[cmd.index("--job-name") + 1] == "attempt-1"
     assert f"dataset=fixture-2@{D.content_hash('deepswe', IDS)}" in cmd
-    assert "--ak" in cmd and not any(a.startswith("rule_mode=") for a in cmd), "no rule mode kwarg before W4.24"
+    assert "rule_mode=all=enforce" in cmd, "the rule mode kwarg carries the entries as given (W4.24)"
     assert "not fetched yet" in r.stderr
     assert not jobs.exists(), "a dry run creates no job folder"
 
@@ -191,8 +193,11 @@ REFUSALS = [
     ({"TASK_IDS": "a-1, b-2", "DATASET": "{ds}"}, "no spaces"),
     ({"TASK_IDS": "a-1,,b-2", "DATASET": "{ds}"}, "no spaces"),
     ({"TASK_IDS": "a-1,a-1", "DATASET": "{ds}"}, "names task a-1 twice"),
-    ({"RULE_MODE": "task.close=describe_only"}, "RULE_MODE 'task.close=describe_only' is not supported yet"),
-    ({"RULE_MODE": "all=describe_only"}, "only empty or all=enforce"),
+    ({"RULE_MODE": "task.nope=describe_only"}, "RULE_MODE: version v000-base has no rule 'task.nope'"),
+    ({"RULE_MODE": "all=silent"}, "RULE_MODE: 'all=silent' is not all=enforce, all=describe_only or <rule-key>=describe_only"),
+    ({"RULE_MODE": "task.close=enforce"}, "is not all=enforce, all=describe_only or <rule-key>=describe_only"),
+    ({"RULE_MODE": "all=enforce all=describe_only"}, "cannot be combined"),
+    ({"RULE_MODE": "task.close=describe_only", "MODE": "single"}, "mode single loads no rule; only all=enforce"),
     ({"CONCURRENCY": "0"}, "CONCURRENCY must be a whole number of at least 1"),
     ({"CONCURRENCY": "two"}, "CONCURRENCY must be"),
     ({"JOB_NAME": "bad/name"}, "JOB_NAME must match"),
@@ -286,7 +291,7 @@ def node_hash(*args: str) -> str:
 
 
 def test_dry_run_prints_the_version_and_keeps_the_model_settings_names(tmp_path: Path) -> None:
-    """Q-M3-5: the printed command carries the version (default v000-base0), launches nothing; the model and thinking
+    """Q-M3-5: the printed command carries the version (default v000-base from M4), launches nothing; the model and thinking
     settings keep their names (B-8)."""
     b, marker = tripwire_bin(tmp_path)
     env = {"AUTHORITY_MODEL": "openrouter/a/b", "WORKER_MODEL": "moonshotai/w", "AUTHORITY_THINKING": "low",
@@ -296,12 +301,13 @@ def test_dry_run_prints_the_version_and_keeps_the_model_settings_names(tmp_path:
     assert not marker.exists() and not (tmp_path / "out").exists()
     cmd = pier_line(r.stdout)
     kw = kwargs_of(cmd)
-    assert kw["version"] == "v000-base0" and "rulebook" not in kw
+    assert kw["version"] == "v000-base" and "rulebook" not in kw
     assert cmd[cmd.index("-m") + 1] == "openrouter/a/b"
     assert (kw["worker_model"], kw["authority_thinking"], kw["worker_thinking"]) == ("moonshotai/w", "low", "minimal")
     [job] = job_lines(r.stdout)
-    assert job.startswith(f"job: {tmp_path / 'out' / 'jobs'}/deepswe-forum-v000-base0-"), "the version names the job"
-    assert f"version v000-base0 ({BASE0})" in r.stdout
+    assert job.startswith(f"job: {tmp_path / 'out' / 'jobs'}/deepswe-forum-v000-base-"), "the version names the job"
+    assert f"version v000-base ({BASE})" in r.stdout
+    assert 'rule mode: {"rule_mode": "enforce", "rule_modes": {}}' in r.stdout
 
 
 def test_version_is_a_name_or_a_folder_path(tmp_path: Path) -> None:
@@ -339,8 +345,8 @@ def test_a_real_launch_adds_the_decorum_record_to_the_job_config(tmp_path: Path)
     jsonschema.Draft202012Validator(job_config_schema()).validate(cfg)
     d = cfg["decorum"]
     assert set(d) == set(json.loads((CONTRACTS / "fixtures" / "job-config.json").read_text())["decorum"]), "the fixture's shape"
-    assert (d["version"], d["version_dir"]) == ("v000-base0", str(BASE0))
-    assert d["version_sha256"] == node_hash("version", str(BASE0)) and d["kernel_sha256"] == node_hash("kernel")
+    assert (d["version"], d["version_dir"]) == ("v000-base", str(BASE))
+    assert d["version_sha256"] == node_hash("version", str(BASE)) and d["kernel_sha256"] == node_hash("kernel")
     assert (d["mode"], d["rule_mode"], d["rule_modes"], d["backend"]) == ("forum", "enforce", {}, "local")
     assert d["overrides"] == {"forum.team.min": 2, "forum.team.max": 5, "forum.team.max_live": 3, "limits.usd_per_trial": 7.5}
     assert d["dataset"] == f"fixture-2@{D.content_hash('deepswe', IDS)}"
@@ -352,7 +358,7 @@ def test_a_real_launch_adds_the_decorum_record_to_the_job_config(tmp_path: Path)
         (ROOT / "decorum/kernel/package-lock.json").read_text())["packages"]["node_modules/@earendil-works/pi-coding-agent"]["version"]
     assert d["created_at"].endswith("Z")
     # Pier's own config is untouched
-    assert cfg["agents"][0]["kwargs"]["version"] == "v000-base0" and cfg["n_concurrent_trials"] == 3
+    assert cfg["agents"][0]["kwargs"]["version"] == "v000-base" and cfg["n_concurrent_trials"] == 3
     assert cfg["datasets"][0]["task_names"] == ["c-3", "a-1"]
     # B-7: a job launched with VERSION is not a pre-phase-1 job
     assert not rf.is_pre_phase1(cfg)
@@ -392,3 +398,47 @@ def test_a_real_launch_without_node_exits_2_before_pier(tmp_path: Path) -> None:
                DEEPSWE_DIR=str(task_root(tmp_path)), JOB_NAME="x", DECORUM_NODE="", path_tail=f":{tools}")
     assert r.returncode == 2 and "node is not on PATH" in r.stderr
     assert "pier run" not in r.stdout and not any(c.startswith("pier") for c in marker.read_text().splitlines())
+
+
+# ---------------------------------------------------------------- W4.24 rule mode (Q-M4-25)
+
+RULE_MODE_CASES = [
+    ("", "enforce", {}),
+    ("all=enforce", "enforce", {}),
+    ("task.close=describe_only thread.join=describe_only", "per_rule", {"task.close": "describe_only", "thread.join": "describe_only"}),
+    ("all=enforce task.close=describe_only", "per_rule", {"task.close": "describe_only"}),
+]
+
+
+@pytest.mark.parametrize("value,mode,modes", RULE_MODE_CASES)
+def test_q_m4_25_a_dry_run_prints_the_rule_mode_entries_and_its_record(tmp_path: Path, value: str, mode: str, modes: dict) -> None:
+    b, marker = tripwire_bin(tmp_path)
+    r = launch(tmp_path, b, DRY_RUN="1", N_TASKS="1", RULE_MODE=value)
+    assert r.returncode == 0, r.stderr
+    assert not marker.exists()
+    kw = kwargs_of(pier_line(r.stdout))
+    assert kw.get("rule_mode") == (value or None), "one --ak rule_mode with the entries as given; none when unset"
+    assert "rule mode: " + json.dumps({"rule_mode": mode, "rule_modes": modes}) in r.stdout
+
+
+def test_q_m4_25_all_describe_only_maps_every_rule_key_of_the_version(tmp_path: Path) -> None:
+    b, _ = tripwire_bin(tmp_path)
+    r = launch(tmp_path, b, DRY_RUN="1", N_TASKS="1", RULE_MODE="all=describe_only")
+    assert r.returncode == 0, r.stderr
+    line = next(x for x in r.stdout.splitlines() if x.startswith("rule mode: "))
+    rec = json.loads(line.removeprefix("rule mode: "))
+    keys = sorted(p.name[:-3] for p in (BASE / "rules").iterdir() if p.name.endswith(".ts") and not p.name.endswith(".test.ts"))
+    assert rec == {"rule_mode": "describe_only", "rule_modes": {k: "describe_only" for k in keys}} and len(keys) == 19
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_q_m4_25_a_real_launch_records_rule_mode_and_rule_modes_in_the_job_config(tmp_path: Path) -> None:
+    b, _ = tripwire_bin(tmp_path, ok=("pier", "docker"))
+    ds = dataset_file(tmp_path / "splits")
+    r = launch(tmp_path, b, DATASET=str(ds), TASK_IDS="a-1", JOB_NAME="attempt-1", FAUX="smoke", DEEPSWE_DIR=str(task_root(tmp_path)),
+               RULE_MODE="task.close=describe_only thread.join=describe_only")
+    assert r.returncode == 0, r.stderr
+    cfg = json.loads((tmp_path / "out" / "jobs" / "attempt-1" / "config.json").read_text())
+    assert cfg["decorum"]["rule_mode"] == "per_rule"
+    assert cfg["decorum"]["rule_modes"] == {"task.close": "describe_only", "thread.join": "describe_only"}
+    assert cfg["agents"][0]["kwargs"]["rule_mode"] == "task.close=describe_only thread.join=describe_only"

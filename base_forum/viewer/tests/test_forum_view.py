@@ -1381,8 +1381,8 @@ def test_a_run_started_from_the_page_writes_its_tasks_and_hands_run_baseline_its
 def test_the_new_run_sheet_lists_the_version_folders(jobs: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """W3.6, Q-M3-8: the catalog lists decorum/versions/* (folders named like a version) with the default."""
     d = fv.Store([jobs]).catalog()
-    assert "v000-base0" in [v["name"] for v in d["versions"]] and d["default_version"] == "v000-base0"
-    base0 = next(v for v in d["versions"] if v["name"] == "v000-base0")
+    assert "v000-base" in [v["name"] for v in d["versions"]] and d["default_version"] == "v000-base"
+    base0 = next(v for v in d["versions"] if v["name"] == "v000-base")
     assert base0["parent"] is None and base0["summary"]
     vs = tmp_path / "versions"
     for name in ("v001-b", "v000-a", "c-hand", "notes", ".hidden"):
@@ -1396,7 +1396,7 @@ def test_the_new_run_sheet_lists_the_version_folders(jobs: Path, tmp_path: Path,
         {"name": "v000-a", "summary": "", "parent": None},
         {"name": "v001-b", "summary": "B", "parent": "v000-a"},
     ]
-    assert d["default_version"] == "c-hand", "without v000-base0 the first listed version is the default"
+    assert d["default_version"] == "c-hand", "without v000-base the first listed version is the default"
 
 
 def test_start_sends_version_to_run_baseline_and_lists_the_run_with_it(
@@ -1411,7 +1411,7 @@ def test_start_sends_version_to_run_baseline_and_lists_the_run_with_it(
     [run] = store.runs()
     assert run["job"] == r["job"] and run["version"] == "v000-base0" and run["rulebook"] is None
     store.start(start_body(name="no version posted"))
-    assert calls[1][0]["VERSION"] == fv.DEFAULT_VERSION == "v000-base0"
+    assert calls[1][0]["VERSION"] == fv.DEFAULT_VERSION == "v000-base"
     for bad in ("v999-missing", "../v000-base0", 3, ""):
         with pytest.raises(ValueError, match="version must be one of decorum/versions/"):
             store.start(start_body(version=bad, name="bad"))
