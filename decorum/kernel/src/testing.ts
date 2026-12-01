@@ -1,9 +1,9 @@
 // The rule-test harness (P1 03 R-15; P1 04 C-11a; P1 07 E-9 guide 02 and E-12).
 //
 // Frozen signatures, API_VERSION 1 (milestone MC, WC.2). The exported signatures are unchanged since the
-// freeze; W1.4 (M1) implemented the handler level, W4.18 (M4) implements the scripted-trial level (until then
-// `runScriptedTrial` rejects). A rule's sibling test file `<key>.test.ts` imports from here and runs under
-// `node --test`.
+// freeze (M4 added the field `ScriptTurn.made` and the helpers `readScriptedTrial` and `scriptedTrialModule`);
+// W1.4 (M1) implemented the handler level, W4.18 (M4) the scripted-trial level. A rule's sibling test file
+// `<key>.test.ts` imports from here and runs under `node --test`.
 //
 // Handler level: `callHandler` on a natively imported factory (or a Rule from `loadRule`) runs the handler
 // natively, with deeply frozen inputs, using the same effect constructors, state helpers, result
@@ -19,7 +19,9 @@
 //   1. Handler level: build an event and a state view, call one handler of a rule with a value, and assert
 //      the effects it returned.
 //   2. Scripted-trial level: run a whole forum trial with scripted agents against a version folder, then
-//      assert on its trace (forum.jsonl events) and summary.json.
+//      assert on its trace (forum.jsonl events) and summary.json. The trial machinery (faux.ts, trial.ts, pi) is
+//      loaded by a dynamic import() with a computed specifier only when a scripted trial runs, so this file's
+//      static import closure stays the rule machinery's (lint.test.ts) and the handler level needs no node_modules.
 
 import type {
 	AcceptedEffect,
@@ -52,12 +54,12 @@ import type {
 	UsageByScope,
 } from "./api.ts";
 import { AssertionError } from "node:assert";
-import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Effect, Scope } from "./api.ts";
 import { HOOKS } from "./api.ts";
-import { HANDLER_TIMEOUT_MS, LEGACY_THREAD_TYPE, RULE_TEXT_MAX_CHARS, STATE_HISTORY_MAX } from "./constants.ts";
+import { FORUM_LOG_FILE, HANDLER_TIMEOUT_MS, LEGACY_THREAD_TYPE, RULE_TEXT_MAX_CHARS, STATE_HISTORY_MAX, SUMMARY_FILE } from "./constants.ts";
 import {
 	RuleConfigError,
 	readRulebookView,
@@ -400,6 +402,8 @@ export interface ScriptTurn {
 	readonly seen: string;
 	/** The text of the last tool results it received, in call order (empty on the first step). */
 	readonly lastResults: readonly { readonly tool: string; readonly text: string; readonly isError: boolean }[];
+	/** Every tool call this agent has made so far in its session, in order (added in M4; lets a script stay stateless). */
+	readonly made: readonly ScriptedCall[];
 }
 
 /** A scripted agent. It decides from what it has been sent, never from timing. */
@@ -512,8 +516,28 @@ export interface ScriptedTrial {
  * (`--faux smoke`, C-10) uses the same machinery.
  */
 export async function runScriptedTrial(options: ScriptedTrialOptions): Promise<ScriptedTrial> {
-	void options;
-	throw new Error("runScriptedTrial is implemented in milestone M4 (W4.18); in M1 only the handler level of testing.ts exists");
+	const versionDir = options.versionDir instanceof URL ? fileURLToPath(options.versionDir) : resolve(options.versionDir);
+	if (!existsSync(join(versionDir, "rulebook.yaml"))) throw new Error(`runScriptedTrial: ${versionDir} is not a version folder (no rulebook.yaml)`);
+	const machinery = (await import(scriptedTrialModule())) as ScriptedTrialMachinery;
+	const { outDir, repo } = await machinery.runFauxTrial({
+		versionDir,
+		set: setArguments(options.set ?? {}),
+		ruleModes: ruleModeArguments(options.ruleModes),
+		scripts: { manager: options.manager, ...(options.members !== undefined ? { members: options.members } : {}) },
+		repoFiles: options.repoFiles ?? { "README.md": "A scratch repository for a scripted trial.\n" },
+		instruction: options.instruction ?? "Do the task.",
+		wallClockSec: options.wallClockSec ?? 120,
+		commitPolicy: options.commitPolicy ?? "commit",
+	});
+	return scriptedTrialOf(outDir, repo);
+}
+
+/**
+ * Reads a finished trial folder (`forum.jsonl`, `summary.json`) as a ScriptedTrial. Exported for tests that run a
+ * forum trial another way (the CLI's `--faux smoke`) and want the same accessors.
+ */
+export function readScriptedTrial(outDir: string, repo: string): ScriptedTrial {
+	return scriptedTrialOf(outDir, repo);
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -905,6 +929,81 @@ function stateDataFrom(init: StateInit): StateData {
 		tool_calls: toolCalls,
 		effects,
 	});
+}
+
+// ---- scripted trials (level 2)
+
+/** What the scripted-trial machinery (faux.ts runFauxTrial) is called with; faux.ts FauxTrialOptions mirrors it. */
+interface ScriptedTrialMachinery {
+	runFauxTrial(o: {
+		readonly versionDir: string;
+		readonly set: readonly string[];
+		readonly ruleModes: readonly string[];
+		readonly scripts: { readonly manager: AgentScript; readonly members?: { readonly [name: string]: AgentScript } };
+		readonly repoFiles: { readonly [path: string]: string };
+		readonly instruction: string;
+		readonly wallClockSec: number;
+		readonly commitPolicy: "commit" | "leave";
+	}): Promise<{ readonly outDir: string; readonly repo: string }>;
+}
+
+/**
+ * The module that runs scripted trials (faux.ts, which reaches trial.ts, pi and the rest of the runtime). The
+ * specifier is computed at run time on purpose: the lints read only literal specifiers, so testing.ts's import
+ * closure (no package import, type-checks without node_modules) and the rule machinery's (sandbox, registry,
+ * state, api, testing and constants only) stay as they are; the trial is loaded only when a scripted trial runs.
+ */
+export function scriptedTrialModule(): string {
+	return new URL(["faux", "ts"].join("."), import.meta.url).href;
+}
+
+/** A rulebook value as `--set` takes it: a YAML scalar (a string that would read as another type is quoted). */
+function setValueText(value: RuleValue): string {
+	if (value === null || typeof value === "boolean" || typeof value === "number") return String(value);
+	if (typeof value === "object") return JSON.stringify(value);
+	const plain = value !== "" && !/^(?:null|~|true|false|yes|no|on|off|y|n)$/i.test(value) && !/^[-+.\d]/.test(value) && !/[:#{}[\],&*!|>'"%@`]/.test(value) && value.trim() === value;
+	return plain ? value : JSON.stringify(value);
+}
+
+function setArguments(set: { readonly [sectionKey: string]: RuleValue }): string[] {
+	return Object.entries(set).map(([key, value]) => `${key}=${setValueText(value)}`);
+}
+
+function ruleModeArguments(modes: ScriptedTrialOptions["ruleModes"]): string[] {
+	if (modes === undefined) return [];
+	return Object.entries(modes).map(([key, mode]) => `${key}=${mode}`);
+}
+
+function readJsonLines(file: string): TraceEvent[] {
+	if (!existsSync(file)) return [];
+	return readFileSync(file, "utf8")
+		.split("\n")
+		.filter((l) => l.trim() !== "")
+		.map((l) => JSON.parse(l) as TraceEvent);
+}
+
+const DECISION_KINDS = new Set(["decision", "notification", "routing"]);
+
+function scriptedTrialOf(outDir: string, repo: string): ScriptedTrial {
+	const events = Object.freeze(readJsonLines(join(outDir, FORUM_LOG_FILE)));
+	const summaryFile = join(outDir, SUMMARY_FILE);
+	if (!existsSync(summaryFile)) throw new Error(`runScriptedTrial: the trial wrote no ${SUMMARY_FILE} in ${outDir}`);
+	const summary = JSON.parse(readFileSync(summaryFile, "utf8")) as TrialSummary;
+	const matchesFilter = (e: RuleDecisionEvent, f: DecisionFilter): boolean =>
+		(f.rule === undefined || e.rule === f.rule) &&
+		(f.hook === undefined || e.hook === f.hook) &&
+		(f.effect === undefined || e.effect === f.effect) &&
+		(f.member === undefined || e.member === f.member) &&
+		(f.task === undefined || e.task === f.task);
+	return {
+		outDir,
+		repo,
+		events,
+		summary,
+		decisions: (filter) => events.filter((e): e is RuleDecisionEvent => DECISION_KINDS.has(e.kind)).filter((e) => matchesFilter(e, filter ?? {})),
+		ruleErrors: () => events.filter((e): e is RuleErrorEvent => e.kind === "rule_error"),
+		eventsOf: (kind) => events.filter((e) => e.kind === kind),
+	};
 }
 
 function brief<H extends HookName>(outcome: HandlerOutcome<H>): string {

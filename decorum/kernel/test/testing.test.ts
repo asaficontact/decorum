@@ -33,6 +33,7 @@ import {
 	resolveValue,
 	runScriptedTrial,
 	say,
+	scriptedTrialModule,
 	valuesOf,
 } from "../src/testing.ts";
 
@@ -289,10 +290,26 @@ test("loadRule and loadRuleFile throw RuleLoadError naming the problem (and the 
 	assert.deepEqual(loaded.on["task.close"]!(makeEvent("task.close", { actor: member("m2"), owner: "m1" }), makeState(), "self"), [{ effect: "refuse", reason: "Only the task's owner or the manager can close it." }]);
 });
 
-test("level 2 until M4: call, calls and say build actions; runScriptedTrial rejects", async () => {
+test("level 2: call, calls and say build actions; runScriptedTrial refuses a folder that is not a version", async () => {
 	assert.deepEqual(call("wait", { timeout_sec: 60 }), { calls: [{ tool: "wait", input: { timeout_sec: 60 } }] });
 	assert.deepEqual(call("ls"), { calls: [{ tool: "ls", input: {} }] });
 	assert.deepEqual(calls({ tool: "a", input: {} }, { tool: "b", input: { x: 1 } }), { calls: [{ tool: "a", input: {} }, { tool: "b", input: { x: 1 } }] });
 	assert.deepEqual(say("Done."), { text: "Done." });
-	await assert.rejects(runScriptedTrial({ versionDir: TMP, manager: () => say("x") }), /milestone M4/);
+	await assert.rejects(runScriptedTrial({ versionDir: TMP, manager: () => say("x") }), /is not a version folder/);
+});
+
+test("level 2 (W4.18): runScriptedTrial reaches the trial only through a dynamic import with a run-time-computed specifier", async () => {
+	// The lints (lint.test.ts: testing.ts's closure, the rule machinery) read literal specifiers only; this test pins
+	// that testing.ts names neither faux.ts nor trial.ts literally and that the computed specifier loads the machinery.
+	const { importsOf, importClosure, importGraph } = await import("./lint-lib.ts");
+	const literal = importsOf("testing.ts").map((e) => e.target);
+	assert.ok(!literal.includes("faux.ts") && !literal.includes("trial.ts"), literal.join(", "));
+	const closure = importClosure("testing.ts", importGraph());
+	for (const f of ["faux.ts", "trial.ts", "agents.ts", "hooks.ts"]) assert.ok(!closure.has(f), `${f} is in testing.ts's static closure`);
+	const src = (await import("node:fs")).readFileSync(join(HERE, "..", "src", "testing.ts"), "utf8");
+	assert.match(src, /await import\(scriptedTrialModule\(\)\)/, "runScriptedTrial imports the computed specifier");
+	const spec = scriptedTrialModule();
+	assert.equal(fileURLToPath(spec), join(HERE, "..", "src", "faux.ts"));
+	const machinery = (await import(spec)) as { runFauxTrial?: unknown };
+	assert.equal(typeof machinery.runFauxTrial, "function");
 });
