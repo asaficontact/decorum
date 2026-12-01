@@ -25,6 +25,10 @@ file another stream owns. Spec references: 02 = 02-architecture.md, 03 = 03-rule
   `maxLiveWorkers`, `rt.rulebook` (legacy `Rulebook`: `budget.wall_clock_sec`, `budget.usd_per_trial`,
   `budget.max_live_workers`), `rt.o.authorityModel/workerModel/...Thinking`, `rt.authorityWakes`, `rt.evomas`,
   `manager_loop.authorityLoop`'s `single` early return, `prompts.ts AUTHORITY`.
+- **How a forum trial gets its version** (M3): `main.ts run --version-dir <dir>` (required in every mode) sets
+  `RuntimeOptions.versionDir`, which `trial.ts` keeps as `rt.versionDir` (e.g. `decorum/versions/v000-base`; in
+  the container `/installed-agent/decorum/version`). Tests pick the folder through `DECORUM_TEST_VERSION_DIR`
+  (`test/helpers.ts`). `loadForumVersion(rt.versionDir, ...)` (A) is called with that folder.
 - **New `ForumRuntime` fields** (`trial.ts`), inert today: `plan: PlanStore`, `requests: Requests`,
   `members: Map<string, MemberRecord>`, `trace: TraceLog` (no file until emit), `registry: ForumVersion | null`,
   `ruleModes: RuleModes` (`ENFORCE_ALL`), `stats: TrialStats` (`emptyStats()`).
