@@ -251,8 +251,10 @@ test("K-7 in a forum trial: the refused calls get the kernel's refusal and leave
 	};
 	let seen = "";
 	await runTrial(
-		{ "*": (t) => ((seen = t.seen), steps(t)) },
+		{ manager: (t) => ((seen = t.seen), steps(t)) },
 		{
+			// base-1 (v000-base): the manager reads and ends; no team is required
+			set: { "forum.team.min": 0 },
 			onRuntime: (r) => {
 				rt = r;
 				symlinkSync(r.o.outDir, join(r.o.repo, "trace-link"));
@@ -261,7 +263,7 @@ test("K-7 in a forum trial: the refused calls get the kernel's refusal and leave
 	);
 	assert.equal(seen.split(K7_REFUSAL).length - 1, 4, "four refusals");
 	assert.match(seen, /\bbase\b/, "README.md was read");
-	const events = [...rt!.forum.events, ...rt!.trace.events] as Array<{ kind: string; text?: string; rule?: string }>;
+	const events = readFileSync(join(rt!.o.outDir, "forum.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)) as Array<{ kind: string; text?: string; rule?: string }>;
 	assert.equal(events.filter((e) => e.kind === "note" && e.text?.startsWith("K-7: refused")).length, 4);
 	assert.equal(events.filter((e) => e.kind === "refusal" || e.kind === "decision").length, 0, "no decision row");
 });
@@ -290,9 +292,7 @@ test("shell-edit detection: a snapshot diff finds new, changed, re-changed and d
 });
 
 test("schema 2 forum trial: tool.result carries a bash call's changed files and edits.by_tool counts write, edit and shell edits; usage.update carries each response's cost", async () => {
-	// a version with no rule, so the lead agent may write; the trace started, so the agents' D paths run as schema 2
-	const ver = tempDir("decorum-ver-");
-	mkdirSync(join(ver, "rules"));
+	// base-1 (v000-base) with manager.edits: true, so the manager may write; forum mode writes schema 2
 	const raised: Array<{ hook: string; fields: Record<string, unknown> }> = [];
 	let rt: ForumRuntime | undefined;
 	const steps = [
@@ -311,12 +311,11 @@ test("schema 2 forum trial: tool.result carries a bash call's changed files and 
 		for (let i = 0; i < 400 && resultsRaised() < n; i++) await new Promise((r) => setTimeout(r, 5));
 	};
 	await runTrial(
-		{ "*": async (t) => (await settle(before[t.step] ?? 7), steps[t.step] ?? say("done")) },
+		{ manager: async (t) => (await settle(before[t.step] ?? 7), steps[t.step] ?? say("done")) },
 		{
-			extra: { versionDir: ver },
+			set: { "forum.manager.edits": true, "forum.team.min": 0 },
 			onRuntime: (r) => {
 				rt = r;
-				r.trace.emit(trialStartedEvent(r));
 				const orig = r.raise.bind(r);
 				(r as unknown as { raise: (h: string, f: Record<string, unknown>, a: unknown) => unknown }).raise = (hook, fields, at) => {
 					if (hook === "tool.result" || hook === "usage.update") {
@@ -342,9 +341,9 @@ test("schema 2 forum trial: tool.result carries a bash call's changed files and 
 	assert.deepEqual(results[1]!.paths, ["w.txt"]);
 	assert.match(String(results[6]!.output_head), /base/);
 	assert.equal(results[6]!.is_error, false);
-	assert.deepEqual((results[0]!.actor as { name: string }).name, "authority");
+	assert.deepEqual((results[0]!.actor as { name: string }).name, "manager");
 	const usage = raised.filter((r) => r.hook === "usage.update").map((r) => r.fields.delta_usd as number);
-	assert.equal(usage.length, rt!.agents.get("authority")!.usage.llmCalls);
+	assert.equal(usage.length, rt!.agents.get("manager")!.usage.llmCalls);
 	assert.ok(usage.every((d) => d > 0));
 	assert.deepEqual(rt!.errors, []);
 });

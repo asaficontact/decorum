@@ -9,8 +9,8 @@ const MAIN = join(import.meta.dirname, "..", "src", "main.ts");
 
 /** v000-base (base-1): the default version from M4 (W4.14). */
 const V = join(import.meta.dirname, "..", "..", "versions", "v000-base");
-/** v000-base0 (base-0 format): TRANSITIONAL, until the integrator deletes it; only the legacy-path tests use it. */
-const V0 = join(import.meta.dirname, "..", "..", "versions", "v000-base0");
+/** A rulebook in the base-0 format of M1 to M3 (v000-base0's, deleted at M4 W4.14): every command refuses it. */
+const BASE0_RULEBOOK_YAML = "name: base-0\nvisibility: all\nposting: all\nworkspace: shared\nclosing: self\nauthority: manager\nbudget:\n  usd_per_trial: 10\n";
 
 /** A copy of v000-base with `<name>` replaced (or added) by `text`; `null` deletes the file. */
 function versionWith(changes: Record<string, string | null>, from = V): string {
@@ -62,29 +62,37 @@ test("an unknown model, a bad rulebook and a missing flag exit 2 with the reason
 	assert.match(noWorker.err, /--member-model \(or --worker-model\) is required in forum mode/);
 });
 
-test("--faux smoke runs a whole forum trial from the command line and writes the trace", () => {
+test("--faux smoke runs a whole forum v2 trial (base-1) from the command line and writes a schema 2 trace", () => {
 	const repo = gitRepo();
 	const out = tempDir();
 	const r = cli(["run", "--version-dir", V, "--instruction", "Write smoke files.", "--repo", repo, "--out", out, "--work-dir", tempDir(), "--faux", "smoke"]);
 	assert.equal(r.code, 0, r.err);
 	for (const f of ["forum.jsonl", "summary.json", "runtime.log"]) assert.ok(existsSync(join(out, f)), f);
 	const s = JSON.parse(readFileSync(join(out, "summary.json"), "utf8"));
-	assert.equal(s.end_reason, "authority_done");
-	assert.equal(s.agents.length, 4);
-	assert.match(gitOut(repo, "ls-files"), /DECORUM_SMOKE_w1.md/);
+	assert.equal(s.schema_version, 2);
+	assert.equal(s.end_reason, "manager_done");
+	assert.equal(s.valid, true);
+	assert.equal(s.version.name, "v000-base");
+	assert.deepEqual(s.members.map((m: { name: string }) => m.name), ["m1", "m2", "m3"], "base-1's team.min is 3: three members, named m1, m2, ...");
+	assert.ok(s.members.every((m: { spawned_by: unknown }) => typeof m.spawned_by === "string"), "each member names the manager's tool call that spawned it");
+	const files = gitOut(repo, "ls-files");
+	for (const k of ["K1", "K2", "K3"]) assert.match(files, new RegExp(`DECORUM_SMOKE_${k}\\.md`));
 });
 
-test("--min-workers, --max-workers, --max-live-workers and --budget-usd set the rulebook's budget for the run", () => {
+test("--min-workers, --max-workers, --max-live-workers and --budget-usd are --set aliases in forum mode (R-25): the resolved rulebook and rulebook_overrides carry them", () => {
 	const repo = gitRepo();
 	const out = tempDir();
 	const r = cli(["run", "--version-dir", V, "--instruction", "Write smoke files.", "--repo", repo, "--out", out, "--work-dir", tempDir(), "--faux", "smoke",
 		"--min-workers", "2", "--max-workers", "3", "--max-live-workers", "2", "--budget-usd", "4"]);
 	assert.equal(r.code, 0, r.err);
 	const s = JSON.parse(readFileSync(join(out, "summary.json"), "utf8"));
-	assert.equal(s.rulebook.budget.min_workers_total, 2);
-	assert.equal(s.rulebook.budget.max_workers_total, 3);
-	assert.equal(s.rulebook.budget.max_live_workers, 2);
-	assert.equal(s.rulebook.budget.usd_per_trial, 4);
+	assert.equal(s.rulebook.forum["team.min"], 2);
+	assert.equal(s.rulebook.forum["team.max"], 3);
+	assert.equal(s.rulebook.forum["team.max_live"], 2);
+	assert.equal(s.rulebook.limits.usd_per_trial, 4);
+	assert.deepEqual(s.rulebook_overrides, { "forum.team.min": 2, "forum.team.max": 3, "forum.team.max_live": 2, "limits.usd_per_trial": 4 });
+	assert.equal(s.end_reason, "manager_done");
+	assert.ok(s.peak_live_members <= 2, `team.max_live 2 holds: peak ${s.peak_live_members}`);
 	const base = ["run", "--version-dir", V, "--instruction", "x", "--repo", gitRepo(), "--out", tempDir(), "--work-dir", tempDir(), "--faux", "smoke"];
 	const flipped = cli([...base, "--min-workers", "5", "--max-workers", "2"]);
 	assert.equal(flipped.code, 2);
@@ -213,14 +221,14 @@ const rule: RuleFactory = ({ allow }) => ({
 export default rule;
 ${o.tail ?? ""}`;
 
-test("rulebook check: v000-base (base-1) passes with the kernel options (exit 0); v000-base0's legacy format is refused", () => {
+test("rulebook check: v000-base (base-1) passes with the kernel options (exit 0); a rulebook in the base-0 format of M1 to M3 is refused", () => {
 	const r = cli(["rulebook", "check", "--version-dir", V]);
 	assert.equal(r.code, 0, r.err);
 	assert.match(r.out, /ok: 19 rules \(manager\.edits, .*, trial\.end\), rulebook "base-1", 2 thread types, 4 role cards \(implementer, investigator, reviewer, tester\), rule mode enforce/);
 	const modes = cli(["rulebook", "check", "--version-dir", V, "--rule-mode", "task.close=describe_only", "--set", "forum.team.max=4"]);
 	assert.equal(modes.code, 0, modes.err);
 	assert.match(modes.out, /rule mode per_rule/);
-	const legacy = cli(["rulebook", "check", "--version-dir", V0]);
+	const legacy = cli(["rulebook", "check", "--version-dir", versionWith({ "rulebook.yaml": BASE0_RULEBOOK_YAML })]);
 	assert.equal(legacy.code, 2);
 	assert.match(legacy.err, /unknown top-level section "visibility" \(R-17\)/);
 });
@@ -336,27 +344,10 @@ test("W3.1: the trial runs the version folder's rulebook.yaml and its rules", ()
 	assert.equal(r.code, 0, r.err);
 	const s = JSON.parse(readFileSync(join(out, "summary.json"), "utf8"));
 	assert.equal(s.rulebook.name, "base-1-two");
-	assert.equal(s.rulebook.budget.max_live_workers, 2);
+	assert.equal(s.rulebook.forum["team.max_live"], 2);
+	assert.deepEqual(s.rulebook_overrides, {}, "a value from the version's rulebook.yaml is not an override");
+	assert.ok(s.peak_live_members <= 2, `team.max_live 2 holds: peak ${s.peak_live_members}`);
 	assert.match(readFileSync(join(out, "runtime.log"), "utf8"), new RegExp(`version: ${dir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\(19 rules`));
-});
-
-test("TRANSITIONAL (until v000-base0 is deleted): a base-0-format version still runs the comparison modes with base-0; --set and rule modes are refused for it", async () => {
-	const { BASE_RULEBOOK } = await import("../src/rulebook.ts");
-	const out = tempDir();
-	const r = cli(smokeArgs(V0, out, "single"));
-	assert.equal(r.code, 0, r.err);
-	assert.deepEqual(JSON.parse(readFileSync(join(out, "summary.json"), "utf8")).rulebook, BASE_RULEBOOK, "the pinned goldens' rulebook");
-	const set = cli([...smokeArgs(V0, tempDir(), "single"), "--set", "forum.thread.read=all"]);
-	assert.equal(set.code, 2);
-	assert.match(set.err, /--set needs a section 6\.1 rulebook/);
-	const flagOut = tempDir();
-	const flags = cli([...smokeArgs(V0, flagOut, "single"), "--max-workers", "4", "--set", "forum.team.max_live=2"]);
-	assert.equal(flags.code, 0, flags.err);
-	const budget = JSON.parse(readFileSync(join(flagOut, "summary.json"), "utf8")).rulebook.budget;
-	assert.equal(budget.max_workers_total, 4);
-	assert.equal(budget.max_live_workers, 2);
-	const mode = cli([...smokeArgs(V0, tempDir(), "forum"), "--rule-mode", "all=describe_only"]);
-	assert.equal(mode.code, 2);
 });
 
 // ---------- main.ts hash (W3.1; contracts/cli.md section 4) ----------

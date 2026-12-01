@@ -10,7 +10,8 @@ import type { Context } from "@earendil-works/pi-ai";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { ForumRuntime } from "../src/trial.ts";
 import { ManualScheduler } from "../src/scheduler.ts";
-import { call, runTrial, say } from "./helpers.ts";
+import { post } from "../src/tools/actions.ts";
+import { call, plan, planTask, runTrial, say } from "./helpers.ts";
 import "./isolate-git.ts";
 
 /** An agent's pi session, from the runtime's private table: the only way to act in the gaps between pi's events. */
@@ -74,3 +75,177 @@ test("compaction is counted as a model call, with its cost", { timeout: 60_000 }
 	near(summary.cost_usd, a.usage.costUsd, "the trial's cost");
 });
 
+
+// ---------------------------------------------------------------------------------------------------------
+// Forum v2 (base-1) successors of the base-0 forum invariants (W4.22; the base-0 versions were parked by stream C
+// in invariants-forum.test.ts.pending): steer reclaim, no lost wake, price-table fallback.
+// ---------------------------------------------------------------------------------------------------------
+
+/** Every forum v2 trial here: base-1 with no minimum team, on a scheduler that never advances. */
+const V2 = { set: { "forum.team.min": 0 } as const, extra: { scheduler: new ManualScheduler() } };
+
+/** The schema 2 summary fields these tests read. */
+interface Usage2 {
+	session_file: string | null;
+	usage: { costUsd: number };
+}
+const v2Agents = (s: unknown): Usage2[] => {
+	const x = s as { manager: Usage2; members: Usage2[] };
+	return [x.manager, ...x.members];
+};
+
+test("steer reclaim (forum v2): a message steered to a busy agent that pi never delivered goes back to its inbox", { timeout: 60_000 }, async () => {
+	// (a) A post steered to the manager while it is in a model call, which then calls wait before pi's next steering
+	// check: wait takes the post back from pi's queue and returns it at once.
+	{
+		let inCall!: () => void;
+		const managerInCall = new Promise<void>((r) => (inCall = r));
+		let steered!: () => void;
+		const postSteered = new Promise<void>((r) => (steered = r));
+		let firstWait: string | null = null;
+		let seenAtEnd = "";
+		const { summary } = await runTrial(
+			{
+				manager: async ({ step, seen, ctx }) => {
+					if (step === 0) return call("submit_plan", plan([planTask("m1")], ["m1"]));
+					if (step === 1) {
+						// hold this model call open until m1's post has been routed to the manager, which is busy
+						inCall();
+						await postSteered;
+						return call("wait", { timeout_sec: 30 });
+					}
+					firstWait ??= toolResults(ctx, "wait")[0] ?? "";
+					if (!seen.includes("[K1] closed by m1")) return call("wait", { timeout_sec: 30 });
+					seenAtEnd = seen;
+					return say("done");
+				},
+				m1: async ({ seen, made }) => {
+					if (!seen.includes("[brief] Task K1")) return say("no task yet");
+					if (!(made ?? []).some((c) => c.tool === "post")) {
+						await managerInCall;
+						return call("post", { thread: "T1", text: "@manager hello from m1" });
+					}
+					if (!(made ?? []).some((c) => c.tool === "close_task")) return call("close_task", { task: "K1", summary: "posted", evidence: "$ echo posted\nposted" });
+					return say("ok");
+				},
+			},
+			{
+				...V2,
+				// post() emits the event (this subscriber) and then routes it, steering it into the busy manager, in
+				// the same synchronous call; the held model call resumes only after that
+				onRuntime: (rt) => rt.trace.subscribe((ev) => ev.kind === "post" && (ev as { post: { author: string } }).post.author === "m1" && steered()),
+			},
+		);
+		assert.equal((summary as unknown as { end_reason: string }).end_reason, "manager_done");
+		assert.match(firstWait ?? "", /m1: @manager hello from m1/, `the first wait returns the steered post: ${firstWait}`);
+		assert.equal(seenAtEnd.match(/hello from m1/g)?.length, 1, "the manager gets the post once, not again from pi's queue");
+	}
+
+	// (b) A post steered to a member after pi's last steering check of its run (pi is settling): the kernel takes it
+	// back when the run ends, so the member is prompted with it instead of idling with it unread (with
+	// member.idle_turns 1 an unread post would leave the task stalled).
+	{
+		let runtime!: ForumRuntime;
+		let injected = false;
+		const { summary, repo } = await runTrial(
+			{
+				manager: ({ step, seen }) => {
+					if (step === 0) return call("submit_plan", plan([planTask("m1")], ["m1"]));
+					if (!/\[K1\] (closed by|m1 stopped without closing)/.test(seen)) return call("wait", { timeout_sec: 30 });
+					return say("done");
+				},
+				m1: ({ step, seen, made }) => {
+					if (step === 0) {
+						sessionOf(runtime, "m1").subscribe((ev) => {
+							if (ev.type !== "agent_settled" || injected) return;
+							injected = true;
+							post(runtime, "manager", { thread: "T1", text: "@m1 also write c.txt" });
+						});
+						return say("Thinking.");
+					}
+					assert.match(seen, /manager: @m1 also write c\.txt/);
+					if (!(made ?? []).some((c) => c.tool === "write")) return call("write", { path: "c.txt", content: "c\n" });
+					if (!(made ?? []).some((c) => c.tool === "close_task")) return call("close_task", { task: "K1", summary: "wrote c.txt", evidence: "$ cat c.txt\nc" });
+					return say("ok");
+				},
+			},
+			{ ...V2, set: { ...V2.set, "forum.member.idle_turns": 1 }, onRuntime: (rt) => (runtime = rt) },
+		);
+		assert.ok(injected, "the post was made while m1's run was settling");
+		assert.equal((summary as unknown as { end_reason: string }).end_reason, "manager_done");
+		assert.equal(runtime.plan.task("K1").state, "closed", "m1 read the post and did the work");
+		assert.ok(existsSync(join(repo, "c.txt")));
+	}
+});
+
+test("no lost wake (forum v2): a post that reaches a member between its close_task and the end of its loop wakes it", { timeout: 60_000 }, async () => {
+	let runtime!: ForumRuntime;
+	let injected = false;
+	let managerWaits = 0;
+	const { summary, repo } = await runTrial(
+		{
+			manager: ({ step, seen }) => {
+				if (step === 0) return call("submit_plan", plan([planTask("m1")], ["m1"]));
+				// with no task in progress the manager's wait returns at once; a member never woken never posts
+				if (!seen.includes("m1: @manager wrote b.txt") && ++managerWaits < 200) return call("wait", { timeout_sec: 30 });
+				return say("done");
+			},
+			m1: ({ step, seen, made }) => {
+				if (step === 0) {
+					// After pi settles, the run's end empties pi's queue (queue_update): m1 has closed K1 and its loop has
+					// not ended yet. The manager's post lands exactly there.
+					let settledRun = false;
+					sessionOf(runtime, "m1").subscribe((ev) => {
+						if (ev.type === "agent_settled") settledRun = true;
+						else if (ev.type === "queue_update" && settledRun && !injected && runtime.plan.task("K1").state === "closed") {
+							injected = true;
+							post(runtime, "manager", { thread: "T1", text: "@m1 one more: write b.txt" });
+						}
+					});
+					return call("close_task", { task: "K1", summary: "first", evidence: "$ true\nok" });
+				}
+				if (!seen.includes("manager: @m1 one more: write b.txt")) return say("ok");
+				if (!(made ?? []).some((c) => c.tool === "write")) return call("write", { path: "b.txt", content: "b\n" });
+				if (!(made ?? []).some((c) => c.tool === "post")) return call("post", { thread: "T1", text: "@manager wrote b.txt" });
+				return say("ok");
+			},
+		},
+		{ ...V2, onRuntime: (rt) => (runtime = rt) },
+	);
+	assert.ok(injected, "the post was made between m1's close_task and the end of its loop");
+	assert.equal((summary as unknown as { end_reason: string }).end_reason, "manager_done");
+	assert.ok(existsSync(join(repo, "b.txt")), "m1 was woken by the post and did the work");
+	assert.ok(managerWaits < 200, "the manager heard back from m1");
+});
+
+test("price-table fallback (forum v2): a provider that reports tokens but no cost is priced from the model's table", { timeout: 60_000 }, async () => {
+	const { summary, outDir } = await runTrial(
+		{
+			manager: ({ step, seen }) => {
+				if (step === 0) return call("submit_plan", plan([planTask("m1")], ["m1"]));
+				if (!seen.includes("[K1] closed by m1")) return call("wait", { timeout_sec: 30 });
+				return say("done");
+			},
+			m1: ({ step }) =>
+				step === 0 ? call("write", { path: "a.txt", content: "a\n" }) : step === 1 ? call("close_task", { task: "K1", summary: "wrote a.txt", evidence: "$ cat a.txt\na" }) : say("ok"),
+		},
+		{ ...V2, cost: PRICES },
+	);
+	let total = 0;
+	const agents = v2Agents(summary);
+	assert.equal(agents.length, 2, "the manager and m1");
+	for (const a of agents) {
+		const usage = sessionUsage(outDir, a.session_file!);
+		assert.ok(usage.length > 0);
+		for (const u of usage) {
+			assert.equal(u.cost.total, 0, "the provider reports no cost");
+			assert.ok(u.input + u.output > 0, "but does report tokens");
+		}
+		const expected = usage.reduce((s, u) => s + priced(u), 0);
+		assert.ok(expected > 0);
+		assert.ok(usage.some((u) => u.cacheRead > 0) && usage.some((u) => u.cacheWrite > 0), "every price in the table is used");
+		near(a.usage.costUsd, expected, `${a.session_file}: the cost from the price table`);
+		total += expected;
+	}
+	near((summary as unknown as { cost_usd: number }).cost_usd, total, "the trial's cost");
+});

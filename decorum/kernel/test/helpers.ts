@@ -20,18 +20,12 @@ import { BASE_RULEBOOK } from "../src/rulebook.ts";
 import type { Mode, RuntimeOptions } from "../src/trial.ts";
 import { ForumRuntime } from "../src/trial.ts";
 
-/** v000-base0, the version folder every scripted trial runs unless a test names another. */
-export const V0_DIR = join(import.meta.dirname, "..", "..", "versions", "v000-base0");
-
 /**
  * Test-only injection of the version folder (the kernel reads no environment variable for it; main.ts takes
- * `--version-dir`): runTrial passes `versionDir` = this variable, else v000-base0. The mutation test sets it in the
- * child test process it runs against a mutated copy of the version (test/mutation.test.ts, Q-M1-8).
+ * `--version-dir`): runTrial and the forum v2 scripted trials pass `versionDir` = this variable, else v000-base. The
+ * mutation test sets it in the child test process it runs against a mutated copy of the version (Q-M4-15).
  */
 export const TEST_VERSION_DIR_ENV = "DECORUM_TEST_VERSION_DIR";
-export function testVersionDir(): string {
-	return process.env[TEST_VERSION_DIR_ENV] || V0_DIR;
-}
 
 /** v000-base (base-1), the forum v2 version folder the M4 scripted-trial tests run. */
 export const BASE_DIR = join(import.meta.dirname, "..", "..", "versions", "v000-base");
@@ -158,13 +152,13 @@ export async function runTrial(
 	const rulebook: Rulebook = { ...BASE_RULEBOOK, ...opts.rulebook, budget: { ...BASE_RULEBOOK.budget, min_workers_total: 0, ...opts.rulebook?.budget } };
 	// Forum v2 fields (`set`, `ruleModes`, `managerModel`/`memberModel`; src/faux.ts scriptedRuntimeOptions names the
 	// same seam) ride along untyped until trial.ts declares them; an unknown field is ignored.
+	// The comparison modes keep their own names (B-8, C-12): their agents run on the faux models `authority` and
+	// `worker`; only forum mode gets `manager` and `member` (D-5).
+	const forum = (opts.mode ?? "forum") === "forum";
 	const v2 = {
 		set: Object.entries(opts.set ?? {}).map(([k, v]) => `${k}=${v === null || typeof v !== "object" ? String(v) : JSON.stringify(v)}`),
 		ruleModes: Object.entries(opts.ruleModes ?? {}).map(([k, m]) => `${k}=${m}`),
-		managerModel: manager,
-		memberModel: member,
-		managerThinking: "off",
-		memberThinking: "off",
+		...(forum ? { managerModel: manager, memberModel: member, managerThinking: "off", memberThinking: "off" } : {}),
 	};
 	const runtime = new ForumRuntime({
 		...v2,
@@ -173,7 +167,7 @@ export async function runTrial(
 		outDir,
 		mode: opts.mode ?? "forum",
 		rulebook,
-		versionDir: testVersionDir(),
+		versionDir: baseVersionDir(),
 		modelRuntime: rt,
 		authorityModel: authority,
 		workerModel: worker,

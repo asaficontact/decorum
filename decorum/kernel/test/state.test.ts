@@ -5,8 +5,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { RulebookView } from "../src/api.ts";
-import { bashExitCode } from "../src/hooks.ts";
+import { currentBrief } from "../src/faux.ts";
+import { bashExitCode, forumHookHost } from "../src/hooks.ts";
+import { liveMembers } from "../src/member_loop.ts";
+import { ManualScheduler } from "../src/scheduler.ts";
 import { buildStateData, stateViewFromData } from "../src/state.ts";
+import type { ForumRuntime } from "../src/trial.ts";
+import type { Policy } from "./helpers.ts";
+import { call, plan, planTask, runTrial, say } from "./helpers.ts";
 
 const view: RulebookView = { name: "t", description: "", limits: { usd_per_trial: 10, wall_clock_sec: 600 }, forum: { "team.max": 6 }, thread_types: {}, norms: "" };
 const start = Date.parse("2026-12-02T12:00:00.000Z");
@@ -71,4 +77,61 @@ test("a bash call's exit code is read from pi's result text (pi reports no struc
 	assert.equal(bashExitCode(true, res("Command exited with code 127\n")), 127);
 	assert.equal(bashExitCode(true, res("Command timed out after 30 seconds")), null);
 	assert.equal(bashExitCode(true, null), null);
+});
+
+// The forum v2 successor of the base-0 state-forum test (W4.22): during a whole base-1 trial, at every model call and
+// every trace event, the state view the rules read agrees with the kernel: its live members (working or waiting)
+// are member_loop.ts liveMembers(), its members are the kernel's member records, its tasks the plan's, and the
+// live cap the rule enforces (team.max_live: 2) holds in the view.
+test("during a trial, the state view's members, live members and tasks equal the kernel's, at every model call and trace event", async () => {
+	let rt: ForumRuntime | null = null;
+	const samples: Array<{ live: number; liveMembers: number; members: string; kernelMembers: string; tasks: string; kernelTasks: string }> = [];
+	const sample = () => {
+		if (rt === null) return;
+		const data = forumHookHost(rt).stateData({ decisions: [], effects: new Map(), usageByTask: new Map() });
+		const states = Object.values(data.members).map((m) => m.state);
+		samples.push({
+			live: states.filter((s) => s === "working" || s === "waiting").length,
+			liveMembers: liveMembers(rt),
+			members: Object.entries(data.members).map(([n, m]) => `${n}:${m.state}`).sort().join(","),
+			kernelMembers: [...rt.members.values()].map((m) => `${m.name}:${m.state}`).sort().join(","),
+			tasks: Object.entries(data.plan.tasks).map(([id, t]) => `${id}:${t.state}`).sort().join(","),
+			kernelTasks: [...rt.plan.tasks.values()].map((t) => `${t.id}:${t.state}`).sort().join(","),
+		});
+	};
+	const member: Policy = ({ seen, made }) => {
+		sample();
+		const brief = currentBrief(seen);
+		if (brief === null) return say("no task yet");
+		if (!(made ?? []).some((c) => c.tool === "close_task" && c.input.task === brief.task)) return call("close_task", { task: brief.task, summary: "done", evidence: "$ true\nok" });
+		return say("ok");
+	};
+	const { summary } = await runTrial(
+		{
+			manager: ({ step, seen }) => {
+				sample();
+				if (step === 0) return call("submit_plan", plan([planTask("m1"), planTask("m2"), planTask("m3")], ["m1", "m2", "m3"]));
+				if (!["K1", "K2", "K3"].every((k) => seen.includes(`[${k}] closed by`))) return call("wait", { timeout_sec: 30 });
+				return say("done");
+			},
+			m1: member,
+			m2: member,
+			m3: member,
+		},
+		{ set: { "forum.team.min": 0, "forum.team.max_live": 2 }, extra: { scheduler: new ManualScheduler() }, onRuntime: (r) => {
+			rt = r;
+			r.trace.subscribe(() => sample());
+		} },
+	);
+	assert.equal((summary as unknown as { end_reason: string }).end_reason, "manager_done");
+	assert.ok(samples.length > 10);
+	for (const s of samples) {
+		assert.equal(s.live, s.liveMembers, JSON.stringify(s));
+		assert.equal(s.members, s.kernelMembers, JSON.stringify(s));
+		assert.equal(s.tasks, s.kernelTasks, JSON.stringify(s));
+		assert.ok(s.live <= 2, `team.max_live 2 holds in the view: ${JSON.stringify(s)}`);
+	}
+	const seen = new Set(samples.flatMap((s) => s.members.split(",").map((x) => x.split(":")[1])));
+	for (const state of ["unspawned", "working", "idle"]) assert.ok(seen.has(state), `${state} was sampled: ${[...seen]}`);
+	assert.ok(samples.some((s) => s.live === 2), "two members were live at once");
 });
