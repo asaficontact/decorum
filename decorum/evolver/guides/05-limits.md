@@ -52,6 +52,13 @@ One task in progress per member; task closes are routed to the manager; the plan
 the manager approves requests; the manager wake limit. No rulebook changes these (guide 01). The search space of
 this phase is therefore manager-led forums: say so in any account of a result.
 
+## Built-in tests pin some base values
+
+Your child carries copies of the built-in rule tests, and a few of them assert base values read from the version's
+own `rulebook.yaml`. So a values-only change such as `forum.thread.read: participants`, `forum.task.close: evidence`
+or `work.thread.tools: no_edit` fails gate step 7 although no rule changed. Guide 02, "Value changes that trip a
+built-in test", lists the six cases, the placements that pass, and how to update a copied test (a rule change).
+
 ## Asking for a hook
 
 When the rule you want cannot be written with the hooks, event fields, state fields and effects that exist, do not

@@ -17,4 +17,9 @@ if [ -z "$py" ]; then
   case "$py" in *' '*) py="" ;; esac   # an `env` line names no interpreter path
 fi
 [ -n "$py" ] && [ -x "$py" ] || { echo "pier-launch: cannot find the Python Pier runs in: set DECORUM_PIER_PYTHON" >&2; exit 2; }
-exec "$py" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/decorum_pier/launch.py" "$@"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Load decorum_pier (and so the kernel it stages, found from the package's own path) from THIS tree, not from wherever
+# Pier's tool environment was installed with --with-editable: an editable install of another checkout would otherwise
+# ship that checkout's kernel into the trial.
+export PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}"
+exec "$py" "$here/decorum_pier/launch.py" "$@"

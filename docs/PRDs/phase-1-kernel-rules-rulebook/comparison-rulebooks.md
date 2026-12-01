@@ -127,7 +127,7 @@ also edits the test, which makes it a rule-file change. Each single value change
 | `thread_types.general.task.close: evidence` or `manager` | the same |
 | `forum.thread.read: participants` | `thread.read.test.ts`: scope, a thread type's value overrides the forum value |
 | `thread_types.general.thread.read: participants` | the same |
-| `thread_types.general.thread.create: request` | `thread.create.test.ts`: scope, the value is resolved with the requested type |
+| `thread_types.general.thread.create`: any value but `open`, `manager` included (the test sets `forum.thread.create: open` and asserts `general` inherits it; corrected 2026-12-01) | `thread.create.test.ts`: scope, the value is resolved with the requested type |
 | `thread_types.work.thread.tools: no_edit` | `thread.tools.test.ts`: scope, the value of the current task's thread type |
 
 Every other single change tried passed: each other enum value of every forum key and one other value of each
@@ -136,3 +136,5 @@ integer key, and the values of `thread.join`, `thread.notify`, `thread.tools`, `
 kernel and `v000-base` are locked, so this is recorded rather than fixed. A `c-hand` that needs one of these values
 can set it under the thread type where the test does not look (as `c-star` does for `thread.read`), or remove the
 type.
+The Evolver's guides carry the same table with the placements that pass the gate instead and the test-edit route
+(`decorum/evolver/guides/02-writing-a-rule.md`, "Value changes that trip a built-in test").
