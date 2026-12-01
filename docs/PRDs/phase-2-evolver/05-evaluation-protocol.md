@@ -392,8 +392,9 @@ exist, and each is quoted with its label wherever the MDE is stated:
   effects** (a logit shift with a per-task spread of 1.0 on the logit scale): 13.4 and 15.9, quoted as about 13
   and about 16. With no effect, the share of intervals that exclude zero in either direction is 7.3% and 5.8%
   (sparse runs: 7.95% and 5.45%; pooled 7.6% and 5.6%); the share above zero is 3.5% and 2.75% (4.05% and 2.3%;
-  pooled 3.8% and 2.5%). The full design therefore exceeds the 6% calibration bound of `07` Q-E2-22; the owner
-  decides (`docs/PRDs/status/handover/owner-decision-mde-calibration.md`).
+  pooled 3.8% and 2.5%). This exceeds the design figure of 6%; the owner decided (O-3, 2026-12-01) to keep this
+  percentile bootstrap and state its measured calibration: `07` Q-E2-22 now bounds the null rate at 9% two-sided
+  and 5% above zero (`docs/PRDs/status/handover/owner-decision-mde-calibration.md`).
 
 Rules of reporting:
 

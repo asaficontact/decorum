@@ -1,6 +1,7 @@
 # Owner decision: calibration of the test interval (Q-E2-22)
 
-Status: open; needed before signature 2 of the pre-registration (05 section 18). Raised by step E2 (WE2.11).
+Status: **decided 2026-12-01 by the owner: option A** (keep the pre-registered percentile bootstrap; 07 Q-E2-22 bounds the
+null rate at 9% two-sided and 5% above zero). Raised by step E2 (WE2.11).
 
 ## The finding
 
