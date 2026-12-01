@@ -29,6 +29,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -944,18 +945,23 @@ class Evaluation:
         return f"attempt-{attempt}-{kind}-{next(r for r in range(1, len(used) + 2) if r not in used)}"
 
     def reconcile(self) -> None:
-        """--resume: account for the runs results.json holds, then collect the finished runs it lacks (cli.md 5.4)."""
+        """--resume: account for the runs results.json holds, then collect the finished runs it lacks (cli.md 5.4).
+
+        A task's runs in an attempt are its trial folders in job order (first or resume job, then retry rounds).
+        The recorded trial's folder and every run before it (the runs a retry replaced, and runs killed before
+        they finished) are accounted for; a finished run after it is one whose rewrite a kill prevented.
+        """
         self.models_known = any(a["trials"] for a in self.results["attempts"])
         for a in self.results["attempts"]:
-            for t in a["trials"]:
-                self.check_summary(read_dict(Path(t["trial_dir"]) / "summary.json"), t["trial_dir"])
             runs: dict[str, list[Path]] = {}
             for job in self.jobs_of(a["attempt"]):
-                for task, p in finished_trials(job, job_ended=False):
+                for task, p in trial_folders(job):
                     runs.setdefault(task, []).append(p)
-            recorded = {t["task"]: 1 + t["infra_retries"] for t in a["trials"]}
-            for task, paths in runs.items():
-                self.accounted.update(paths[:recorded.get(task, 0)])
+            for t in a["trials"]:
+                self.check_summary(read_dict(Path(t["trial_dir"]) / "summary.json"), t["trial_dir"])
+                paths, recorded = runs.get(t["task"], []), Path(t["trial_dir"]).parents[1]
+                if recorded in paths:
+                    self.accounted.update(paths[:paths.index(recorded) + 1])
             for job in self.jobs_of(a["attempt"]):
                 self.sweep(a["attempt"], job, job_ended=False)
 
@@ -978,22 +984,27 @@ class Evaluation:
 
     # ------------------------------------------------------------------------------------------ running
 
-    def plan(self, attempt: int, prime_resumed: bool) -> tuple[str, list[str], bool] | None:
-        """The next job of an attempt: (job name, tasks, prime resume?), or None when the attempt is complete."""
+    def plan(self, attempt: int, may_prime_resume: bool) -> tuple[str, list[str], bool] | None:
+        """The next job of an attempt: (job name, tasks, Prime resume?), or None when the attempt is complete.
+
+        Missing tasks go to a resume job, infra_error trials awaiting a retry to a retry job (cli.md 5.4). On Prime,
+        the first job of a resumed attempt is instead the runner's own resume of the attempt's last job (7.4), which
+        continues its unfinished trials in place; anything still missing after it gets the usual jobs.
+        """
         entry = self.entry(attempt)
         if entry is None:
             return f"attempt-{attempt}", self.call.tasks, False
         have = {t["task"]: t for t in entry["trials"]}
         missing = [t for t in self.call.tasks if t not in have]
+        pending = [t for t in self.call.tasks if t in have and self.pending_retry(have[t])]
+        if not missing and not pending:
+            return None
+        jobs = self.jobs_of(attempt)
+        if may_prime_resume and jobs and (jobs[-1] / "config.json").exists():
+            return jobs[-1].name, missing + pending, True
         if missing:
-            last = self.jobs_of(attempt)[-1:] if self.call.backend == "prime" and not prime_resumed else []
-            if last and (last[0] / "config.json").exists():
-                return last[0].name, missing, True
             return self.next_job_name(attempt, "resume"), missing, False
-        pending = [t for t in self.call.tasks if self.pending_retry(have[t])]
-        if pending:
-            return self.next_job_name(attempt, "retry"), pending, False
-        return None
+        return self.next_job_name(attempt, "retry"), pending, False
 
     def start(self, attempt: int, job: str, tasks: list[str], prime_resume: bool) -> FauxJob | LauncherJob:
         if self.entry(attempt) is None:
@@ -1030,9 +1041,9 @@ class Evaluation:
             job.stop()
 
     def run_attempt(self, attempt: int) -> None:
-        prime_resumed = False
+        may_prime_resume = self.call.backend == "prime" and self.call.resume
         while True:
-            planned = self.plan(attempt, prime_resumed)
+            planned = self.plan(attempt, may_prime_resume)
             if planned is None:
                 self.entry(attempt)["complete"] = True
                 self.write()
@@ -1040,7 +1051,7 @@ class Evaluation:
             if self.check_caps():
                 return
             name, tasks, prime_resume = planned
-            prime_resumed = prime_resumed or prime_resume
+            may_prime_resume = False
             job = self.start(attempt, name, tasks, prime_resume)
             collected = self.watch(attempt, job)
             if self.stopped:
@@ -1134,7 +1145,7 @@ def dry_run(call: Call, log: Log) -> int:
             return 0
         ev.reconcile()
     for attempt in range(1, call.attempts + 1):
-        planned = ev.plan(attempt, prime_resumed=False)
+        planned = ev.plan(attempt, may_prime_resume=call.backend == "prime" and call.resume)
         if planned is None:
             continue
         job, tasks, prime_resume = planned
@@ -1177,6 +1188,9 @@ def evaluate(argv: list[str]) -> int:
         return 2
     except (Crash, Terminated) as e:
         log(f"crash: {e}" if isinstance(e, Crash) else f"terminated by {e}")
+        return 1
+    except Exception:  # any other failure is a crash too (cli.md 5): logged, exit 1
+        log(f"crash:\n{traceback.format_exc()}")
         return 1
     finally:
         for s, handler in previous.items():

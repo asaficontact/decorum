@@ -233,3 +233,26 @@ def test_q_e5_2_job_config_naming_another_version_is_refused(tmp_path):
     with pytest.raises(collect.Refusal, match="config.json names version_sha256"):
         resume_over(out, make_call(out, resume=True), [
             {"attempt": 1, "job": "attempt-1", "started_at": "2026-12-02T10:00:00Z", "complete": False, "trials": []}])
+
+
+def test_q_e5_2_resume_finds_a_lost_retry_run_after_a_sandbox_run_without_result_json(tmp_path):
+    """Q-E5-6 too: the recorded run is located by its folder, so a finished retry run after it is never re-run."""
+    out = tmp_path / "out"
+    first, retry = out / "jobs" / "attempt-1", out / "jobs" / "attempt-1-retry-1"
+    retry.mkdir(parents=True)
+    a = place_trial(first, "trial-decisions")
+    b = place_trial(first, "trial-no-summary")
+    (b / "result.json").unlink()  # the job ended without it: scored as sandbox at the time
+    b_retry = place_trial(retry, "trial-decisions")
+    edit_json(b_retry / "config.json", lambda c: c["task"].update(path=f"/tasks/{TASK_B}"))
+    call = make_call(out, backend="faux", retry_infra=1, resume=True)
+    log = collect.Log()
+    runs = [collect.score_run(a, TASK_A, "forum", log), collect.score_run(b, TASK_B, "forum", log)]
+    assert runs[1].infra_reason == "sandbox"
+    attempts = [{"attempt": 1, "job": "attempt-1", "started_at": "2026-12-02T10:00:00Z", "complete": False,
+                 "trials": [r.as_trial() for r in runs]}]
+    assert resume_over(out, call, attempts) == 0
+    r = load(out / "results.json")
+    assert [(t["task"], t["outcome"], t["infra_retries"]) for t in r["attempts"][0]["trials"]] == [
+        (TASK_A, "passed", 0), (TASK_B, "passed", 1)]
+    assert sorted(p.name for p in (out / "jobs").iterdir()) == ["attempt-1", "attempt-1-retry-1"]
