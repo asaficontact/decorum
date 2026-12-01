@@ -62,7 +62,7 @@ test("D-5 end reasons: authority_* and budget.* become manager_* and limits.*; u
 	assert.equal(limitName("signal"), "signal");
 });
 
-test("validity (TR-5, TR-7): rule errors first, then error/signal/exhausted retries; valid only when none", () => {
+test("validity (TR-5, TR-7): rule errors first, then signal, exhausted retries (K-2: before error), error; valid only when none", () => {
 	const v = (ruleErrors: number, endReason: string, retriesExhausted = 0) => validityOf({ ruleErrors, endReason, retriesExhausted });
 	assert.deepEqual(v(0, "manager_done"), { valid: true, validity: "valid", infra_reason: null });
 	assert.deepEqual(v(0, "limits.usd_per_trial"), { valid: true, validity: "valid", infra_reason: null });
@@ -70,6 +70,9 @@ test("validity (TR-5, TR-7): rule errors first, then error/signal/exhausted retr
 	assert.deepEqual(v(0, "error"), { valid: false, validity: "infra_invalid", infra_reason: "kernel_crash" });
 	assert.deepEqual(v(0, "signal"), { valid: false, validity: "infra_invalid", infra_reason: "signal" });
 	assert.deepEqual(v(0, "authority_done", 1), { valid: false, validity: "infra_invalid", infra_reason: "model_api" });
+	// K-2: a model call that never answered ends the trial on `error` with one exhausted call: model_api, not kernel_crash
+	assert.deepEqual(v(0, "error", 1), { valid: false, validity: "infra_invalid", infra_reason: "model_api" });
+	assert.deepEqual(v(0, "signal", 1), { valid: false, validity: "infra_invalid", infra_reason: "signal" });
 });
 
 test("TR-7 in the comparison modes: a crash is infra_invalid kernel_crash, exhausted retries model_api, never rule_invalid; nothing else added", async () => {

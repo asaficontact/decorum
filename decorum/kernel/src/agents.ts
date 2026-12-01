@@ -14,13 +14,14 @@ import type { Model } from "@earendil-works/pi-ai";
 import type { HookEvents, HookName, JsonValue } from "./api.ts";
 import { createAgentSession, DefaultResourceLoader, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { AgentSession, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { AGENT_TOOLS_DEFAULT, LAST_TEXT_MAX_CHARS, MODEL_RETRIES_MAX, PI_AGENT_DIR, SESSIONS_DIR } from "./constants.ts";
+import { AGENT_TOOLS_DEFAULT, LAST_TEXT_MAX_CHARS, MODEL_CALL_IDLE_TIMEOUT_SEC, MODEL_CALL_MAX_SEC, MODEL_RETRIES_MAX, PI_AGENT_DIR, SESSIONS_DIR } from "./constants.ts";
 import { reclaimSteered } from "./delivery.ts";
 import type { LegacyEvent as ForumEvent } from "./modes/legacy_trace.ts";
 import type { RecordAt } from "./hooks.ts";
 import { actorOf, recordToolCall, recordToolResult, toolPaths } from "./hooks.ts";
 import { checkBudget, limitsOf, state, stop } from "./limits.ts";
 import { checkLayerShare, repoPathPattern } from "./modes/evomas.ts";
+import type { TimerHandle } from "./scheduler.ts";
 import { errorText, log, promptSha256, traceNote, traceV2 } from "./trace.ts";
 import type { ForumRuntime, ThinkingLevel } from "./trial.ts";
 import { isEvomas } from "./trial.ts";
@@ -170,7 +171,9 @@ export async function createAgent(rt: ForumRuntime, spec: {
 	const rec = rt.members.get(spec.name);
 	if (rec) rec.system_prompt_sha256 = handle.systemPromptSha256;
 	let unretriedError = false;
+	const watch = watchModelCalls(rt, handle);
 	session.subscribe((ev) => {
+		watch(ev);
 		if (ev.type === "tool_execution_end") {
 			if (rt.o.mode === "forum") {
 				recordToolResult(rt, ev.toolCallId, ev.isError, ev.result);
@@ -257,6 +260,74 @@ export async function createAgent(rt: ForumRuntime, spec: {
  */
 export function stoppedByKernel(rt: Pick<ForumRuntime, "stopped" | "abort">, a: Pick<AgentHandle, "cutShort">): boolean {
 	return rt.stopped !== null || rt.abort.signal.aborted || a.cutShort;
+}
+
+/** The kernel's stop name when an agent's model call never answered (K-2); forum mode's end reason for it is `error`. */
+export const MODEL_CALL_TIMEOUT = "model_call_timeout";
+
+/**
+ * K-2: the watchdog of one agent's model calls. A call starts at pi's `turn_start` (pi emits it right before it asks
+ * the provider; compaction and the backoff between retries come before it, tool calls after the call's
+ * `message_end`) and ends at the assistant's `message_end` (or the run's `agent_end` / `agent_settled`). Every
+ * assistant `message_start` and `message_update` in between is progress: pi emits `message_start` when the provider's
+ * response starts and one `message_update` per streamed text, thinking or tool-call delta (pi-agent-core
+ * streamAssistantResponse; the openai-completions API, kimi's, turns `reasoning_content` deltas into `thinking_delta`).
+ * When nothing has streamed for MODEL_CALL_IDLE_TIMEOUT_SEC, or the call has run MODEL_CALL_MAX_SEC, modelCallTimedOut
+ * ends it. Timers run on the injected scheduler. Returns the listener for the agent's session events.
+ */
+function watchModelCalls(rt: ForumRuntime, a: AgentHandle): (ev: { type: string; message?: { role?: string } }) => void {
+	let timer: TimerHandle | null = null;
+	let startedMs = 0;
+	let lastMs = 0;
+	const disarm = () => {
+		if (timer !== null) rt.scheduler.clearTimeout(timer);
+		timer = null;
+	};
+	const check = () => {
+		timer = null;
+		if (stoppedByKernel(rt, a)) return;
+		const now = rt.o.now();
+		const idleDue = lastMs + MODEL_CALL_IDLE_TIMEOUT_SEC * 1000;
+		const totalDue = startedMs + MODEL_CALL_MAX_SEC * 1000;
+		if (now < idleDue && now < totalDue) {
+			timer = rt.scheduler.setTimeout(check, Math.min(idleDue, totalDue) - now);
+			return;
+		}
+		modelCallTimedOut(
+			rt,
+			a,
+			now >= idleDue
+				? `has streamed nothing for ${Math.round((now - lastMs) / 1000)} s (the limit is ${MODEL_CALL_IDLE_TIMEOUT_SEC} s)`
+				: `has run ${Math.round((now - startedMs) / 1000)} s without finishing (the limit is ${MODEL_CALL_MAX_SEC} s)`,
+		);
+	};
+	return (ev) => {
+		if (ev.type === "turn_start") {
+			disarm();
+			startedMs = lastMs = rt.o.now();
+			timer = rt.scheduler.setTimeout(check, Math.min(MODEL_CALL_IDLE_TIMEOUT_SEC, MODEL_CALL_MAX_SEC) * 1000);
+		} else if ((ev.type === "message_start" || ev.type === "message_update") && ev.message?.role === "assistant") {
+			lastMs = rt.o.now();
+		} else if ((ev.type === "message_end" && ev.message?.role === "assistant") || ev.type === "agent_end" || ev.type === "agent_settled") {
+			disarm();
+		}
+	};
+}
+
+/**
+ * K-2: an agent's model call never answered (a provider that accepts the request and then sends nothing, or a runaway
+ * generation that never ends). That is a model-API failure, not the team's: the call counts as one whose retries ran
+ * out (B-6, so the trial is `infra_invalid` / `model_api`, TR-7), and the trial is stopped rather than left to spend the
+ * rest of its wall clock. The count comes before the stop: once the kernel is stopping, the aborted call pi then
+ * records (as "aborted", or as an error) is not counted again (stoppedByKernel).
+ */
+function modelCallTimedOut(rt: ForumRuntime, a: AgentHandle, what: string): void {
+	rt.stats.model_call_retries.exhausted++;
+	const reason = `${a.name}'s model call (${a.model}) ${what}; a model call that never answers is a model-API failure, so every agent is being stopped.`;
+	a.errors.push(reason);
+	stop(rt, MODEL_CALL_TIMEOUT, reason, a.name, "model");
+	// stop() aborts the agents that are running a prompt; abort this one's call in any case
+	if (!a.running) a.session.abort().catch(() => undefined);
 }
 
 export async function runPrompt(rt: ForumRuntime, a: AgentHandle, text: string): Promise<void> {
