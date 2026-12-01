@@ -208,3 +208,13 @@ collection the runtime suite now makes (`--import ./test/coverage-preload.ts`; t
 | contracts | 26 | 0 | 0 | |
 | evolver | 14 | 0 | 0 | |
 | gate | 163 | 0 | 0 | +9: `test_gate_real_root.py` (Q-M6-1, Q-M6-4, Q-M6-6 on the real `v000-base`; the lock's regeneration and `--relock-versions`) |
+
+## After the M6b comparison rulebooks (branch `phase1/m6b-comparison`, from `phase1-m6a`)
+
+W6.7's `c-star` and `c-open` (`comparison-rulebooks.md`). Run on 2026-12-01, Node 22.22.3, `GOLDEN_PROCS=2`.
+Suites not listed are unchanged.
+
+| Suite | Passed | Failed | Skipped | Change |
+|---|---|---|---|---|
+| runtime | 805 | 0 | 0 | +234: the runtime glob `../versions/**/rules/*.test.ts` now also runs the 19 built-in rule test files copied unchanged into `c-star/` and `c-open/` (117 tests each) |
+| gate | 170 | 0 | 0 | +7: `test_gate_comparison.py` (Q-M6-9 for `c-star`, `c-open`: the gate on the real root, values-only difference from `v000-base`, E-17 values, recorded hashes current) |
