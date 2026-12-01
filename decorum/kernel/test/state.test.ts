@@ -10,6 +10,7 @@ import { bashExitCode, forumHookHost } from "../src/hooks.ts";
 import { BASE_RULEBOOK, legacyRulebookView } from "../src/rulebook.ts";
 import type { StateAgent } from "../src/state.ts";
 import { buildStateData, memberState, stateViewFromData } from "../src/state.ts";
+import { ManualScheduler } from "../src/scheduler.ts";
 import type { ForumRuntime } from "../src/trial.ts";
 import { call, runTrial, say } from "./helpers.ts";
 
@@ -102,7 +103,8 @@ test("during a trial, live members are liveWorkers() and the members are totalWo
 				if (step === 1) return call("assign_workers", { thread: "T1", workers: ws(2) });
 				if (step === 2) return call("assign_workers", { thread: "T1", workers: ws(2) });
 				if (!(seen.includes("w1 finished its assignment: first") && seen.includes("w2 finished"))) return call("wait", { timeout_sec: 30 });
-				if (!seen.includes("@w1 once more")) return call("post", { thread: "T1", text: "@w1 once more" });
+				// (the authority sees its post's result, not its text)
+				if (!seen.includes("Posted P1 in T1")) return call("post", { thread: "T1", text: "@w1 once more" });
 				if (!seen.includes("w1 finished its assignment: again")) return call("wait", { timeout_sec: 30 });
 				return say("done");
 			},
@@ -116,7 +118,7 @@ test("during a trial, live members are liveWorkers() and the members are totalWo
 				return step === 0 ? call("finish", { summary: "done" }) : say("ok");
 			},
 		},
-		{ rulebook: { budget: { ...BASE_RULEBOOK.budget, min_workers_total: 0, max_live_workers: 2 } }, onRuntime: (r) => {
+		{ rulebook: { budget: { ...BASE_RULEBOOK.budget, min_workers_total: 0, max_live_workers: 2 } }, extra: { scheduler: new ManualScheduler() }, onRuntime: (r) => {
 			rt = r;
 			// every forum event but `assigned`, which is emitted inside assignWorkersNow one statement before the
 			// runtime counts the worker (no hook is raised in between)
