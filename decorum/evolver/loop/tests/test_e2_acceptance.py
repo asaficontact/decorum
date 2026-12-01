@@ -57,27 +57,27 @@ def test_q_e2_11_examples_2_3_11_confirmation(example, confirm_results, refusals
     assert d["qualifying_fixes"] == ["flipt-a1"] and d["lost"] == ["vuls-c3"]
 
 
-@pytest.mark.parametrize("example, passed, refusals, outcome, failing", [
-    (4, {"flipt-a1", "fl-1"} | set(ALWAYS), {"flipt-a1": 2}, "rejected:below_parent_mean", "c1"),
-    (5, {"ol-j9", "tele-k1", "fl-1", "fl-2"} | set(ALWAYS), {}, "rejected:no_qualifying_fix", "c2"),
-    (6, {"flipt-a1", "fl-1", "fl-2"} | set(ALWAYS), {"flipt-a1": 0}, "rejected:no_qualifying_fix", "c2"),
+@pytest.mark.parametrize("example, passed, refusals, outcome, failing, total, qualifying, lost", [
+    (4, {"flipt-a1", "fl-1"} | set(ALWAYS), {"flipt-a1": 2}, "rejected:below_parent_mean", "c1", 13,
+     ["flipt-a1"], []),
+    (5, {"ol-j9", "tele-k1", "fl-1", "fl-2"} | set(ALWAYS), {}, "rejected:no_qualifying_fix", "c2", 15, [], []),
+    (6, {"flipt-a1", "fl-1", "fl-2"} | set(ALWAYS), {"flipt-a1": 0}, "rejected:no_qualifying_fix", "c2", 14, [], []),
     (7, {"flipt-a1", "fl-1", "fl-2", "fl-3", "qute-h8"} | set(ALWAYS) - {"vuls-c3", "ansible-d4"}, {"flipt-a1": 1},
-     "rejected:too_many_losses", "c3"),
+     "rejected:too_many_losses", "c3", 14, ["flipt-a1"], ["ansible-d4", "vuls-c3"]),
 ])
-def test_q_e2_11_examples_4_to_7_no_confirmation(example, passed, refusals, outcome, failing):
+def test_q_e2_11_examples_4_to_7_no_confirmation(example, passed, refusals, outcome, failing, total, qualifying,
+                                                  lost):
     """Q-E2-11 examples 4 to 7: the first failing condition decides, later ones are not evaluated, and no
     confirmation call is bought (`meta.confirm.skipped`)."""
     f = full(passed, refusals=refusals)
     d = gates.decide(inputs(f))
     assert d["outcome"] == outcome and d["confirm"] == {} and d["conditions"]["c4"]["pass"] is None, example
+    assert d["full"]["total"] == total and d["qualifying_fixes"] == qualifying and sorted(d["lost"]) == lost
     order = ["c1", "c2", "c3"]
     i = order.index(failing)
     assert [d["conditions"][c]["pass"] for c in order] == [True] * i + [False] + [None] * (2 - i)
     pairing = gates.pair(f, selection.classes(base_noise() + sentinels(), [], f.by_task()), PLAN)
     assert gates.confirm_record(pairing, Fraction(69, 5)) == {"tasks": [], "skipped": True, "retry_tasks": []}
-    expected = {4: (13, ["flipt-a1"], []), 5: (15, [], []), 6: (14, [], []), 7: (14, ["flipt-a1"], ["vuls-c3", "ansible-d4"])}
-    total, qualifying, lost = expected[example]
-    assert d["full"]["total"] == total and d["qualifying_fixes"] == qualifying and sorted(d["lost"]) == sorted(lost)
 
 
 def test_q_e2_11_example_8_unscored_confirmation_voids():
@@ -157,7 +157,7 @@ def test_q_e2_11_acc4_truth_table(a, b):
     void:confirm_infra."""
     results = {t: (STATUS[r], summ(n)) for t, (r, n) in A_CASES[a].items()}
     results["l"] = (STATUS[B_CASES[b]], summ(0))
-    assert gates.acc4(["q1", "q2"], ["l"], results, PLAN["expected"]) == (a, b)
+    assert gates.acc4(["q1", "q2"], ["l"], results, PLAN["expected"])[:2] == (a, b)
     expected = ("rejected:fix_not_repeated" if a is False else "rejected:loss_repeated" if b is False
                 else "flagged" if a and b else "void:confirm_infra")
     assert gates.acc4_outcome(a, b) == expected

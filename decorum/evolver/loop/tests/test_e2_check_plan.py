@@ -18,14 +18,16 @@ BASE = gates.read_version(FIXTURES / "v000-base")
 V900 = gates.read_version(FIXTURES / "v900-fixture")
 # The good change of `04` section 13: the rule file, its test and `task.verify: test_run`.
 GOOD = {**BASE, RULE: V900[RULE], "rules/task.verify.test.ts": V900["rules/task.verify.test.ts"],
-        "rulebook.yaml": BASE["rulebook.yaml"].replace(b"  thread.create:", b"  task.verify: test_run\n  thread.create:")}
+        "rulebook.yaml": BASE["rulebook.yaml"].replace(b"  thread.create:",
+                                                       b"  task.verify: test_run\n  thread.create:")}
 # A removal against v900-fixture, whose task.verify refuses closes: the child stops refusing.
 REMOVAL_CHILD = {**V900, RULE: V900[RULE].replace(b"return ran ? allow()", b"return true ? allow()")}
 CLASSES = selection.classes(base_noise(), [], TASKS)
 TRACES = {t: [(f"c000/{t}/attempt-{n}", summ(0)) for n in range(1, 6)] for t in ("flipt-a1", "nodebb-b2")}
 
 
-def check(plan: object, *, classes=CLASSES, parent=BASE, child=GOOD, traces=TRACES, evolve=TASKS) -> list[gates.Finding]:
+def check(plan: object, *, classes=CLASSES, parent=BASE, child=GOOD, traces=TRACES,
+          evolve=TASKS) -> list[gates.Finding]:
     return gates.validate_check_plan(plan, classes=classes, evolve_tasks=evolve, parent_files=parent,
                                      child_files=child, parent_traces=traces, hook_effects=HOOK_EFFECTS)
 

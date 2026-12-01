@@ -48,7 +48,7 @@ def test_row_no_always_task():
     f = full(EX1, refusals={"flipt-a1": 2})
     pairing = gates.pair(f, selection.classes(parent, [], TASKS), PLAN)
     assert pairing.lost == [] and pairing.unscored_always == []
-    assert gates.acc4(["flipt-a1"], [], {"flipt-a1": ("pass", summ(1))}, PLAN["expected"]) == (True, True)
+    assert gates.acc4(["flipt-a1"], [], {"flipt-a1": ("pass", summ(1))}, PLAN["expected"])[:2] == (True, True)
 
 
 def test_row_fewer_than_three_always_tasks():

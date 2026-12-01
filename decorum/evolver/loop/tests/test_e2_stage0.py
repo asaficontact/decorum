@@ -132,8 +132,9 @@ CASES = {
              ["leak_task_id"]),
     "check plan": (lambda ws: ws.out.update({"check_plan.json": json.dumps({**PLAN, "rationale": ""}).encode()}),
                    ["check_plan_invalid"]),
-    "heading missing": (lambda ws: ws.out.update({"proposal.md": PROPOSAL.replace("## Risk controls", "Risk").encode()}),
-                        ["proposal_incomplete"]),
+    "plan is JSON null": (lambda ws: ws.out.update({"check_plan.json": b"null"}), ["check_plan_invalid"]),
+    "heading missing": (lambda ws: ws.out.update(
+        {"proposal.md": PROPOSAL.replace("## Risk controls", "Risk").encode()}), ["proposal_incomplete"]),
     "heading with no text": (lambda ws: ws.out.update(
         {"proposal.md": PROPOSAL.replace("Text for diagnosis.", " ").encode()}), ["proposal_incomplete"]),
     "seventh heading": (lambda ws: ws.out.update({"proposal.md": (PROPOSAL + "## Notes\n\nx\n").encode()}),
@@ -269,3 +270,4 @@ def test_q_e2_5_deleted_file_thread_type_tests_and_manifest():
              "manifest.json": PARENT["manifest.json"] + b" "}
     assert size(quiet) == {"rule_files": 0, "rulebook_keys": 0, "changed_lines": 0}
     assert gates.rulebook_changes(b"forum:\n  a: 1\n", b"forum:\n  a: true\n") == ["forum.a"]
+    assert gates.rulebook_changes(PARENT["rulebook.yaml"], b"forum: [\n") == []  # G0.6 fails it instead

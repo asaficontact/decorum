@@ -29,7 +29,7 @@ def canary(summaries: dict[str, dict], passed: frozenset[str] = frozenset(), **k
     """Canary trials of t1, t2 (treatment) and p (preservation); validity comes from each summary."""
     attempts = [att("c004", t, "canary", _LETTER[s["validity"]] or ("P" if t in passed else "F"))
                 for t, s in summaries.items()]
-    for a, s in zip(attempts, summaries.values()):
+    for a, s in zip(attempts, summaries.values(), strict=True):
         a["rule_errors"] = s.get("rule_errors", 0)
     return gates.Trials(attempts, summaries, **kw)
 

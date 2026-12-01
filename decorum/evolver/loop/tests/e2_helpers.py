@@ -35,7 +35,8 @@ def summ(refuse: int | None = 0, rule: str = "task.verify", hook: str = "task.cl
     return {"rule_errors": rule_errors, "rules": {rule: {"by_hook": by_hook}}}
 
 
-def trials(cand: str, stage: str, results: dict[str, str], refusals: dict[str, int] | None = None, **kw) -> gates.Trials:
+def trials(cand: str, stage: str, results: dict[str, str], refusals: dict[str, int] | None = None,
+           **kw) -> gates.Trials:
     """One call's trials: task -> result letter; scored trials carry a summary with their refusal count."""
     refusals = refusals or {}
     return gates.Trials([att(cand, t, stage, r) for t, r in results.items()],

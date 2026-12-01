@@ -251,7 +251,7 @@ def test_q_e2_3_seeded_picks_in_two_processes_and_a_shell():
         out = subprocess.run([sys.executable, "-c", PICKS, str(EVOLVER)], capture_output=True, text=True, check=True)
         assert json.loads(out.stdout) == TABLE
     lines = subprocess.run(["bash", "-c", SHELL], capture_output=True, text=True, check=True).stdout.split()
-    assert dict(zip(lines[0:4:2], lines[1:4:2])) == TABLE["preservation"]
+    assert dict(zip(lines[0:4:2], lines[1:4:2], strict=True)) == TABLE["preservation"]
     assert lines[4:] == TABLE["sentinel_order"]
 
 

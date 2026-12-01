@@ -37,6 +37,7 @@ TEXT_MAX_CHARS = 2000
 RULEBOOK = "rulebook.yaml"
 _RULE_FILE = re.compile(r"rules/[^/]+\.ts")  # a rule file or its test, directly inside rules/
 _ALLOWED_IN_CHILD = re.compile(r"rulebook\.yaml|manifest\.json|rules/[^/]+\.ts")
+_MISSING = object()  # an absent value: a key not in a mapping, or a plan that is absent or does not parse
 
 
 # ---------------------------------------------------------------------------------------------------- findings
@@ -170,7 +171,7 @@ def stage0(inputs: Stage0Inputs) -> Stage0Result:
     findings += gate_findings(inputs.gate)                                                           # G0.6
     findings += leak_scan(inputs.parent_files, inputs.child_files, inputs.corpus)                    # G0.7
     plan_form = None
-    if plan is not None:                                                                             # G0.8
+    if plan is not _MISSING:                                                                         # G0.8
         cp = validate_check_plan(plan, classes=inputs.classes, evolve_tasks=inputs.evolve_tasks,
                                  parent_files=inputs.parent_files, child_files=inputs.child_files,
                                  parent_traces=inputs.parent_traces, hook_effects=inputs.hook_effects)
@@ -189,18 +190,18 @@ def check_result(gate_records: Sequence[Mapping], findings: Sequence[Finding]) -
     return [dict(r) for r in gate_records] + [f.record() for f in findings]
 
 
-def _outputs(proposal: bytes | None, plan: bytes | None) -> tuple[object | None, list[Finding]]:
-    """G0.1: (the parsed plan or None, findings)."""
+def _outputs(proposal: bytes | None, plan: bytes | None) -> tuple[object, list[Finding]]:
+    """G0.1: (the parsed plan, or `_MISSING` when there is none that parses; findings)."""
     findings = [Finding("G0.1", "missing_output", f"out/{name} is missing or empty", file=f"out/{name}")
                 for name, data in (("proposal.md", proposal), ("check_plan.json", plan)) if not data]
     if not plan:
-        return None, findings
+        return _MISSING, findings
     try:
         return json.loads(plan.decode("utf-8")), findings
     except (UnicodeDecodeError, ValueError) as e:
         findings.append(Finding("G0.1", "missing_output", f"out/check_plan.json does not parse as JSON: {e}",
                                 file="out/check_plan.json"))
-        return None, findings
+        return _MISSING, findings
 
 
 def outside_child(changed_paths: Sequence[str] | None, child_name: str) -> list[Finding]:
@@ -236,13 +237,14 @@ def _opcodes(old: bytes, new: bytes) -> list[tuple[str, int, int, int, int]]:
     return difflib.SequenceMatcher(None, _lines(old), _lines(new), autojunk=False).get_opcodes()
 
 
-def _rulebook(data: bytes | None) -> dict:
-    """The parsed rulebook, or {} when it is absent or does not parse (the gate's step 6 reports that)."""
+def _rulebook(data: bytes | None) -> dict | None:
+    """The parsed rulebook, or None when it is absent or is not a YAML mapping (the gate's steps 4 and 6 fail
+    such a version, G0.6)."""
     try:
         parsed = yaml.safe_load(data.decode("utf-8")) if data else None
     except (UnicodeDecodeError, yaml.YAMLError):
-        return {}
-    return parsed if isinstance(parsed, dict) else {}
+        return None
+    return parsed if isinstance(parsed, dict) else None
 
 
 def _section(rulebook: Mapping, name: str) -> dict:
@@ -250,14 +252,19 @@ def _section(rulebook: Mapping, name: str) -> dict:
     return value if isinstance(value, dict) else {}
 
 
-_MISSING = object()
+def _canonical(value: object) -> object:
+    """A form of a parsed YAML value in which `1` and `true` (equal in Python) differ."""
+    if isinstance(value, dict):
+        return "map", sorted((repr(k), _canonical(v)) for k, v in value.items())
+    if isinstance(value, list):
+        return "list", [_canonical(v) for v in value]
+    return type(value).__name__, repr(value)
 
 
 def _differs(a: object, b: object) -> bool:
-    """Value inequality that tells `1` from `true` (YAML values compared as JSON)."""
     if a is _MISSING or b is _MISSING:
         return a is not b
-    return json.dumps(a, sort_keys=True) != json.dumps(b, sort_keys=True)
+    return _canonical(a) != _canonical(b)
 
 
 def _changed_entries(old: Mapping, new: Mapping, prefix: str) -> list[str]:
@@ -267,8 +274,11 @@ def _changed_entries(old: Mapping, new: Mapping, prefix: str) -> list[str]:
 
 def rulebook_changes(parent: bytes | None, child: bytes | None) -> list[str]:
     """The changed rulebook entries of G0.5: `forum.<key>`; `thread_types.<type>` for a type added or removed
-    (it counts 1); `thread_types.<type>.<key>` inside a type present in both."""
+    (it counts 1); `thread_types.<type>.<key>` inside a type present in both. A rulebook that does not parse
+    adds no entry."""
     old, new = _rulebook(parent), _rulebook(child)
+    if old is None or new is None:
+        return []
     out = _changed_entries(_section(old, "forum"), _section(new, "forum"), "forum.")
     old_types, new_types = _section(old, "thread_types"), _section(new, "thread_types")
     for t in sorted(old_types.keys() | new_types.keys(), key=str):
@@ -365,7 +375,7 @@ def _shape(plan: object) -> str | None:
 
 def _rule_value_changed(parent: Files, child: Files, rule: str) -> bool:
     """CP-4: the key's value differs under `forum` or under any thread type."""
-    old, new = _rulebook(parent.get(RULEBOOK)), _rulebook(child.get(RULEBOOK))
+    old, new = _rulebook(parent.get(RULEBOOK)) or {}, _rulebook(child.get(RULEBOOK)) or {}
     if _differs(_section(old, "forum").get(rule, _MISSING), _section(new, "forum").get(rule, _MISSING)):
         return True
     old_types, new_types = _section(old, "thread_types"), _section(new, "thread_types")
@@ -491,7 +501,8 @@ def proposal_findings(proposal: bytes) -> list[Finding]:
     ends = [i for i, _ in heads[1:]] + [len(lines)]
     out += [Finding("G0.9", "proposal_incomplete", f"## {h} has no text under it", file="out/proposal.md",
                     line=i + 1)
-            for (i, h), end in zip(heads, ends) if h in PROPOSAL_HEADINGS and not "".join(lines[i + 1:end]).strip()]
+            for (i, h), end in zip(heads, ends, strict=True)
+            if h in PROPOSAL_HEADINGS and not "".join(lines[i + 1:end]).strip()]
     return out
 
 
@@ -708,19 +719,26 @@ def confirm_trials(tasks: Sequence[str], first: Trials,
     return out
 
 
+class Acc4(NamedTuple):
+    a: bool | None             # ACC-4a: a qualifying fix repeats with the signature (None: unknown)
+    b: bool | None             # ACC-4b: no stage 2 loss fails twice (None: unknown)
+    fix_repeats: list[str]
+    loss_repeats: list[str]
+
+
 def acc4(qualifying: Sequence[str], lost2: Sequence[str], results: Mapping[str, tuple[str, Summary | None]],
-         expected: Mapping) -> tuple[bool | None, bool | None]:
-    """G3.4: (a, b) of ACC-4 in true, false or unknown (None)."""
-    shown = {t: results[t][0] == "pass" and signature(results[t][1], expected) for t in qualifying}
-    if any(shown.values()):
+         expected: Mapping) -> Acc4:
+    """G3.4: a and b of ACC-4 in true, false or unknown, from the confirmation results of `confirm_trials`."""
+    repeats = [t for t in qualifying if results[t][0] == "pass" and signature(results[t][1], expected)]
+    if repeats:
         a = True
     elif all(results[t][0] in ("pass", "fail") for t in qualifying):
         a = False
     else:
         a = None
-    statuses = [results[t][0] for t in lost2]
-    b = False if "fail" in statuses else True if all(s == "pass" for s in statuses) else None
-    return a, b
+    failed_twice = [t for t in lost2 if results[t][0] == "fail"]
+    b = False if failed_twice else True if all(results[t][0] == "pass" for t in lost2) else None
+    return Acc4(a, b, repeats, failed_twice)
 
 
 def acc4_outcome(a: bool | None, b: bool | None) -> str:
@@ -835,12 +853,9 @@ def decide(inputs: DecisionInputs) -> dict:
     results = confirm_trials(confirm_tasks_, inputs.confirm, inputs.confirm_retry)
     late = [t for t in pairing.unscored_always if results[t][0] == "fail"]
     lost = [*pairing.lost, *late]
-    a, b = acc4(pairing.qualifying_fixes, pairing.lost, results, expected)
-    fix_repeats = [t for t in pairing.qualifying_fixes
-                   if results[t][0] == "pass" and signature(results[t][1], expected)]
-    loss_repeats = [t for t in pairing.lost if results[t][0] == "fail"]
+    a, b, fix_repeats, loss_repeats = acc4(pairing.qualifying_fixes, pairing.lost, results, expected)
     conditions["c3"] = {"pass": len(lost) <= 1, "lost": lost}
-    conditions["c4"] = {"pass": False if False in (a, b) else True if a and b else None,
+    conditions["c4"] = {"pass": False if a is False or b is False else True if a and b else None,
                         "fix_repeats": fix_repeats, "loss_repeats": loss_repeats}
     doc.update(lost=lost, late_losses=late, confirm={t: s for t, (s, _) in results.items()},
                confirm_signature={t: None if results[t][0] == "unscored" else signature(results[t][1], expected)
