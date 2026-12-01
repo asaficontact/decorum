@@ -131,6 +131,15 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
   fake proposer's `oversize` patch (now 4 rule files, >400 lines) and `many_keys`/`long_rule` knobs, and the
   Q-E2-5 boundaries follow.
 
+- 2026-12-01: owner put the experiment on hold; the Evolver was validated end to end on real data instead: phase 1's
+  base-1 hard-20 trials replayed into one proposer round (`try-proposer.sh`), three real gpt-6.2-sol sessions
+  ($5.59 in all; every proposal passed stage 0) reviewed blind by three LLM judges (Opus, Fable, Sonnet). Diagnosis
+  improved with each prompt version (run 3 found the real root cause: the manager's brief narrowing the issue);
+  no proposal was judged harmful or a clear improvement. Results, changes and open design questions:
+  `handover/evolver-replay-validation.md`. Merged: Codex proposer (CODEX_API_KEY, live rollout meter, container
+  fixes), prompt v5, final change per trial in evidence (`changes.md`; phase 1's `agent/final.diff`), limits 3/5/400,
+  E7 real gate. Fixed after merging: the kernel package mount point now exists only during a container session.
+
 ## Decisions made where the docs are silent
 
 1. Import convention for the loop package (above). Recorded in `loop/__init__.py`.
