@@ -610,7 +610,8 @@ def test_prime_snapshot_and_upload_cover_the_tree_the_pier_adapter_stages(tmp_pa
             "version/rules/posting.ts"} <= set(staged)
     job, env = plan(tmp_path)
     snapshot = sorted(p.relative_to(job / ".runtime").as_posix() for p in (job / ".runtime").rglob("*") if p.is_file())
-    assert snapshot == sorted(staged + ["kernel/package-lock.json", "rulebook.yaml"])
+    assert "kernel/package-lock.json" in staged  # staged since M3, so `hash kernel` in a sandbox covers it (V-3)
+    assert snapshot == sorted(staged + ["rulebook.yaml"])
     client = FakePrime()
     run(job, env, client)
     uploaded = sorted(remote[len(rp.REMOTE) + 1:] for sb, remote in client.uploads if sb == "sb-1")
@@ -618,6 +619,8 @@ def test_prime_snapshot_and_upload_cover_the_tree_the_pier_adapter_stages(tmp_pa
     link = next(c for c in client.commands if "ln -sfn" in c)
     assert f"{rp.REMOTE}/kernel/node_modules" in link and f"{rp.REMOTE}/kernel/src/rulebook.ts" in link
     assert f"{rp.REMOTE}/kernel/src/main.ts run" in client.background[0][1]
+    # W3.1: the kernel runs the uploaded version folder (the Prime runner's own layout work, W3.4, is deferred)
+    assert f"--version-dir {rp.REMOTE}/version " in client.background[0][1] and "--rulebook" not in client.background[0][1]
     assert rp.read_json(next(job.glob("*/result.json")))["exception_info"] is None
 
 

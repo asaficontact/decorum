@@ -20,9 +20,10 @@ The kwarg ``version`` (phase 1 B-2; decorum/evolver/contracts/cli.md section 7.2
 
 Build-time install (network open): Node and the runtime's npm dependencies, pinned by the kernel's
 package-lock.json. Setup (network closed): the kernel's source tree, ``prompts/`` and the version folder are uploaded
-(``stage_tree``) to /installed-agent/decorum/{kernel,prompts,version} and the version is checked; the two content
-hashes (``hash kernel``, ``hash version``) are computed on the host with the kernel's hash.ts and recorded in the
-trial's metadata. Run: only the model providers' API hosts are reachable, through Pier's egress proxy; the kernel's
+(``stage_tree``) to /installed-agent/decorum/{kernel,prompts,version} and the version is checked with
+``main.ts rulebook check --version-dir``; the two content hashes (``main.ts hash kernel``, ``hash version``) are
+computed on the host and recorded in the trial's metadata. The kernel runs with ``--version-dir
+/installed-agent/decorum/version`` (B-1). Run: only the model providers' API hosts are reachable, through Pier's egress proxy; the kernel's
 exit code is written to agent/decorum/kernel_exit.json (contracts/layouts.md section 8.5).
 """
 
@@ -64,14 +65,6 @@ BASE_FORUM_DIR = Path(os.environ.get("DECORUM_BASE_FORUM_DIR", DECORUM_ROOT / "b
 # Only for the legacy `rulebook` kwarg the Prime runner still passes (W3.4 deferred); see _resolve_rulebook.
 RULEBOOKS_DIR = BASE_FORUM_DIR / "rulebooks"
 
-# ---- THE FLIP (W3.1, main.ts half): set to True once the kernel's `--version-dir` and `rulebook check` are merged ----
-# False (today): the kernel runs with `--rulebook /installed-agent/decorum/version/rulebook.yaml`, and setup checks
-#   that file with the kernel's loadRulebook.
-# True (after the switch, B-1/B-2): the kernel runs with `--version-dir /installed-agent/decorum/version`, and setup
-#   checks the folder with `node kernel/src/main.ts rulebook check --version-dir /installed-agent/decorum/version`.
-# Nothing else changes: the upload, the hashes and the trial record are the same either way.
-KERNEL_HAS_VERSION_DIR = False
-
 NODE_VERSION = "24.21.0"
 OPT = "/opt/decorum"
 REMOTE = "/installed-agent/decorum"
@@ -105,9 +98,11 @@ def stage_tree(stage: Path, decorum_dir: Path = DECORUM_DIR, version_dir: Path |
     """Copy what the sandbox runs into ``stage``; return the staged files' relative paths (B-2).
 
     Staged, recursively and including non-TypeScript files: ``kernel/src/**``, ``kernel/package.json``,
-    ``prompts/**`` when ``decorum_dir/prompts`` exists, and the version folder ``version_dir`` as ``version/**``.
-    Uploaded to /installed-agent/decorum, the kernel runs as /installed-agent/decorum/kernel/src/main.ts and the
-    version as /installed-agent/decorum/version, whatever the version is called.
+    ``kernel/package-lock.json`` (when present), ``prompts/**`` when ``decorum_dir/prompts`` exists, and the version
+    folder ``version_dir`` as ``version/**``. Uploaded to /installed-agent/decorum, the kernel runs as
+    /installed-agent/decorum/kernel/src/main.ts and the version as /installed-agent/decorum/version, whatever the
+    version is called. The lockfile is staged so that the kernel's own ``hash kernel`` in the sandbox (the V-4
+    kernel-hash warning) covers the same files as the host's (V-3: src, package.json, package-lock.json, prompts).
 
     Without ``version_dir``: ``decorum_dir/version`` when ``decorum_dir`` is itself a staged tree (the Prime
     snapshot, B-4, has this same layout), else ``decorum_dir/versions/<DEFAULT_VERSION>`` when it exists, else no
@@ -116,6 +111,8 @@ def stage_tree(stage: Path, decorum_dir: Path = DECORUM_DIR, version_dir: Path |
     ignore = shutil.ignore_patterns(*_STAGE_IGNORE)
     shutil.copytree(decorum_dir / "kernel" / "src", stage / "kernel" / "src", ignore=ignore, dirs_exist_ok=True)
     shutil.copyfile(decorum_dir / "kernel" / "package.json", stage / "kernel" / "package.json")
+    if (decorum_dir / "kernel" / "package-lock.json").is_file():
+        shutil.copyfile(decorum_dir / "kernel" / "package-lock.json", stage / "kernel" / "package-lock.json")
     if (decorum_dir / "prompts").is_dir():
         shutil.copytree(decorum_dir / "prompts", stage / "prompts", ignore=ignore, dirs_exist_ok=True)
     if version_dir is None:
@@ -170,21 +167,21 @@ def version_name(version_dir: Path) -> str:
 
 
 def node_executable() -> str:
-    """The host's node, for hash.ts: DECORUM_NODE, else node on PATH."""
+    """The host's node, for ``main.ts hash``: DECORUM_NODE, else node on PATH."""
     node = os.environ.get("DECORUM_NODE") or shutil.which("node")
     if not node:
         raise RuntimeError("node is not on PATH (or set DECORUM_NODE): the adapter hashes the kernel and the version "
-                           "with decorum/kernel/src/hash.ts on the host")
+                           "with `node decorum/kernel/src/main.ts hash` on the host")
     return node
 
 
 def host_hashes(version_dir: Path, decorum_dir: Path = DECORUM_DIR) -> dict[str, str]:
-    """``hash kernel`` and ``hash version <version_dir>`` (V-3; cli.md section 4), run on the host with hash.ts."""
+    """``main.ts hash kernel`` and ``main.ts hash version <version_dir>`` (V-3; cli.md section 4), run on the host."""
     node = node_executable()
-    hash_ts = decorum_dir / "kernel" / "src" / "hash.ts"
+    main_ts = decorum_dir / "kernel" / "src" / "main.ts"
     out: dict[str, str] = {}
     for key, argv in (("kernel_sha256", ["kernel"]), ("version_sha256", ["version", str(version_dir)])):
-        p = subprocess.run([node, str(hash_ts), *argv], capture_output=True, text=True, timeout=120)
+        p = subprocess.run([node, str(main_ts), "hash", *argv], capture_output=True, text=True, timeout=120)
         sha = p.stdout.strip()
         if p.returncode != 0 or len(sha) != 64:
             raise RuntimeError(f"hash {' '.join(argv)} failed (exit {p.returncode}): {p.stderr.strip() or p.stdout.strip()}")
@@ -454,18 +451,15 @@ done
         )
 
     def _compute_hashes(self) -> None:
-        """hash kernel and hash version, on the host, with the kernel's hash.ts (cli.md section 4)."""
+        """hash kernel and hash version, on the host, with the kernel's ``main.ts hash`` (cli.md section 4)."""
         if self.kernel_sha256 is None or self.version_sha256 is None:
             hashes = host_hashes(self.version_dir, DECORUM_DIR)
             self.kernel_sha256, self.version_sha256 = hashes["kernel_sha256"], hashes["version_sha256"]
 
     def _check_command(self) -> str:
-        """The setup check of the uploaded version (B-2). See KERNEL_HAS_VERSION_DIR."""
-        node = f"{OPT}/node/bin/node"
-        if KERNEL_HAS_VERSION_DIR:
-            return shlex.join([node, f"{KERNEL}/src/main.ts", "rulebook", "check", "--version-dir", REMOTE_VERSION])
-        # Until the switch: the kernel's rulebook loader over the version's rulebook.yaml (what --rulebook reads).
-        return f"{node} -e \"import('{KERNEL}/src/rulebook.ts').then(m => m.loadRulebook('{REMOTE_VERSION}/rulebook.yaml'))\""
+        """The setup check of the uploaded version (B-2): ``main.ts rulebook check --version-dir`` (its rules load
+        through the sandbox and its rulebook.yaml fits them; the full schema check comes with M4)."""
+        return shlex.join([f"{OPT}/node/bin/node", f"{KERNEL}/src/main.ts", "rulebook", "check", "--version-dir", REMOTE_VERSION])
 
     def _version_metadata(self) -> dict[str, Any]:
         """What the trial ran (B-6, recorded per trial): the version's name and folder and the two hashes."""
@@ -493,8 +487,7 @@ done
             "--repo", self.repo,
             "--out", OUT,
             "--mode", self.MODE,
-            # See KERNEL_HAS_VERSION_DIR: after the switch, --version-dir /installed-agent/decorum/version.
-            *(["--version-dir", REMOTE_VERSION] if KERNEL_HAS_VERSION_DIR else ["--rulebook", f"{REMOTE_VERSION}/rulebook.yaml"]),
+            "--version-dir", REMOTE_VERSION,
             "--authority-thinking", self.authority_thinking,
             "--worker-thinking", self.worker_thinking,
             "--work-dir", "/tmp/decorum-work",

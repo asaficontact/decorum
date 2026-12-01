@@ -198,19 +198,16 @@ def test_allowlist_is_only_the_model_providers(tmp_path):
     assert make(tmp_path, model_name=None, worker_model=None, faux="smoke").network_allowlist().domains == []
 
 
-def test_command_carries_both_models_and_the_version(tmp_path, monkeypatch):
+def test_command_carries_both_models_and_the_version(tmp_path):
     cmd = make(tmp_path, authority_thinking="max")._command()
     assert "--mode forum" in cmd
     assert "--authority-model moonshotai/kimi-k3" in cmd
     assert "--worker-model moonshotai/kimi-k2.7-code" in cmd
     assert "--authority-thinking max" in cmd
-    # Until the kernel's --version-dir lands (KERNEL_HAS_VERSION_DIR): the uploaded version's own rulebook.yaml.
-    assert "--rulebook /installed-agent/decorum/version/rulebook.yaml" in cmd and "--version-dir" not in cmd
-    # Q-M3-3: after the switch, --version-dir and no --rulebook (B-1).
-    monkeypatch.setattr(agent_module, "KERNEL_HAS_VERSION_DIR", True)
-    flipped = make(tmp_path, authority_thinking="max")._command()
-    assert "--version-dir /installed-agent/decorum/version" in flipped and "--rulebook" not in flipped
-    assert flipped.replace("--version-dir /installed-agent/decorum/version", "--rulebook /installed-agent/decorum/version/rulebook.yaml") == cmd
+    # Q-M3-3: `_command` uses --version-dir, the uploaded version folder, and never --rulebook (B-1, W3.1).
+    assert "--version-dir /installed-agent/decorum/version " in cmd and "--rulebook" not in cmd
+    # whatever the version is called, the kernel runs the one staged as version/
+    assert "--version-dir /installed-agent/decorum/version " in make(tmp_path, version=str(VERSIONS_DIR / "v000-base0"))._command()
     single = make(tmp_path, cls=DecorumSingle)._command()
     assert "--mode single" in single and "--worker-model" not in single
     assert DecorumSingle.name() == "decorum-single"
@@ -366,6 +363,7 @@ def fake_decorum(root: Path, *, version: bool = True) -> Path:
 
 
 STAGED = [
+    "kernel/package-lock.json",
     "kernel/package.json",
     "kernel/src/main.ts",
     "kernel/src/modes/evomas.ts",
@@ -389,7 +387,8 @@ STAGED_OTHER = [
 
 
 def test_stage_tree_is_recursive_includes_non_typescript_files_and_the_version_folder(tmp_path):
-    """B-2: kernel/src/**, kernel/package.json, prompts/** and the chosen version folder as version/**."""
+    """B-2: kernel/src/**, kernel/package.json (and the lockfile, so `hash kernel` in the sandbox covers what the
+    host's covers), prompts/** and the chosen version folder as version/**."""
     decorum = fake_decorum(tmp_path / "decorum")
     assert stage_tree(tmp_path / "stage", decorum) == sorted(STAGED + STAGED_PROMPTS + STAGED_VERSION)
     assert (tmp_path / "stage/kernel/src/templates/manager.njk").read_text() == "{{ not typescript }}\n"
@@ -407,7 +406,7 @@ def test_stage_tree_without_a_version_folder_stages_the_kernel_alone(tmp_path):
 
 def test_stage_tree_of_the_repository_stages_every_kernel_source_file(tmp_path):
     src = RUNTIME_DIR / "src"
-    expected = {f"kernel/src/{p.relative_to(src).as_posix()}" for p in src.rglob("*") if p.is_file()} | {"kernel/package.json"}
+    expected = {f"kernel/src/{p.relative_to(src).as_posix()}" for p in src.rglob("*") if p.is_file()} | {"kernel/package.json", "kernel/package-lock.json"}
     version = RUNTIME_DIR.parent / "versions/v000-base0"
     expected |= {f"version/{p.relative_to(version).as_posix()}" for p in version.rglob("*") if p.is_file()}
     prompts = RUNTIME_DIR.parent / "prompts"
@@ -466,17 +465,16 @@ def test_setup_uploads_the_b2_layout_checks_the_version_and_hashes_it_on_the_hos
     assert (forum.kernel_sha256, forum.version_sha256) == ("k" * 64, "v" * 64)
     link = env.commands[-1]
     assert "ln -sfn /opt/decorum/deps/node_modules /installed-agent/decorum/kernel/node_modules" in link
-    assert "import('/installed-agent/decorum/kernel/src/rulebook.ts')" in link
-    assert "loadRulebook('/installed-agent/decorum/version/rulebook.yaml')" in link
+    assert link.endswith(
+        "&& /opt/decorum/node/bin/node /installed-agent/decorum/kernel/src/main.ts rulebook check "
+        "--version-dir /installed-agent/decorum/version"
+    )
     assert forum._command().startswith("/opt/decorum/node/bin/node /installed-agent/decorum/kernel/src/main.ts run ")
 
 
-def test_the_setup_check_is_rulebook_check_once_the_kernel_takes_a_version_dir(tmp_path, monkeypatch):
-    """B-2: `node kernel/src/main.ts rulebook check --version-dir /installed-agent/decorum/version` after the switch."""
+def test_the_setup_check_is_rulebook_check_of_the_uploaded_version(tmp_path):
+    """B-2: `node kernel/src/main.ts rulebook check --version-dir /installed-agent/decorum/version`."""
     forum = make(tmp_path)
-    before = forum._check_command()
-    assert before.startswith("/opt/decorum/node/bin/node -e ") and "/installed-agent/decorum/version/rulebook.yaml" in before
-    monkeypatch.setattr(agent_module, "KERNEL_HAS_VERSION_DIR", True)
     assert forum._check_command() == (
         "/opt/decorum/node/bin/node /installed-agent/decorum/kernel/src/main.ts rulebook check "
         "--version-dir /installed-agent/decorum/version"
@@ -511,7 +509,7 @@ def test_trajectory_from_a_real_smoke_trial(tmp_path):
     g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
     out = tmp_path / "out"
     subprocess.run(
-        ["node", str(RUNTIME_DIR / "src" / "main.ts"), "run", "--instruction", "Write smoke files.", "--repo", str(repo),
+        ["node", str(RUNTIME_DIR / "src" / "main.ts"), "run", "--version-dir", str(VERSIONS_DIR / "v000-base0"), "--instruction", "Write smoke files.", "--repo", str(repo),
          "--out", str(out), "--faux", "smoke", "--work-dir", str(tmp_path / "work")],
         check=True, capture_output=True, timeout=120,
     )  # fmt: skip
@@ -566,13 +564,14 @@ def test_the_rulebook_kwarg_is_replaced_by_version(tmp_path):
     legacy = tmp_path / "rulebook.yaml"
     legacy.write_bytes((VERSIONS_DIR / "v000-base0" / "rulebook.yaml").read_bytes())
     forum = make(tmp_path, rulebook=str(legacy))
-    assert forum.rulebook_path == legacy and "--rulebook /installed-agent/decorum/version/rulebook.yaml" in forum._command()
+    # the kernel still runs the uploaded version folder: the legacy kwarg changes nothing on the command line
+    assert forum.rulebook_path == legacy and forum._command() == make(tmp_path)._command()
     assert make(tmp_path).rulebook_path == VERSIONS_DIR.resolve() / "v000-base0" / "rulebook.yaml"
 
 
 @needs_node
-def test_host_hashes_are_the_kernels_hash_ts_and_match_the_reference(tmp_path):
-    """Both hashes come from decorum/kernel/src/hash.ts; they equal contracts/tests/reference_hash.py (V-3) and, for
+def test_host_hashes_are_the_kernels_hash_command_and_match_the_reference(tmp_path):
+    """Both hashes come from `node decorum/kernel/src/main.ts hash`; they equal contracts/tests/reference_hash.py (V-3) and, for
     the contract fixture, the value its job config records."""
     # no __pycache__ under the hash-locked contracts/tests (test_all.sh sets PYTHONDONTWRITEBYTECODE for the same reason)
     sys.path.insert(0, str(CONTRACTS / "tests"))

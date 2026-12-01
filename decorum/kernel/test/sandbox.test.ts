@@ -35,7 +35,7 @@ import { deepFreeze, globMatches, makeEffectConstructors, stateViewFromData, typ
 import { ManualScheduler } from "../src/scheduler.ts";
 import { loadRule } from "../src/testing.ts";
 import type { ForumRuntime } from "../src/trial.ts";
-import { call, runTrial, say, tempDir } from "./helpers.ts";
+import { call, runTrial, say, tempDir, TEST_VERSION_DIR_ENV } from "./helpers.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FIXTURES = join(HERE, "fixtures", "rules", "sandbox");
@@ -578,8 +578,8 @@ test("Q-M1-10: 10,000 raises through the hook bus with 200-entry histories while
 	mkdirSync(join(versionDir, "rules"));
 	for (const f of readdirSync(V0).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))) copyFileSync(join(V0, f), join(versionDir, "rules", f));
 	copyFileSync(join(V900, "task.verify.ts"), join(versionDir, "rules", "task.verify.ts")); // reads the 200 tool calls
-	const before = process.env.DECORUM_VERSION_DIR;
-	process.env.DECORUM_VERSION_DIR = versionDir;
+	const before = process.env[TEST_VERSION_DIR_ENV];
+	process.env[TEST_VERSION_DIR_ENV] = versionDir;
 	const burners = Array.from({ length: BURNERS }, () => spawn(process.execPath, ["-e", BURNER], { stdio: "ignore" }));
 	let stop = false;
 	let measuring = false;
@@ -616,8 +616,8 @@ test("Q-M1-10: 10,000 raises through the hook bus with 200-entry histories while
 		assert.equal(summary.end_reason, "authority_done");
 	} finally {
 		for (const b of burners) b.kill("SIGKILL");
-		if (before === undefined) delete process.env.DECORUM_VERSION_DIR;
-		else process.env.DECORUM_VERSION_DIR = before;
+		if (before === undefined) delete process.env[TEST_VERSION_DIR_ENV];
+		else process.env[TEST_VERSION_DIR_ENV] = before;
 	}
 
 	async function measure(r: ForumRuntime): Promise<string[]> {
