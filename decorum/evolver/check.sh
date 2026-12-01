@@ -139,13 +139,12 @@ function git(args, deadline) {
 }
 
 /**
- * The one place the gate invokes the kernel CLI (cli.md section 4): `hash kernel | version <dir> | tree <path>`.
- * Until main.ts wires its `hash` subcommand, hash.ts is run directly; at that point the command becomes
- * [path.join(ROOT, "decorum/kernel/src/main.ts"), "hash", ...args].
+ * The one place the gate invokes the kernel CLI (cli.md section 4): `main.ts hash kernel | version <dir> | tree <path>`
+ * (main.ts loads no npm package for `hash`, so it runs in a tree without node_modules).
  * Returns { sha } or { error }.
  */
 function kernelHash(args, deadline) {
-	const r = run(process.execPath, [path.join(ROOT, "decorum/kernel/src/hash.ts"), ...args], { deadline });
+	const r = run(process.execPath, [path.join(ROOT, "decorum/kernel/src/main.ts"), "hash", ...args], { deadline });
 	if (r.status === 0 && /^[0-9a-f]{64}\n$/.test(r.stdout)) return { sha: r.stdout.trim() };
 	return { error: (r.stderr.trim() || `exit ${r.status}`).replace(/^hash: /, "") };
 }

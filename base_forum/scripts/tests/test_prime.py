@@ -600,16 +600,18 @@ def fake_decorum(root):
 
 
 def test_prime_snapshot_and_upload_cover_the_tree_the_pier_adapter_stages(tmp_path, monkeypatch):
-    # B-4 / Q-M1-9: the snapshot mirrors decorum/ as decorum_pier.agent.stage_tree stages it, and the coordinator uploads it.
+    # B-4 / Q-M1-9: the snapshot mirrors decorum/ as decorum_pier.agent.stage_tree stages it (from M3 the B-2 layout:
+    # kernel/, prompts/, version/), and the coordinator uploads it.
     from decorum_pier import agent
     decorum = fake_decorum(tmp_path / "decorum")
     monkeypatch.setattr(agent, "RUNTIME_DIR", decorum / "kernel")
     staged = agent.stage_tree(tmp_path / "pier-stage", decorum)
     assert {"kernel/src/tools/shared.ts", "kernel/src/modes/evomas.ts", "kernel/src/templates/manager.njk",
-            "versions/v000-base0/rules/posting.ts"} <= set(staged)
+            "version/rules/posting.ts"} <= set(staged)
     job, env = plan(tmp_path)
     snapshot = sorted(p.relative_to(job / ".runtime").as_posix() for p in (job / ".runtime").rglob("*") if p.is_file())
-    assert snapshot == sorted(staged + ["kernel/package-lock.json", "rulebook.yaml"])
+    assert "kernel/package-lock.json" in staged  # staged since M3, so `hash kernel` in a sandbox covers it (V-3)
+    assert snapshot == sorted(staged + ["rulebook.yaml"])
     client = FakePrime()
     run(job, env, client)
     uploaded = sorted(remote[len(rp.REMOTE) + 1:] for sb, remote in client.uploads if sb == "sb-1")
@@ -617,6 +619,8 @@ def test_prime_snapshot_and_upload_cover_the_tree_the_pier_adapter_stages(tmp_pa
     link = next(c for c in client.commands if "ln -sfn" in c)
     assert f"{rp.REMOTE}/kernel/node_modules" in link and f"{rp.REMOTE}/kernel/src/rulebook.ts" in link
     assert f"{rp.REMOTE}/kernel/src/main.ts run" in client.background[0][1]
+    # W3.1: the kernel runs the uploaded version folder (the Prime runner's own layout work, W3.4, is deferred)
+    assert f"--version-dir {rp.REMOTE}/version " in client.background[0][1] and "--rulebook" not in client.background[0][1]
     assert rp.read_json(next(job.glob("*/result.json")))["exception_info"] is None
 
 
@@ -628,4 +632,4 @@ def test_prime_snapshot_of_the_repository_holds_every_kernel_source_file(tmp_pat
     assert sorted(p.relative_to(job / ".runtime/kernel/src").as_posix() for p in (job / ".runtime/kernel/src").rglob("*") if p.is_file()) == expected
     for name in ("package.json", "package-lock.json"):
         assert (job / ".runtime/kernel" / name).read_bytes() == (RUNTIME_DIR / name).read_bytes()
-    assert (job / ".runtime/versions/v000-base0").is_dir() == (RUNTIME_DIR.parent / "versions/v000-base0").is_dir()
+    assert (job / ".runtime/version").is_dir() == (RUNTIME_DIR.parent / "versions/v000-base0").is_dir()

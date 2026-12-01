@@ -5,6 +5,7 @@
 #   base_forum/scripts/run_baseline.sh                          # DeepSWE: the 10 baseline tasks, forum mode
 #   BENCHMARK=swebenchpro base_forum/scripts/run_baseline.sh    # SWE-bench Pro V2: the 10 tasks in tasks/swebenchpro-10.tsv
 #   MODE=single base_forum/scripts/run_baseline.sh              # the same tasks, one agent, no forum
+#   VERSION=path/to/version base_forum/scripts/run_baseline.sh  # another version folder (default v000-base0)
 #   MODE=vote WORKERS=5 base_forum/scripts/run_baseline.sh      # EvoMAS's majority vote: 5 workers, one aggregator
 #   MODE=peer-review WORKERS=6 base_forum/scripts/run_baseline.sh   # EvoMAS's peer review: 6 creators, reviewers, revisers
 #   DATASET=collaborators-10 MODE=vote base_forum/scripts/run_baseline.sh   # a named dataset (tasks/datasets/)
@@ -22,12 +23,16 @@
 #   WORKER_MODEL [moonshotai/kimi-k2.7-code]
 #   AUTHORITY_THINKING [max]           off | minimal | low | medium | high | xhigh | max (the leaderboard ran K3 at max)
 #   WORKER_THINKING [high]
-#   RULEBOOK [base-0]                  a name under base_forum/rulebooks, or a path
+#   VERSION [v000-base0]               the version the kernel runs: a name under decorum/versions/, or the path of a
+#                                      version folder (RULEBOOK is gone: setting it is an error that names VERSION)
 #   TASKS [per benchmark]              a TSV whose first column is the task id (# lines and the header are skipped)
 #   N_TASKS [all]                      run only the first N tasks of the list
 #   CONCURRENCY [2]                    trials at once, a whole number >= 1
-#   MIN_WORKERS, MAX_WORKERS          the fewest and most workers per task (default: the rulebook's, 3 and 6 in base-0)
-#   MAX_LIVE_WORKERS, BUDGET_USD       workers at once, and the spend cap per task in dollars (default: the rulebook's)
+#   MIN_WORKERS, MAX_WORKERS          the fewest and most workers per task (default: the version's rulebook, 3 and 6
+#                                      in v000-base0)
+#   MAX_LIVE_WORKERS, BUDGET_USD       workers at once, and the spend cap per task in dollars (default: the version's
+#                                      rulebook); recorded as overrides forum.team.min, forum.team.max,
+#                                      forum.team.max_live and limits.usd_per_trial
 #   WORKERS [5 vote, 6 peer-review]    vote and peer-review mode: the agents in each layer (1-20; EvoMAS's pools have 6)
 #   AGGREGATOR_RESERVE [0.15, 0.45]    vote and peer-review mode: the share of the dollars and the clock kept for the
 #                                      read-only layers after the coding agents
@@ -43,9 +48,14 @@
 #                                      SWE-bench Pro: unset, so each task runs with its own settings (1 CPU / 4096 MB).
 #   ENV_FILE [base_forum/.env]         must define MOONSHOT_API_KEY (or the key for your provider)
 #   DEEPSWE_DIR [base_forum/.deep-swe]  SWEPRO_DIR [base_forum/.swebench-pro]   cloned there if missing
-#   JOBS_DIR [base_forum/jobs]   JOB_NAME [<benchmark>-<mode>-<dataset or rulebook>-<UTC time>]
+#   JOBS_DIR [base_forum/jobs]   JOB_NAME [<benchmark>-<mode>-<dataset or version>-<UTC time>]
 #                                      the job is written to exactly $JOBS_DIR/$JOB_NAME, which must not exist yet;
 #                                      the launcher prints it as the line "job: <absolute path>"
+#
+# The job's config.json (Pier's) gains the member `decorum` (B-6, contracts/layouts.md section 9.3): the version, its
+# folder, both content hashes, the mode, rule mode, overrides, dataset, tasks and the run environment. It is built
+# before Pier starts (a real launch needs node on PATH, or DECORUM_NODE, for the kernel's `main.ts hash`) and added to
+# config.json when Pier exits.
 #
 # The launcher contract (settings, messages, exit codes) is decorum/evolver/contracts/cli.md section 7: this script
 # exits 2 on its own checks, otherwise with Pier's exit code.
@@ -68,6 +78,14 @@ fi
 [ "${BACKEND:-local}" = local ] || { echo 'BACKEND must be local or prime' >&2; exit 2; }
 
 die() { echo "run_baseline: $*" >&2; exit 2; }
+
+# RULEBOOK was replaced by VERSION in phase 1 M3 (cli.md section 7.2): a rulebook is never silently dropped.
+[ -z "${RULEBOOK:-}" ] || die "RULEBOOK is no longer read: set VERSION to a version name under decorum/versions/ or the path of a version folder (RULEBOOK '$RULEBOOK')"
+
+# Files this script makes for itself, removed on any exit.
+tmp_files=()
+cleanup() { if [ "${#tmp_files[@]}" -gt 0 ]; then rm -f "${tmp_files[@]}"; fi; }
+trap cleanup EXIT
 
 # Only all=enforce until phase 1 W4.24 brings the other rule modes: a rule mode is never silently dropped.
 rule_entries=(); read -r -a rule_entries <<<"${RULE_MODE:-}" || true  # space-separated entries
@@ -93,7 +111,7 @@ if [ -n "${DATASET:-}" ]; then
   # a run records the dataset it ran; a part of one would be recorded as the whole
   [ -z "${N_TASKS:-}" ] || die "give DATASET or N_TASKS, not both: save the part you want as its own dataset (scripts/datasets.py save)"
   ds_tasks="$(mktemp "${TMPDIR:-/tmp}/decorum-dataset.XXXXXX")"
-  trap 'rm -f "$ds_tasks"' EXIT
+  tmp_files+=("$ds_tasks")
   ds_line="$(python3 "$BASE/scripts/datasets.py" resolve "$DATASET" --tasks-out "$ds_tasks")" || die "dataset '$DATASET' is not a dataset name or a valid dataset file (python3 base_forum/scripts/datasets.py list)"
   ds_bench="${ds_line%%$'\t'*}"; DATASET_REF="${ds_line#*$'\t'}"; DATASET_SLUG="${DATASET_REF%@*}"
   if [ -n "${BENCHMARK:-}" ] && [ "$BENCHMARK" != "$ds_bench" ]; then die "dataset $DATASET is $ds_bench, but BENCHMARK is $BENCHMARK"; fi
@@ -105,7 +123,11 @@ AUTHORITY_MODEL="${AUTHORITY_MODEL:-moonshotai/kimi-k3}"
 WORKER_MODEL="${WORKER_MODEL:-moonshotai/kimi-k2.7-code}"
 AUTHORITY_THINKING="${AUTHORITY_THINKING:-max}"
 WORKER_THINKING="${WORKER_THINKING:-high}"
-RULEBOOK="${RULEBOOK:-base-0}"
+VERSION="${VERSION:-v000-base0}"
+# <name> TAB <absolute folder> TAB <the adapter kwarg: the name, or the absolute folder for a path>
+version_line="$(python3 "$BASE/scripts/job_record.py" version "$VERSION" 2>&1)" || die "VERSION: ${version_line#job_record: }"
+VERSION_NAME="${version_line%%$'\t'*}"; version_rest="${version_line#*$'\t'}"
+VERSION_DIR="${version_rest%%$'\t'*}"; VERSION_KWARG="${version_rest#*$'\t'}"
 N_TASKS="${N_TASKS:-}"
 CONCURRENCY="${CONCURRENCY:-2}"
 [[ "$CONCURRENCY" =~ ^[0-9]{1,4}$ ]] && [ "$CONCURRENCY" -ge 1 ] || die "CONCURRENCY must be a whole number of at least 1, got '$CONCURRENCY'"
@@ -145,7 +167,7 @@ case "$MODE" in
   peer-review) AGENT=decorum_pier:DecorumPeerReview ;;
   *) die "MODE must be forum, single, vote or peer-review, got '$MODE'" ;;
 esac
-JOB_NAME="${JOB_NAME:-${FAUX:+faux-}$BENCHMARK-$MODE-${DATASET_SLUG:-$(basename "$RULEBOOK" .yaml)}-$(date -u +%Y%m%dT%H%M%SZ)}"
+JOB_NAME="${JOB_NAME:-${FAUX:+faux-}$BENCHMARK-$MODE-${DATASET_SLUG:-$VERSION_NAME}-$(date -u +%Y%m%dT%H%M%SZ)}"
 [[ "$JOB_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,120}$ ]] || die "JOB_NAME must match [A-Za-z0-9][A-Za-z0-9_-]{0,120}, got '$JOB_NAME'"
 JOB_DIR="$JOBS_DIR/$JOB_NAME"
 [ ! -e "$JOB_DIR" ] && [ ! -L "$JOB_DIR" ] || die "the job folder $JOB_DIR already exists: give another JOB_NAME"
@@ -239,7 +261,7 @@ export DOCKER_DEFAULT_PLATFORM="${DOCKER_DEFAULT_PLATFORM:-linux/amd64}"
 
 cmd=(pier run -p "$TASK_ROOT" "${include[@]}"
   --agent-import-path "$AGENT" -m "$AUTHORITY_MODEL"
-  --ak "rulebook=$RULEBOOK" --ak "authority_thinking=$AUTHORITY_THINKING"
+  --ak "version=$VERSION_KWARG" --ak "authority_thinking=$AUTHORITY_THINKING"
   --ak "commit=$COMMIT" --ak "wall_clock_sec=$WALL_CLOCK_SEC"
   --env docker -n "$CONCURRENCY" -o "$JOBS_DIR" --job-name "$JOB_NAME" ${env_args[@]+"${env_args[@]}"} -y)
 if [ -n "$CPUS" ]; then cmd+=(--override-cpus "$CPUS"); fi
@@ -247,17 +269,35 @@ if [ -n "$MEMORY_MB" ]; then cmd+=(--override-memory-mb "$MEMORY_MB"); fi
 if [ "$MODE" != single ]; then cmd+=(--ak "worker_model=$WORKER_MODEL" --ak "worker_thinking=$WORKER_THINKING"); fi
 if [ -n "${FAUX:-}" ]; then cmd+=(--ak "faux=$FAUX"); fi
 if [ "$RETRIES" -gt 0 ]; then cmd+=(--max-retries "$RETRIES"); fi
+# The overrides the trials receive, under their rulebook keys (R-25 aliases), for the job record (B-6).
+overrides=()
 if [ "$MODE" = forum ]; then
-  if [ -n "${MIN_WORKERS:-}" ]; then cmd+=(--ak "min_workers=$MIN_WORKERS"); fi
-  if [ -n "${MAX_WORKERS:-}" ]; then cmd+=(--ak "max_workers=$MAX_WORKERS"); fi
+  if [ -n "${MIN_WORKERS:-}" ]; then cmd+=(--ak "min_workers=$MIN_WORKERS"); overrides+=(--override "forum.team.min=$MIN_WORKERS"); fi
+  if [ -n "${MAX_WORKERS:-}" ]; then cmd+=(--ak "max_workers=$MAX_WORKERS"); overrides+=(--override "forum.team.max=$MAX_WORKERS"); fi
 fi
 if [ "$MODE" = vote ] || [ "$MODE" = peer-review ]; then
   if [ -n "${WORKERS:-}" ]; then cmd+=(--ak "workers=$WORKERS"); fi
   if [ -n "${AGGREGATOR_RESERVE:-}" ]; then cmd+=(--ak "aggregator_reserve=$AGGREGATOR_RESERVE"); fi
 fi
 if [ -n "$DATASET_REF" ]; then cmd+=(--ak "dataset=$DATASET_REF"); fi
-if [ "$MODE" != single ] && [ -n "${MAX_LIVE_WORKERS:-}" ]; then cmd+=(--ak "max_live_workers=$MAX_LIVE_WORKERS"); fi
-if [ -n "${BUDGET_USD:-}" ]; then cmd+=(--ak "budget_usd=$BUDGET_USD"); fi
+if [ "$MODE" != single ] && [ -n "${MAX_LIVE_WORKERS:-}" ]; then
+  cmd+=(--ak "max_live_workers=$MAX_LIVE_WORKERS"); overrides+=(--override "forum.team.max_live=$MAX_LIVE_WORKERS")
+fi
+if [ -n "${BUDGET_USD:-}" ]; then cmd+=(--ak "budget_usd=$BUDGET_USD"); overrides+=(--override "limits.usd_per_trial=$BUDGET_USD"); fi
+
+# The job record (B-6, layouts.md 9.3), built before anything is announced or launched, with what this launch runs; it
+# is added to Pier's config.json when Pier exits (Pier writes that file when the job starts). A dry run builds none:
+# it needs no node.
+record=""
+if [ -z "${DRY_RUN:-}" ]; then
+  record="$(mktemp "${TMPDIR:-/tmp}/decorum-record.XXXXXX")"
+  tmp_files+=("$record")
+  member=(); if [ "$MODE" != single ]; then member=(--member-model "$WORKER_MODEL" --member-thinking "$WORKER_THINKING"); fi
+  python3 "$BASE/scripts/job_record.py" build --out "$record" --version-dir "$VERSION_DIR" --mode "$MODE" \
+    --tasks "$(IFS=,; echo "${ids[*]}")" --concurrency "$CONCURRENCY" \
+    --manager-model "$AUTHORITY_MODEL" --manager-thinking "$AUTHORITY_THINKING" ${member[@]+"${member[@]}"} \
+    ${DATASET_REF:+--dataset "$DATASET_REF"} ${overrides[@]+"${overrides[@]}"} || exit 2
+fi
 
 case "$MODE" in
   forum) team="authority $AUTHORITY_MODEL ($AUTHORITY_THINKING), workers $WORKER_MODEL ($WORKER_THINKING)" ;;
@@ -266,14 +306,28 @@ case "$MODE" in
   peer-review) team="${WORKERS:-6} creators, reviewers and revisers $WORKER_MODEL ($WORKER_THINKING), aggregator $AUTHORITY_MODEL ($AUTHORITY_THINKING)" ;;
 esac
 echo "job: $JOB_DIR"
-echo "job $JOB_NAME: $BENCHMARK${DATASET_REF:+, dataset $DATASET_REF}, ${#ids[@]} tasks, mode $MODE, rulebook $RULEBOOK, $team"
+echo "job $JOB_NAME: $BENCHMARK${DATASET_REF:+, dataset $DATASET_REF}, ${#ids[@]} tasks, mode $MODE, version $VERSION_NAME ($VERSION_DIR), $team"
 echo "time limit: the tasks' ${limit} s (the runtime stops by ${WALL_CLOCK_SEC} s at the latest, sooner if the rulebook says so); commit: $COMMIT; sandbox: ${CPUS:-task default} CPUs, ${MEMORY_MB:-task default} MB"
 printf '%q ' "${cmd[@]}"; echo
 [ -n "${DRY_RUN:-}" ] && exit 0
+
+recorded=""
+add_record() {
+  [ -z "$recorded" ] || return 0; recorded=1
+  if [ -f "$JOB_DIR/config.json" ]; then
+    python3 "$BASE/scripts/job_record.py" add "$JOB_DIR" "$record" || true
+  else
+    echo "run_baseline: no $JOB_DIR/config.json (Pier did not start the job): no job record written" >&2
+  fi
+}
+# Interrupted (Ctrl-C, the viewer's Stop): still record what the job ran.
+trap 'add_record; cleanup' EXIT
+
 mkdir -p "$JOBS_DIR"
 echo "watch it live: python3 $BASE/viewer/forum_view.py --open --jobs $JOBS_DIR   (or in a terminal: python3 $BASE/scripts/watch.py $JOB_DIR)"
 rc=0
 "${cmd[@]}" || rc=$?
+add_record
 [ "$rc" -eq 0 ] || echo "run_baseline: pier exited with $rc; the summary below says which tasks have no result"
 echo
 # a task list given as TASKS carries its own reference columns; a dataset's list has none, so the benchmark's are used

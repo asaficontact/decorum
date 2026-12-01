@@ -20,7 +20,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { ForumEvent } from "../src/forum.ts";
 import type { Mode } from "../src/trial.ts";
-import { gitRepo } from "./helpers.ts";
+import { gitRepo, V0_DIR } from "./helpers.ts";
 import { compare, happensBefore } from "./golden/compare.ts";
 import type { Capture } from "./golden/harness.ts";
 import type { Job } from "./golden/runner.ts";
@@ -107,7 +107,7 @@ function cliSmoke(mode: Mode, flags: string[]): Promise<Capture> {
 	const repo = gitRepo();
 	const out = mkdtempSync(join(tmpdir(), "decorum-out-"));
 	const work = mkdtempSync(join(tmpdir(), "decorum-work-"));
-	const args = [join(import.meta.dirname, "..", "src", "main.ts"), "run", "--instruction", "Write smoke files.", "--repo", repo, "--out", out, "--work-dir", work, "--faux", "smoke", "--mode", mode, ...flags];
+	const args = [join(import.meta.dirname, "..", "src", "main.ts"), "run", "--version-dir", V0_DIR, "--instruction", "Write smoke files.", "--repo", repo, "--out", out, "--work-dir", work, "--faux", "smoke", "--mode", mode, ...flags];
 	return new Promise((resolve, reject) => {
 		const p = spawn(process.execPath, args, { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, MOONSHOT_API_KEY: "", OPENROUTER_API_KEY: "" } });
 		let err = "";

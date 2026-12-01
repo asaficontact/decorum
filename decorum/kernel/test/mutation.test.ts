@@ -4,8 +4,8 @@
 // check the mutant still loads through the rule sandbox and allows, then run only the paired tests in a child
 // `node --test --test-name-pattern=...` with VERSION_DIR_ENV pointing at the copy, and assert they fail. A baseline
 // run of the same tests against an unmutated copy must pass, so a failure is the mutation's and not the copy's.
-// VERSION_DIR_ENV is read where the fixed path `join(KERNEL_ROOT, "..", "versions", "v000-base0")` resolves
-// (hooks.ts versionDir; 05-implementation-plan.md risk 4). Cost: one child per rule plus one baseline, run one
+// VERSION_DIR_ENV is a test-only variable: test/helpers.ts runTrial reads it and passes the folder to the kernel as
+// RuntimeOptions.versionDir (the kernel itself reads no environment variable for it since M3's `--version-dir`). Cost: one child per rule plus one baseline, run one
 // after another, only the paired tests.
 
 import assert from "node:assert/strict";
@@ -17,10 +17,11 @@ import { after, test } from "node:test";
 import ts from "typescript";
 import { assertAllows, assertNoErrors, callHandler, loadRuleFile, makeEvent, makeState } from "../src/testing.ts";
 import type { HookName } from "../src/api.ts";
+import { TEST_VERSION_DIR_ENV } from "./helpers.ts";
 import { KERNEL_DIR } from "./lint-lib.ts";
 
-/** The environment variable through which the kernel loads rules from another version folder (task E, W1.7). */
-const VERSION_DIR_ENV = "DECORUM_VERSION_DIR";
+/** The test-only variable through which helpers.ts runTrial runs another version folder. */
+const VERSION_DIR_ENV = TEST_VERSION_DIR_ENV;
 const VERSION_DIR = join(KERNEL_DIR, "..", "versions", "v000-base0");
 const BEHAVIOUR_FILES = ["test/runtime.test.ts", "test/rules-behaviour.test.ts"];
 /** A runaway trial (a mutant can make a scripted authority loop) counts as a failure, not a hang. */

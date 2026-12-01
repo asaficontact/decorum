@@ -5,12 +5,18 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { decorumRoot, digestFiles, EMPTY_SHA256, hashKernel, hashTree, hashVersion, nfcName, normaliseContent, runHash } from "../src/hash.ts";
-import { tempDir } from "./helpers.ts";
+
+/** A fresh temporary folder. Defined here, not imported from helpers.ts, so this file loads no npm package and runs in
+ * a container without the kernel's node_modules (test/hash-docker-check.sh). */
+function tempDir(prefix = "decorum-test-"): string {
+	return mkdtempSync(join(tmpdir(), prefix));
+}
 
 const KERNEL = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DECORUM = resolve(KERNEL, "..");
@@ -71,6 +77,24 @@ test("the test vectors of layouts.md 4.6 hash to their expected values, and the 
 		assert.deepEqual(got, { exitCode: 0, stdout: `${c.sha256}\n`, stderr: "" }, `${c.command} ${c.tree}/${c.path}`);
 		assert.equal(assertParity(c.command, target), c.sha256);
 	}
+});
+
+test("Q-M3-2: the committed vectors (CR LF content, a decomposed file name) and fixture folders through `main.ts hash` equal their committed values (no reference needed: test/hash-docker-check.sh runs this on Linux)", () => {
+	const v = vectors();
+	const root = tempDir("decorum-hash-cli-");
+	for (const [name, spec] of Object.entries(v.trees)) writeTree(join(root, name), spec.files, spec.empty_dirs ?? []);
+	const main = join(KERNEL, "src", "main.ts");
+	for (const c of v.expected) {
+		const target = c.path ? join(root, c.tree, c.path) : join(root, c.tree);
+		// `hash kernel` hashes the tree main.ts lies in, so a vector's kernel tree is checked through runHash's root
+		const got = c.command === "kernel" ? runHash(["kernel"], target).stdout : execFileSync(process.execPath, [main, "hash", c.command, target], { encoding: "utf8" });
+		assert.equal(got, `${c.sha256}\n`, `${c.command} ${c.tree}/${c.path}`);
+	}
+	const fixtures: Array<[string, string]> = [
+		["v000-base", "9a83724cf3c3b4d36707aec8cb799de59dc753b748a5044356ac03f7d053054e"],
+		["v900-fixture", "bbc936950d8cad20a70341fe222b7f6bef6074521ad99f64d06453bd5e875539"],
+	];
+	for (const [name, sha] of fixtures) assert.equal(execFileSync(process.execPath, [main, "hash", "version", join(CONTRACTS, "fixtures", name)], { encoding: "utf8" }), `${sha}\n`, name);
 });
 
 test("the fixture version folders hash to the fixed values of layouts.md 1.6 and cli.md 4", () => {

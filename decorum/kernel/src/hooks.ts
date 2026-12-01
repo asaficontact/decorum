@@ -28,7 +28,7 @@
 // K-11: in the kernel only this module imports sandbox.ts. The rules are loaded once, at trial start, in forum mode
 // only (single, vote and peer review raise no hooks and load no rules, K-6).
 
-import { isAbsolute, join, relative } from "node:path";
+import { isAbsolute, relative } from "node:path";
 import type { Actor, DecisionView, HookEvents, HookName, RulebookView, ThreadRef, ToolCallRecord } from "./api.ts";
 import { HOOKS } from "./api.ts";
 import { LEGACY_THREAD_TYPE, STATE_HISTORY_MAX } from "./constants.ts";
@@ -50,20 +50,8 @@ import type { ForumRuntime } from "./trial.ts";
 export const RAISED_HOOKS = ["trial.end", "task.close", "member.spawn", "member.resume", "thread.read", "thread.post", "tool.call"] as const satisfies readonly HookName[];
 export type RaisedHook = (typeof RAISED_HOOKS)[number];
 
-/** The kernel's root folder (decorum/kernel). */
-const KERNEL_ROOT = join(import.meta.dirname, "..");
-
-/**
- * The version folder the kernel loads its rules from until M3: `decorum/versions/v000-base0`. The environment
- * variable DECORUM_VERSION_DIR overrides it, for the mutation test and the rule-sandbox tests only; it is read
- * here and nowhere else, and is removed in M3 by `--version-dir` (brief risk 4).
- */
-export function versionDir(): string {
-	return process.env.DECORUM_VERSION_DIR || join(KERNEL_ROOT, "..", "versions", "v000-base0");
-}
-
 /** Loads every rule of a version folder through the sandbox, sorted by key. Throws RuleConfigError naming the file. */
-export function loadRules(dir: string = versionDir()): SandboxRule[] {
+export function loadRules(dir: string): SandboxRule[] {
 	return [...loadRegistry(dir, loadRuleFile).rules];
 }
 

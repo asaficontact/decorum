@@ -15,11 +15,11 @@ import { registerFaux } from "../../src/faux.ts";
 import type { ForumEvent } from "../../src/forum.ts";
 import { resolveModel } from "../../src/models.ts";
 import type { Rulebook } from "../../src/rulebook.ts";
-import { BASE_RULEBOOK, withBudget } from "../../src/rulebook.ts";
+import { BASE_RULEBOOK, loadRulebook, withBudget } from "../../src/rulebook.ts";
 import type { CommitPolicy, Mode, RuntimeOptions, Summary } from "../../src/trial.ts";
 import { ForumRuntime } from "../../src/trial.ts";
 import type { Policy } from "../helpers.ts";
-import { gitRepo, say, tempDir } from "../helpers.ts";
+import { gitRepo, say, tempDir, V0_DIR } from "../helpers.ts";
 import "../isolate-git.ts";
 import { ManualScheduler } from "../../src/scheduler.ts";
 
@@ -184,7 +184,9 @@ export async function runSmoke(o: SmokeOptions): Promise<Capture> {
 		repo,
 		outDir: out,
 		mode: o.mode,
-		rulebook: withBudget(BASE_RULEBOOK, {}),
+		// as main.ts builds it from `--version-dir v000-base0` (W3.1): the version's rulebook.yaml, no budget flags
+		rulebook: withBudget(loadRulebook(join(V0_DIR, "rulebook.yaml")), {}),
+		versionDir: V0_DIR,
 		modelRuntime,
 		authorityModel,
 		workerModel,
@@ -256,6 +258,7 @@ export async function runScripted(policies: Record<string, Policy>, o: ScriptedO
 		outDir: out,
 		mode,
 		rulebook,
+		versionDir: V0_DIR,
 		modelRuntime: rt,
 		authorityModel: rt.getModel("faux", "authority")!,
 		workerModel: rt.getModel("faux", "worker")!,
