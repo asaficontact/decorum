@@ -7,8 +7,8 @@ Read-only. Checks, each reported as pass or FAIL:
 - the rows of `history.md` are exactly the attempt files (`candidates/*/tasks/*/attempt-N/attempt.json`);
 - `spend.json`: its totals are the sums of its entries; each evaluate entry equals the costs of the trials of the
   `results.json` it names (EA-24: a trial without a cost, on a backend other than faux, at the fallback); each
-  proposer or repair entry equals the `cost_usd` of its `result-N.json`; every `results.json` under `host/` has its
-  entry;
+  proposer or repair entry equals the `cost_usd` of its `result-N.json`; every `results.json` the run owns (under
+  `host/` and under `finalists/`, the VALIDATION and TEST calls) has its entry;
 - no entry of 0 dollars unless the run's backend is `fake` or `faux` (EA-25);
 - the share of the spend that is estimated (stated, not judged);
 - the layout check of Q-E3-1;
@@ -135,11 +135,11 @@ def ledger_problems(run_dir: Path) -> list[str]:
         if usd != money(e["usd"]) or len(trials) != e["trials"]:
             problems.append(f"{e['id']}: ${e['usd']} for {e['trials']} trials, but {e['ref']} shows ${usd} for "
                             f"{len(trials)} trials")
-    for results in sorted(run_dir.glob("host/**/results.json")):
+    for results in sorted(run_dir.rglob("results.json")):  # host/ and finalists/ (validation, test)
         if "jobs" in results.relative_to(run_dir).parts:
-            continue
+            continue  # a trial's own files inside a job folder, not a call's results
         if results.resolve() not in refs:
-            problems.append(f"{results.relative_to(run_dir)} has no ledger entry")
+            problems.append(f"{results.relative_to(run_dir)} has no ledger entry: its cost is not recorded")
     return problems
 
 
