@@ -34,6 +34,7 @@ exit code is written to agent/decorum/kernel_exit.json (contracts/layouts.md sec
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import gzip
 import json
@@ -610,16 +611,21 @@ done
                     env[key] = value
         await self.exec_as_root(environment, command=f"mkdir -p {OUT} && chmod a+r {REMOTE}/instruction.md")
         base = await self._base_sha(environment)
+        kernel = "failed"
         try:
             await self.exec_as_agent(
                 environment,
                 command=self._run_command(),
                 env=env,
             )
+            kernel = "ok"
         except NonZeroAgentExitCodeError as e:
             raise NonZeroAgentExitCodeError(f"decorum runtime failed; see agent/decorum/stdout.txt. {e}") from e
+        except asyncio.CancelledError:
+            kernel = "cancelled"  # Pier's agent timeout; the kernel may still be running in the container
+            raise
         finally:
-            await self._record_final_diff(environment, base)
+            await self._record_final_diff(environment, base, kernel)
 
     # ---------- the team's final code change (agent/final.diff) ----------
 
@@ -636,32 +642,55 @@ done
         sha = (getattr(r, "stdout", "") or "").strip()
         return sha if re.fullmatch(r"[0-9a-f]{40}([0-9a-f]{24})?", sha) else None
 
-    def _final_diff_command(self, base: str) -> str:
-        """Shell that writes agent/final.diff and agent/final_diff.json. It leaves the repository untouched: a temporary
-        index, and new objects in a temporary object folder with the repository's own as an alternate."""
-        git, q = self._git(), shlex.quote
+    def _final_diff_command(self, base: str, kernel: str = "ok", limit_sec: int = 100) -> str:
+        """Bash that writes agent/final.diff and agent/final_diff.json (the meta last, so a meta always has its diff).
+
+        - The repository is untouched: a temporary index, and new objects in a temporary object folder with the
+          repository's own as an alternate; git-lfs filters are switched off so nothing is written under .git/lfs.
+        - The diff is streamed through `head`, so no full copy of a huge diff is kept; `truncated` says it was cut.
+        - Fixed a/ b/ prefixes whatever the git config says, so `git apply --binary` takes it on the base.
+        - `timeout` (when the image has it) kills the work inside the container; Pier's own exec timeout does not.
+        - `gitlinks` counts nested repositories and submodules, which appear as a commit line, not their content.
+        """
+        q, mx = shlex.quote, FINAL_DIFF_MAX_BYTES
+        b = q(base)
+        body = f"""set -euo pipefail
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+g() {{ git -c safe.directory='*' -c core.quotepath=off -c filter.lfs.process= -c filter.lfs.clean=cat -c filter.lfs.smudge=cat -c filter.lfs.required=false "$@"; }}
+cd {q(self.repo)}
+objs=$(cd "$(g rev-parse --git-path objects)" && pwd)
+export GIT_INDEX_FILE="$t/index" GIT_OBJECT_DIRECTORY="$t/objects" GIT_ALTERNATE_OBJECT_DIRECTORIES="$objs"
+mkdir -p "$t/objects"
+g read-tree {b}
+g add -A >/dev/null 2>&1
+set +o pipefail
+g diff --cached --binary --no-color --no-ext-diff --no-relative --src-prefix=a/ --dst-prefix=b/ {b} | head -c {mx + 1} > "$t/d"
+rc=${{PIPESTATUS[0]}}
+set -o pipefail
+[ "$rc" = 0 ] || [ "$rc" = 141 ]
+n=$(wc -c < "$t/d" | tr -d ' ')
+if [ "$n" -gt {mx} ]; then tr=true; head -c {mx} "$t/d" > "$t/c"; mv "$t/c" "$t/d"; n={mx}; else tr=false; fi
+files=$(g diff --cached --name-only -z {b} | tr -cd '\\000' | wc -c | tr -d ' ')
+gitlinks=$(g diff --cached --raw {b} | grep -c '^:[0-7]* 160000 ' || true)
+head=$(g rev-parse HEAD)
+printf '{{"schema_version": 1, "base_sha": "%s", "head_sha": "%s", "bytes": %s, "max_bytes": {mx}, "truncated": %s, "files": %s, "gitlinks": %s, "kernel": "%s"}}\\n' {b} "$head" "$n" "$tr" "$files" "$gitlinks" {q(kernel)} > "$t/m"
+cp "$t/d" {FINAL_DIFF}
+cp "$t/m" {FINAL_DIFF_META}
+chmod a+r {FINAL_DIFF} {FINAL_DIFF_META}
+"""
         return (
-            f"t=$(mktemp -d) && trap 'rm -rf \"$t\"' EXIT && "
-            f"objs=$(cd {q(self.repo)} && cd \"$({git} rev-parse --git-path objects)\" && pwd) && "
-            f"export GIT_INDEX_FILE=\"$t/index\" GIT_OBJECT_DIRECTORY=\"$t/objects\" GIT_ALTERNATE_OBJECT_DIRECTORIES=\"$objs\" && "
-            f"mkdir -p \"$t/objects\" && {git} read-tree {q(base)} && {git} add -A >/dev/null 2>&1 && "
-            f"{git} diff --cached --binary --no-color --no-ext-diff {q(base)} > \"$t/full.diff\" && "
-            f"n=$(wc -c < \"$t/full.diff\" | tr -d ' ') && head -c {FINAL_DIFF_MAX_BYTES} \"$t/full.diff\" > {FINAL_DIFF} && "
-            f"files=$({git} diff --cached --name-only {q(base)} | wc -l | tr -d ' ') && "
-            f"head=$({git} rev-parse HEAD) && "
-            f"if [ \"$n\" -gt {FINAL_DIFF_MAX_BYTES} ]; then tr=true; else tr=false; fi && "
-            f"printf '{{\"schema_version\": 1, \"base_sha\": \"%s\", \"head_sha\": \"%s\", \"bytes\": %s, "
-            f"\"max_bytes\": {FINAL_DIFF_MAX_BYTES}, \"truncated\": %s, \"files\": %s}}\\n' "
-            f"{q(base)} \"$head\" \"$n\" \"$tr\" \"$files\" > {FINAL_DIFF_META} && "
-            f"chmod a+r {FINAL_DIFF} {FINAL_DIFF_META}"
+            f"if command -v timeout >/dev/null 2>&1; then timeout -k 5 {int(limit_sec)} bash -c {q(body)}; "
+            f"else bash -c {q(body)}; fi"
         )
 
-    async def _record_final_diff(self, environment: BaseEnvironment, base: str | None) -> None:
-        """Write the team's code change before the verifier runs. Best effort: a failure is logged, never raised."""
+    async def _record_final_diff(self, environment: BaseEnvironment, base: str | None, kernel: str = "ok") -> None:
+        """Write the team's code change before the verifier runs. Best effort: a failure is logged, never raised.
+        After a cancellation (Pier's agent timeout) the budget is short, since Pier waits for this before it grades."""
         if base is None:
             return
+        limit = 30 if kernel == "cancelled" else 100
         try:
-            await self.exec_as_root(environment, command=self._final_diff_command(base), timeout_sec=120)
+            await self.exec_as_root(environment, command=self._final_diff_command(base, kernel, limit), timeout_sec=limit + 20)
         except Exception as e:
             self.logger.warning(f"decorum: agent/final.diff not recorded ({e})")
 
