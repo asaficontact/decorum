@@ -1,4 +1,7 @@
 // Test helpers: a scratch git repo, and scripted agents on pi's faux provider, one policy per agent name.
+// Agents are identified as src/faux.ts identifies them (W4.18): a forum agent by the TP-10 marker line of its system
+// prompt (name and role), the comparison modes' agents by their fixed fallbacks (an EvoMAS coding agent by its
+// worktree, a reader by the reports it holds, else "single").
 
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -7,6 +10,9 @@ import { join } from "node:path";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import type { AssistantMessage, Context } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import type { RuleValue } from "../src/api.ts";
+import { identifyAgent, transcript, turnOf } from "../src/faux.ts";
+import type { FauxCall } from "../src/faux.ts";
 import type { Rulebook } from "../src/rulebook.ts";
 import { BASE_RULEBOOK } from "../src/rulebook.ts";
 import type { Mode, RuntimeOptions } from "../src/trial.ts";
@@ -49,6 +55,10 @@ export interface Turn {
 	/** Every message's text in the agent's context, joined. */
 	seen: string;
 	ctx: Context;
+	/** Every tool call this agent has made so far in its session, in order. */
+	made?: readonly FauxCall[];
+	/** The tool results after its last response, in call order (empty on the first step). */
+	lastResults?: readonly { readonly tool: string; readonly text: string; readonly isError: boolean }[];
 }
 
 export type Policy = (t: Turn) => AssistantMessage | Promise<AssistantMessage>;
@@ -56,21 +66,9 @@ export type Policy = (t: Turn) => AssistantMessage | Promise<AssistantMessage>;
 export const call = (name: string, args: Record<string, unknown>) => fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
 export const say = (text: string) => fauxAssistantMessage(text);
 
-function agentOf(ctx: Context): string {
-	const sys = String(ctx.systemPrompt ?? "");
-	const w = /worker "([a-z0-9-]+)"/.exec(sys);
-	if (w) return w[1]!;
-	if (sys.includes('You are "authority"')) return "authority";
-	// EvoMAS's systems: a coding agent works in worktrees/<name>. Readers all get EvoMAS's one prompt, so they are
-	// told apart only by the reports they hold: "reader" policies see them in the prompt.
-	const v = /worktrees\/([a-z]+\d+)/.exec(sys);
-	if (v) return v[1]!;
-	if (seenOf({ ...ctx, messages: ctx.messages.slice(0, 1) }).includes("Context from other agents:")) return "reader";
-	return "single";
-}
-
-function seenOf(ctx: Context): string {
-	return ctx.messages.map((m) => (typeof m.content === "string" ? m.content : m.content.map((c) => ("text" in c ? c.text : "")).join("\n"))).join("\n");
+/** The policy name of a model call's agent: the marker's name (forum), else the comparison-mode fallbacks. */
+export function agentOf(ctx: Context): string {
+	return identifyAgent(ctx).name;
 }
 
 let nProviders = 0;
@@ -79,7 +77,7 @@ let nProviders = 0;
 export async function scriptedRuntime(policies: Record<string, Policy>, cost = { input: 1, output: 2, cacheRead: 0.1, cacheWrite: 0 }) {
 	const provider = `faux${++nProviders}`;
 	const rt = await ModelRuntime.create({ authPath: join(tempDir(), "auth.json"), modelsPath: join(tempDir(), "models.json") });
-	const faux = fauxProvider({ provider, models: [{ id: "authority", cost }, { id: "worker", cost }] });
+	const faux = fauxProvider({ provider, models: ["manager", "member", "authority", "worker"].map((id) => ({ id, cost })) });
 	rt.registerNativeProvider(faux.provider);
 	const calls: string[] = [];
 	faux.setResponses(
@@ -88,22 +86,53 @@ export async function scriptedRuntime(policies: Record<string, Policy>, cost = {
 			calls.push(who);
 			const p = policies[who] ?? policies["*"];
 			if (!p) return say(`(no policy for ${who})`);
-			return p({ step: ctx.messages.filter((m) => m.role === "assistant").length, seen: seenOf(ctx), ctx });
+			const turn = turnOf(ctx, who, who === "manager" ? "manager" : "member");
+			return p({ step: turn.step, seen: transcript(ctx), ctx, made: turn.made, lastResults: turn.lastResults });
 		}),
 	);
-	return { rt, authority: rt.getModel(provider, "authority")!, worker: rt.getModel(provider, "worker")!, calls };
+	return {
+		rt,
+		authority: rt.getModel(provider, "authority")!,
+		worker: rt.getModel(provider, "worker")!,
+		manager: rt.getModel(provider, "manager")!,
+		member: rt.getModel(provider, "member")!,
+		calls,
+	};
 }
 
 export async function runTrial(
 	policies: Record<string, Policy>,
-	opts: { mode?: Mode; rulebook?: Partial<Omit<Rulebook, "budget">> & { budget?: Partial<Rulebook["budget"]> }; repo?: string; extra?: Partial<RuntimeOptions>; cost?: { input: number; output: number; cacheRead: number; cacheWrite: number }; onRuntime?: (runtime: ForumRuntime) => void } = {},
+	opts: {
+		mode?: Mode;
+		/** LEGACY (base-0 forum and the comparison modes until rulebook.ts is deleted at integration). */
+		rulebook?: Partial<Omit<Rulebook, "budget">> & { budget?: Partial<Rulebook["budget"]> };
+		/** Forum v2: rulebook overrides as `--set` takes them, e.g. `{ "forum.team.min": 0 }` (R-25). */
+		set?: { readonly [sectionKey: string]: RuleValue };
+		/** Forum v2: rule modes as `--rule-mode` takes them, e.g. `{ all: "describe_only" }` (K-7a). */
+		ruleModes?: { readonly [ruleKeyOrAll: string]: "enforce" | "describe_only" };
+		repo?: string;
+		extra?: Partial<RuntimeOptions>;
+		cost?: { input: number; output: number; cacheRead: number; cacheWrite: number };
+		onRuntime?: (runtime: ForumRuntime) => void;
+	} = {},
 ) {
-	const { rt, authority, worker, calls } = await scriptedRuntime(policies, opts.cost);
+	const { rt, authority, worker, manager, member, calls } = await scriptedRuntime(policies, opts.cost);
 	const repo = opts.repo ?? gitRepo();
 	const outDir = tempDir("decorum-out-");
 	// Tests of other behaviour run without base-0's minimum team (3 workers); the minimum has its own tests.
 	const rulebook: Rulebook = { ...BASE_RULEBOOK, ...opts.rulebook, budget: { ...BASE_RULEBOOK.budget, min_workers_total: 0, ...opts.rulebook?.budget } };
+	// Forum v2 fields (`set`, `ruleModes`, `managerModel`/`memberModel`; src/faux.ts scriptedRuntimeOptions names the
+	// same seam) ride along untyped until trial.ts declares them; an unknown field is ignored.
+	const v2 = {
+		set: Object.entries(opts.set ?? {}).map(([k, v]) => `${k}=${v === null || typeof v !== "object" ? String(v) : JSON.stringify(v)}`),
+		ruleModes: Object.entries(opts.ruleModes ?? {}).map(([k, m]) => `${k}=${m}`),
+		managerModel: manager,
+		memberModel: member,
+		managerThinking: "off",
+		memberThinking: "off",
+	};
 	const runtime = new ForumRuntime({
+		...v2,
 		instruction: "Do the task.",
 		repo,
 		outDir,
@@ -118,7 +147,7 @@ export async function runTrial(
 		workDir: tempDir("decorum-work-"),
 		log: () => undefined,
 		...opts.extra,
-	});
+	} as RuntimeOptions);
 	// a test that watches the trial from inside gets the runtime before it runs
 	opts.onRuntime?.(runtime);
 	const summary = await runtime.run();
