@@ -108,21 +108,50 @@ node -e 'const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"
 
 ## Reading the counts for an expected decision
 
-Your check plan names one rule, hook and effect (guide README, "The expected decision"). Before choosing, read the
-count `rules.<rule>.by_hook.<hook>.<effect>` in every traced attempt of the parent on each task you want to treat:
+Your check plan names one rule, hook and effect, in one of two forms (guide README, "The expected decision"). The
+host compares that decision with the parent's traces before it accepts the plan. Read the same counts yourself
+first.
 
-- **Appearance** (`min_count`): the parent's count must be below `min_count` in every one of those attempts. A
-  decision the parent already makes shows nothing. A rule the parent does not have yet has no entry, which reads
-  as 0.
-- **Removal** (`"max_count": 0`, effect `refuse` or `defer`): the parent's count must be at least 1 in every one of
-  those attempts, because the change is meant to remove that decision.
-- Only real raises count, never probes. A decision your rule makes only on a probe (for example a plan it refuses
-  during `submit_plan`'s try-out, when the manager then changes the plan) is not counted for the treatment either.
+**Which traces.** For each treatment task, every attempt folder
+`evidence/candidates/<parent>/tasks/<task>/attempt-N/` that holds both `summary.json` and `forum.jsonl` (from the
+tree root the evidence is `../evidence/`). These are the parent's traced attempts, of every stage. Attempts of the
+versions the parent descends from do not count: they ran other rules. An attempt with no trace (an infra failure)
+is skipped. Each treatment task needs at least one traced attempt.
 
-For example, the count of `task.verify` refusals on `task.close` in a trace:
+**Which count.** `rules.<rule>.by_hook.<hook>.<effect>` in each `summary.json`. A missing rule, hook or effect
+reads as 0; a rule the parent does not have has no entry at all. The `## Rule decisions` table of each attempt's
+`trial.md` shows the same counts, but only for rules and hooks with a decision other than allow or an error; a rule
+and hook missing from the table counted 0.
+
+**The condition**, in every traced attempt on each treatment task:
+
+- **Appearance** (`min_count`): the count is below `min_count`. A decision the parent already makes that often
+  shows nothing.
+- **Removal** (`"max_count": 0`, effect `refuse` or `defer`): the count is at least 1, because the change is
+  meant to remove that decision.
+
+One attempt that breaks the condition is enough to refuse the plan, with the detail `expected_vs_parent`; the
+message names the task, the attempt folder and the count found. A treatment task with no traced attempt of the
+parent is refused the same way. Then choose another decision or other tasks.
+
+Only real raises count, never probes. A decision your rule makes only on a probe (for example a plan it refuses
+during `submit_plan`'s try-out, when the manager then changes the plan) is not counted for the treatment either.
+
+The count in one trace, here `task.verify` refusals on `task.close` in the sample:
 
 ```sh
-node -e 'const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(s.rules["task.verify"]?.by_hook["task.close"]?.refuse ?? 0)' decorum/evolver/contracts/fixtures/trial-decisions/agent/decorum/summary.json
+node -e 'const [f, r, h, e] = process.argv.slice(1); const s = JSON.parse(require("fs").readFileSync(f, "utf8")); console.log(f, s.rules?.[r]?.by_hook?.[h]?.[e] ?? 0)' decorum/evolver/contracts/fixtures/trial-decisions/agent/decorum/summary.json task.verify task.close refuse
+```
+
+The same over every traced attempt of the parent on one task:
+
+```sh
+# not run: the evidence folder exists only in your workspace; set P, T and the decision first
+P="<parent id>" T="<task id>" RULE=task.verify HOOK=task.close EFFECT=refuse
+for d in ../evidence/candidates/"$P"/tasks/"$T"/attempt-*/; do
+  [ -f "${d}summary.json" ] && [ -f "${d}forum.jsonl" ] || continue
+  node -e 'const [f, r, h, e] = process.argv.slice(1); const s = JSON.parse(require("fs").readFileSync(f, "utf8")); console.log(f, s.rules?.[r]?.by_hook?.[h]?.[e] ?? 0)' "${d}summary.json" "$RULE" "$HOOK" "$EFFECT"
+done
 ```
 
 `allow` is never an expected effect: a rule that only allows shows nothing a trace can confirm.

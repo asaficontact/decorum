@@ -81,8 +81,10 @@ the manifest, or anything outside your child folder. The gate compares each of t
 
 The whole of `decorum/kernel/` and `decorum/prompts/`; the parent's folder and `v000-base`; under
 `decorum/evolver/` exactly `guides/`, `reference/`, `contracts/`, `check.sh`, `new_version.sh` and `kernel.lock`;
-and the evidence folder the host gave you (copies of earlier versions and their traces). Nothing else is in your
-workspace: no other version, no project history, no evaluation results.
+and the evidence folder the host gave you (copies of earlier versions and their traces). Beside `repo/` and
+`evidence/` your workspace holds only `TASK.md` (your task), `render_session.py` (renders part of a session file),
+`out/`, `tmp/` (your scratch folder; `TMPDIR` points to it) and `home/`: no other version, no project history, no
+evaluation results.
 
 ## The commands
 
@@ -142,34 +144,105 @@ hold only its five entries:
 | `out/proposal.md` | Your proposal |
 | `out/check_plan.json` | Your check plan, with the expected decision below |
 | `out/hook-requests/<slug>.md` | A hook request, when the rule you want cannot be written (guide 05); the host files it |
+| `out/check-result.json` | Written by the host before your one repair turn (guide 04); read it, do not write it |
 
 ## The expected decision
 
-Draft text by phase 1 from the frozen interface; the Evolver team's own text for this section is to be supplied.
+Your check plan, `out/check_plan.json`, names the treatment tasks your change should fix and one rule decision
+that will show, in their traces, that your change acted. The host uses that decision three times: when it checks
+the plan against the parent's traces, in the canary (the first short run of your version), and when it decides
+whether to keep your version.
 
-Your check plan names the rule decision your change should produce on the tasks it targets (the treatment tasks), so
-the host can confirm in the traces that your change acted. It is written as
-`"expected": { "rule", "hook", "effect", and one of "min_count" or "max_count" }`. There are exactly two forms:
+The plan is a JSON object with exactly these four keys:
 
-| Form | `effect` | Count | Valid when |
+| Key | Value |
+|---|---|
+| `treatment_tasks` | 2 distinct task ids from the parent's never-passed tasks (1 when the parent has only one). `TASK.md` lists them |
+| `expected` | `rule`, `hook`, `effect`, and exactly one of `min_count` or `max_count` |
+| `rationale` | Why these tasks show the mechanism and why the decision will occur on them. Non-empty, at most 2,000 characters |
+| `expected_effect` | What should change in the traces and in the outcome of these tasks. Non-empty, at most 2,000 characters |
+
+**Treatment tasks** must be never-passed: tasks that the parent and the versions it descends from have run at
+least twice in total and never passed. `evidence/candidates/<parent>/tasks/index.md` gives each task's class
+(`never`, `flaky`, `always`, `unknown`); a task of any class but `never` is refused. Choose the tasks whose parent
+traces show your mechanism most clearly, in every attempt.
+
+**The two forms.** The count key in `expected` decides the form.
+
+| Form | `effect` | Count key | Valid only when, on each treatment task, every traced attempt of the parent shows |
 |---|---|---|---|
-| Appearance | `refuse`, `defer`, `notify` or `route` | `"min_count"`, at least 1 | In every traced attempt of the parent on each treatment task, the count for that rule, hook and effect is below `min_count` |
-| Removal | `refuse` or `defer` | `"max_count": 0` | The parent's count is at least 1 in every traced attempt on that task |
+| Appearance | `refuse`, `defer`, `notify` or `route` | `"min_count"`: an integer, at least 1 | A count below `min_count` |
+| Removal | `refuse` or `defer` | `"max_count": 0` (always 0) | A count of at least 1 |
 
-An appearance plan's `expected`, and a removal plan's:
+- **Appearance**: your change makes a decision occur that did not occur before (a new rule, or a value that turns
+  a rule on). Use `"min_count": 1` unless the evidence supports more. A higher `min_count` lets you name a
+  decision the parent already makes a few times: with `"min_count": 3`, the parent's count must be at most 2 in
+  every traced attempt.
+- **Removal**: your change stops a refusal or deferral that occurred in every traced attempt of the parent. A
+  change that loosens a rule uses this form.
+- `allow` is never an expected effect, in either form: allows are counted, not logged, and an allow proves nothing
+  about a change. A plan that names it is refused.
+- The count is `rules.<rule>.by_hook.<hook>.<effect>` in a trial's `summary.json`. A missing entry reads as 0. It
+  counts real raises only, never probes (guide 03).
+- A **traced attempt** of the parent is an attempt of the parent itself whose folder holds both `summary.json` and
+  `forum.jsonl`. Attempts of the versions it descends from do not count: they ran other rules. Each treatment task
+  needs at least one. Guide 03, "Reading the counts for an expected decision", shows how to read them.
+
+**Rule, hook and effect.**
+
+- `rule` is a rule key with a file `rules/<rule>.ts` in your child version, and your change touched it: the file
+  differs from the parent's, or the key's value differs under `forum` or under a thread type. A removal cannot
+  name a rule you deleted, because the child has no file for it; to stop a rule's refusals, change its value or
+  its code instead.
+- `hook` is one of the 20 hooks and must appear as a quoted string (for example `"task.close"`) in the rule file:
+  your child's file for an appearance, the parent's file for a removal. In practice: a hook the rule handles in
+  its `on` table.
+- `effect` must be one that hook accepts (`decorum/evolver/contracts/hook-effects.json`, and
+  [`../reference/hooks.md`](../reference/hooks.md)):
+
+| Hooks | Effects they accept that can be expected |
+|---|---|
+| `plan.amend`, `task.assign`, `task.close`, `thread.create`, `thread.join` | `refuse`, `defer`, `notify` |
+| `trial.end`, `plan.submit`, `task.start`, `member.spawn`, `member.resume`, `thread.read`, `thread.post`, `thread.close`, `tool.call` | `refuse`, `notify` |
+| `trial.start`, `member.idle`, `tool.result`, `usage.update`, `clock.tick` | `notify` |
+| `message.route` | `route` |
+
+Every hook except `message.route` accepts `notify`; only `message.route` accepts `route`; only the five hooks of
+the first row accept `defer`. A removal therefore names `refuse` or `defer` on a hook of the first two rows.
+
+**What the canary checks.** Once the host's own checks pass (guide 04), the host runs your version once on each
+treatment task and once on a task the parent always passed, which it picks itself. A rule error in any of these
+trials rejects your version. Then, on each treatment task, it reads `rules.<rule>.by_hook.<hook>.<effect>` in that
+trial's `summary.json`. The canary passes if, on at least one treatment task, the count reaches `min_count`
+(appearance) or is 0 (removal). A treatment trial with no `summary.json` passes neither form. Whether the tasks
+pass or fail does not matter here. If no treatment task shows the count, the version is rejected with
+`canary_no_activation`. Later, your version is kept only if a treatment task now passes with the same count in its
+trace, and passes again, with the same count, in a repeat trial.
+
+**Examples.** `task-a` and `task-b` stand for two of the parent's never-passed tasks.
+
+An appearance plan. The child adds `task.verify` (guide 02) and sets it to `test_run`. In every traced attempt of
+the parent on both tasks, a member closed its task without running the tests, and the parent has no `task.verify`,
+so the count is 0 everywhere, below `min_count` 1:
 
 ```json
-"expected": { "rule": "task.verify", "hook": "task.close", "effect": "refuse", "min_count": 1 }
+{
+  "treatment_tasks": ["task-a", "task-b"],
+  "expected": { "rule": "task.verify", "hook": "task.close", "effect": "refuse", "min_count": 1 },
+  "rationale": "In every parent attempt on both tasks a member closed its task without running a test, and the task failed.",
+  "expected_effect": "A close with no test run is refused; the member runs the tests, fixes what fails, then closes."
+}
 ```
+
+A removal plan. The child sets `manager.edits: true`. In every traced attempt of the parent on both tasks,
+`manager.edits` refused at least one of the manager's `edit` calls on `tool.call`, so the count is at least 1
+everywhere:
 
 ```json
-"expected": { "rule": "manager.edits", "hook": "tool.call", "effect": "refuse", "max_count": 0 }
+{
+  "treatment_tasks": ["task-a", "task-b"],
+  "expected": { "rule": "manager.edits", "hook": "tool.call", "effect": "refuse", "max_count": 0 },
+  "rationale": "In every parent attempt on both tasks the manager's small edit was refused, and the hand-off that followed ran out of time.",
+  "expected_effect": "The manager's edits are no longer refused; small fixes are made at once and the trial ends in time."
+}
 ```
-
-- Appearance: your change makes a decision occur that did not occur before. Removal: your change stops a refusal or
-  deferral that blocked the team; a change that loosens a rule uses this form.
-- `allow` is never an expected effect: allows are counted, not logged, so an allow shows nothing a trace can confirm.
-- `rule` is a rule your version changed; `hook` is a hook that rule handles; `effect` must be one that hook accepts
-  ([`../reference/hooks.md`](../reference/hooks.md)).
-- Both forms read the per-rule, per-hook counts in each trial's `summary.json`:
-  `rules.<rule>.by_hook.<hook>.<effect>`. Guide 03 shows how to read them in the parent's traces before you choose.

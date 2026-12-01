@@ -148,13 +148,17 @@ decorum/evolver/evaluate.sh <version> <dataset file> [--attempts n] [--tasks id,
   trials already running finish and are collected with their cost. On `local` the call does this by creating the
   stop file `STOP` in the running job's folder (`contracts/cli.md` 7.5): `run_baseline.sh` then starts nothing
   more, prints `stopped: <n> task(s) not started: <ids>` and ends by itself; the tasks it did not start are run
-  by a later `--resume`, in a new job. `--abort-after-invalid n` stops once more than n trials are `invalid` or
-  `infra_error` (the running job is ended at once). Both exit 3.
+  by a later `--resume`, in a new job. On `prime` and `faux` the job is instead ended once the trials running at
+  the cap have finished; on `prime` a trial the launcher started after the cap is ended with it, its cost
+  unrecorded, and a `--resume` runs it again (until `run_prime.py` supports the stop file).
+  `--abort-after-invalid n` stops once more than n trials are `invalid` or `infra_error` after their retries (the
+  running job is ended at once). Both exit 3.
 - `--retry-infra n` re-runs an `infra_error` trial up to n times (only the last run is scored; its cost is the sum).
   While a call runs, an `infra_error` trial is recorded as soon as it finishes; its retry run replaces it (the
   earlier entry is removed and the new one appended, since trials are listed in the order they finished).
 - `--resume --out <dir>` finishes a call that crashed or was stopped: it collects every trial that finished, runs
-  only the missing ones and never re-runs a finished trial.
+  only the missing ones and never re-runs a finished trial. Without `--resume`, an out folder that already holds a
+  `results.json` is refused (exit 2).
 - `--dry-run` checks everything, prints one `launch:` line per job, runs the launcher's own dry run, and writes
   nothing.
 - With `local` or `prime` the kernel must match `decorum/evolver/kernel.lock`; before the lock exists such a call
@@ -162,7 +166,8 @@ decorum/evolver/evaluate.sh <version> <dataset file> [--attempts n] [--tasks id,
   Evolver).
 
 Exit codes: `0` complete; `3` stopped by a cap; `2` usage or environment error (also a refused kernel hash, or
-trials that cannot be combined); `1` crash. A crash or a cap stop is followed by the same call with `--resume`.
+trials that cannot be combined); `1` crash, or ended by a signal (`SIGTERM`, `SIGINT`, `SIGHUP`; the running
+launcher job is ended first). A crash, a signal or a cap stop is followed by the same call with `--resume`.
 
 Try it, free:
 
@@ -194,13 +199,15 @@ job folders: `attempt-<k>`, `attempt-<k>-retry-<r>` for a retry round, `attempt-
 collector copies nothing out of a trial folder. Two more files exist only while a call runs:
 
 - `.evaluate.lock`, held by the call for its whole run: a second call on the same out folder (for example a
-  `--resume` started while the first still runs) exits 2. It is removed when the call ends.
+  `--resume` started while the first still runs) exits 2. It is removed when the call ends; after a call that was
+  killed outright the file may stay, but it no longer locks, and the next call takes it. A `--dry-run` takes no
+  lock.
 - `launcher.json`, while a `local` or `prime` job runs: it names the launcher's process group, so that a `--resume`
   after `evaluate.sh` itself was killed outright ends a launcher that outlived it before collecting (a
   `--resume --dry-run` refuses instead). It is removed when the job ends.
 
-A job folder that a cost cap stopped also holds the empty file `STOP`; it stays there (a job folder is never
-launched into again).
+A `local` job folder that a cost cap stopped also holds the empty file `STOP`; it stays there (a job folder is
+never launched into again).
 
 Without `--no-manifest-write`, a complete call on a whole dataset (no `--tasks`) also appends one entry to the
 version's `manifest.json` `scores`.
@@ -208,8 +215,9 @@ version's `manifest.json` `scores`.
 ### `results.json`
 
 Schema: `decorum/evolver/contracts/results.schema.json`. It is first written just before the first job starts and
-rewritten (atomically) when a job starts and after every finished trial, so it is always a whole, valid file; a
-missing `results.json` means nothing was launched.
+rewritten (atomically) when a job starts, after every finished trial and when the call ends, so it is always a
+whole, valid file; a missing `results.json` means nothing was launched. The one call that writes it without
+launching is `--max-cost-usd 0`: once, with `stopped: "max_cost"` and `attempts: []`.
 
 - The call: `version`, `version_sha256`, `kernel_sha256`, `dataset` (`<slug>@<hash>`), `tasks_requested`, `mode`,
   `rule_mode` and the map `rule_modes`, `backend`, `concurrency`, `models` and `thinking` (read from the job's
@@ -233,7 +241,8 @@ How a trial is scored:
   (`kernel_crash`, `signal`, `model_api`); no reward anywhere gives `no_grade`; otherwise `valid`.
 - **Outcome**: `passed` or `failed` (valid); `invalid` (a rule error: counts as a fail and is never retried, so a
   broken rule cannot hide hard tasks); `infra_error` (left out of the pass rate, re-run under `--retry-infra`).
-- **Pass rate** of an attempt: passed / (passed + failed + invalid); `mean` is the mean over the attempts.
+- **Pass rate** of an attempt: passed / (passed + failed + invalid), null when the attempt has no such trial;
+  `mean` is the mean over the attempts that have a rate.
 - Trials that name another kernel hash, version hash, rule mode, models or limits than the call are never
   combined: the call stops with exit 2.
 
@@ -261,5 +270,3 @@ Parts not finished when the draft was written, each marked in the text where a c
 - Scripted trials of rule tests (`runScriptedTrial`) run on the forum-v2 kernel of M4; until it is integrated a
   rule test's scripted trial fails.
 - `evaluate.sh`, `collect.py` and `loop/` arrive with the Evolver team's merge.
-- The Evolver team's text on the expected decision (guides README and guide 03) and on its stage 0 checks (guide
-  04) is to be supplied; the guides hold phase 1 drafts of both, marked as such.

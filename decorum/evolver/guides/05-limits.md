@@ -57,7 +57,9 @@ this phase is therefore manager-led forums: say so in any account of a result.
 When the rule you want cannot be written with the hooks, event fields, state fields and effects that exist, do not
 work around it: write a **hook request**. Write it to your output folder as `out/hook-requests/<slug>.md` (a short
 lowercase slug, for example `member-approvers.md`); the host files it with the date after your session, and the
-kernel team decides. It is never a gate finding. The file says:
+kernel team decides. It is never a gate finding. The host takes at most 20 such files, each at most 200,000 bytes,
+named with letters, digits, `.`, `_` and `-` and ending in `.md`; it ignores anything else, links included. The
+file says:
 
 ```text
 # <the rule that was wanted, in one line>
