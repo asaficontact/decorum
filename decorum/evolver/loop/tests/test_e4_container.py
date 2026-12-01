@@ -132,6 +132,8 @@ def test_q_e4_9_egress_forwarder_setup_and_teardown():
     create, forwarder, probe = docker.calls[5], docker.calls[6], docker.calls[9]
     assert create == ["network", "create", "--internal", "decorum-net-t1-probe"]
     assert _flag(forwarder, "--network") == "bridge" and forwarder[-1] == "api.anthropic.com"
+    assert (_flag(forwarder, "--pids-limit"), _flag(forwarder, "--memory")) == ("64", "128m")
+    assert "server.maxConnections = 64" in forwarder[forwarder.index("-e") + 1]
     assert forwarder[forwarder.index("-e") + 1] == (proposer.CONTAINER_DIR / "egress_forwarder.js").read_text()
     assert _flag(probe, "--network") == "decorum-net-t1-probe"
     assert _flag(probe, "--add-host") == "api.anthropic.com:172.30.0.2"

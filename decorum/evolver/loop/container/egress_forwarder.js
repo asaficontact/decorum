@@ -12,18 +12,18 @@ if (!/^[A-Za-z0-9.-]+$/.test(host || "")) {
   process.exit(2);
 }
 
-net
-  .createServer((client) => {
-    const upstream = net.connect(443, host);
-    const close = () => {
-      client.destroy();
-      upstream.destroy();
-    };
-    client.pipe(upstream);
-    upstream.pipe(client);
-    for (const s of [client, upstream]) {
-      s.on("error", close);
-      s.on("close", close);
-    }
-  })
-  .listen(443, "0.0.0.0", () => console.log(`forwarding :443 to ${host}:443`));
+const server = net.createServer((client) => {
+  const upstream = net.connect(443, host);
+  const close = () => {
+    client.destroy();
+    upstream.destroy();
+  };
+  client.pipe(upstream);
+  upstream.pipe(client);
+  for (const s of [client, upstream]) {
+    s.on("error", close);
+    s.on("close", close);
+  }
+});
+server.maxConnections = 64; // a session cannot exhaust the forwarder (its container also has pids and memory limits)
+server.listen(443, "0.0.0.0", () => console.log(`forwarding :443 to ${host}:443`));
