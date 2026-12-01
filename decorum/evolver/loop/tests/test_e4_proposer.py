@@ -20,7 +20,7 @@ LOGS = E4 / "logs"
 KEY = "sk-proposer-test-value"
 PRICES = {"claude-test-1": {"input": 3.0, "output": 15.0, "cache_read": 0.3, "cache_write": 3.75}}
 ALLOW_LIST = {"PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR", "DECORUM_NODE_MODULES", "ANTHROPIC_API_KEY",
-              "CLAUDE_CONFIG_DIR"}
+              "CLAUDE_CONFIG_DIR"}  # 02 EA-32 a, spelled out here independently of proposer.ALLOW_LIST
 
 
 @pytest.fixture(scope="module")
@@ -63,7 +63,7 @@ def test_q_e4_2_only_the_allow_list_with_synthetic_home_and_tmpdir(ws, tmp_path,
     for k, v in planted.items():
         monkeypatch.setenv(k, v)
     env = proposer.build_env(support.config(), ws, launch(tmp_path, level=level))
-    assert set(env) == ALLOW_LIST
+    assert set(env) == ALLOW_LIST == set(proposer.ALLOW_LIST)
     assert not set(planted.values()) & set(env.values())
     assert env["ANTHROPIC_API_KEY"] == KEY
     if level == "host_user":

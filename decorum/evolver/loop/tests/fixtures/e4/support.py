@@ -139,7 +139,8 @@ def make_run(tmp: Path) -> Run:
         if version:
             shutil.copytree(CONTRACT_FIXTURES / version, d / "version")
             _write(d, "meta.json", json.dumps({"id": cid, "status": "flagged" if cid == "c000" else "rejected"}))
-            _write(d, "tasks/index.md", f"| task | class |\n| alpha | never |\n")
+            _write(d, "tasks/index.md", "| task | class |\n| alpha | never |\n")
+            _write(d, "tasks/alpha/task.md", "# alpha\nthe task text\n")
             _write(d, "tasks/alpha/attempt-1/trial.md", "## Signals\nvalid\n")
         else:
             _write(d, "meta.json", json.dumps({"id": cid, "status": "in_progress"}))
@@ -170,18 +171,19 @@ def new_version(parent: str, name: str, dest: Path, cwd: Path) -> None:
 
 
 def build(tmp: Path, *, link_evidence: bool = False, task_text: str = "# task\n", source: Source | None = None,
-          run: Run | None = None, root: Path | None = None, lock_commit: str | None = None,
-          parent_name: str = PARENT, child_name: str = CHILD, new_version=new_version):
-    """Create the workspace of c002 (child v002-t1 of v900-fixture) from `make_source` and `make_run`."""
+          run: Run | None = None, root: Path | None = None, lock_commit: str | None = None, run_id: str = "t1",
+          parent_name: str = PARENT, parent_cid: str = "c001", child_name: str = CHILD, new_version=new_version):
+    """Create the workspace of c002 (by default child v002-t1 of v900-fixture, candidate c001) from `make_source`
+    and `make_run`."""
     from loop import workspace
 
     source = source or make_source(tmp)
     run = run or make_run(tmp)
     src = workspace.Sources(main_checkout=source.path, lock_commit=lock_commit or source.lock_commit,
-                            guides_commit=source.guides_commit, root=root or tmp / "work", run_id="t1",
+                            guides_commit=source.guides_commit, root=root or tmp / "work", run_id=run_id,
                             render_session=HERE / "render_session.py")
     cands = run.path / "candidates"
-    ws = workspace.create(src, CID, parent_name=parent_name, parent_dir=cands / "c001" / "version",
+    ws = workspace.create(src, CID, parent_name=parent_name, parent_dir=cands / parent_cid / "version",
                           base_dir=cands / "c000" / "version", child_name=child_name, history=run.history,
                           finished=run.finished, task_text=task_text, link_evidence=link_evidence,
                           new_version=new_version)

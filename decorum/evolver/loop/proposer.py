@@ -44,6 +44,7 @@ PROPOSER_FAILED = "void:proposer_failed"
 CLI = "claude"
 CLI_KEY = "ANTHROPIC_API_KEY"  # the name the CLI reads its key from (EA-32 a)
 CLI_CONFIG_ENV = "CLAUDE_CONFIG_DIR"  # the CLI's configuration folder (EA-32 a)
+ALLOW_LIST = ("PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR", "DECORUM_NODE_MODULES", CLI_KEY, CLI_CONFIG_ENV)
 ALLOWED_TOOLS = "Read,Glob,Grep,Write,Edit,Bash"
 DISALLOWED_TOOLS = "WebFetch,WebSearch,Agent"
 # Shell network denied by the CLI's sandbox: the fallback below level `container` (EA-48). failIfUnavailable makes a
@@ -204,7 +205,9 @@ def container_command(cfg: dict, ws: Workspace, inner: list[str], *, env_file: P
                       network: str, egress_ip: str | None) -> list[str]:
     """`docker run` of the session (EA-48): the workspace read-only at /work, read-write over it only the child
     folder, out/, tmp/ and home/; the kernel's node_modules read-only at /deps/node_modules; nothing else of the host.
-    With `egress_ip` the model API host name resolves to the egress forwarder on an internal network."""
+    With `egress_ip` the model API host name resolves to the egress forwarder on an internal network. The CLI is
+    started through `env -i` with the allow-listed names only, so neither the image's own `ENV` nor Docker's
+    `HOSTNAME` reaches the session."""
     child = f"{WORK}/repo/decorum/versions/{ws.child}"
     argv = ["docker", "run", "--rm", "--name", container_name(ws), "--network", network,
             "--user", f"{os.getuid()}:{os.getgid()}", *CONTAINER_HARDENING, "--env-file", str(env_file), "-w", WORK,
@@ -214,7 +217,8 @@ def container_command(cfg: dict, ws: Workspace, inner: list[str], *, env_file: P
             "-v", f"{node_modules}:{DEPS}:ro"]
     if egress_ip is not None:
         argv += ["--add-host", f"{cfg['proposer']['api_host']}:{egress_ip}"]
-    return [*argv, cfg["proposer"]["container_image"], *inner]
+    keep = " ".join(f'{name}="${name}"' for name in ALLOW_LIST)
+    return [*argv, cfg["proposer"]["container_image"], "/bin/sh", "-c", f'exec env -i {keep} "$@"', "sh", *inner]
 
 
 # ---------------------------------------------------------------------------------------------------------------

@@ -17,6 +17,7 @@ RUN apt-get update \
  && npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
  && npm cache clean --force
 
-# The host always passes --user <uid>:<gid>, -w /work and the command; this is only the default.
+# The host always passes --user <uid>:<gid>, -w /work and the whole command; no entrypoint wraps it.
+ENTRYPOINT []
 WORKDIR /work
 USER node
