@@ -66,8 +66,8 @@ def test_q_e1_7_required_field_check_agrees_with_the_schema(fixture):
         assert check_results(broken), broken
 
 
-def canary_run(tmp_path, monkeypatch, knobs: dict, **round_script):
-    scen = scenario(calls={"host/c001/eval/canary-1": knobs}, rounds=[round_script or {}])
+def canary_run(tmp_path, monkeypatch, knobs: dict):
+    scen = scenario(calls={"host/c001/eval/canary-1": knobs})
     env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 1}), scen)
     return env, env.evolve("run")
 
@@ -119,10 +119,9 @@ def test_q_e1_7_exit_3_max_cost_voids_with_budget(tmp_path, monkeypatch):
 
 def test_q_e1_7_exit_3_too_many_invalid_is_collected_for_the_gate(tmp_path, monkeypatch):
     """Q-E1-7, EA-17: exit 3 with `stopped: too_many_invalid`: what finished is collected and the gate decides
-    (here scripted as G2.4's rejected:full_rule_errors); the full pass carried --abort-after-invalid 3."""
+    (G2.4: more than 3 rule-invalid trials, rejected:full_rule_errors); the full pass carried --abort-after-invalid 3."""
     rule_errors = [[t, 1] for t in TASKS[2:6]]
-    scen = scenario(calls={"host/c001/eval/full-1": {"rule_error_on": rule_errors}},
-                    rounds=[{"full": "rejected:full_rule_errors"}])
+    scen = scenario(calls={"host/c001/eval/full-1": {"rule_error_on": rule_errors}})
     env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 1}), scen)
     assert env.evolve("run") == 0
     full = next(c for c in env.calls() if c["out"] == "host/c001/eval/full-1")

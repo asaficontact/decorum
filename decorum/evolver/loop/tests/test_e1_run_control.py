@@ -10,7 +10,7 @@ import threading
 import time
 
 from conftest import FIXTURES, LOOP_FIXTURES
-from e1_support import NEVER, TASKS, Env, config, ready, scenario
+from e1_support import BASE_SCENARIO, NO_ACTIVATION, NEVER, TASKS, Env, config, ready, scenario
 from loop import evolve, hashes
 from loop.archive import Archive
 from loop.backend import EvalRequest, host_lock
@@ -105,7 +105,7 @@ def test_q_e1_9_init_refusals_leave_nothing(tmp_path, monkeypatch):
 def test_q_e1_9_stops(tmp_path, monkeypatch):
     """Q-E1-9, EA-2, EA-27: `max_full_passes`, `max_rounds` and a STOP file each write state.stop with their
     reason and leave no candidate in progress; six rejections in a row do not stop the run."""
-    rejected = scenario(rounds=[{"canary": "rejected:canary_no_activation"}])
+    rejected = scenario(versions={**BASE_SCENARIO["versions"], "*": {"activation": NO_ACTIVATION}})
     env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 7}), rejected, run="rejections")
     assert env.evolve("run") == 0
     assert [env.meta(f"c{i:03d}")["outcome"] for i in range(1, 8)] == ["rejected:canary_no_activation"] * 7
@@ -201,7 +201,7 @@ def test_q_e1_13_model_change_sets_a_hold(tmp_path, monkeypatch, capsys):
     hold = env.state()["hold"]
     assert hold["reason"] == "model_changed" and "full-1" in hold["detail"]
     assert env.meta("c001")["sentinel"] is not None  # the full state finished
-    assert env.meta("c001")["stage"] == "fresh" and env.meta("c001")["status"] == "in_progress"
+    assert env.meta("c001")["stage"] == "confirm" and env.meta("c001")["status"] == "in_progress"
     assert env.evolve("run") == evolve.HOLD and len(env.fingerprints()) == 5
 
     assert env.evolve("release-hold") == evolve.ENV
@@ -234,7 +234,7 @@ def test_q_e1_13_failed_noise_health_check_holds_the_rounds(tmp_path, monkeypatc
 
 def test_q_e1_13_too_few_never_tasks_means_no_rounds(tmp_path, monkeypatch):
     """Q-E1-13, 05 XP-13: with fewer than 2 never-passed tasks the health check fails, and even after a release
-    the run starts no round: the base is the result, so `run` records the stop `no_never_tasks` (02 section 5.2)
+    the run starts no round: the base is the result, so `run` records the stop `noise_remedy` (02 section 5.2)
     and exits 0, which lets `finalists` start later (EA-9)."""
     one_never = scenario(versions={"v000-base": {"tasks": {NEVER[0]: {"rewards": [0, 0]}}}})
     env = Env(tmp_path, monkeypatch, scen=one_never)
@@ -243,6 +243,6 @@ def test_q_e1_13_too_few_never_tasks_means_no_rounds(tmp_path, monkeypatch):
     assert env.evolve("run") == evolve.HOLD
     assert env.evolve("release-hold", "--reason", "owner informed") == 0
     assert env.evolve("run") == 0
-    assert env.state()["stop"]["reason"] == "no_never_tasks"
+    assert env.state()["stop"]["reason"] == "noise_remedy"
     assert env.evolve("run") == 0
     assert env.state()["round"] == 0 and sorted(p.name for p in (env.run_dir / "candidates").iterdir()) == ["c000"]

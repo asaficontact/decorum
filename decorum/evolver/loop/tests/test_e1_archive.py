@@ -13,7 +13,7 @@ import yaml
 
 from conftest import EVOLVER, REPO_ROOT
 from e1_support import Env, config, ready, scenario
-from loop.archive import Archive, ArchiveError, read_json, write_attempt, write_json_atomic
+from loop.archive import Archive, ArchiveError, read_json, write_json_atomic
 
 ARCH = (REPO_ROOT / "docs/PRDs/phase-2-evolver/02-architecture.md").read_text()
 SCENARIOS = EVOLVER / "loop" / "fake" / "scenarios"
@@ -96,9 +96,7 @@ def test_q_e1_1_examples_of_section_5_round_trip(tmp_path):
     decision = example("5.5")
     archive.write_decision(decision["id"], decision)
     assert archive.decision(decision["id"]) == decision
-    write_attempt({}, tmp_path / "attempt", example("5.6"))
-    assert read_json(tmp_path / "attempt" / "attempt.json") == example("5.6")
-    for number in ("5.7", "5.10", "5.14"):
+    for number in ("5.6", "5.7", "5.10", "5.14"):  # attempt.json itself is digest.write_attempt's (Q-E3-2)
         write_json_atomic(tmp_path / f"{number}.json", example(number))
         assert read_json(tmp_path / f"{number}.json") == example(number)
 
@@ -158,11 +156,11 @@ def test_q_e1_2_ids_never_reused(tmp_path, monkeypatch):
     """Q-E1-2, EA-11: (a) a crash before meta.json leaves c003 with no meta; (b) state.next_candidate below the
     highest folder; (c) the counter deleted. The next id is c004 in every case; the orphan becomes
     void:interrupted; no existing folder is deleted or overwritten."""
-    env = ready(tmp_path, monkeypatch, scen=scenario(rounds=[{"stage0": ["no_change"]}]))
+    env = ready(tmp_path, monkeypatch, scen=scenario(proposer={"knobs": ["no_change"]}))
     assert env.evolve("run", "--rounds", "2") == 0
     digests = {c: _folder_digest(env.run_dir / "candidates" / c) for c in ("c001", "c002")}
     killed = env.evolve_proc("run", "--rounds", "1",
-                             scen=scenario(rounds=[{"stage0": ["no_change"]}], kill_host_at="select:before_marker"))
+                             scen=scenario(proposer={"knobs": ["no_change"]}, kill_host_at="select:before_marker"))
     assert killed.returncode == -9, killed.stderr
     orphan = env.run_dir / "candidates" / "c003"
     assert orphan.is_dir() and not (orphan / "meta.json").exists()
@@ -185,7 +183,7 @@ def test_q_e1_2_ids_never_reused(tmp_path, monkeypatch):
 def test_q_e1_2_ids_unique_and_increasing_over_30_rounds(tmp_path, monkeypatch):
     """Q-E1-2: over a 30-round run the ids are unique and increasing."""
     env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 30}),
-                scenario(rounds=[{"stage0": ["no_change"]}]))
+                scenario(proposer={"knobs": ["no_change"]}))
     assert env.evolve("run") == 0
     ids = sorted(p.name for p in (env.run_dir / "candidates").iterdir())
     assert ids == [f"c{i:03d}" for i in range(31)]

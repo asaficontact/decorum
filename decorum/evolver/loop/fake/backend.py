@@ -388,6 +388,8 @@ class FakeBackend(Backend):
                         "file": None, "line": None, "key": None, "seconds": 0}]
         if exit_code != 2:
             write_json_atomic(out_dir / "check-result.json", records)
+        if knobs.get("timed_out"):  # the gate ran past stage0.gate_timeout_sec (G0.6)
+            return CheckResult(None, True, [])
         return CheckResult(exit_code, False, records if exit_code != 2 else [])
 
     def new_version(self, parent: str, name: str, dest: Path, cwd: Path) -> int:

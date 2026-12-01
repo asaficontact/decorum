@@ -11,8 +11,8 @@
   earlier one with the same id; a charge of 0 is refused unless it is a `results` charge of a `faux` or `fake`
   run.
 
-Two functions stand in for E3's `digest.py` until the integration swaps them in: `write_attempt` (the attempt
-folder) and `Archive.write_history`. `Archive.write_task_classes` stands in for `digest.write_task_classes`.
+Attempt folders are written by `digest.write_attempt` (EA-5, EA-19); the evidence rebuilt from them
+(`history.md`, `tasks/index.md`, `task_classes.json`) by the other writers of `digest.py`.
 """
 
 from __future__ import annotations
@@ -21,13 +21,14 @@ import copy
 import json
 import os
 import re
-import shutil
-import statistics
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
+
+from loop import digest
+from loop.atomic import _fsync_dir, write_json_atomic, write_text_atomic  # noqa: F401 (re-exported)
 
 SCHEMA_VERSION = 1
 ID_PATTERN = re.compile(r"^c([0-9]{3})$")
@@ -38,7 +39,6 @@ ROUND_BUCKETS = ("proposer", "repair", "canary", "full", "sentinel", "parent_rer
 ATTEMPT_STAGES = ("noise", "canary", "full", "confirm", "sentinel", "fresh")
 COST_SOURCES = ("cli", "tokens", "results", "estimate")
 FREE_BACKENDS = ("faux", "fake")  # the only backends whose zero trial cost is legal (EA-24, EA-25)
-_EFFECT_COUNTS = ("refuse", "defer", "notify", "route")
 
 
 class ArchiveError(Exception):
@@ -52,31 +52,6 @@ def utc_now() -> str:
 def money(usd: float) -> float:
     """Dollars as written: rounded to 4 decimals (02 section 5)."""
     return round(float(usd), 4)
-
-
-def _fsync_dir(path: Path) -> None:
-    fd = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
-def write_text_atomic(path: str | os.PathLike, text: str) -> None:
-    """EA-10: write `<name>.tmp`, flush it to disk, rename it over `<name>`, then flush the folder."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
-    _fsync_dir(path.parent)
-
-
-def write_json_atomic(path: str | os.PathLike, obj: object) -> None:
-    write_text_atomic(path, json.dumps(obj, indent=2, ensure_ascii=False) + "\n")
 
 
 def read_json(path: str | os.PathLike) -> dict:
@@ -103,17 +78,6 @@ def trial_cost(trial: dict, backend_label: str, fallback_usd: float) -> tuple[fl
     return float(usd), "results"
 
 
-def write_attempt(trial: dict, dest: Path, record: dict) -> None:
-    """Write one attempt folder: E1's stand-in for E3's `digest.write_attempt`.
-
-    `trial` is the trial entry of `results.json` (its `trial_dir` names the kernel's output), `dest` an empty
-    folder that the archive renames into place as `attempt-N/` once this returns, and `record` the complete
-    `attempt.json` (02 section 5.6). This stand-in writes `attempt.json` only; E3's version also copies
-    `summary.json`, `forum.jsonl` and the sessions from `trial_dir` and renders `trial.md` (EA-5, EP-14).
-    """
-    write_json_atomic(dest / "attempt.json", record)
-
-
 class Archive:
     """`runs/<run-id>/`: state, candidates, attempts, decisions and the ledger (02 section 3)."""
 
@@ -122,6 +86,7 @@ class Archive:
         self.candidates_dir = self.run_dir / "candidates"
         self.host_dir = self.run_dir / "host"
         self._config: dict | None = None
+        self._dataset: digest.Dataset | None = None
         self._state: dict | None = None  # state.json as last read or written; this process is its only writer
         self._spend_lock = threading.Lock()  # the two calls of a stage 2 window charge from two threads
 
@@ -152,6 +117,21 @@ class Archive:
         """The dataset ref `<name>@<hash>` of the run's EVOLVE split, the only dataset the archive stores."""
         dataset = self.state()["dataset"]
         return f"{dataset['name']}@{dataset['hash']}"
+
+    def evolve_dataset(self) -> digest.Dataset:
+        """The run's EVOLVE split file, `decorum/evolver/splits/<name>.json` of the run's tree, checked against
+        `state.dataset`."""
+        if self._dataset is None:
+            name = self.state()["dataset"]["name"]
+            dataset = digest.load_dataset(self.run_dir.parents[1] / "splits" / f"{name}.json")
+            if dataset.ref != self.evolve_ref():
+                raise ArchiveError(f"the split file of {name} is {dataset.ref}, the run's is {self.evolve_ref()}")
+            self._dataset = dataset
+        return self._dataset
+
+    def host_paths(self) -> tuple[Path, ...]:
+        """The host paths scrubbed from copied evidence (04 EP-43)."""
+        return digest.host_paths(self.run_dir, Path(self.config()["workspace"]["root"]).expanduser())
 
     # ------------------------------------------------------------------------------------------ candidates
     def _folder_ids(self) -> list[str]:
@@ -223,6 +203,14 @@ class Archive:
             raise ArchiveError(f"{cid}: decision.json is written once and already exists")
         write_json_atomic(path, {"schema_version": SCHEMA_VERSION, **decision})
 
+    def decision_inputs(self, cid: str) -> dict | None:
+        """`host/<id>/decision-inputs.json`: how many attempts of the parent's lineage `decide` read (EA-8)."""
+        path = self.host_dir / cid / "decision-inputs.json"
+        return read_json(path) if path.exists() else None
+
+    def write_decision_inputs(self, cid: str, record: dict) -> None:
+        write_json_atomic(self.host_dir / cid / "decision-inputs.json", record)
+
     # ------------------------------------------------------------------------------------------ attempts
     def attempts(self, cid: str) -> list[dict]:
         tasks = self.candidates_dir / cid / "tasks"
@@ -253,7 +241,8 @@ class Archive:
         meta, state = self.get(cid), self.state()
         if results["version_sha256"] != meta["version_sha256"] or results["kernel_sha256"] != state["kernel_sha256"]:
             raise ArchiveError(f"{cid}: results name another version or kernel hash")
-        fallback = self.config()["eval"]["fallback_trial_cost_usd"]
+        free = results["backend"] in FREE_BACKENDS
+        fallback = None if free else self.config()["eval"]["fallback_trial_cost_usd"]
         seen = {(a["source"]["out"], a["source"]["attempt_index"], a["source"]["task"]) for a in self.attempts(cid)}
         rows = sorted(((entry["attempt"], trial["task"], entry["job"], trial)
                        for entry in results["attempts"] for trial in entry["trials"]), key=lambda r: (r[0], r[1]))
@@ -263,121 +252,15 @@ class Archive:
                 continue
             task_dir = self.candidates_dir / cid / "tasks" / task
             numbers = [int(m.group(1)) for p in task_dir.glob("attempt-*") if (m := ATTEMPT_PATTERN.match(p.name))]
-            n = max(numbers, default=0) + 1
-            usd, source = trial_cost(trial, results["backend"], fallback)
-            validity = trial["validity"]
-            record = {
-                "schema_version": SCHEMA_VERSION, "candidate": cid, "task": task, "attempt": n, "stage": stage,
-                "for_candidate": for_candidate,
-                "sentinel_kind": (sentinel_kinds or {}).get(task) if stage == "sentinel" else None,
-                "pass": None if validity == "infra_invalid" else trial["outcome"] == "passed",
-                "valid": trial["valid"], "validity": validity, "scored": validity != "infra_invalid",
-                "rule_errors": trial["rule_errors"], "end_reason": trial["end_reason"],
-                "infra_reason": trial["infra_reason"], "infra_retries": trial["infra_retries"],
-                "cost_usd": money(usd), "cost_source": source, "duration_sec": trial["duration_sec"],
-                "version_sha256": results["version_sha256"], "kernel_sha256": results["kernel_sha256"],
-                "source": {"out": out, "attempt_index": attempt_index, "task": task, "job": job},
-            }
-            tmp = task_dir / f".attempt-{n}.tmp"
-            shutil.rmtree(tmp, ignore_errors=True)
-            tmp.mkdir(parents=True)
-            write_attempt(trial, tmp, record)
-            dest = task_dir / f"attempt-{n}"
-            os.replace(tmp, dest)
+            call = digest.Call(out=out, attempt_index=attempt_index, job=job,
+                               version_sha256=results["version_sha256"], kernel_sha256=results["kernel_sha256"],
+                               dataset=self.evolve_dataset(), host_paths=self.host_paths(),
+                               fallback_cost_usd=fallback, for_candidate=for_candidate)
+            kind = (sentinel_kinds or {}).get(task) if stage == "sentinel" else None
+            written.append(digest.write_attempt(trial, self.candidates_dir / cid, stage, max(numbers, default=0) + 1,
+                                                call=call, sentinel_kind=kind))
             _fsync_dir(task_dir)
-            written.append(dest)
         return written
-
-    # ------------------------------------------------------------------------------------------ evidence
-    def write_history(self) -> None:
-        """`history.md` (02 section 5.8), rebuilt from the attempt files: E1's stand-in for `digest.write_history`."""
-        metas = {m["id"]: m for m in self.all()}
-        rows = ["| candidate | version | parent | task | attempt | stage | result | cost_usd | sec | end_reason |",
-                "|---|---|---|---|---|---|---|---|---|---|"]
-        for cid in sorted(metas):
-            meta = metas[cid]
-            for a in self.attempts(cid):
-                result = {"valid": "PASS" if a["pass"] else "FAIL", "rule_invalid": "RULE_ERROR",
-                          "infra_invalid": "INFRA"}[a["validity"]]
-                sec = "-" if a["duration_sec"] is None else f"{a['duration_sec']:.0f}"
-                rows.append(f"| {cid} | {meta['version_name']} | {meta['parent'] or '-'} | {a['task']} | "
-                            f"{a['attempt']} | {a['stage']} | {result} | {a['cost_usd']:.2f} | {sec} | "
-                            f"{a['end_reason'] or '-'} |")
-        write_text_atomic(self.run_dir / "history.md", "\n".join(rows) + "\n")
-
-    def write_task_classes(self) -> dict:
-        """`task_classes.json` (02 section 5.10) with the health checks of 05 XP-13, written once after the noise
-        run: E1's stand-in for `digest.write_task_classes`. Returns the record."""
-        cfg, state, base = self.config(), self.state(), self.get("c000")
-        noise = [a for a in self.attempts("c000") if a["stage"] == "noise"]
-        outs = sorted({a["source"]["out"] for a in noise}, key=call_number)
-        tasks = state["dataset"]["tasks"]
-        by_key = {(a["source"]["out"], a["task"]): a for a in noise}
-        record_tasks, counts = {}, {"always": 0, "never": 0, "flaky": 0, "unknown": 0}
-        for task in tasks:
-            pattern = "".join(_pattern_char(by_key.get((out, task))) for out in outs)
-            scored = sum(c in "10E" for c in pattern)
-            passed = pattern.count("1")
-            cls = ("unknown" if scored < 2 else "always" if passed == scored else "never" if passed == 0
-                   else "flaky")
-            counts[cls] += 1
-            record_tasks[task] = {"class": cls, "scored": scored, "passed": passed, "pattern": pattern}
-        totals = [sum(1 for a in noise if a["source"]["out"] == out and a["pass"]) for out in outs]
-        infra_rates = []
-        for out in outs:
-            trials = [a for a in noise if a["source"]["out"] == out]
-            infra_rates.append(round(sum(a["validity"] == "infra_invalid" for a in trials) / len(trials), 4))
-        costs = [a["cost_usd"] for a in noise]
-        durations = [a["duration_sec"] for a in noise if a["duration_sec"] is not None]
-        end_reasons: dict[str, int] = {}
-        for a in noise:
-            if a["end_reason"]:
-                end_reasons[a["end_reason"]] = end_reasons.get(a["end_reason"], 0) + 1
-        validity = {v: sum(a["validity"] == v for a in noise) for v in ("valid", "rule_invalid", "infra_invalid")}
-        per_trial_mean = money(sum(costs) / len(costs)) if costs else 0.0
-        fallback = cfg["eval"]["fallback_trial_cost_usd"]
-        checks = [
-            {"check": "infra_errors", "value": max(infra_rates, default=0.0), "threshold": 0.10},
-            {"check": "rule_errors", "value": validity["rule_invalid"], "threshold": 0},
-            {"check": "never_tasks", "value": counts["never"], "threshold": 2},
-            {"check": "always_tasks", "value": counts["always"], "threshold": 5},
-            {"check": "cost_per_trial", "value": per_trial_mean, "threshold": money(1.5 * fallback)},
-        ]
-        for check in checks:  # never and always tasks are minimums; the other three are maximums
-            at_least = check["check"] in ("never_tasks", "always_tasks")
-            check["pass"] = check["value"] >= check["threshold"] if at_least else check["value"] <= check["threshold"]
-        record = {
-            "schema_version": SCHEMA_VERSION, "version": base["version_name"],
-            "version_sha256": base["version_sha256"], "kernel_sha256": state["kernel_sha256"],
-            "dataset": self.evolve_ref(), "passes": len(outs), "totals": totals,
-            "mean": money(statistics.fmean(totals)) if totals else 0.0,
-            "sd": money(statistics.stdev(totals)) if len(totals) > 1 else 0.0,
-            "tasks": record_tasks, "counts": counts,
-            "flipped": sum("1" in t["pattern"] and ("0" in t["pattern"] or "E" in t["pattern"])
-                           for t in record_tasks.values()),
-            "validity": validity, "infra_rate_per_pass": infra_rates,
-            "cost_usd": {"total": money(sum(costs)), "per_trial_mean": per_trial_mean,
-                         "per_trial_max": money(max(costs, default=0.0))},
-            "duration_sec": {"per_trial_mean": round(statistics.fmean(durations), 1) if durations else None,
-                             "per_trial_max": max(durations, default=None)},
-            "end_reasons": end_reasons, "rule_decisions": self._rule_decisions("c000"),
-            "health": {"checks": checks, "passed": all(c["pass"] for c in checks)},
-        }
-        write_json_atomic(self.run_dir / "task_classes.json", record)
-        return record
-
-    def _rule_decisions(self, cid: str) -> dict:
-        """Sums of `summary.json` `rules.<key>.by_hook` over a version's attempt folders (refuse, defer, notify,
-        route). E1's attempt folders hold no `summary.json`, so this is empty until E3's writer copies them."""
-        totals: dict = {}
-        for path in sorted((self.candidates_dir / cid / "tasks").glob("*/attempt-*/summary.json")):
-            for rule, entry in (read_json(path).get("rules") or {}).items():
-                for hook, counts in (entry.get("by_hook") or {}).items():
-                    for effect in _EFFECT_COUNTS:
-                        if counts.get(effect):
-                            slot = totals.setdefault(rule, {}).setdefault(hook, {})
-                            slot[effect] = slot.get(effect, 0) + counts[effect]
-        return totals
 
     # ---------------------------------------------------------------------------------------------- spend
     def spend(self) -> dict:
@@ -437,12 +320,3 @@ def _entry_order(entry: dict) -> tuple:
     charge from two threads, so insertion order would not be reproducible."""
     candidate, bucket, n = entry["id"].split(":")
     return candidate, BUCKETS.index(bucket), int(n)
-
-
-def _pattern_char(attempt: dict | None) -> str:
-    """One character of a `task_classes.json` pattern: `1`, `0`, `E` (rule error) or `-` (not scored)."""
-    if attempt is None or not attempt["scored"]:
-        return "-"
-    if attempt["validity"] == "rule_invalid":
-        return "E"
-    return "1" if attempt["pass"] else "0"

@@ -119,6 +119,8 @@ decorum/evolver/runs/<run-id>/
     <cNNN>/stage0/try-1/ try-2/  the host's own copy of the version as tried (<version_name>/, with the
                                  parent's folder beside it) and the raw output of the full check.sh (EA-54)
     <cNNN>/eval/<stage>-<n>/     the --out folder of one evaluate.sh call (results.json, stdout.log)
+    <cNNN>/decision-inputs.json  how many attempts of each lineage member and task `decide` read (EA-8)
+    rule-activity.md             the noise run's rule-activity table (06 WE3.6), for the hand-over to phase 1
   finalists/                     exists only after the last round (05; section 6.6)
     plan.json  validation.json   the frozen plan and the validation scores (sections 5.14, 5.15)
     validation/<cNNN>/           the --out folder of one finalist's validation call
@@ -162,7 +164,9 @@ decorum/evolver/runs/<run-id>/
 
 - **EA-8** `gates.py` and `select.py` are pure: same inputs, same outputs. `evolve.py readjudicate <cNNN>` rebuilds
   `DecisionInputs` from disk, calls `decide`, and prints any difference from the stored `decision.json`. It never
-  rewrites it.
+  rewrites it. Later rounds add attempts to the parent and its ancestors, so `decide` records, before
+  `decision.json`, the highest attempt number per lineage member and task it read
+  (`host/<cNNN>/decision-inputs.json`), and `readjudicate` reads no further.
 - **EA-9** `evolve.py` commands. Every command takes `--run <id>` (D12): `init --run <id> [--config f]`, `noise`,
   `run [--rounds n]`, `status`, `readjudicate <cNNN>`, `promote <cNNN>`, `setup-check [--part a|b1|b2|c]`,
   `finalists`, `test`, `report`, `raise-cap --usd X --reason "..."`, `release-hold --reason "..."`.
@@ -384,7 +388,7 @@ and R25).
 | `models_baseline` | list of strings | The distinct model ids the provider returned in the first paid call of the run (EA-46) |
 | `run_cap_usd` | number | The hard cap in force: `budget.run_usd` at `init`, later only raised by `evolve.py raise-cap` |
 | `cap_raises` | list of `{ at, from_usd, to_usd, reason }` | One entry per `raise-cap` |
-| `stop` | null or `{ reason, at }` | `budget`, `max_full_passes`, `max_rounds`, `stop_file`, `no_never_tasks`, `proposer_unavailable` |
+| `stop` | null or `{ reason, at }` | `budget`, `max_full_passes`, `max_rounds`, `stop_file`, `no_never_tasks` (SEL-6), `proposer_unavailable`, `noise_remedy` (the remedy of `05` XP-13: the noise run found fewer than 2 never-passed or fewer than 5 always-passed tasks, so no round starts and the base is the result) |
 
 ```json
 { "schema_version": 1, "run_id": "r1", "phase": "rounds", "kernel_sha256": "ab12...", "lock_commit": "9f3c...",
