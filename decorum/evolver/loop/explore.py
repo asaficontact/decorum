@@ -392,9 +392,10 @@ def ensure_task_text(tree: Path) -> None:
 
 # ------------------------------------------------------------------------------------------- the run
 def create_run(tree: Path, run_dir: Path, cfg: dict, dataset: dataset_file.Dataset, version_dir: Path,
-               header: str) -> None:
-    """`evolve.py init` for an explore run: its checks, `evolve._create_run` with `--version` as c000, the workspace
-    claim, the isolation level and the `evaluate.sh --dry-run` pre-flight (EA-53). On any failure nothing is left."""
+               header: str, base: dict) -> None:
+    """`evolve.py init` for an explore run: its checks, `evolve._create_run` with `--version` as c000 and the base
+    record (how the base pass is made), the workspace claim, the isolation level and the `evaluate.sh --dry-run`
+    pre-flight (EA-53). On any failure nothing is left."""
     problems = evolve.validate_config(cfg)
     if problems:
         raise ExploreError("the run configuration: " + "; ".join(problems))
@@ -426,6 +427,7 @@ def create_run(tree: Path, run_dir: Path, cfg: dict, dataset: dataset_file.Datas
         evolve._create_run(run_dir, raw, cfg, lock, {"name": dataset.slug, "hash": dataset.hash,
                                                      "tasks": list(dataset.tasks)},
                            commit, version_dir, evolve.reserved_final_usd(cfg, 0, 0))
+        write_base_record(run_dir, base)
         archive = Archive(run_dir)
         ctx = evolve._make_context(run_dir, archive)
         evolve._claim_workspaces(ctx)
@@ -486,7 +488,9 @@ def finish_base(run_dir: Path) -> int:
     if (run_dir / "task_classes.json").exists():
         return evolve.OK
     record = base_record(run_dir)
-    if record and record["mode"] == "imported":
+    if record is None:  # never guess: a missing record could turn an import into paid base trials
+        raise ExploreError(f"{run_dir}/host/explore/base.json is missing: not a run evolve-start.sh created")
+    if record["mode"] == "imported":
         return import_base(run_dir)
     return evolve.main(["noise", "--run", str(run_dir)])
 
@@ -528,8 +532,7 @@ def cmd_start(args: argparse.Namespace) -> int:
     if args.budget_usd is not None and not args.budget_usd > 0:
         raise ExploreError("--budget-usd must be above 0")
     stamp = datetime.now(timezone.utc).strftime(STAMP)
-    run_dir = run_dir_of(Path(args.out).expanduser().resolve() if args.out
-                         else EVOLVER / "runs" / f"{RUN_PREFIX}{stamp}")
+    run_dir = run_dir_of(args.out or EVOLVER / "runs" / f"{RUN_PREFIX}{stamp}")
     tree = evolve._tree(run_dir)
     ensure_task_text(tree)
     dataset_path = resolve_dataset(tree, args.dataset)
@@ -552,8 +555,7 @@ def cmd_start(args: argparse.Namespace) -> int:
     ensure_scenario(cfg)
     header = (f"# Explore run configuration, built by evolve-start.sh (loop/explore.py) on {stamp} UTC from "
               f"{args.config}.\n# Frozen at creation like any run's (02 section 5.1).\n")
-    create_run(tree, run_dir, cfg, dataset, version_dir, header)
-    write_base_record(run_dir, {
+    create_run(tree, run_dir, cfg, dataset, version_dir, header, {
         "mode": "imported" if trials else "fresh", "passes": cfg["noise"]["passes"],
         "sources": [str(Path(p).expanduser().resolve()) for p in args.base_results or []],
         "trials": [{"task": t.task, "source": str(t.source), "job": t.job, "replay_job": t.replay_job}
