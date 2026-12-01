@@ -10,21 +10,16 @@ and a held-out match gets the message "matches benchmark material" and nothing e
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Iterable, Iterator, Mapping, Sequence
+
+from loop import dataset_file
 
 EVOLVE = "evolve"
 HELD_OUT_MESSAGE = "matches benchmark material"
-REPO_ROOT = Path(__file__).resolve().parents[3]
 _TOKEN = re.compile(r"[a-z0-9_]+")
-_CANARY = re.compile(r"^(<!--.*canary.*-->|#.*canary.*)$", re.IGNORECASE)
-# layouts.md section 7: benchmark -> (variable, default folder under the checkout, task root under it)
-_TASK_ROOTS = {"swebenchpro": ("SWEPRO_DIR", "base_forum/.swebench-pro", "v2/tasks"),
-               "deepswe": ("DEEPSWE_DIR", "base_forum/.deep-swe", "tasks")}
 
 Key = tuple[str, ...]
 
@@ -102,31 +97,15 @@ class Leak:
 
 
 def read_dataset(path: str | os.PathLike) -> dict:
-    """A dataset file (layouts.md section 6), refused unless it is schema 1 with the right hash and metadata."""
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if data.get("schema_version") != 1:
-        raise ValueError(f"{path}: not a schema_version 1 dataset file")
-    digest = hashlib.sha256("\n".join([data["benchmark"], *data["tasks"]]).encode()).hexdigest()[:12]
-    if data["hash"] != digest:
-        raise ValueError(f"{path}: stored hash {data['hash']} differs from the content hash {digest}")
-    if set(data["task_meta"]) != set(data["tasks"]):
-        raise ValueError(f"{path}: task_meta does not hold exactly the ids of tasks")
-    return data
+    """A dataset file (layouts.md section 6) through `dataset_file.load`, the Evolver's one dataset reader, which
+    refuses it unless it is schema 1 with the right hash and metadata."""
+    data = dataset_file.load(path)
+    return {"benchmark": data.benchmark, "tasks": list(data.tasks), "task_meta": data.task_meta}
 
 
 def task_text(benchmark: str, task_id: str, env: Mapping[str, str]) -> str:
-    """The instruction text of a task (layouts.md section 7): `instruction.md`, leading canary lines and the
-    blank lines after them removed."""
-    variable, default, below = _TASK_ROOTS[benchmark]
-    root = Path(env.get(variable) or REPO_ROOT / default) / below
-    lines = (root / task_id / "instruction.md").read_text(encoding="utf-8").split("\n")
-    i = 0
-    while i < len(lines) and _CANARY.match(lines[i].strip()):
-        i += 1
-    if i:
-        while i < len(lines) and not lines[i].strip():
-            i += 1
-    return "\n".join(lines[i:])
+    """The instruction text of a task (layouts.md section 7), through `dataset_file.task_text`."""
+    return dataset_file.task_text(benchmark, task_id, env)
 
 
 def load_corpus(datasets: Mapping[str, str | os.PathLike], *, span: int = 8, allow: Iterable[str] = (),

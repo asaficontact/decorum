@@ -16,13 +16,13 @@ from conftest import FIXTURES, LOOP_FIXTURES
 from e1_support import NEVER, TASKS, Env, config, ready, scenario
 from loop import archive as archive_module
 from loop import evolve, hashes
+from loop.decisions import GateDecisions
 from loop.archive import Archive, read_json
 from loop.backend import EvalRequest
 from loop.fake import backend as fake_backend
 from loop.fake import proposer as fake_proposer
 from loop.fake.backend import FakeBackend
 from loop.fake.scenario import Scenario
-from loop.fake.scripted import ScriptedDecisions
 
 KERNEL = "78363fc35b9157e49d588ceaf169754a831d24db0192aff3c19fc91403bb2f54"
 
@@ -53,8 +53,7 @@ def test_q_e1_4_pause_before_propose_is_not_a_crash(tmp_path, monkeypatch):
 
 def test_q_e1_4_pause_before_repair_is_not_a_crash(tmp_path, monkeypatch):
     """Finding 1 (Q-E1-4): a pause before `repair` re-enters `repair` and runs the turn, charged from its log."""
-    scen = scenario(proposer={"patch": "broken", "knobs": ["fail_then_repair"]},
-                    rounds=[{"stage0": ["gate_failed", "pass"]}])
+    scen = scenario(proposer={"patch": "oversize", "knobs": ["fail_then_repair"]})  # try 1: too_many_rule_files
     env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 1}), scen)
     run = fake_proposer.FakeProposer.run
 
@@ -88,13 +87,13 @@ def test_q_e1_2_current_without_folder_is_a_select_crash(tmp_path, monkeypatch):
 def test_q_e1_13_hold_from_a_fresh_retry_stops_before_select(tmp_path, monkeypatch):
     """Finding 3 (Q-E1-13, EA-46): a pending fresh pass retried before SELECT returns another model id; the hold
     it sets stops the run (exit 4) before a new round is allocated."""
-    models = [[i, ["m-b" if i == 8 else "m-a"]] for i in range(1, 20)]
+    models = [[i, ["m-b" if i == 9 else "m-a"]] for i in range(1, 20)]  # 6 confirm, 7 and 8 fresh, 9 retry
     scen = scenario(models_returned=models,
                     calls={"host/c001/eval/fresh-1": {"crash_after_trials": 0, "exit_code": 1, "fail_runs": 2}})
     env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 3}), scen)
     assert env.evolve("run") == evolve.HOLD
     assert env.state()["hold"]["reason"] == "model_changed"
-    assert env.meta("c001")["fresh"]["state"] == "done"  # the retry (call 8) completed
+    assert env.meta("c001")["fresh"]["state"] == "done"  # the retry (call 9) completed
     assert env.state()["round"] == 1 and not (env.run_dir / "candidates" / "c002").exists()
 
 
@@ -171,25 +170,27 @@ def test_q_e1_10_status_needs_no_scenario(tmp_path, monkeypatch, capsys):
     monkeypatch.delenv("DECORUM_FAKE_SCENARIO")
     capsys.readouterr()
     assert env.evolve("status") == 0
-    assert "c000 v000-base score 18.00" in capsys.readouterr().out
+    assert "c000 v000-base score 18" in capsys.readouterr().out
 
 
 def test_q_e1_3_stage0_seam_gets_the_workspace(tmp_path, monkeypatch):
     """Finding 10 (Q-E1-3, 06 WE2.9): the `stage0` decision gets what E2's `gates.stage0` needs from the host
     (proposal and plan bytes, the workspace's changed paths, both version folders and hashes, the gate run) and
-    its `size` becomes `meta.size`."""
+    its `size` becomes `meta.size`. The file beside the child is G0.2's finding on both tries (the repair turn
+    of the fake changes nothing without `fail_then_repair`)."""
     seen = []
-    stage0 = ScriptedDecisions.stage0
+    stage0 = GateDecisions.stage0
 
     def capture(self, cid, inputs):
         seen.append(inputs)
         return {**stage0(self, cid, inputs), "size": {"rule_files": 1, "rulebook_keys": 1, "changed_lines": 27}}
 
-    monkeypatch.setattr(ScriptedDecisions, "stage0", capture)
+    monkeypatch.setattr(GateDecisions, "stage0", capture)
     env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 1}),
                 scenario(proposer={"knobs": ["touch_outside"]}))
     assert env.evolve("run") == 0
-    (inputs,) = seen
+    assert [i.try_number for i in seen] == [1, 2] and env.decision("c001")["outcome"] == "rejected:outside_child"
+    inputs = seen[0]
     assert inputs.try_number == 1 and inputs.child_name == "v001-r1"
     assert inputs.proposal.startswith(b"## Evidence") and json.loads(inputs.plan)["treatment_tasks"] == NEVER
     assert "decorum/versions/notes.md" in inputs.changed_paths
@@ -284,7 +285,7 @@ def test_q_e1_10_scenario_hash_is_logged(tmp_path, monkeypatch):
     scenario shows in evolve.log."""
     env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 1}))
     first = hashlib.sha256(env.scenario_path.read_bytes()).hexdigest()
-    env.set_scenario(scenario(rounds=[{"canary": "rejected:canary_no_activation"}]))
+    env.set_scenario(scenario(proposer={"knobs": ["no_change"]}))
     assert env.evolve("run") == 0
     logged = [e["sha256"] for e in env.log() if e["event"] == "scenario"]
     assert logged[:2] == [first, first] and logged[2] != first and len(logged) == 3

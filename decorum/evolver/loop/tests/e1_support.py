@@ -27,6 +27,7 @@ DATASET = json.loads((LOOP_FIXTURES / "datasets" / "fixture-20.json").read_text(
 TASKS: list[str] = DATASET["tasks"]
 NEVER = TASKS[:2]  # the base never passes these in the default scenario; every other task always
 SCENARIO_ENV = "DECORUM_FAKE_SCENARIO"
+SWEPRO_DIR = str(LOOP_FIXTURES / "swebench-pro")  # the fixture tasks' text (tests/fixtures/README.md)
 GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 GIT_ID = ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"]
 
@@ -57,10 +58,17 @@ BASE_CONFIG = {
     "stage0": {"gate_timeout_sec": 1800},
 }
 
+# The expected decision of the fake proposer's `good` patch (its check_plan.json): task.verify refuses at task.close.
+ACTIVATION = {"rule": "task.verify", "hook": "task.close", "effect": "refuse", "count": 1}
+NO_ACTIVATION = {**ACTIVATION, "count": 0}  # the contract fixture's summary has count 1; CP-7 needs the base at 0
+
+# The base never passes NEVER and always passes the rest; every child passes every task and shows the plan's
+# signature, so with the real gates a round of the `good` patch is flagged (fixes NEVER, no loss).
 BASE_SCENARIO = {
     "seed": 7,
     "label": "faux",
-    "versions": {"v000-base": {"tasks": {t: {"rewards": [0, 0, 0, 0, 0]} for t in NEVER}}},
+    "versions": {"*": {"activation": ACTIVATION},
+                 "v000-base": {"activation": NO_ACTIVATION, "tasks": {t: {"rewards": [0, 0, 0, 0, 0]} for t in NEVER}}},
 }
 
 
@@ -128,6 +136,7 @@ class Env:
         self.run_dir = self.tree / "decorum" / "evolver" / "runs" / run
         if monkeypatch is not None:
             monkeypatch.setenv(SCENARIO_ENV, str(self.scenario_path))
+            monkeypatch.setenv("SWEPRO_DIR", SWEPRO_DIR)
 
     def clone(self, run: str, monkeypatch=None, scen: dict | None = None) -> Env:
         """A copy of this run under another run folder name (so its workspaces are its own)."""
@@ -152,7 +161,8 @@ class Env:
             path = write_yaml(self.root / "scenarios" / f"{self.run_dir.name}-once.yaml", scen)
         command, *rest = args
         argv = [sys.executable, str(EVOLVE_PY), command, "--run", str(self.run_dir), *rest]
-        full_env = {**os.environ, SCENARIO_ENV: str(path), "PYTHONDONTWRITEBYTECODE": "1", **(env or {})}
+        full_env = {**os.environ, SCENARIO_ENV: str(path), "SWEPRO_DIR": SWEPRO_DIR, "PYTHONDONTWRITEBYTECODE": "1",
+                    **(env or {})}
         return subprocess.run(argv, capture_output=True, text=True, env=full_env, cwd=self.root)
 
     def state(self) -> dict:

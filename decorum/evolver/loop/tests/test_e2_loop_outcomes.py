@@ -1,0 +1,174 @@
+"""Q-E2-12 (every outcome string of 03 sections 7 and 9 reached by a whole round; EA-1) and Q-E2-4 (stage 0 through
+the fake proposer's patches, end to end; EA-12): one round per case on the fake backend, decided by the real
+gates. `void:evidence_modified` is raised by E4's diff guard, which this loop does not have yet."""
+
+from __future__ import annotations
+
+import json
+import re
+
+import pytest
+
+from conftest import REPO_ROOT
+from e2_loop_support import ACTIVATION, ALWAYS, NEVER, NO_ACTIVATION, all_always_flip, scen, template
+from loop import evolve
+from loop import select as selection
+from loop.archive import Archive
+
+CHILD = "v001-r1"
+CRASH = {"crash_after_trials": 0, "exit_code": 1, "fail_runs": 2}  # the call and its one --resume both fail
+TEXT = "should accept a --limit N option on its list command and print at most N entries"  # task 01's text
+PLAN_ON_ALWAYS = {"treatment_tasks": ALWAYS[:2],
+                  "expected": {"rule": "task.verify", "hook": "task.close", "effect": "refuse", "min_count": 1},
+                  "rationale": "x", "expected_effect": "y"}
+
+
+def call(name: str, **knobs) -> dict:
+    return {"calls": {f"host/c001/eval/{name}": knobs}}
+
+
+def proposer(*knobs: str, **keys) -> dict:
+    return {"proposer": {"knobs": list(knobs), **keys}}
+
+
+# outcome -> (scenario, exit code of `run`)
+CASES = {
+    "flagged": (scen(), evolve.OK),
+    "rejected:no_change": (scen(**proposer("no_change")), evolve.OK),
+    "rejected:missing_output": (scen(**proposer("bad_plan")), evolve.OK),
+    "rejected:outside_child": (scen(**proposer("touch_outside")), evolve.OK),
+    "rejected:forbidden_file": (scen(**proposer("forbidden_file")), evolve.OK),
+    "rejected:too_many_rule_files": (scen(**proposer("oversize")), evolve.OK),
+    "rejected:too_many_rulebook_keys": (scen(**proposer("many_keys")), evolve.OK),
+    "rejected:too_many_lines": (scen(**proposer("long_rule")), evolve.OK),
+    "rejected:gate_failed": (scen(check={"exit": 1, "findings": [{"step": "rule_tests", "message": "a test failed"}]}),
+                             evolve.OK),
+    "rejected:gate_timeout": (scen(check={"timed_out": True}), evolve.OK),
+    "rejected:leak_task_id": (scen(**proposer("leak")), evolve.OK),
+    "rejected:leak_repo_name": (scen(**proposer(extra_line="// as in __REPO_1__")), evolve.OK),
+    "rejected:leak_task_text": (scen(**proposer(extra_line=f"// {TEXT}")), evolve.OK),
+    "rejected:check_plan_invalid": (scen(**proposer(check_plan=PLAN_ON_ALWAYS)), evolve.OK),
+    "rejected:proposal_incomplete": (scen(**proposer("missing_heading")), evolve.OK),
+    "rejected:canary_rule_error": (scen(**call("canary-1", rule_error_on=[[NEVER[0], 1]])), evolve.OK),
+    "rejected:canary_no_activation": (scen({CHILD: {"activation": NO_ACTIVATION}}), evolve.OK),
+    "rejected:full_rule_errors": (scen(**call("full-1", rule_error_on=[[t, 1] for t in ALWAYS[:4]])), evolve.OK),
+    "rejected:below_parent_mean": (scen({CHILD: {"p_pass": 0, "tasks": {t: {"p_pass": 1} for t in NEVER}}}),
+                                   evolve.OK),
+    "rejected:no_qualifying_fix": (scen({CHILD: {"activation": NO_ACTIVATION}},
+                                        **call("canary-1", activation_on=[[NEVER[0], 1, ACTIVATION]])), evolve.OK),
+    "rejected:too_many_losses": (scen({CHILD: {"tasks": {t: {"p_pass": 0} for t in ALWAYS[:2]}}}), evolve.OK),
+    "rejected:fix_not_repeated": (scen(**call("confirm-1", rule_error_on=[[t, 1] for t in NEVER])), evolve.OK),
+    "rejected:loss_repeated": (scen({CHILD: {"tasks": {ALWAYS[0]: {"p_pass": 0}}}}), evolve.OK),
+    "void:interrupted": (scen(), evolve.OK),
+    "void:workspace_failed": (scen(new_version={"exit": 1}), evolve.ENV),
+    "void:proposer_failed": (scen(**proposer("launch_failure")), evolve.OK),
+    "void:canary_infra": (scen(**call("canary-1", **CRASH)), evolve.OK),
+    "void:infra_broken": (scen(**call("full-1", **CRASH)), evolve.OK),
+    "void:treatment_unscored": (scen(**call("full-1", infra_error_on=[[t, 1, 2] for t in NEVER])), evolve.OK),
+    "void:parent_rerun_infra": (scen(calls={**all_always_flip(), "host/c001/eval/parent_rerun-1": CRASH}),
+                                evolve.HOLD),
+    "void:confirm_infra": (scen(**call("confirm-1", **CRASH)), evolve.OK),
+    "void:budget": (scen(label="local", cost_usd=1.0, proposer={"cost_usd": 20.0}), evolve.CAP),
+}
+BUDGET_CAP = 540.0 + 2 * 20 * 1.0 + 60  # reserve for finalists and test, the noise run, then too little for full
+
+
+def test_every_outcome_of_03_section_9_has_a_case():
+    text = (REPO_ROOT / "docs/PRDs/phase-2-evolver/03-gates-selection-and-acceptance.md").read_text()
+    section = text.split("## 9. Reason code index")[1].split("Detail codes")[0]
+    rejected, void = (re.findall(r"`([a-z_]+)`", part) for part in section.split("`void:` reasons"))
+    expected = {f"rejected:{c}" for c in rejected} | {f"void:{c}" for c in void} | {"flagged"}
+    assert expected - set(CASES) == {"void:evidence_modified"}  # E4's diff guard
+    assert set(CASES) <= expected
+
+
+@pytest.fixture(scope="module")
+def base_run(tmp_path_factory):
+    root = tmp_path_factory.mktemp("outcomes")
+    paid = scen(label="local", cost_usd=1.0)
+    return template(root), template(root / "budget", data=paid, budget={"run_usd": BUDGET_CAP})
+
+
+@pytest.mark.parametrize("outcome", sorted(CASES))
+def test_q_e2_12_each_outcome_is_reached(base_run, monkeypatch, outcome):
+    """Q-E2-12: one round per outcome string, exactly as written; every decision.json carries the parent's
+    D-snapshot (02 section 5.5); a void round is not flagged, keeps its spend and counts toward max_rounds."""
+    data, code = CASES[outcome]
+    source = base_run[1] if outcome == "void:budget" else base_run[0]
+    env = source.clone(re.sub(r"[^a-z0-9]+", "-", outcome), monkeypatch, data)
+    if outcome == "void:interrupted":
+        killed = env.evolve_proc("run", scen={**data, "kill_host_at": "propose:before_marker"})
+        assert killed.returncode == -9, killed.stderr
+    assert env.evolve("run") == code
+    decision = env.decision("c001")
+    assert decision["outcome"] == outcome, decision["summary"]
+    assert env.meta("c001")["outcome"] == outcome and env.meta("c001")["status"] == outcome.split(":")[0]
+    parent = decision["parent"]
+    assert parent["id"] == "c000" and parent["passes"] == 2 and set(parent["never"]) >= set(NEVER)
+    assert set(parent) == {"id", "passes", "mean", *selection.SNAPSHOT_KEYS}
+    flagged = env.state()["flagged"]
+    assert ("c001" in flagged) == (outcome == "flagged")
+    assert env.state()["round"] == 1
+    if outcome.startswith("void:") and outcome not in ("void:workspace_failed", "void:interrupted"):
+        assert env.state()["stop"] is not None or code == evolve.HOLD
+        if outcome != "void:proposer_failed":
+            assert any(e["candidate"] == "c001" for e in env.spend()["entries"])  # the spend stays
+    if outcome.startswith("rejected:") and outcome.split(":")[1] in selection.STAGE0_CODES:
+        assert decision["stage"] == "stage0" and decision["conditions"] is None and decision["failed_checks"]
+    if outcome in ("void:budget",):
+        assert env.state()["stop"]["reason"] == "budget"
+
+
+def test_q_e2_4_stage0_three_faults_all_reported_first_in_g0_order(tmp_path, monkeypatch):
+    """Q-E2-4, EA-12: a patch with three faults (a file beside the child, four rulebook keys, a missing heading)
+    gets one repair turn, which changes nothing; try 2 reports all three findings and rejects on the first in G0
+    order; `decision.json` has `conditions: null` and every finding in `failed_checks`; `check-result.json` holds
+    the gate's records, then the Evolver's."""
+    env = template(tmp_path).clone("three", monkeypatch, scen(**proposer("touch_outside", "many_keys",
+                                                                        "missing_heading")))
+    assert env.evolve("run") == 0
+    decision = env.decision("c001")
+    assert decision["outcome"] == "rejected:outside_child" and decision["conditions"] is None
+    assert [f["code"] for f in decision["failed_checks"]] == ["outside_child", "too_many_rulebook_keys",
+                                                               "proposal_incomplete"]
+    assert [e["state"] for e in env.log() if e["event"] == "session"] == ["propose", "repair"]
+    records = json.loads((env.run_dir / "candidates/c001/stage0/check-result.json").read_text())
+    assert records[0]["step"] == "fake_gate" and [r["step"] for r in records[1:]] == ["G0.2", "G0.5", "G0.9"]
+    assert env.meta("c001")["size"]["rulebook_keys"] == 4
+
+
+def test_q_e2_4_no_change_gets_no_repair_and_fail_then_repair_passes(tmp_path, monkeypatch):
+    """Q-E2-4: `no_change` rejects at once, with no repair turn; `fail_then_repair` (oversize first, the good patch
+    on the repair turn) gets exactly one repair turn and passes stage 0 on try 2."""
+    base = template(tmp_path)
+    env = base.clone("nochange", monkeypatch, scen(**proposer("no_change")))
+    assert env.evolve("run") == 0
+    assert env.decision("c001")["outcome"] == "rejected:no_change"
+    assert [e["state"] for e in env.log() if e["event"] == "session"] == ["propose"]
+    assert not (env.run_dir / "host/c001/proposer/result-2.json").exists()
+
+    env = base.clone("repaired", monkeypatch, scen(proposer={"patch": "oversize", "knobs": ["fail_then_repair"]}))
+    assert env.evolve("run") == 0
+    assert [e["state"] for e in env.log() if e["event"] == "session"] == ["propose", "repair"]
+    assert env.decision("c001")["outcome"] == "flagged" and env.meta("c001")["proposer"]["repaired"] is True
+    assert sorted(p.name for p in (env.run_dir / "host/c001/stage0").iterdir()) == ["try-1", "try-2"]
+    assert env.meta("c001")["size"] == {"rule_files": 1, "rulebook_keys": 1,
+                                        "changed_lines": env.meta("c001")["size"]["changed_lines"]}
+    assert env.meta("c001")["canary"]["form"] == "appearance"
+
+
+def test_q_e2_12_void_and_rejected_children_of_one_parent(tmp_path, monkeypatch):
+    """Q-E2-12, SEL-3: rejected children at stage 1 or later count toward a stall, void ones never: after rejected,
+    void, rejected the parent is stalled; void rounds count toward `max_rounds`."""
+    data = scen({"v001-r1": {"activation": NO_ACTIVATION}, "v003-r1": {"activation": NO_ACTIVATION}},
+                calls={"host/c002/eval/canary-1": CRASH})
+    env = template(tmp_path, max_rounds=3).clone("stall", monkeypatch, data)
+    assert env.evolve("run") == 0
+    assert [env.decision(c)["outcome"] for c in ("c001", "c002", "c003")] == [
+        "rejected:canary_no_activation", "void:canary_infra", "rejected:canary_no_activation"]
+    archive = Archive(env.run_dir)
+    metas = archive.all()
+    chosen = selection.select_parent(metas, {m["id"]: archive.attempts(m["id"]) for m in metas},
+                                     list(env.state()["dataset"]["tasks"]))
+    assert (chosen.parent, chosen.reason) == ("c000", "all_stalled")
+    assert env.state()["stop"]["reason"] == "max_rounds" and env.state()["flagged"] == ["c000"]
