@@ -124,7 +124,13 @@ most $360 (the rounds at most $270 of it).
      the canary and resumes).
 - **Precondition:** tag `phase1-m6a` merged (kernel locked; `decorum/evolver/kernel.lock` present) and phase 1's
   tagged artefact "draft guides, Q-M6-8 green"; E4 and E6 done; `splits/setup-3.json`; step 1 passed with
-  `isolation_level: container`.
+  `isolation_level: container`. From WE7.1 every real backend (`local`, `faux`) runs phase 1's real `check.sh` and
+  `new_version.sh` (`loop/backend.py` `ScriptCommands`; only `backend: fake` keeps the fakes), so the host needs
+  Node 22 on `PATH` and the kernel's packages installed in the main checkout (`npm ci` in `decorum/kernel`; the
+  host passes them to the workspace's gate as `DECORUM_NODE_MODULES`). The host's own gate logs to
+  `host/<cNNN>/stage0/try-<n>/stdout.log` (b1: `host/dry-run/check-<n>/stdout.log`), `new_version.sh` to
+  `host/new_version.log`. The free integration tests at the lock (Q-E7-1, Q-E7-5, Q-E7-7 and Q-E7-2/Q-E7-8 at the
+  real tag: `loop/tests/test_e7_real_gate.py`, `test_e7_real_lock.py`, marked `needs_m6a`) pass before step 3.
 - **Hard cap:** $60 for (b1) and (b2) together (`budget.run_usd: 60`); `raise-cap` is refused in a setup run. Planned:
   b1 about $11.50 at the fallback prices (one session, one trial), noise $9, one round's reserve $31 (3 tasks).
 - **What it proves:** 05 section 5 and Q-E7-3, Q-E7-6: the gate passes on a real child, the trial is valid with zero
