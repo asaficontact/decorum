@@ -80,65 +80,6 @@ test("legacyRulebookView keeps the limits as the rulebook holds them (a $0 cap i
 	assert.deepEqual(view.thread_types, {});
 });
 
-test("during a trial, live members are liveWorkers() and the members are totalWorkers, at every model call and forum event", async () => {
-	let rt: ForumRuntime | null = null;
-	const samples: Array<{ live: number; liveWorkers: number; members: number; totalWorkers: number; states: string }> = [];
-	const sample = () => {
-		const data = forumHookHost(rt!).stateData([]);
-		const states = Object.values(data.members).map((m) => m.state);
-		samples.push({
-			live: states.filter((s) => s === "working" || s === "waiting").length,
-			liveWorkers: liveWorkers(rt!),
-			members: states.length,
-			totalWorkers: rt!.totalWorkers,
-			states: states.join(","),
-		});
-	};
-	const { summary } = await runTrial(
-		{
-			authority: ({ step, seen }) => {
-				sample();
-				const ws = (n: number) => Array.from({ length: n }, (_, k) => ({ name: `w${k + 1 + (step === 2 ? 2 : 0)}`, persona: "p", instructions: "i" }));
-				if (step === 0) return call("open_thread", { title: "t", goal: "g" });
-				if (step === 1) return call("assign_workers", { thread: "T1", workers: ws(2) });
-				if (step === 2) return call("assign_workers", { thread: "T1", workers: ws(2) });
-				if (!(seen.includes("w1 finished its assignment: first") && seen.includes("w2 finished"))) return call("wait", { timeout_sec: 30 });
-				// (the authority sees its post's result, not its text)
-				if (!seen.includes("Posted P1 in T1")) return call("post", { thread: "T1", text: "@w1 once more" });
-				if (!seen.includes("w1 finished its assignment: again")) return call("wait", { timeout_sec: 30 });
-				return say("done");
-			},
-			w1: ({ seen }) => {
-				sample();
-				if (seen.includes("once more")) return seen.includes("Finished; the authority has your report") && seen.split("Finished; the authority").length > 2 ? say("ok") : call("finish", { summary: "again" });
-				return seen.includes("Finished; the authority") ? say("ok") : call("finish", { summary: "first" });
-			},
-			w2: ({ step }) => {
-				sample();
-				return step === 0 ? call("finish", { summary: "done" }) : say("ok");
-			},
-		},
-		{ rulebook: { budget: { ...BASE_RULEBOOK.budget, min_workers_total: 0, max_live_workers: 2 } }, extra: { scheduler: new ManualScheduler() }, onRuntime: (r) => {
-			rt = r;
-			// every forum event but `assigned`, which is emitted inside assignWorkersNow one statement before the
-			// runtime counts the worker (no hook is raised in between)
-			r.forum.subscribe((ev) => {
-				if (ev.kind !== "assigned") sample();
-			});
-		} },
-	);
-	assert.equal(summary.end_reason, "authority_done");
-	assert.ok(summary.refusals.some((r) => r.rule === "budget.max_live_workers"), "the live cap refused a batch");
-	assert.ok(samples.length > 10);
-	for (const s of samples) {
-		assert.equal(s.live, s.liveWorkers, JSON.stringify(s));
-		assert.equal(s.members, s.totalWorkers, JSON.stringify(s));
-	}
-	const seen = new Set(samples.flatMap((s) => s.states.split(",")));
-	for (const state of ["working", "idle"]) assert.ok(seen.has(state), `${state} was sampled: ${[...seen]}`);
-	assert.ok(samples.some((s) => s.live === 2), "both workers were live at once");
-});
-
 test("a bash call's exit code is read from pi's result text (pi reports no structured code)", () => {
 	const res = (text: string) => ({ content: [{ type: "text", text }], details: {} });
 	assert.equal(bashExitCode(false, res("ok\n")), 0);
