@@ -18,9 +18,12 @@ import { createAgent, modelId } from "./agents.ts";
 import { FORUM_LOG_FILE, MANAGER_WAKES_MAX, SUMMARY_FILE, VERSION, WORK_DIR_DEFAULT, WORKER_NUDGES_MAX } from "./constants.ts";
 import { route, wait } from "./delivery.ts";
 import { Forum } from "./forum.ts";
+import type { LegacySummary } from "./modes/legacy_trace.ts";
+import { LegacyForum } from "./modes/legacy_trace.ts";
 import type { RaisedHook, HookFields, Outcome, RecordAt } from "./hooks.ts";
 import { forumHookHost, HookBus, loadRules, versionDir } from "./hooks.ts";
 import { startWallTimer, stop, stopAll } from "./limits.ts";
+import type { MemberRecord } from "./member_loop.ts";
 import { authorityLoop } from "./manager_loop.ts";
 import type { AgentReport, ApplyResult, LayerSpec, Topology } from "./modes/evomas.ts";
 import { DEFAULT_AGENTS, DEFAULT_RESERVE, layeredTrial } from "./modes/evomas.ts";
@@ -34,7 +37,12 @@ import { assignWorkers, authorityTools, mergeWorker } from "./tools/manager.ts";
 import { finishWorker } from "./tools/member.ts";
 import type { ForumHost, WorkerSpec } from "./tools/shared.ts";
 import { overview } from "./tools/shared.ts";
-import { buildSummary, errorText, log } from "./trace.ts";
+import type { TrialStats } from "./trace.ts";
+import { buildLegacySummary, buildSummary, emptyStats, errorText, log, TraceLog } from "./trace.ts";
+import { PlanStore } from "./plan.ts";
+import type { ForumVersion, RuleModes } from "./registry.ts";
+import { ENFORCE_ALL } from "./registry.ts";
+import { Requests } from "./requests.ts";
 import { commitAll, headSha, prepareGit, removeStaleIndexLock, resetToBase } from "./workspace.ts";
 
 export type Mode = "forum" | "single" | Topology;
@@ -153,7 +161,13 @@ export interface EvomasSummary {
 export class ForumRuntime implements ForumHost {
 	// The trial's state. trial.ts owns it; the modules of the split (agents, manager_loop, member_loop, delivery, limits,
 	// trace, tools/*, modes/evomas) read and change it through the runtime they are handed.
+	/**
+	 * Forum mode's forum (writes forum.jsonl in forum mode). In the comparison modes it is an unused in-memory forum
+	 * with no log: they write their trace through `legacy` (W4.19).
+	 */
 	readonly forum: Forum;
+	/** Single, vote and peer review: the frozen pre-v2 trace (modes/legacy_trace.ts) they write forum.jsonl with. Null in forum mode. */
+	readonly legacy: LegacyForum | null;
 	readonly rulebook: Rulebook;
 	/** The rulebook as the rules read it (S-10): the legacy rulebook with the effective wall clock. */
 	readonly rulebookView: RulebookView;
@@ -184,6 +198,22 @@ export class ForumRuntime implements ForumHost {
 	layer: { index: number; end: number; stopped: string | null } | null = null;
 	evomas: EvomasSummary | null = null;
 
+	// ---- forum v2 (M4 S0): inert until the streams switch forum mode over; unused in the comparison modes ----
+	/** The plan: tasks, team, planned threads (plan.ts; stream C). */
+	readonly plan = new PlanStore();
+	/** Requests opened by `defer` (requests.ts; stream B). */
+	readonly requests = new Requests();
+	/** Members by name, in creation order (member_loop.ts; stream C). The manager is not a member. */
+	readonly members = new Map<string, MemberRecord>();
+	/** The schema 2 trace (trace.ts; stream D). Inert: writes nothing until forum mode emits through it. */
+	readonly trace = new TraceLog();
+	/** The loaded forum version (registry.ts loadForumVersion; stream A), or null until loaded / outside forum mode. */
+	registry: ForumVersion | null = null;
+	/** --rule-mode, resolved (stream A parses, stream B applies). */
+	ruleModes: RuleModes = ENFORCE_ALL;
+	/** Counters for summary.json (trace.ts TrialStats). */
+	readonly stats: TrialStats = emptyStats();
+
 	constructor(opts: RuntimeOptions) {
 		const scheduler = opts.scheduler ?? realScheduler;
 		const now = opts.now ?? (() => scheduler.now());
@@ -211,13 +241,22 @@ export class ForumRuntime implements ForumHost {
 		this.scheduler = scheduler;
 		this.startedAtMs = now();
 		mkdirSync(opts.outDir, { recursive: true });
-		this.forum = new Forum({ logPath: join(opts.outDir, FORUM_LOG_FILE), now: () => new Date(now()) });
-		this.forum.subscribe((ev) => route(this, ev));
+		const logPath = join(opts.outDir, FORUM_LOG_FILE);
+		const clock = () => new Date(now());
+		if (opts.mode === "forum") {
+			this.forum = new Forum({ logPath, now: clock });
+			this.forum.subscribe((ev) => route(this, ev));
+			this.legacy = null;
+		} else {
+			// The comparison modes deliver nothing between agents (route() was a no-op for them): no subscription.
+			this.forum = new Forum({ now: clock });
+			this.legacy = new LegacyForum({ logPath, now: clock });
+		}
 	}
 
 	// ---------- the trial ----------
 
-	async run(): Promise<Summary> {
+	async run(): Promise<Summary | LegacySummary> {
 		const startedIso = new Date(this.startedAtMs).toISOString();
 		prepareGit(this.o.repo);
 		const baseSha = headSha(this.o.repo);
@@ -271,7 +310,8 @@ export class ForumRuntime implements ForumHost {
 			if (!r.ok) this.errors.push(`could not move HEAD back to the base: ${r.output}`);
 			if (r.commitsUndone) log(this, `agents made ${r.commitsUndone} commit(s); HEAD moved back to the base, every change kept in the working tree`);
 		}
-		const summary = buildSummary(this, { startedIso, baseSha, endReason, autoCommitted, commitsUndone });
+		const x = { startedIso, baseSha, endReason, autoCommitted, commitsUndone };
+		const summary = this.legacy !== null ? buildLegacySummary(this, x) : buildSummary(this, x);
 		writeFileSync(join(this.o.outDir, SUMMARY_FILE), JSON.stringify(summary, null, 2) + "\n");
 		for (const a of this.agents.values()) a.session.dispose();
 		log(this, `done: end_reason=${endReason} cost=$${summary.cost_usd.toFixed(4)} agents=${summary.agents.length} threads=${summary.forum.threads} posts=${summary.forum.posts}`);

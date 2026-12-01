@@ -1,12 +1,14 @@
 // A worker's lifecycle: its turns, nudges when it stops without finish(), and resuming a finished worker when a post
 // wakes it and a slot is free (02-architecture.md section 2; moved from runtime.ts unchanged).
 
+import type { IsoTime, MemberState } from "./api.ts";
 import type { AgentHandle } from "./agents.ts";
 import { liveWorkers, runPrompt } from "./agents.ts";
 import { drain, wakesFinished } from "./delivery.ts";
 import { KERNEL_ACTOR } from "./hooks.ts";
 import type { Outcome } from "./hooks.ts";
 import { AUTHORITY, digest, WORKER_NUDGE } from "./prompts.ts";
+import type { MemberEntry } from "./trace.ts";
 import type { ForumRuntime } from "./trial.ts";
 
 export async function workerLoop(rt: ForumRuntime, w: AgentHandle, first: string): Promise<void> {
@@ -71,4 +73,41 @@ export function onWorkerIdle(rt: ForumRuntime): void {
 		resolve(drain(rt, m));
 	}
 	rt.authorityWake?.();
+}
+
+// =========================================================================================================
+// Forum v2 members (M4 S0 stubs; stream C implements W4.10..W4.12). The functions above are today's (base-0)
+// worker loop and go away when forum mode switches over.
+// =========================================================================================================
+
+/** One member as the kernel keeps it (ForumRuntime.members, by name; S-5 MemberView is derived from it). */
+export interface MemberRecord {
+	name: string;
+	/** The role card's name (team/<name>.md), or null. */
+	role_card: string | null;
+	/** The plan's persona, else the card's body, else null. */
+	persona: string | null;
+	state: MemberState;
+	/** Task ids in assignment order. */
+	tasks: string[];
+	current_task: string | null;
+	tasks_done: string[];
+	files_touched: string[];
+	/** Who caused the spawn (the manager, or `kernel`), or null while unspawned. */
+	spawned_by: string | null;
+	spawned_at: IsoTime | null;
+	last_active_at: IsoTime | null;
+	/** Consecutive idle turns (H-10); reset on task start/resume/reopen (brief 4.4). */
+	idle_turns: number;
+	cwd: string | null;
+	branch: string | null;
+	/** sha256 of the rendered system prompt, or null before spawn. */
+	system_prompt_sha256: string | null;
+	/** Brief 4.5: text_chars of decisions on this member's actions plus notifications to it. */
+	rule_text_chars: number;
+}
+
+/** At trial end: stop what is still running, close each record's state, and return summary.json `members[]`. */
+export function finalizeMembers(_rt: ForumRuntime): MemberEntry[] {
+	throw new Error("not implemented (stream C)");
 }

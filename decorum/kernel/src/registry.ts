@@ -13,7 +13,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, join } from "node:path";
-import type { Enforcement, EventBase, HookName, RuleValue, RulebookView, Scope, ScalarValueSpec, ValueSpec } from "./api.ts";
+import type { Enforcement, EventBase, HookName, RoleCardTools, RuleValue, RulebookView, Scope, ScalarValueSpec, ValueSpec } from "./api.ts";
 import { HOOKS } from "./api.ts";
 import { DESCRIBE_MAX_CHARS } from "./constants.ts";
 
@@ -483,4 +483,63 @@ export function resolveValue(
 		if (Object.hasOwn(values, rule.key)) return values[rule.key];
 	}
 	return fromForum();
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Forum v2 version loading (M4 S0 stub; stream A implements W4.2..W4.4, W4.8 parsing, R-25 --set, C-8).
+// Named loadForumVersion so it does not clash with manifest.ts `loadVersion` (the manifest/V-2 loader).
+// ---------------------------------------------------------------------------------------------------------
+
+/** How the rules run (K-7a; cli.md 5.2), in summary.json's words (`rule_mode`, `rule_modes`). */
+export interface RuleModes {
+	/** `enforce` (default), `describe_only` (every rule), or `per_rule` (`all=enforce` plus key entries). */
+	readonly rule_mode: "enforce" | "describe_only" | "per_rule";
+	/** Rule key to `describe_only` for each rule that is described but not run; empty under `enforce`. */
+	readonly rule_modes: { readonly [key: string]: "describe_only" };
+}
+
+/** The inert default: every rule enforced. */
+export const ENFORCE_ALL: RuleModes = { rule_mode: "enforce", rule_modes: {} };
+
+/** A role card `team/<name>.md` (C-5): YAML front matter plus the persona body. */
+export interface RoleCard {
+	readonly name: string;
+	readonly when_to_use: string;
+	readonly tools: RoleCardTools;
+	readonly thread_types: readonly string[];
+	/** The Markdown body after the front matter (the default persona). */
+	readonly body: string;
+}
+
+/** `playbook/manager.md` and `playbook/member.md`, verbatim (empty string when absent). */
+export interface Playbook {
+	readonly manager: string;
+	readonly member: string;
+}
+
+/** A loaded forum version (`--version-dir`), resolved with `--set` and `--rule-mode`. */
+export interface ForumVersion<R extends RegistryEntry = RegistryEntry> {
+	readonly dir: string;
+	readonly registry: Registry<R>;
+	/** The resolved rulebook (S-10), `--set` applied, every key present (R-18 completeness). */
+	readonly rulebook: RulebookView;
+	/** summary.json `rulebook_overrides`: each `--set` key with its parsed value. */
+	readonly overrides: { readonly [key: string]: RuleValue };
+	readonly ruleModes: RuleModes;
+	/** By name, in name order. */
+	readonly roleCards: ReadonlyMap<string, RoleCard>;
+	readonly playbook: Playbook;
+}
+
+/**
+ * Load a forum version: rules (with `load`; hooks.ts passes the sandbox loader, K-11), rulebook.yaml checked against
+ * them and the kernel options, `--set` overrides (`key=value`, `thread_types.<type>.<key>=value`; YAML scalar
+ * values), `--rule-mode` entries (`enforce`, `describe_only`, `all=<mode>`, `<key>=<mode>`), role cards and playbook.
+ * Throws RuleConfigError (exit 2) on any configuration error.
+ */
+export function loadForumVersion<R extends RegistryEntry>(
+	_dir: string,
+	_opts: { readonly set: readonly string[]; readonly ruleModes: readonly string[]; readonly load: (file: string) => R },
+): ForumVersion<R> {
+	throw new Error("not implemented (stream A)");
 }

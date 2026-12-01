@@ -162,9 +162,41 @@ export interface HookHost {
 	notify(agents: readonly string[], text: string): void;
 }
 
+/**
+ * One handler evaluation, as the bus reports it to observers (W4.9 hook coverage, W6.2 corpus; M4 S0 interface).
+ * Stream B calls the observers once per handler call, real raises and probes alike.
+ */
+export interface HookObservation {
+	readonly hook: HookName;
+	/** The hook-event seq (EventBase.seq). */
+	readonly seq: number;
+	readonly probe: boolean;
+	readonly rule: string;
+	readonly value: unknown;
+	/** The effects the handler returned, accepted or not (`allow` when it returned none). */
+	readonly effects: readonly ("allow" | "refuse" | "defer" | "notify" | "route")[];
+	readonly errors: readonly RuleErrorCode[];
+	readonly ms: number;
+	/** The event as the handler saw it. */
+	readonly event: HookEvents[HookName];
+}
+
+export type HookObserver = (o: HookObservation) => void;
+
 export class HookBus {
 	/** The hooks raised so far, probes included (Q-M1-3 counts these across the suite). */
 	readonly raised = new Set<HookName>();
+	/** Observers of every handler evaluation (W4.9, W6.2). Registration works; calls are made from M4 stream B on. */
+	readonly observers: HookObserver[] = [];
+
+	/** Add an observer; returns its removal. */
+	observe(o: HookObserver): () => void {
+		this.observers.push(o);
+		return () => {
+			const i = this.observers.indexOf(o);
+			if (i >= 0) this.observers.splice(i, 1);
+		};
+	}
 	/**
 	 * The last STATE_HISTORY_MAX real refusals, oldest first (S-9; each carries `effect`, never `outcome`). A
 	 * decision's `seq` is the TRACE seq: the `seq` of its `refusal` row in forum.jsonl (HookHost.refusal), not the

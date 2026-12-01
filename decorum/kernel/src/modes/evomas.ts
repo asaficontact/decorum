@@ -431,7 +431,7 @@ export async function layeredTrial(rt: ForumRuntime, baseSha: string): Promise<s
 	for (let li = 0; li < layers.length && !rt.stopped; li++) {
 		const layer = layers[li]!;
 		const title = `${layer.role[0]!.toUpperCase()}${layer.role.slice(1)}s`;
-		const thread = rt.forum.openThread(AGGREGATOR, title, layerGoal(topology, layer));
+		const thread = rt.legacy!.openThread(AGGREGATOR, title, layerGoal(topology, layer));
 		const names = Array.from({ length: layer.count }, (_, i) => `${layer.role}${i + 1}`);
 		const done = await runLayer(rt, li, ends[li]!, async () => {
 			const out = new Map<string, AgentReport>();
@@ -450,12 +450,12 @@ export async function layeredTrial(rt: ForumRuntime, baseSha: string): Promise<s
 		e.layers[li]!.reports = done.reports;
 		e.layers[li]!.stopped = done.stopped;
 		reports.push(...done.reports);
-		rt.forum.closeThread(thread.id, `${done.reports.filter((r) => r.ok).length} of ${names.length} answered${done.stopped ? `; stopped: ${done.stopped}` : ""}.`);
+		rt.legacy!.closeThread(thread.id, `${done.reports.filter((r) => r.ok).length} of ${names.length} answered${done.stopped ? `; stopped: ${done.stopped}` : ""}.`);
 	}
 	if (rt.stopped) return rt.stopped;
 
 	// The aggregator: the last reader. Its answer is the trial's patch.
-	const thread = rt.forum.openThread(AGGREGATOR, "Final patch", `${AGGREGATOR} reads every report and answers with the final patch.`);
+	const thread = rt.legacy!.openThread(AGGREGATOR, "Final patch", `${AGGREGATOR} reads every report and answers with the final patch.`);
 	let answer = "";
 	const done = await runLayer(rt, layers.length, 1, async () => {
 		const warn = warnBeforeWallClock(rt);
@@ -476,7 +476,7 @@ export async function layeredTrial(rt: ForumRuntime, baseSha: string): Promise<s
 	if (e.aggregator.apply && !e.aggregator.apply.applied && a && !rt.stopped) {
 		const prompt = retryPrompt(rt.o.repo, e.aggregator.apply.output);
 		writeFileSync(join(dir, `${AGGREGATOR}_retry_prompt.md`), prompt);
-		rt.forum.note("runtime", outcome);
+		rt.legacy!.note("runtime", outcome);
 		log(rt, `${AGGREGATOR}'s patch did not apply; asking it once to correct it`);
 		const first = { answer_chars: answer.length, patch_bytes: e.aggregator.patch_bytes, patch_files: e.aggregator.patch_files, apply: e.aggregator.apply };
 		let again = "";
@@ -503,9 +503,9 @@ export async function layeredTrial(rt: ForumRuntime, baseSha: string): Promise<s
 			outcome = applyFinal(rt, again, reports, dir);
 		} else outcome = `${AGGREGATOR} gave no corrected patch${rt.stopped ? ` (${rt.stopReason})` : ""}; the first patch did not apply.`;
 	}
-	rt.forum.note("runtime", outcome);
+	rt.legacy!.note("runtime", outcome);
 	log(rt, outcome.split("\n")[0]!);
-	rt.forum.closeThread(thread.id, outcome.split("\n")[0]!);
+	rt.legacy!.closeThread(thread.id, outcome.split("\n")[0]!);
 	const word = topology.replace("-", "_");
 	return e.aggregator.apply?.applied ? `${word}_done` : `${word}_no_patch`;
 }
@@ -565,14 +565,14 @@ export async function coderAgent(rt: ForumRuntime, name: string, role: string, t
 	if (before) return notStarted(rt, name, before);
 	const ws = createIsolatedWorkspace(rt.o.repo, join(rt.o.workDir, WORKTREES_DIR), name);
 	const instruction = workerInstruction(rt.o.instruction, rt.o.repo, ws.dir);
-	rt.forum.assign(threadId, name, "", instruction);
+	rt.legacy!.assign(threadId, name, "", instruction);
 	rt.totalWorkers++;
 	const a = await createAgent(rt, { name, role, cwd: ws.dir, branch: ws.branch, model: rt.o.workerModel, thinking: rt.o.workerThinking, appendPrompt: "", customTools: () => [], linked: ws.linked });
 	// the layer may have been stopped while the agent was being created; it then never starts its turn
 	const late = rt.stopped ? rt.stopReason : rt.layer?.stopped;
 	if (late) {
 		a.finished = true;
-		rt.forum.finish(name, "stopped", `Not started: ${late}`);
+		rt.legacy!.finish(name, "stopped", `Not started: ${late}`);
 		return notStarted(rt, name, late);
 	}
 	log(rt, `${name} started in ${ws.dir}`);
@@ -583,8 +583,8 @@ export async function coderAgent(rt: ForumRuntime, name: string, role: string, t
 	const p = worktreePatch(ws.dir, baseSha);
 	writeFileSync(join(dir, `${name}.patch`), p.patch);
 	const error = p.patch ? null : (p.error ?? a.errors.at(-1) ?? "No output generated");
-	if (p.patch) rt.forum.finish(name, "finished", `Patch: ${p.files.length} files (${p.files.join(", ")}), ${Buffer.byteLength(p.patch)} bytes.`);
-	else rt.forum.finish(name, "stopped", `No patch: ${error}`);
+	if (p.patch) rt.legacy!.finish(name, "finished", `Patch: ${p.files.length} files (${p.files.join(", ")}), ${Buffer.byteLength(p.patch)} bytes.`);
+	else rt.legacy!.finish(name, "stopped", `No patch: ${error}`);
 	log(rt, `${name} done: ${p.patch ? `${p.files.length} files changed` : `no patch (${error})`}`);
 	return { agent: name, ok: !!p.patch, report: p.patch || failedReport(name, error!), patch_bytes: Buffer.byteLength(p.patch), files: p.files, error };
 }
@@ -596,7 +596,7 @@ export async function readerAgent(rt: ForumRuntime, name: string, role: string, 
 	const prompt = readerPrompt(rt.o.repo, rt.o.instanceId, rt.o.instruction, earlier);
 	writeFileSync(join(dir, `${name}_prompt.md`), prompt);
 	// the aggregator leads the trial and is not one of a layer's agents; every other reader is assigned in its layer
-	if (name !== AGGREGATOR) rt.forum.assign(threadId, name, readerPersona(role), `EvoMAS's task query with the ${earlier.length} reports before it.`);
+	if (name !== AGGREGATOR) rt.legacy!.assign(threadId, name, readerPersona(role), `EvoMAS's task query with the ${earlier.length} reports before it.`);
 	const lead = name === AGGREGATOR;
 	const a = await createAgent(rt, {
 		name,
@@ -611,7 +611,7 @@ export async function readerAgent(rt: ForumRuntime, name: string, role: string, 
 	const late = rt.stopped ? rt.stopReason : rt.layer?.stopped;
 	if (late) {
 		a.finished = true;
-		if (!lead) rt.forum.finish(name, "stopped", `Not started: ${late}`);
+		if (!lead) rt.legacy!.finish(name, "stopped", `Not started: ${late}`);
 		return notStarted(rt, name, late);
 	}
 	log(rt, `${name} started with ${earlier.filter((r) => r.ok).length} of ${earlier.length} reports`);
@@ -625,16 +625,16 @@ export async function readerAgent(rt: ForumRuntime, name: string, role: string, 
 	const error = answer.trim() ? null : a.cutShort ? `stopped: ${rt.layer?.stopped ?? rt.stopReason}` : (a.errors.at(-1) ?? EMPTY_ANSWER);
 	const patch = cleanPatch(answer);
 	if (!lead) {
-		if (answer.trim()) rt.forum.post(threadId, name, answer);
-		rt.forum.finish(name, answer.trim() ? "finished" : "stopped", answer.trim() ? (patch ? `Answered with a patch: ${patchFiles(patch).length} files.` : "Answered without a diff.") : `No answer: ${error}`);
-	} else if (answer.trim()) rt.forum.post(threadId, name, answer);
+		if (answer.trim()) rt.legacy!.post(threadId, name, answer);
+		rt.legacy!.finish(name, answer.trim() ? "finished" : "stopped", answer.trim() ? (patch ? `Answered with a patch: ${patchFiles(patch).length} files.` : "Answered without a diff.") : `No answer: ${error}`);
+	} else if (answer.trim()) rt.legacy!.post(threadId, name, answer);
 	log(rt, `${name} done: ${answer.trim() ? `${answer.length} characters${patch ? `, a patch of ${patchFiles(patch).length} files` : ", no diff"}` : `no answer (${error})`}`);
 	return { agent: name, ok: !!answer.trim(), report: answer.trim() ? answer : failedReport(name, error!), patch_bytes: Buffer.byteLength(patch), files: patchFiles(patch), error };
 }
 
 export function notStarted(rt: ForumRuntime, name: string, why: string): AgentReport {
 	const error = `not started: ${why}`;
-	rt.forum.note("runtime", `${name} was not started: ${why}`);
+	rt.legacy!.note("runtime", `${name} was not started: ${why}`);
 	return { agent: name, ok: false, report: failedReport(name, error), patch_bytes: 0, files: [], error };
 }
 
@@ -652,7 +652,7 @@ export function checkLayerShare(rt: ForumRuntime): boolean {
 export function stopLayer(rt: ForumRuntime, reason: string): void {
 	if (!rt.layer || rt.layer.stopped) return;
 	rt.layer.stopped = reason;
-	rt.forum.note("runtime", `Layer stopped: ${reason}`);
+	rt.legacy!.note("runtime", `Layer stopped: ${reason}`);
 	log(rt, `layer stopped: ${reason}`);
 	for (const a of rt.agents.values()) {
 		if (!a.loop || a.role === "authority") continue;

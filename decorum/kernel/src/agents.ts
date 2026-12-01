@@ -94,7 +94,7 @@ export async function createAgent(rt: ForumRuntime, spec: {
 							// a coding agent works only in its own copy: the shared checkout is where the other agents and the grader are
 							if (spec.branch && repoPathPattern(runtime.o.repo, spec.linked).test(JSON.stringify(event.input ?? {}))) {
 								const reason = `${runtime.o.repo} is the shared checkout, which coding agents may not use. Your own copy of the repository is ${spec.cwd}: read, change and test the code there.`;
-								runtime.forum.refusal(spec.name, event.toolName, "evomas.own_copy", reason);
+								runtime.legacy!.refusal(spec.name, event.toolName, "evomas.own_copy", reason);
 								return { block: true, reason };
 							}
 						}

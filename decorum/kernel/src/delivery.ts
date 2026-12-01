@@ -2,11 +2,14 @@
 // runs, a pending wait, a wake), including taking back steered messages pi never delivered
 // (02-architecture.md section 2; moved from runtime.ts unchanged).
 
+import type { HookName, RoutedMessage } from "./api.ts";
 import type { AgentHandle } from "./agents.ts";
 import { liveWorkers, workerStatusLine } from "./agents.ts";
 import type { ForumEvent } from "./forum.ts";
 import { revive } from "./member_loop.ts";
 import { digest } from "./prompts.ts";
+import type { Notification } from "./hooks.ts";
+import type { Schema2Event, Schema2Kind } from "./trace.ts";
 import { errorText } from "./trace.ts";
 import type { ForumRuntime } from "./trial.ts";
 import { isEvomas } from "./trial.ts";
@@ -105,4 +108,47 @@ export function wait(rt: ForumRuntime, agent: string, timeoutSec: number, signal
 		signal?.addEventListener("abort", onAbort, { once: true });
 		rt.abort.signal.addEventListener("abort", onAbort, { once: true });
 	});
+}
+
+// =========================================================================================================
+// Forum v2 delivery (M4 S0 stubs; stream B implements; F-23..F-30, 03 section 3.4-3.5). The functions above are
+// today's (base-0) delivery and go away when forum mode switches over.
+// =========================================================================================================
+
+/** One item in an agent's v2 inbox: a trace event as one digest line (04 section 1.5, digest.md.j2 `lines`). */
+export interface InboxItem {
+	/** The trace `seq` of the event the line is about. */
+	readonly seq: number;
+	readonly kind: Schema2Kind;
+	readonly line: string;
+	/** The event itself, for tests and for routing decisions. */
+	readonly event: Schema2Event;
+}
+
+/**
+ * H-16: route one routable message (post, task_* , thread_closed): compute the default recipients (F-25..F-27),
+ * raise `message.route` (never for requests, decisions or notifications, F-28), log `routing` when the final split
+ * differs from the default, probe `thread.read` for non-participants (F-29), then deliverTo/queueTo each.
+ */
+export function routeMessage(_rt: ForumRuntime, _msg: RoutedMessage, _event: Schema2Event): void {
+	throw new Error("not implemented (stream B)");
+}
+
+/** Deliver and wake: inbox, then pi's steering queue if running, a pending wait, or a wake. Held for an unspawned member. */
+export function deliverTo(_rt: ForumRuntime, _name: string, _item: InboxItem): void {
+	throw new Error("not implemented (stream B)");
+}
+
+/** Queue without waking: the item waits in the inbox until the agent's next wake. */
+export function queueTo(_rt: ForumRuntime, _name: string, _item: InboxItem): void {
+	throw new Error("not implemented (stream B)");
+}
+
+/**
+ * A rule's notification (F-4, F-23..F-24b): apply the per (rule, recipient) caps (NOTIFY_MIN_GAP_SEC,
+ * NOTIFY_MAX_PER_TRIAL), replace an undelivered one from the same rule (F-24), log a `notification` event
+ * (`dropped`/`queued`), count drops in rt.stats, and deliver (or queue when raised from tool.result/usage.update).
+ */
+export function notify(_rt: ForumRuntime, _n: Notification, _from: { readonly hook: HookName; readonly value: unknown }): void {
+	throw new Error("not implemented (stream B)");
 }

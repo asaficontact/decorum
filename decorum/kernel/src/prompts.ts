@@ -125,3 +125,126 @@ export function digest(events: ForumEvent[], status?: string): string {
 
 export const WORKER_NUDGE =
 	"You ended your turn without calling finish(). If your instructions are done, call finish with your report. If you are blocked, post in your thread naming @authority and wait, or call finish saying why.";
+
+// =========================================================================================================
+// Forum v2 prompts (M4 S0 stubs; stream E implements W2.1/W2.2/W2.4/W4.17). Each render* renders one
+// decorum/prompts/<name>.md.j2 with one Nunjucks environment per trial (TP-2), checking the context against the
+// template's @var header (TP-3) and trimming the end. Context types mirror the headers exactly; the templates are
+// the authority. The functions above are today's (base-0) prompts and the comparison modes' (single).
+// =========================================================================================================
+
+/** One rule or kernel option line of the reference guide. */
+export interface GuideRuleLine {
+	readonly key: string;
+	/** The YAML scalar text of the value (`false`, `3`, `null`, `self`). */
+	readonly value: string;
+	readonly enforcement: "prevented" | "detected" | "prompt" | "kernel";
+	/** The `describe` sentence for that value; null only under the P2 `silent` mode. */
+	readonly sentence: string | null;
+}
+
+/** reference_guide.md.j2. Built from the version's rules and kernel options only, never from --rule-mode (K-7a). */
+export interface ReferenceGuideContext {
+	readonly rulebook_name: string;
+	readonly forum_rules: readonly GuideRuleLine[];
+	readonly thread_types: readonly { readonly name: string; readonly description: string; readonly rules: readonly GuideRuleLine[] }[];
+	readonly tools: readonly { readonly name: string; readonly args: string; readonly who: "all" | "manager" | "member"; readonly line: string }[];
+	readonly limits_of_enforcement: readonly string[];
+	readonly limits: string;
+	readonly norms: string;
+}
+
+/** manager.md.j2. */
+export interface ManagerPromptContext {
+	readonly repo: string;
+	readonly member_model: string;
+	readonly commit_policy: CommitPolicy;
+	readonly thread_types: readonly { readonly name: string }[];
+	readonly role_cards: readonly { readonly name: string; readonly when_to_use: string }[];
+	readonly playbook: string;
+	readonly reference_guide: string;
+}
+
+/** member.md.j2. */
+export interface MemberPromptContext {
+	readonly name: string;
+	readonly persona: string | null;
+	readonly role_card: { readonly name: string; readonly tools: "inherit" | "no_edit" } | null;
+	readonly cwd: string;
+	readonly branch: string | null;
+	readonly commit_policy: CommitPolicy;
+	readonly playbook: string;
+	readonly reference_guide: string;
+}
+
+/** brief.md.j2. */
+export interface BriefContext {
+	readonly task: {
+		readonly id: string;
+		readonly title: string;
+		readonly goal: string;
+		readonly instructions: string;
+		readonly files: readonly string[];
+		readonly labels: readonly string[];
+		readonly depends_on: readonly { readonly id: string; readonly title: string; readonly state: string; readonly summary: string | null }[];
+	};
+	readonly thread: { readonly id: string; readonly type: string } | null;
+	readonly collaborators: readonly string[];
+	readonly manager: string;
+}
+
+/** digest.md.j2. */
+export interface DigestContext {
+	readonly lines: readonly string[];
+	readonly status: string | null;
+}
+
+/** nudge.md.j2. */
+export interface NudgeContext {
+	readonly task: { readonly id: string; readonly title: string };
+	readonly consecutive: number;
+}
+
+/** refusal.md.j2. */
+export interface RefusalContext {
+	readonly rule: string;
+	readonly reason: string;
+}
+
+/** manager_sent_back.md.j2. */
+export interface ManagerSentBackContext {
+	readonly reason: string;
+}
+
+/** The manager's system prompt (appended to pi's), ending with the TP-10 marker (constants.ts agentMarker). */
+export function renderManager(_ctx: ManagerPromptContext): string {
+	throw new Error("not implemented (stream E)");
+}
+/** A member's system prompt, ending with the TP-10 marker. */
+export function renderMember(_ctx: MemberPromptContext): string {
+	throw new Error("not implemented (stream E)");
+}
+/** The reference guide (passed as text into the manager and member prompts). */
+export function renderReferenceGuide(_ctx: ReferenceGuideContext): string {
+	throw new Error("not implemented (stream E)");
+}
+/** A member's prompt when one of its tasks starts. */
+export function renderBrief(_ctx: BriefContext): string {
+	throw new Error("not implemented (stream E)");
+}
+/** Messages delivered to an agent. */
+export function renderDigest(_ctx: DigestContext): string {
+	throw new Error("not implemented (stream E)");
+}
+/** The kernel's re-prompt to an idle member (H-10). */
+export function renderNudge(_ctx: NudgeContext): string {
+	throw new Error("not implemented (stream E)");
+}
+/** A refused action's tool error, `Refused by the rulebook (<rule key>): <reason>` (T-2). */
+export function renderRefusal(_ctx: RefusalContext): string {
+	throw new Error("not implemented (stream E)");
+}
+/** The re-prompt to the manager when `trial.end` is refused (H-2). */
+export function renderManagerSentBack(_ctx: ManagerSentBackContext): string {
+	throw new Error("not implemented (stream E)");
+}

@@ -53,7 +53,11 @@ export function stop(rt: ForumRuntime, rule: string, reason: string, agent = "ru
 	if (rt.stopped) return;
 	rt.stopped = rule;
 	rt.stopReason = reason;
-	if (rule !== "authority_done") rt.forum.refusal(agent, tool, rule, reason);
+	if (rule !== "authority_done") {
+		// mode branch (W4.19): the comparison modes log to the frozen legacy trace
+		if (rt.legacy !== null) rt.legacy.refusal(agent, tool, rule, reason);
+		else rt.forum.refusal(agent, tool, rule, reason);
+	}
 	log(rt, `stopping: ${rule}: ${reason}`);
 	rt.abort.abort();
 	for (const a of rt.agents.values()) {
@@ -80,7 +84,14 @@ export async function stopAll(rt: ForumRuntime, reason: string): Promise<void> {
 	const loops = [...rt.agents.values()].map((a) => a.loop).filter((l): l is Promise<void> => l !== null);
 	await Promise.allSettled(loops);
 	for (const a of rt.agents.values()) {
-		if (a.role !== "authority" && a.role !== "aggregator" && !a.finished && rt.forum.assignmentOf(a.name)) {
+		if (a.role === "authority" || a.role === "aggregator" || a.finished) continue;
+		// mode branch (W4.19): the comparison modes log to the frozen legacy trace
+		if (rt.legacy !== null) {
+			if (rt.legacy.assignmentOf(a.name)) {
+				a.finished = true;
+				rt.legacy.finish(a.name, "stopped", `(stopped: ${reason}) ${a.lastText}`.trim());
+			}
+		} else if (rt.forum.assignmentOf(a.name)) {
 			a.finished = true;
 			rt.forum.finish(a.name, "stopped", `(stopped: ${reason}) ${a.lastText}`.trim());
 		}
