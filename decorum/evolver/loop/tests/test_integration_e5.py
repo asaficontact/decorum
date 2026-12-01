@@ -234,3 +234,21 @@ def test_faux_without_a_scenario_needs_one_only_for_the_fake_proposer(tmp_path, 
     env = Env(tmp_path, monkeypatch, config(tmp_path, backend="faux"), {"seed": 3}, faux=True)
     monkeypatch.delenv("DECORUM_FAKE_SCENARIO")
     assert env.evolve("init") == evolve.ENV and not env.run_dir.exists()
+
+
+def test_f1_a_canary_stopped_by_max_cost_keeps_its_pending_infra_trial(faux_template, monkeypatch):
+    """EA-19 (E3 re-review F1): a canary whose first trial is infra_invalid and whose next trial reaches the cost
+    cap stops before the retry job; no later run of that call is collected, so the infra trial is archived as it
+    stands (`infra_invalid`, once), the round is `void:budget`, and G2.4-style counts see it."""
+    template, sha = faux_template
+    case = template.clone("f1-canary", monkeypatch)
+    child = {t: entry(1, 1) for t in TASKS}
+    child[NEVER[0]] = ["infra_error"]
+    child[NEVER[1]] = [{"reward": 1, "cost_usd": 100, "activation": [{**ACTIVATION, "count": 1}]}]
+    monkeypatch.setenv("DECORUM_FAUX_REWARDS", str(write_rewards(template.root, "f1", child, sha)))
+    assert case.evolve("run") == evolve.CAP
+    assert case.decision("c001")["outcome"] == "void:budget"
+    from loop.archive import Archive
+    canary = [a for a in Archive(case.run_dir).attempts("c001") if a["source"]["out"] == "host/c001/eval/canary-1"]
+    infra = [a for a in canary if a["task"] == NEVER[0]]
+    assert len(infra) == 1 and infra[0]["validity"] == "infra_invalid" and infra[0]["infra_retries"] == 0

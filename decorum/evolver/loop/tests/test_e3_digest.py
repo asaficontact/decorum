@@ -581,8 +581,9 @@ class _Listing:
 
 
 def shuffle_listings(monkeypatch, seed: int) -> None:
-    """`os.listdir` and `os.scandir` (which `os.walk`, `Path.glob` and `Path.iterdir` use) list every folder in a
-    random order: no rebuilt file may depend on the file system's order."""
+    """`os.listdir` and `os.scandir` list every folder in a random order: no rebuilt file may depend on the file
+    system's order. Only these two functions are patched; whether a given Python's `os.walk`, `Path.glob` or
+    `Path.iterdir` goes through them is that version's business, so the test claims nothing more."""
     rng = random.Random(seed)
     real_listdir, real_scandir = os.listdir, os.scandir
 

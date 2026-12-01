@@ -307,6 +307,14 @@ def test_q_e3_2_a_pending_infra_retry_waits_for_the_final_results(tmp_path, monk
     shutil.copytree(env.run_dir / OUT, env.run_dir / out)
     moved = json.loads(json.dumps(partial).replace(OUT, out))
     assert len(archive.add_attempts("c000", moved, "noise", archive.evolve_ref(), out=out)) == 4
+    # `final` (no later run of the call is collected, review F1): the pending infra trial is archived as it stands
+    partial["attempts"][1]["trials"][1]["infra_retries"] = 0
+    out = "host/c000/eval/noise-11"
+    shutil.copytree(env.run_dir / OUT, env.run_dir / out)
+    moved = json.loads(json.dumps(partial).replace(OUT, out))
+    written = archive.add_attempts("c000", moved, "noise", archive.evolve_ref(), out=out, final=True)
+    assert len(written) == 4
+    assert "infra_invalid" in [json.loads((f / "attempt.json").read_text())["validity"] for f in written]
 
 
 def test_q_e3_2_every_task_and_trial_dir_is_checked_before_writing(tmp_path, monkeypatch):

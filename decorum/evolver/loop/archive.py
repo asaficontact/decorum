@@ -210,7 +210,7 @@ class Archive:
 
     def add_attempts(self, cid: str, results: dict, stage: str, dataset: str, *, out: str,
                      for_candidate: str | None = None, sentinel_kinds: dict[str, str] | None = None,
-                     on_warning: Callable[[str], None] | None = None) -> list[Path]:
+                     on_warning: Callable[[str], None] | None = None, final: bool = False) -> list[Path]:
         """Store the trials of one `results.json` as attempts of `cid` and return the folders written.
 
         `dataset` is the ref of the call's dataset and must be the run's EVOLVE split, as must the results' own
@@ -219,7 +219,9 @@ class Archive:
         of it); both are checked before anything is written. `out` is the call's out folder relative to the run
         folder. A trial whose (`out`, `attempt_index`, `task`) is already recorded is skipped (EA-14). While the
         call is not complete, an `infra_invalid` trial that may still be retried (`infra_retries` below
-        `eval.retry_infra`) is left for a later collection: a resumed call replaces it with its retry. Trials are
+        `eval.retry_infra`) is left for a later collection: a resumed call replaces it with its retry; unless
+        `final`, which the caller passes when no later run of the call will be collected (EA-19: one folder per
+        trial, valid or not): such a trial is then archived as it stands. A relative `trial_dir` is refused. Trials are
         written in the order of their attempt index, then task id (EA-19), one folder per trial, valid or not.
         Sentinel attempts give `sentinel_kinds` (task to `treatment` or `always`) and, like a drift re-run,
         `for_candidate` (EA-6). `on_warning` receives each warning of `digest.write_attempt` (for `evolve.log`).
@@ -240,6 +242,8 @@ class Archive:
             raise ArchiveError(f"{len(outsiders)} task(s) of these results are not EVOLVE tasks; nothing is stored")
         jobs = Path(os.path.realpath(self.run_dir / out / "jobs"))
         for _, task, _, trial in rows:
+            if not Path(trial["trial_dir"]).is_absolute():
+                raise ArchiveError(f"{task}: trial_dir is not an absolute path; nothing is stored")
             if not Path(os.path.realpath(trial["trial_dir"])).is_relative_to(jobs):
                 raise ArchiveError(f"{task}: trial_dir is not inside {out}/jobs/; nothing is stored")
         retries = self.config()["eval"]["retry_infra"]
@@ -248,7 +252,7 @@ class Archive:
         for attempt_index, task, job, trial in rows:
             if (out, attempt_index, task) in seen:
                 continue
-            if (not results["complete"] and trial["validity"] == "infra_invalid"
+            if (not final and not results["complete"] and trial["validity"] == "infra_invalid"
                     and trial["infra_retries"] < retries):
                 continue  # its retry may still replace it (EA-14 keys the attempt only once it is final)
             task_dir = self.candidates_dir / cid / "tasks" / task

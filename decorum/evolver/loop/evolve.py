@@ -662,10 +662,12 @@ def _charge_trials(ctx: Ctx, cid: str, req: EvalRequest, trials: list[dict], lab
 
 
 def _collect(ctx: Ctx, owner: str, result: EvalResult, stage: str, *, for_candidate: str | None = None,
-             sentinel_kinds: dict[str, str] | None = None) -> None:
+             sentinel_kinds: dict[str, str] | None = None, final: bool = True) -> None:
     """Store a call's trials as attempts of `owner` (EA-19); results that are unusable are never collected. Each
     warning of `digest.write_attempt` (a contract breach of EP-15, a link, an unreadable summary) goes to
-    `evolve.log` (EP-15)."""
+    `evolve.log` (EP-15). `final` (the default): no later run of this call will be collected, so an `infra_invalid`
+    trial that still had a retry is archived as it stands (EA-19); only the noise calls and a fresh pass left
+    pending pass False."""
     if result.results is None or result.problem is not None:
         return
     out = _rel(ctx, result.request.out)
@@ -674,7 +676,7 @@ def _collect(ctx: Ctx, owner: str, result: EvalResult, stage: str, *, for_candid
         ctx.log.event("attempt_warning", level="warning", candidate=owner, state=stage, out=out, message=message)
 
     ctx.archive.add_attempts(owner, result.results, stage, ctx.dataset["ref"], out=out,
-                             for_candidate=for_candidate, sentinel_kinds=sentinel_kinds, on_warning=warn)
+                             for_candidate=for_candidate, sentinel_kinds=sentinel_kinds, on_warning=warn, final=final)
 
 
 # ------------------------------------------------------------------------------------- candidate files
@@ -1216,7 +1218,6 @@ def _fresh_pass(ctx: Ctx, cid: str, *, resume_stopped: bool) -> None:
     if budget:
         fresh = {"state": "pending", "tries": tries}
     else:
-        _collect(ctx, cid, results[0], "fresh")
         status = results[0].status
         budget = status == "max_cost"
         if budget:
@@ -1225,6 +1226,7 @@ def _fresh_pass(ctx: Ctx, cid: str, *, resume_stopped: bool) -> None:
             tries += 1
             fresh = {"state": "done" if status == "complete" else "failed" if tries >= 2 else "pending",
                      "tries": tries}
+        _collect(ctx, cid, results[0], "fresh", final=fresh["state"] != "pending")  # a pending pass is resumed
     ctx.backend.fault_point("fresh:before_marker")
     ctx.archive.update(cid, fresh=fresh)
     if fresh["state"] == "pending":
@@ -1376,7 +1378,7 @@ def run_noise(ctx: Ctx) -> None:
             _stop(ctx, "budget")
             raise Exit(CAP, f"noise call {n} is not admitted (EA-22)")
         result = results[0]
-        _collect(ctx, "c000", result, "noise")
+        _collect(ctx, "c000", result, "noise", final=False)  # an incomplete noise call is resumed later
         decisions.write_evidence(ctx.archive, "c000")
         ctx.backend.fault_point(f"noise:{n}:after_marker")
         if result.status == "too_many_invalid":
