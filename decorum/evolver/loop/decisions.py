@@ -15,7 +15,7 @@ import re
 from fractions import Fraction
 from pathlib import Path
 
-from loop import digest, gates, leak
+from loop import dataset_file, digest, gates, leak
 from loop import select as selection
 from loop.archive import Archive, read_json
 from loop.backend import read_results
@@ -28,7 +28,13 @@ def tasks_of(archive: Archive) -> list[str]:
 
 
 def min_attempts(archive: Archive) -> int:
-    return int(archive.config()["gates"]["min_attempts_for_class"])
+    """The scored attempts a task class needs (CLS-2): `gates.min_attempts_for_class`, but never more than
+    `noise.passes` (owner decision, explore runs): with one base pass every task is `always` or `never` and nothing
+    is flaky; with two or more passes `flaky` applies. The noise classes and every later round use this value."""
+    cfg = archive.config()
+    wanted = int(cfg["gates"]["min_attempts_for_class"])
+    passes = (cfg.get("noise") or {}).get("passes")
+    return min(wanted, int(passes)) if isinstance(passes, int) and passes >= 1 else wanted
 
 
 def version_classes(archive: Archive, cid: str, cut: dict | None = None) -> dict[str, str]:
@@ -87,6 +93,15 @@ def proposer_inputs(archive: Archive, cid: str) -> dict:
                                                         {c: s for c, s in scores.items() if s is not None})}
 
 
+def class_minimums(cfg: dict) -> tuple[int, int]:
+    """05 XP-13: the never-passed and always-passed tasks the noise run must find before rounds start: 2 and 5; in an
+    explore run (owner decision) 1 and `gates.sentinels_always`, so a base that solves most tasks still evolves
+    (one never task is a treatment; the always sentinels need that many always tasks)."""
+    if cfg["run"]["kind"] == "explore":
+        return 1, int(cfg["gates"]["sentinels_always"])
+    return 2, 5
+
+
 def noise_health(archive: Archive, classes: dict[str, str]) -> dict:
     """The health checks of `05` XP-13 over `c000`'s noise attempts: `{ checks[], passed }`."""
     noise = [a for a in archive.attempts(selection.BASE) if a["stage"] == "noise"]
@@ -97,11 +112,12 @@ def noise_health(archive: Archive, classes: dict[str, str]) -> dict:
     costs = [Fraction(str(a["cost_usd"])) for a in noise]
     per_trial = float(sum(costs) / len(costs)) if costs else 0.0
     fallback = archive.config()["eval"]["fallback_trial_cost_usd"]
+    never_min, always_min = class_minimums(archive.config())
     checks = [
         {"check": "infra_errors", "value": float(max(infra, default=0)), "threshold": 0.10},
         {"check": "rule_errors", "value": sum(a["validity"] == "rule_invalid" for a in noise), "threshold": 0},
-        {"check": "never_tasks", "value": counts["never"], "threshold": 2},
-        {"check": "always_tasks", "value": counts["always"], "threshold": 5},
+        {"check": "never_tasks", "value": counts["never"], "threshold": never_min},
+        {"check": "always_tasks", "value": counts["always"], "threshold": always_min},
         {"check": "cost_per_trial", "value": round(per_trial, 4), "threshold": round(1.5 * fallback, 4)},
     ]
     for check in checks:  # never and always tasks are minimums; the other three are maximums
@@ -193,9 +209,9 @@ class GateDecisions:
     def corpus(self) -> leak.Corpus:
         """G0.7: the task text of every split the run names (EVOLVE alone in a setup run), loaded once."""
         if self._corpus is None:
-            splits = self.tree / "decorum" / "evolver" / "splits"
             gate_cfg = self.cfg["gates"]
-            self._corpus = leak.load_corpus({k: splits / f"{v}.json" for k, v in self.cfg["datasets"].items()},
+            self._corpus = leak.load_corpus({k: dataset_file.resolve(self.tree, v)
+                                             for k, v in self.cfg["datasets"].items()},
                                             span=gate_cfg["leak_span_tokens"], allow=gate_cfg["leak_allow_tokens"])
         return self._corpus
 

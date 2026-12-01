@@ -108,11 +108,17 @@ def replay_job_name(job: str, first_job: str) -> str:
     return f"attempt-1-resume-{m.group(1)}"
 
 
-def select_trials(summary: Path, jobs_dir: Path, tasks: tuple[str, ...]) -> list[Trial]:
-    """Exactly one trial per dataset task: the summary's "Trial folders" list (re-rooted under `jobs_dir`), each
-    checked against the per-task table (the job that holds the kept trial) and against its own `config.json`."""
+def select_trials(summary: Path, jobs_dir: Path | None, tasks: tuple[str, ...]) -> list[Trial]:
+    """Exactly one trial per dataset task: the summary's "Trial folders" list (re-rooted under `jobs_dir`, or where
+    the list says when `jobs_dir` is None), each checked against the per-task table (the job that holds the kept
+    trial) and against its own `config.json`."""
     text = summary.read_text(encoding="utf-8")
-    listed = [(m.group(2), m.group(3)) for line in text.splitlines() if (m := TRIAL_LINE.match(line))]
+    lines = [m for line in text.splitlines() if (m := TRIAL_LINE.match(line))]
+    roots = {m.group(1) for m in lines}
+    if jobs_dir is None and len(roots) > 1:
+        raise ReplayError(f"{summary}: the trial folders lie under {len(roots)} job roots; give the jobs folder")
+    jobs_dir = Path(jobs_dir) if jobs_dir is not None else Path(next(iter(roots), "."))
+    listed = [(m.group(2), m.group(3)) for m in lines]
     rows = [(m.group(1), m.group(2)) for line in text.splitlines() if (m := TABLE_ROW.match(line))]
     if not listed:
         raise ReplayError(f"{summary}: no trial folder lines ('- /.../<job>/<trial>')")
@@ -205,6 +211,9 @@ class ReplayBackend(Backend):
         if (req.out / "results.json").exists():
             return 0, False
         call = collect.prepare_call(collect.parse_args(argv))
+        # labelled with the run's locked kernel (the trials ran older kernels; see the report): the hash the loop
+        # requires of results.json, which is collect.py's tree's whenever the run lives in that tree
+        call = dataclasses.replace(call, kernel_sha256=self.kernel_sha256)
         log = collect.Log()
         req.out.mkdir(parents=True, exist_ok=True)
         log.open(req.out / "evaluate.log")
@@ -451,7 +460,7 @@ def drive(ctx: evolve.Ctx, cid: str) -> None:
 
 
 # ------------------------------------------------------------------------------------------- report
-def version_diff(parent: Path, child: Path) -> str:
+def version_diff(parent: Path, child: Path, parent_label: str = "v000-base", child_label: str = "candidate") -> str:
     """A unified diff of `rulebook.yaml`, `rules/` and `manifest.json` between two version folders."""
     names = sorted({str(p.relative_to(root)) for root in (parent, child) if root.is_dir()
                     for p in root.rglob("*") if p.is_file()
@@ -462,7 +471,7 @@ def version_diff(parent: Path, child: Path) -> str:
             if (parent / name).is_file() else []
         b = (child / name).read_text(encoding="utf-8", errors="replace").splitlines(True) \
             if (child / name).is_file() else []
-        out += difflib.unified_diff(a, b, f"v000-base/{name}", f"candidate/{name}")
+        out += difflib.unified_diff(a, b, f"{parent_label}/{name}", f"{child_label}/{name}")
     return "".join(out)
 
 

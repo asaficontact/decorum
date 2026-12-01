@@ -227,3 +227,16 @@ Each: id, date, file, evidence. Found while building E5 (`evolver/e5-evaluate`, 
 ## Paid steps awaiting approval
 
 None yet (first: Q-E4-8, one real proposer session, cap $10).
+
+## 2026-12-01: explore runs (`evolve-start.sh`, `evolve-continue.sh`)
+
+Owner request: run the Evolver round by round on any dataset, outside the preregistered protocol. New `run.kind:
+explore` (no order gate, signatures or splits; `datasets.evolve` may be a dataset file; `--rounds` is the only round
+limit; class minimums 1 never / `sentinels_always` always), the `trials:` block (manager/worker models and thinking,
+passed to evaluate.sh; every launcher provider accepted, OpenAI included), `proposer.allow_shared_trial_key` (the owner
+has one OpenAI key for proposer and Luna trials; a warning instead of the EA-32 b refusal), and the flaky rule (min
+attempts = min(configured, base passes)). `loop/explore.py` builds the run from the CLI (models, backend local|prime,
+`--parallel`, budget and stage caps from an assumed trial cost), imports a base pass from existing trials (phase 1
+summary or job folders; model and version checked) or runs it, runs rounds through evolve.py, and writes
+`report/summary.md` and `report/round-<n>.md`. Usage: `docs/PRDs/status/handover/explore-runs.md`. Tests: contracts
+26, evolver 1032, gate 170, 0 failed, 0 skipped; free smoke of both scripts (fake backend and proposer) ran 2 rounds.

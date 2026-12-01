@@ -1,9 +1,10 @@
 # The Evolver's run configuration (02-architecture.md section 5.1, the only source of its keys). `evolve.py init`
 # freezes a copy in the run folder; `run` refuses a copy whose hash differs from state.json. Pilot values and the
 # setup run's configuration are listed in 02 section 5.1.
-run: { slug: r1, seed: 20261201, kind: main,    # kind: main | setup (EA-9)
+run: { slug: r1, seed: 20261201, kind: main,    # kind: main | setup (EA-9) | explore (no order gate, no VALIDATION/TEST)
        tier: full }                             # tier: full | pilot (05 section 13; the pilot is a signed deviation, P1)
 datasets: { evolve: evolve-20, validation: validation-20, test: test-30 }   # dataset files under decorum/evolver/splits/
+# explore runs: datasets needs only evolve, which may also be a dataset file path (absolute or relative to the tree)
 backend: local                                  # local | prime | faux (backends of evaluate.sh) | fake (loop/fake/)
 eval: { concurrency_full: 4, concurrency_sentinel: 1, concurrency_small: 3,   # full/noise/fresh/re-run; sentinels; canary/confirm
         concurrency_total: 5,                   # cap on the sum over all calls of one window (EA-52); about 10 on prime
@@ -36,5 +37,9 @@ test: { attempts: 3, arms: [winner, base, winner-describe, c-hand],   # pilot: a
         optional_arms: [],                      # any of c-star, c-open, single; 1 attempt per task each
         comparison_version: c-hand }
 stats: { bootstrap_resamples: 10000, ci_level: 0.95 }
+# Optional (any run): trials: { manager_model: <provider>/<model>, worker_model: ..., manager_thinking: <level>,
+# worker_thinking: <level> }, passed to evaluate.sh as AUTHORITY_MODEL, WORKER_MODEL, AUTHORITY_THINKING, WORKER_THINKING;
+# without it the launcher's environment and defaults apply. Optional proposer.allow_shared_trial_key (default false):
+# true lets the proposer key equal a trial key (logged warning); a trial key variable never enters the session.
 workspace: { root: ~/decorum-evolver-work, keep: false }
 stage0: { gate_timeout_sec: 1800 }
