@@ -106,6 +106,23 @@ Each: id, date, file, evidence. Found while building E5 (`evolver/e5-evaluate`, 
   `collaborators-10` set (`base_forum/analysis/swebenchpro-10-20261028`) was also run during development on 28
   October. Exclude it too? Recommendation: yes (it is the conservative reading of XP-3; `--dev-tasks` takes it).
 
+- **O-2** (2026-12-01): after `release-hold` the recorded model baseline stays the one of the first paid call
+  (02 EA-46, 05 XP-44), so a lasting model change sets the `model_changed` hold again on the next call and the
+  run cannot go on under a new model. Keep that (recommended: a model change means a new run), or re-baseline on
+  release and record old and new ids?
+- **O-3** (2026-12-01, before signature 2): calibration of the test interval. With 05's percentile bootstrap on 30
+  tasks, 7.3% of intervals exclude zero when there is no effect (full design; pilot 5.8%), above 07 Q-E2-22's 6%.
+  Options: amend 07 to the measured figure, or adopt a better-calibrated interval in 05 (bootstrap-t or a
+  sqrt(n/(n-1)) inflation). Details: `docs/PRDs/status/handover/owner-decision-mde-calibration.md`.
+- **O-4** (2026-12-01): the pilot is set to `stop.max_rounds: 3` (P1-N3 "3 rounds"); 05 §17 speaks of 3 full
+  passes. Keep 3 rounds (recommended, as you stated it), or 6 rounds with 3 full passes?
+- **O-5** (2026-12-01): the pilot has no `c-hand` test arm, yet XP-42 and E8's entry still freeze and canary
+  `c-hand` before round 1 (about $5). Still wanted? Recommendation: yes, it is cheap and keeps the arm available.
+- **O-6** (2026-12-01, before `init`): the proposer model, its prices, the container image and the API host
+  (01 O-E2). Without `proposer.prices` every session is charged the $10 fallback.
+- **O-7** (2026-12-01): the first paid step, Q-E4-8 (one real proposer session in the container, hard cap $10),
+  awaits your approval; command in `docs/PRDs/status/handover/runbook-paid-steps.md`.
+
 ## Paid steps awaiting approval
 
 None yet (first: Q-E4-8, one real proposer session, cap $10).
