@@ -12,6 +12,7 @@ Commands, each with `--run <id>` (an id under `decorum/evolver/runs/`, or the pa
     release-hold --run <id> --reason "..."          EA-46
     readjudicate <cNNN> --run <id>   EA-8: decide again from disk and print any difference; never rewrites
     promote <cNNN> --run <id>        02 section 10: commit a flagged version on evolver/main after the rounds
+    finalists | test | report --run <id>            05 sections 8 to 16 (`loop/finalists.py`)
 
 Exit codes (EA-9): 0 stopped normally; 1 crash; 2 usage or environment; 3 stopped by a cap; 4 paused by a hold.
 
@@ -48,7 +49,7 @@ from typing import Protocol
 
 import yaml
 
-from loop import dataset_file, decisions, digest, hashes, promote
+from loop import dataset_file, decisions, digest, finalists, hashes, promote
 from loop.archive import (ROUND_BUCKETS, Archive, call_number, money, read_json, trial_cost, utc_now,
                           write_json_atomic, write_text_atomic)
 from loop.backend import Backend, CheckResult, EvalRequest, EvalResult, git_head
@@ -476,7 +477,9 @@ def _launch(ctx: Ctx, cid: str, requests: list[EvalRequest]) -> list[EvalResult]
 
 def _after_call(ctx: Ctx, cid: str, result: EvalResult) -> None:
     """Log the call (EA-36) and act on its fingerprint (EA-46): the first returned model ids become
-    `state.models_baseline`; a later change sets the hold `model_changed`."""
+    `state.models_baseline`; a later change sets the hold `model_changed`. Returned ids that are a subset of the
+    baseline are no change for the hold (a short canary whose members never spoke returns only the manager's id),
+    though the fingerprint line keeps `backend.models_changed`'s stricter flag for the audit."""
     fp = result.fingerprint
     seconds = (datetime.fromisoformat(result.ended_at) - datetime.fromisoformat(result.started_at)).total_seconds()
     ctx.log.event("call", candidate=cid, state=ctx.archive.get(cid)["stage"],
@@ -486,7 +489,7 @@ def _after_call(ctx: Ctx, cid: str, result: EvalResult) -> None:
     baseline = ctx.state()["models_baseline"]
     if not baseline and fp["models_returned"]:
         ctx.archive.update_state(models_baseline=fp["models_returned"])
-    elif fp["model_changed"]:
+    elif fp["model_changed"] and not set(fp["models_returned"]) <= set(baseline):
         set_hold(ctx, "model_changed", f"{fp['out']} returned {fp['models_returned']}, baseline {baseline}")
 
 
@@ -1555,6 +1558,9 @@ def _parser() -> argparse.ArgumentParser:
     raise_cap.add_argument("--usd", type=float, required=True)
     raise_cap.add_argument("--reason")
     command("release-hold", cmd_release_hold, "clear a hold").add_argument("--reason")
+    command("finalists", finalists.cmd_finalists, "VALIDATION of the finalists and the plan of the test (05 XP-16)")
+    command("test", finalists.cmd_test, "the single TEST window (05 XP-21)")
+    command("report", finalists.cmd_report, "the tables and figures of 05 section 16")
     command("readjudicate", cmd_readjudicate, "decide a candidate again from disk (EA-8)").add_argument("candidate")
     command("promote", cmd_promote, "commit a flagged candidate on evolver/main (02 section 10)").add_argument(
         "candidate")
