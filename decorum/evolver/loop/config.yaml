@@ -1,0 +1,36 @@
+# The Evolver's run configuration (02-architecture.md section 5.1, the only source of its keys). `evolve.py init`
+# freezes a copy in the run folder; `run` refuses a copy whose hash differs from state.json. Pilot values and the
+# setup run's configuration are listed in 02 section 5.1.
+run: { slug: r1, seed: 20261201, kind: main,    # kind: main | setup (EA-9)
+       tier: full }                             # tier: full | pilot (05 section 13; the pilot is a signed deviation, P1)
+datasets: { evolve: evolve-20, validation: validation-20, test: test-30 }   # dataset files under decorum/evolver/splits/
+backend: local                                  # local | prime | faux (backends of evaluate.sh) | fake (loop/fake/)
+eval: { concurrency_full: 4, concurrency_sentinel: 1, concurrency_small: 3,   # full/noise/fresh/re-run; sentinels; canary/confirm
+        concurrency_total: 5,                   # cap on the sum over all calls of one window (EA-52); about 10 on prime
+        retry_infra: 1, abort_after_invalid: 3, trial_margin_sec: 600,
+        fallback_trial_cost_usd: 1.50, lock_path: ~/.decorum/evaluate.lock }
+proposer: { kind: claude_code,                  # claude_code | fake
+            model: <model id>, key_env: DECORUM_PROPOSER_API_KEY, timeout_sec: 2700, repair_timeout_sec: 900,
+            prices: {},                         # model id -> {input, output, cache_read, cache_write} USD per million tokens
+            fallback_cost_usd: 10.00,
+            isolation_level: container,         # the level this run requires: container | container_open_net | host_user
+            isolation_accepted: false,          # true only with the owner's written acceptance in preregistration.md
+            container_image: <image>, api_host: <model API host> }            # EA-48
+limits: { rule_files: 2, rulebook_keys: 3, changed_lines: 150 }
+gates: { sentinels_treatment: 2, sentinels_always: 3,        # 5 parent trials per round (SENT-2, SENT-3)
+         drift_flips: 2, drift_rate_min: 0.80, drift_rate_trials: 9,          # drift trigger (G2.6)
+         stall_children: 2, stall_window_tasks: 1.0, min_attempts_for_class: 2,
+         leak_span_tokens: 8, leak_allow_tokens: [] }
+budget: { run_usd: 1400,                        # hard cap on everything in spend.json; the plan is about 1,260 (D3)
+          rounds_usd: 530,                      # buckets proposer .. fresh; pilot 270
+          stage_caps_usd: { canary: 8, full: 45, sentinel: 12, parent_rerun: 45, confirm: 12, fresh: 45, noise: 190,
+                            validation_arm: 78, test_arm: 175.5 } }   # per finalist; per test arm (section 6.6)
+stop: { max_full_passes: 6, max_rounds: 12 }
+noise: { passes: 5 }                            # run as 5 separate one-pass calls (EA-49)
+finalists: { top_k: 2, validation_passes: 2 }   # pilot: top_k: 1, validation_passes: 1 (best flagged + base, P1)
+test: { attempts: 3, arms: [winner, base, winner-describe, c-hand],   # pilot: attempts: 2, arms: [winner, base]
+        optional_arms: [],                      # any of c-star, c-open, single; 1 attempt per task each
+        comparison_version: c-hand }
+stats: { bootstrap_resamples: 10000, ci_level: 0.95 }
+workspace: { root: ~/decorum-evolver-work, keep: false }
+stage0: { gate_timeout_sec: 1800 }
