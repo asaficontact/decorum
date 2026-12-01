@@ -9,15 +9,22 @@
 // and the aggregator, on --authority-model
 // at --authority-thinking, writes the final patch from theirs.
 //
-// Exit 0: the trial ran (whatever its end reason; see summary.json). Exit 2: a configuration error, named.
-// Exit 1: the runtime crashed; summary.json may be missing.
+//   node src/main.ts rulebook check --version-dir ../versions/v000-base0
+//
+// checks a version folder: every rules/*.ts loads through the rule sandbox and declares a valid rule, and every value
+// of its rulebook.yaml fits its rule (R-24). Exit 0 when it does; exit 2 with the message naming the file when not.
+//
+// Exit 0: the trial ran (whatever its end reason; see summary.json). Exit 2: a configuration error, named (a rule file
+// of the version folder included, K-8). Exit 1: the runtime crashed; summary.json may be missing.
 
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { registerFaux } from "./faux.ts";
+import { checkVersion } from "./hooks.ts";
 import { ModelSpecError, resolveModel } from "./models.ts";
+import { RuleConfigError } from "./registry.ts";
 import { BASE_RULEBOOK, loadRulebook, RulebookError, withBudget } from "./rulebook.ts";
 import type { CommitPolicy, Mode, ThinkingLevel } from "./trial.ts";
 import { ForumRuntime } from "./trial.ts";
@@ -29,12 +36,14 @@ const USAGE = `usage: decorum-forum run --instruction-file F --repo DIR --out DI
                                                                the read-only layers' share 0-0.9)
   [--authority-thinking LEVEL] [--worker-thinking LEVEL] [--work-dir DIR] [--faux smoke]
   [--commit-policy commit|leave] [--wall-clock-sec N] [--max-authority-wakes N]
-  [--min-workers N] [--max-workers N] [--max-live-workers N] [--budget-usd X]   (override the rulebook's budget)`;
+  [--min-workers N] [--max-workers N] [--max-live-workers N] [--budget-usd X]   (override the rulebook's budget)
+       decorum-forum rulebook check --version-dir DIR`;
 
 class ConfigError extends Error {}
 
 async function main(argv: string[]): Promise<number> {
 	const [cmd, ...rest] = argv;
+	if (cmd === "rulebook") return rulebookCommand(rest);
 	if (cmd !== "run") {
 		process.stderr.write(USAGE + "\n");
 		return cmd === "--help" || cmd === "-h" ? 0 : 2;
@@ -156,10 +165,22 @@ async function main(argv: string[]): Promise<number> {
 	return 0;
 }
 
+/** `rulebook check --version-dir <dir>`. */
+function rulebookCommand(argv: string[]): number {
+	const [sub, ...rest] = argv;
+	if (sub !== "check") throw new ConfigError(`rulebook: the only subcommand is check.\n${USAGE}`);
+	const { values } = parseArgs({ args: rest, options: { "version-dir": { type: "string" } }, strict: true });
+	const dir = values["version-dir"];
+	if (!dir) throw new ConfigError(`--version-dir is required.\n${USAGE}`);
+	const r = checkVersion(resolve(dir));
+	process.stdout.write(`${resolve(dir)}: ok: ${r.rules.length} rules (${r.rules.join(", ")}), rulebook ${JSON.stringify(r.rulebook)}\n`);
+	return 0;
+}
+
 main(process.argv.slice(2)).then(
 	(code) => process.exit(code),
 	(e: unknown) => {
-		const configError = e instanceof ConfigError || e instanceof RulebookError || e instanceof ModelSpecError || (e as { code?: string }).code?.startsWith("ERR_PARSE_ARGS");
+		const configError = e instanceof ConfigError || e instanceof RulebookError || e instanceof RuleConfigError || e instanceof ModelSpecError || (e as { code?: string }).code?.startsWith("ERR_PARSE_ARGS");
 		process.stderr.write(`decorum-forum: ${e instanceof Error ? e.message : String(e)}\n`);
 		process.exit(configError ? 2 : 1);
 	},
