@@ -31,14 +31,14 @@ Other options:
 - `--timeout-sec 900`: the session's time limit.
 - `--config decorum/evolver/loop/configs/pilot.yaml` (the default): the G0.5 size limits and the gates come from
   this file. Pass another file to try other limits.
-- `--image decorum-proposer`: the container image.
+- `--image decorum-proposer:latest`: the container image.
 - `--out <folder>`, `--summary`, `--jobs-dir`: where the run goes and where phase 1's data is read from.
 
 Before the Codex run:
 
 1. Merge `evolver/proposer-codex`. Until then the tool refuses `--proposer codex` (exit 2).
 2. Rebuild the image so that it holds the Codex CLI:
-   `docker build -t decorum-proposer decorum/evolver/loop/container`. The tool checks the image for the CLI before
+   `docker build -t decorum-proposer:latest decorum/evolver/loop/container`. The tool checks the image for the CLI before
    it starts.
 3. The key is read **by name** by `loop/proposer.py` from `ENV_FILE`. The default is this checkout's
    `base_forum/.env`, else the main checkout's. Only that key is passed into the container. The script never reads

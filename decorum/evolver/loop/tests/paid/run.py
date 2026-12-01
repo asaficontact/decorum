@@ -61,7 +61,7 @@ E4 = TESTS / "fixtures" / "e4"
 CAPS = {"Q-E4-10": 0.0, "Q-E4-10-gate": 0.0, "Q-E4-8": 10.0, "Q-E6-3": 5.0, "Q-E6-4": 8.0, "Q-E6-5": 4.0}
 SMOKE = EVOLVER.parents[1] / "base_forum" / "tasks" / "datasets" / "ansible-smoke.json"
 STANDIN_IMAGE = "decorum-proposer-standin:q-e4-10"
-DEFAULT_IMAGE = "decorum-proposer"  # loop/container/Dockerfile: Node, git, Python 3, the CLI
+DEFAULT_IMAGE = "decorum-proposer:latest"  # loop/container/Dockerfile: Node, git, Python 3, the CLI
 STANDIN_KEY = "sk-stand-in-not-a-key"  # Q-E4-10 calls no model; a real key is never used there
 
 

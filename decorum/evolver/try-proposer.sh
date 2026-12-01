@@ -3,7 +3,7 @@
 # code (collect.py, digest.py, workspace.py, proposer.run, phase 1's new_version.sh and check.sh); see loop/replay.py.
 #
 #   decorum/evolver/try-proposer.sh [--proposer fake|stub-container|claude|codex] [--config f] [--max-cost-usd 10]
-#                                   [--timeout-sec 900] [--model id] [--key-env NAME] [--image decorum-proposer]
+#                                   [--timeout-sec 900] [--model id] [--key-env NAME] [--image decorum-proposer:latest]
 #                                   [--summary md] [--jobs-dir dir] [--out run-folder]
 #
 # fake (the default) and stub-container spend nothing; claude and codex run one real, paid session in the container.

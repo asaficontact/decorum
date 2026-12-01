@@ -72,7 +72,7 @@ DEFAULT_SUMMARY = Path(os.environ.get("DECORUM_PHASE1_SUMMARY",
                                       "/Users/tawab/Projects/decorum-phase1-notes/base1-hard20-results.md"))
 DEFAULT_JOBS = Path(os.environ.get("DECORUM_PHASE1_JOBS", "/Users/tawab/Projects/decorum-phase1-jobs"))
 DEFAULT_DATASET = TREE / "base_forum" / "tasks" / "datasets" / "swe-pro-hard-mix-20-14vh-4h-2m.json"
-DEFAULT_IMAGE = "decorum-proposer"
+DEFAULT_IMAGE = "decorum-proposer:latest"  # an explicit tag: some Docker image stores do not resolve the bare name
 PROPOSERS = ("fake", "stub-container", "claude", "codex")
 STOP_BEFORE = ("canary", "repair", "record", "done")  # the replay runs select, propose and stage0 only
 # Codex defaults (owner decision O-6; the values of evolver/proposer-codex's config.yaml), used only when the given
