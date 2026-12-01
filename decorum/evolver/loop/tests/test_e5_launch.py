@@ -20,8 +20,8 @@ import time
 from pathlib import Path
 
 import pytest
-from e5_support import (FIXTURE_2, FIXTURE_TRIAL_COST, REWARDS, TASK_A, TASK_B, clean_env, copy_version, evaluate_sh, load, stub_calls,
-                        stub_env, stub_tree, validate_results)
+from e5_support import (FIXTURE_2, REWARDS, TASK_A, TASK_B, TRIAL_DECISIONS_COST, clean_env, copy_version,
+                        evaluate_sh, load, stub_calls, stub_env, stub_tree, validate_results)
 
 from conftest import EVOLVER, REPO_ROOT
 
@@ -460,7 +460,8 @@ def test_q_e5_7_prime_resume_uses_the_runners_own_resume(tree, tmp_path):
     validate_results(r)
     assert outcomes(r) == [(1, TASK_A, "passed", 0), (1, TASK_B, "passed", 0)]
     assert sorted(p.name for p in (out / "jobs").iterdir()) == ["attempt-1"] and trial_count(job) == 2
-    assert all(Path(t["trial_dir"]).is_dir() and t["cost_usd"] == FIXTURE_TRIAL_COST for t in r["attempts"][0]["trials"])
+    assert all(Path(t["trial_dir"]).is_dir() and t["cost_usd"] == TRIAL_DECISIONS_COST
+               for t in r["attempts"][0]["trials"])
 
 
 # ------------------------------------------------------------------------------------------- phase 1 launchers

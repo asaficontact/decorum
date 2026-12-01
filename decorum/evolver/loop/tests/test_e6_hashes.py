@@ -25,7 +25,7 @@ TREES = sorted(p for p in FIXTURES.iterdir() if p.name.startswith("trial-")) + [
 def test_this_tree_takes_its_hashes_from_main_ts():
     """The tree's main.ts has the command (cli.md section 4), so `hashes.py` uses it."""
     assert hashes.kernel_main(DECORUM) is not None
-    assert hashes.implementation(DECORUM) == "kernel", hashes.unusable_reason()
+    assert hashes.implementation(DECORUM) == "kernel", hashes.unusable_reason()  # names the Node version needed
 
 
 @pytest.mark.parametrize("version", VERSIONS, ids=lambda p: p.name)
@@ -85,8 +85,9 @@ def test_a_node_that_cannot_run_the_command_falls_back_to_the_reference(monkeypa
     monkeypatch.setenv("DECORUM_NODE", "/usr/bin/false")
     assert hashes.hash_version(FIXTURES / "v900-fixture") == hashes.reference_hash("version", FIXTURES / "v900-fixture")
     assert hashes.implementation(DECORUM) == "reference"
-    with pytest.raises(RuntimeError, match="node cannot run"):
+    with pytest.raises(RuntimeError, match="node cannot run .* needs Node 22.18 or later"):
         hashes.kernel_hash("version", FIXTURES / "v900-fixture")
+    assert "Node 22.18 or later" in hashes.unusable_reason()
 
 
 def test_a_missing_path_is_the_reference_s_hash_error(tmp_path):

@@ -38,6 +38,8 @@ EVOLVER = Path(__file__).resolve().parents[1]
 DECORUM = EVOLVER.parent
 _REFERENCE = EVOLVER / "contracts" / "tests" / "reference_hash.py"
 TIMEOUT_SEC = 60.0
+NODE_NEEDED = ("main.ts hash needs Node 22.18 or later (it runs .ts files by type stripping; the kernel's engines field "
+               "asks for 24.5): put one first on PATH or set DECORUM_NODE")
 _HEX64 = re.compile(r"[0-9a-f]{64}\n")
 # A main.ts with the hash command of cli.md section 4 says so in its header and dispatches `hash` (phase 1 W3.1).
 _COMMAND_MARKS = ("hash kernel | hash version", "hashMain")
@@ -84,7 +86,7 @@ def _run(main: Path, args: list[str]) -> str | None:
     """The kernel's hash, or None when this node cannot run the command (then the reference is used)."""
     node = node_binary()
     if node is None:
-        _node_unusable.setdefault("", "no node on PATH (or DECORUM_NODE)")
+        _node_unusable.setdefault("", f"{NODE_NEEDED}; no node on PATH (or DECORUM_NODE)")
         return None
     if node in _node_unusable:
         return None
@@ -92,14 +94,19 @@ def _run(main: Path, args: list[str]) -> str | None:
         done = subprocess.run([node, str(main), "hash", *args], capture_output=True, text=True, timeout=TIMEOUT_SEC,
                               stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as e:
-        _node_unusable[node] = f"{node}: {e}"
+        _node_unusable[node] = f"{NODE_NEEDED}; {node}: {e}"
         return None
     if done.returncode == 0 and _HEX64.fullmatch(done.stdout):
         return done.stdout.strip()
     if done.returncode == 2 and done.stderr.startswith("hash: "):  # the command's own refusal (cli.md section 4)
         raise _ref().HashError(done.stderr[len("hash: "):].strip())
     # Anything else is this node failing to run the command at all (e.g. a node before type stripping).
-    _node_unusable[node] = f"{node} exit {done.returncode}: {(done.stderr or done.stdout).strip()[-300:]}"
+    try:
+        version = subprocess.run([node, "--version"], capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        version = "unknown version"
+    _node_unusable[node] = (f"{NODE_NEEDED}; {node} is {version or 'unknown version'} and exited {done.returncode}: "
+                            f"{(done.stderr or done.stdout).strip()[-300:]}")
     return None
 
 

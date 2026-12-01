@@ -86,6 +86,10 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
 - 2026-12-01: phase 1 pasted the guide text (three blocks and corrections C-1 to C-10) into `phase1/m4` (dc6031e);
   their gate suite with the documentation test passes.
 
+- 2026-12-01: contract PR #30 (phase 1 M4: trial fixtures regenerated from the real kernel, `hook-status.md`, cli.md
+  3.1 step 9) reviewed against our full suite (Q-E6-1): our code handles the new fixtures; ten of our tests pinned
+  old fixture values and now read the fixtures (pass on both sets); one fixture value (`summary.cost_usd` rounded)
+  fixed by phase 1; approved; merged into `evolver/main` with the fixture-independent tests (874 green).
 - 2026-12-01: E6 free part prepared on `evolver/e6-prep` (no paid run). `loop/hashes.py` takes every hash from
   `main.ts hash` when the tree has it (detected; node from `DECORUM_NODE` or PATH, 22.18+), else the reference;
   `test_e6_hashes.py` compares the two. Faux runs the kernel's `--faux smoke` scripted trial with the version, mode
@@ -93,8 +97,8 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
   builder mirroring a fake scenario (`loop/fake/rewards.py`), Q-E6-6 parity (free on the fixture replay,
   `needs_m4` on the kernel), Q-E6-2 (`needs_m4`), `loop/calibrate.py` (WE6.5), Q-E6-3/4/5 commands in
   `tests/paid/run.py`. Checked against `origin/phase1/m4` (2846f94, with W4.1's regenerated fixture trials) in a
-  throwaway merge: contracts 26 and Q-E0-1/Q-E0-2 pass; Q-E6-2 (6) and Q-E6-6 (both forms) pass; five digest tests
-  pin W4.1-changeable fixture values and fail there (none is a contract issue; see Known issues).
+  throwaway merge: contracts 26 and Q-E0-1/Q-E0-2 pass; Q-E6-2 (6) and Q-E6-6 (both forms) pass; the five digest tests
+  that pinned W4.1-changeable fixture values are made fixture-independent by `evolver/fixture-tests` (merged).
 
 ## Decisions made where the docs are silent
 
@@ -136,16 +140,6 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
 
 ## Known issues
 
-- At `phase1-m4` (W4.1 regenerated `trial-decisions/` and the other trial fixtures from the real kernel), five
-  Evolver digest tests fail because they pin fixture text, tool-call ids or line numbers that W4.1 allows to change;
-  the decisions, counts and layout they need still hold (Q-E0-2 passes). To re-derive from the new fixtures when M4
-  is merged: `test_q_e3_7_host_paths_are_scrubbed` (m1 session no longer holds `[placeholder: file content]`),
-  `test_q_e3_3_trial_md_of_the_fixtures[trial-decisions]` (member.idle notify `reason` is now "m2 ended 2 turns in
-  a row without progress on K2."), `test_q_e3_3_line_separators_inside_json_strings` and
-  `test_q_e3_3_carriage_returns_and_whole_tool_call_ids` (m2 session no longer holds `[placeholder: thread header
-  and posts]`; pinned `L9`, `18`, `29 lines`), `test_q_e3_6_render_session_grep_clip_and_out` (tool-call id
-  `close_task_2_1dc639a1` gone). Cost pins (0.05296) and the `pier run` line were made fixture-derived on
-  `evolver/e6-prep`.
 - None open. (The `viewer-py` failure without `base_forum/.env` was fixed by phase 1 and reached `main` in PR #11;
   merged into `evolver/main` on 2026-11-30.)
 
