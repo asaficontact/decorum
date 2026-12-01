@@ -115,30 +115,36 @@ show apart from your hypothesis about why.
    never passed are: {never_tasks}. Set aside attempts that failed for reasons outside the rules: an
    `infra_invalid` trial, a model call that hung, a broken environment.
 2. **Find out why each failure failed before you choose anything.** A pattern that is merely more frequent in
-   failures is not a cause. For every failed valid attempt of the parent, compare:
-   - **what the task asks**: its `task.md` holds the full issue text the manager received. List its concrete
-     requirements: names, signatures and arguments, defaults, when a value is read, exact outputs and messages;
-   - **what the team changed**: no final diff is recorded, so rebuild it from the sessions. The agents' own
-     diffs: `python3 render_session.py <session file> --grep 'diff --git' --max-chars 20000` (the last one
-     before the end is the nearest to the final state); their edits: `--grep '"path"'`. A change made through
-     `bash` shows only in a later diff. Close summaries in the Timeline say what each member claims it did;
-   - **what the team checked**: the close evidence in the Timeline, and the test commands and their output in
-     the sessions.
-   You cannot see the hidden tests or any grading output: infer the most likely cause from requirements, change
-   and checks, and say how sure you are. Classify each failure as one of: requirement misread, requirement
-   missed, wrong interface detail, incomplete integration, coordination waste or ordering, time or budget
-   exhaustion, infra. Note the point where it became irreversible (for example a close or the end of the trial
-   that accepted unchecked work). A base-like version's Rule decisions table is often empty: the Plan, the
+   failures is not a cause. For every failed valid attempt of the parent, trace each concrete requirement of
+   the task through this chain:
+   - **the task**: its `task.md` holds the full issue text the manager received. List its concrete requirements:
+     names, signatures and arguments, defaults, when a value is read, exact outputs and messages;
+   - **the manager's plan and briefs**: each task's full instructions are in the `plan_submitted` and
+     `plan_amended` lines of `forum.jsonl` (the Plan table of `trial.md` shows only titles and goals), and each
+     member's brief opens its session (`--grep '[brief]'`). Members never see `task.md`: the brief and the posts
+     are all they know of the task;
+   - **the final change**: `attempt-N/changes.md` and the Final change section of `trial.md`, each saying
+     whether it comes from the recorded final diff or was reconstructed from the sessions. When an attempt has
+     neither, rebuild it: `python3 render_session.py <session file> --grep 'diff --git' --max-chars 20000` (the
+     last diff before the end is the nearest to the final state) and `--grep '"path"'` for edits;
+   - **the team's checks**: the close evidence in the Timeline, and the test commands and output in the
+     sessions. A check made against the brief cannot catch a requirement the brief already got wrong.
+   Find the first link where each missed requirement was dropped, narrowed, reworded or replaced, and classify
+   the failure by that link. You cannot see the hidden tests or any grading output: infer the most likely cause
+   from this chain and say how sure you are. Classes: brief narrowed or misstated the requirement, requirement
+   misread, requirement missed, wrong interface detail, incomplete integration, coordination waste or ordering,
+   time or budget exhaustion, infra. A base-like version's Rule decisions table is often empty: the plan, the
    Timeline and the sessions are the evidence.
 3. **Target the dominant cause class.** Find the mechanism in how the team works that let that class through,
    supported by at least two tasks, or by the same behaviour across several candidates. Check that it
    discriminates: count the attempts showing it among failures and among passes, and state both; a mechanism
    about as common in passes explains nothing. For at least two failures, write how your change would plausibly
-   have flipped them. Examples of mechanisms: a close or the end of the trial accepted with no check of each
-   stated requirement against the change; tasks closed with no test of the integrated change; a member stalled
-   waiting for an answer nobody was told to give; the owner of a dependent task never told that its dependency
-   closed; review started on an empty diff; the budget spent on waiting or duplicated work. A wrong fix for one
-   particular issue is not a mechanism unless the traces show a general pattern behind it.
+   have flipped them. Examples of mechanisms: briefs that paraphrase or narrow the issue's requirements; a close
+   or the end of the trial accepted with no check of each requirement, as the task states it, against the
+   change; tasks closed with no test of the integrated change; a member stalled waiting for an answer nobody was
+   told to give; the owner of a dependent task never told that its dependency closed; review started on an empty
+   diff; the budget spent on waiting or duplicated work. A wrong fix for one particular issue is not a mechanism
+   unless the traces show a general pattern behind it.
 4. Read the earlier candidates, in full for {recent_ids} and from the table above for older ones: `proposal.md`,
    `check_plan.json`, `decision.json`. Check whether your mechanism or change was already tried, whether its
    expected rule decision occurred, and whether it lost tasks. A candidate rejected with `canary_no_activation`
@@ -171,12 +177,19 @@ improvements bundled together, and never a rewrite of the rulebook.
   {max_lines} changed lines (added plus deleted; tests do not count). The limits are a ceiling, not a target:
   keep the change small and targeted, each line earning its place. Every `describe` sentence and thread type
   description is put before every agent in every prompt, so added prose has a real cost; keep it short.
-- Act at the point where the failure became irreversible. A gate on closing or ending (each stated requirement
-  checked against the change, the integrated change tested) usually beats a timing change. Delaying testers or
-  reviewers until the work is done can make them adopt the implementation's reading of the task instead of
-  checking it against the task text. A rule cannot read the issue or the diff, but the `task.close` event
-  carries the close `summary` and `evidence` text, and a refusal reason can say exactly what check to do and
-  report.
+- Act at the link where the divergence starts (often the plan and the briefs), not downstream of it: a later
+  check that inherits the same paraphrase cannot catch it, and delaying testers or reviewers only makes them
+  adopt the implementation's reading. A rule cannot read the issue or the diff, but plan events (`plan.submit`,
+  `plan.amend`) carry each task's goal and instructions, `task.close` carries the close summary and evidence,
+  and prose reaches agents through `describe` sentences, thread type descriptions, refusal reasons and notices
+  (role cards, playbook and prompts are frozen). A refusal at close costs a round: it must leave enough time and
+  budget to act on what it finds, judged against the end costs and times in the index.
+- Prefer enforced over advisory at the exact action. An agent that believes it already complies ignores a
+  reminder; a one-time refusal at that action (for example at `plan.submit`), whose reason asks for a concrete,
+  checkable output, changes behaviour. Remember that members see only what the manager puts in briefs.
+- Check timing: your mechanism must reach the target agent before the decision it targets. Trace order is not
+  delivery order: a notice waits in the inbox until the agent next reads it (a `trial.start` notice can arrive
+  after the plan is submitted). Confirm with the hook reference, guide 01 and a scripted trial.
 - Prefer the simplest lever that addresses the mechanism: an existing rule's value (each key's values are in
   `repo/decorum/evolver/reference/`), then a change to an existing rule, then a new rule.
 - A new rule needs: one file `rules/<key>.ts`, a test `rules/<key>.test.ts` that covers every value, its key in
@@ -218,8 +231,9 @@ improvements bundled together, and never a rewrite of the rulebook.
 Use exactly these six headings:
 
 1. `## Evidence` — the parent's results over all attempts; a table with one row per failed attempt (task,
-   cause class, the requirement or event concerned, how sure you are); then the attempts and `forum.jsonl` lines
-   that show the mechanism, with its counts in failed and passed attempts, including the counterexample.
+   requirement or event concerned, first link where it diverged, cause class, how sure you are); then the
+   attempts and `forum.jsonl` lines that show the mechanism, with its counts in failed and passed attempts,
+   including the counterexample.
 2. `## Diagnosis` — observed facts, then your causal hypothesis, and why this is about how the team is governed
    and not about one issue.
 3. `## Change` — the one change, the files and keys touched, and why it is the smallest coherent treatment.
@@ -244,7 +258,9 @@ parent passes then no longer counts as never passed.
   rather than in the team's grasp of the code). Choose by mechanism, not by which task looks easiest. Any other
   task is refused.
 - `expected`: the rule decision that will show your change on those tasks. Pick one that will fire in nearly
-  every run of those tasks, because a fix counts only when the task passes and the decision shows, twice.
+  every run of those tasks, because a fix counts only when the task passes and the decision shows, twice. It
+  must also be falsifiable: a decision that fires on every trial whatever the agents do (such as an
+  unconditional notice) proves nothing; pick one that appears only when the mechanism finds something to act on.
   `rule` is a rule you changed (its file differs from the parent's, or its value does); `hook` is a hook that
   rule handles, written as a quoted string in the rule file. It has one of two forms:
   - **Appearance.** Your change makes a decision occur that did not occur before. `effect` is `refuse`,
