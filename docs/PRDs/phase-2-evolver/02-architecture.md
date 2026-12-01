@@ -134,6 +134,10 @@ decorum/evolver/runs/<run-id>/
     analysis/                    tables and figures written by `evolve.py report` (05 section 16)
 ```
 
+- A candidate's `version/` is written by PROPOSE's snapshot (EA-45). A void candidate whose round ended before
+  it (`void:interrupted` in select or propose, `proposer_failed`, `workspace_failed`, `evidence_modified`, or
+  `budget` before the session) has none, nor has a candidate still in `select` or `propose`; the layout check
+  (`digest.check_layout`) accepts that and nothing else.
 - **EA-4** `c000` is the base version: `candidates/c000/version/` is a copy of `decorum/versions/v000-base/` and
   its attempts are the noise-run passes. It has no `proposal.md`, `check_plan.json` or `stage0/`.
 - **EA-5** Raw trial folders stay in the job folders of the call that ran them, `<out>/jobs/<job>/` as `cli.md`
