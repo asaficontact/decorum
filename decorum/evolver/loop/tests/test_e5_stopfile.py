@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 import pytest
-from e5_support import (copy_version, evaluate_sh, load, make_call, stub_calls, stub_env, stub_tree,
+from e5_support import (FIXTURE_TRIAL_COST, copy_version, evaluate_sh, load, make_call, stub_calls, stub_env, stub_tree,
                         validate_results)
 
 from conftest import LOOP_FIXTURES
@@ -23,7 +23,7 @@ from loop import dataset_file, hashes
 
 FIXTURE_20 = LOOP_FIXTURES / "datasets" / "fixture-20.json"
 T0, T1, T2, T3 = dataset_file.load(FIXTURE_20).tasks[:4]
-TRIAL_COST = 0.05296  # the cost of the fixture trial trial-decisions; any cap below it is reached by the first trial
+TRIAL_COST = FIXTURE_TRIAL_COST  # the cost of the fixture trial trial-decisions; any cap below it is reached by the first trial
 
 
 def outcomes(r: dict) -> list[tuple[str, str]]:

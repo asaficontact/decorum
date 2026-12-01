@@ -22,6 +22,8 @@ FIXTURE_2 = LOOP_FIXTURES / "datasets" / "fixture-2.json"
 REWARDS = FIXTURES / "faux-rewards.example.json"
 V900_SHA = "bbc936950d8cad20a70341fe222b7f6bef6074521ad99f64d06453bd5e875539"
 FIXTURE_KERNEL = json.loads((FIXTURES / "kernel.lock").read_text())["kernel_sha256"]
+# The cost of the fixture trial trial-decisions (its summary.json; regenerated from the real kernel at W4.1).
+FIXTURE_TRIAL_COST = json.loads((FIXTURES / "trial-decisions" / "agent" / "decorum" / "summary.json").read_text())["cost_usd"]
 STUB = Path(__file__).resolve().parent / "fixtures" / "e5" / "stub_launcher.py"
 RESULTS_SCHEMA = json.loads((CONTRACTS / "results.schema.json").read_text())
 RESULTS_VALIDATOR = jsonschema.Draft202012Validator(RESULTS_SCHEMA)

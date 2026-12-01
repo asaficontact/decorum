@@ -9,6 +9,7 @@ dry-launch phase 1's real launchers and are deselected until that tag.
 from __future__ import annotations
 
 import json
+import re
 import os
 import shlex
 import signal
@@ -19,7 +20,7 @@ import time
 from pathlib import Path
 
 import pytest
-from e5_support import (FIXTURE_2, REWARDS, TASK_A, TASK_B, clean_env, copy_version, evaluate_sh, load, stub_calls,
+from e5_support import (FIXTURE_2, FIXTURE_TRIAL_COST, REWARDS, TASK_A, TASK_B, clean_env, copy_version, evaluate_sh, load, stub_calls,
                         stub_env, stub_tree, validate_results)
 
 from conftest import EVOLVER, REPO_ROOT
@@ -459,7 +460,7 @@ def test_q_e5_7_prime_resume_uses_the_runners_own_resume(tree, tmp_path):
     validate_results(r)
     assert outcomes(r) == [(1, TASK_A, "passed", 0), (1, TASK_B, "passed", 0)]
     assert sorted(p.name for p in (out / "jobs").iterdir()) == ["attempt-1"] and trial_count(job) == 2
-    assert all(Path(t["trial_dir"]).is_dir() and t["cost_usd"] == 0.05296 for t in r["attempts"][0]["trials"])
+    assert all(Path(t["trial_dir"]).is_dir() and t["cost_usd"] == FIXTURE_TRIAL_COST for t in r["attempts"][0]["trials"])
 
 
 # ------------------------------------------------------------------------------------------- phase 1 launchers
@@ -486,10 +487,17 @@ def real_dry_launch(tmp_path: Path, backend: str, version: str, rule_mode: str, 
     return p.stdout, (a, b)
 
 
+def pier_line(stdout: str) -> str:
+    """The shell-quoted command that starts Pier (cli.md 7.2, `dry run`): `pier run ...` before the stop file of 7.5,
+    the same arguments after the adapter's Pier entry point (`.../pier-launch run ...`) from phase1-m4."""
+    return next(line for line in stdout.splitlines()
+                if line.startswith("pier run") or re.match(r"\S*/pier-launch run ", line))
+
+
 @pytest.mark.needs_m3
 def test_q_e5_5a_dry_launch_through_run_baseline(tmp_path):
     stdout, (a, b) = real_dry_launch(tmp_path, "local", "v000-base0", "all=enforce", 2)
-    pier = next(line for line in stdout.splitlines() if line.startswith("pier run"))
+    pier = pier_line(stdout)
     assert f"-i {a}" in pier and f"-i {b}" in pier and "-n 2" in pier and "--job-name attempt-1" in pier
     assert "version=" in pier
 
@@ -497,7 +505,7 @@ def test_q_e5_5a_dry_launch_through_run_baseline(tmp_path):
 @pytest.mark.needs_m4
 def test_q_e5_5b_dry_launch_with_a_per_rule_mode(tmp_path):
     stdout, _ = real_dry_launch(tmp_path, "local", "v000-base", "task.close=describe_only", 2)
-    assert "rule_mode=task.close=describe_only" in next(x for x in stdout.splitlines() if x.startswith("pier run"))
+    assert "rule_mode=task.close=describe_only" in pier_line(stdout)
 
 
 @pytest.mark.needs_m3

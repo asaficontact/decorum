@@ -120,7 +120,7 @@ def test_q_e3_2_attempt_writing_copies_the_fixed_list_and_is_idempotent(tmp_path
     assert [r["pass"] for r in records] == [True, False, False, None]
     assert [r["scored"] for r in records] == [True, True, True, False]
     assert records[3]["cost_source"] == "estimate" and records[3]["cost_usd"] == 1.5  # EA-24
-    assert records[0]["cost_source"] == "results" and records[0]["cost_usd"] == 0.05296
+    assert records[0]["cost_source"] == "results" and records[0]["cost_usd"] == RESULTS["attempts"][0]["trials"][0]["cost_usd"]
     for task in (TASK_A, TASK_B):
         task_md = (run_dir / "candidates/c000/tasks" / task / "task.md").read_text()
         assert task_md.startswith(f"# {task}\n\nrepository: ")
