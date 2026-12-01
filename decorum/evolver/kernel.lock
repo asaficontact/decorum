@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "api_version": 1,
-  "kernel_sha256": "c468dc283a10cf9d9317342888cef2ddb484d71ecb257d4fed2b284141a64bef",
-  "commit": "3bc4524d2cab60201f71cc433c7acf647faf4bc5",
-  "locked_at": "2026-12-01T15:45:24Z",
+  "kernel_sha256": "e577c38e86310e88bb9798026f6c395c730f0e5d69705d6ba9e01791c195a090",
+  "commit": "92159d52cfde1e1480c275dd32537e130ee779ed",
+  "locked_at": "2026-12-01T16:51:29Z",
   "paths": {
-    "decorum/kernel": "91032b9b4f902aa221a46fd672d84eaad4bc98d492805899ef2e1e84ca62c6ad",
+    "decorum/kernel": "689d9f1b4316ca452cbb69bf1ee7e686ff28434964c9fccc6dd931fc147839cd",
     "decorum/prompts": "c4506e9d948382917c940ffb8f6ad686b2b9ea4df0bc0dd430fd8ca0d90c4684",
     "decorum/evolver/contracts": "1267afddad13d379e9f3ab67e906e85f0ed2335a04e04627bcffc53e447b30be",
     "decorum/evolver/check.sh": "4250da815ed7e575527dbd652ca639fd5ba2beb805d4d8a7183301aab5c5e061",
