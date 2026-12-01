@@ -1,0 +1,19 @@
+{
+    "reward": 1.0,
+    "f2p_passed": 2,
+    "f2p_total": 2,
+    "p2p_passed": 0,
+    "p2p_total": 0,
+    "original_reward": null,
+    "source": "Prime clean-image verifier replay of the aggregator's own final patch, recovered after the aggregator's hand-written diff failed decorum's patch application",
+    "recovery_method": "git apply --recount",
+    "recovery_exact": true,
+    "dropped_test_files": null,
+    "implementation_changed": false,
+    "benchmark_verifier_changed": false,
+    "supersedes_original_grade": true,
+    "promoted_at": "2026-10-30T22:24:53.639265+00:00",
+    "verification_job": "recovery/majority-voting-difficult-20-20261030T120744Z-reverify-aggregator-20261030T220911Z",
+    "verification_trial": "instance_NodeBB__NodeBB-00c70ce7b0541cfc94afe567921d766__fb4",
+    "patch_sha256": "98e818443ad1713f7f84207a7518db75ed1baf2f9a6b547233c7a1719564e3e6"
+}

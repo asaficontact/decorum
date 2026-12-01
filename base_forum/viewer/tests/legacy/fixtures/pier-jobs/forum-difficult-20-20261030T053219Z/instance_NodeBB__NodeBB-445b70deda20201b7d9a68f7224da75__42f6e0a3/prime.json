@@ -1,0 +1,53 @@
+{
+    "phase": "failed",
+    "created_at": "2026-10-30T05:32:20.060520+00:00",
+    "started_at": "2026-10-30T05:32:20.393094+00:00",
+    "task_sha256": "bd9402c09de2da6e05f74378034ad7730146c1fc0493686e836d3faab2d48757",
+    "sandboxes": {
+        "agent": {
+            "id": "fay4rhm1ditt4c78qq4oie8r",
+            "deleted": true,
+            "image": "prime/<redacted>/decorum-870c0e64b57c34db8f0f47ed:v1"
+        },
+        "verifier": {
+            "id": "okt4izv3vexxkd3hwy790udt",
+            "deleted": true,
+            "image": "prime/<redacted>/decorum-870c0e64b57c34db8f0f47ed:v1"
+        }
+    },
+    "jobs": {
+        "agent": {
+            "launching": true,
+            "started_at": "2026-10-30T05:35:56.885845+00:00",
+            "deadline": 1793341556.885856,
+            "handle": {
+                "job_id": "903adb10",
+                "sandbox_id": "fay4rhm1ditt4c78qq4oie8r",
+                "stdout_log_file": "/tmp/job_903adb10.stdout.log",
+                "stderr_log_file": "/tmp/job_903adb10.stderr.log",
+                "exit_file": "/tmp/job_903adb10.exit"
+            },
+            "finished_at": "2026-10-30T06:02:28.150884+00:00",
+            "exit_code": 0
+        },
+        "verifier": {
+            "launching": true,
+            "started_at": "2026-10-30T06:02:39.061284+00:00",
+            "deadline": 1793343159.0612988,
+            "handle": {
+                "job_id": "17f8d524",
+                "sandbox_id": "okt4izv3vexxkd3hwy790udt",
+                "stdout_log_file": "/tmp/job_17f8d524.stdout.log",
+                "stderr_log_file": "/tmp/job_17f8d524.stderr.log",
+                "exit_file": "/tmp/job_17f8d524.exit"
+            },
+            "finished_at": "2026-10-30T06:02:47.233887+00:00",
+            "exit_code": 1
+        }
+    },
+    "image": "prime/<redacted>/decorum-870c0e64b57c34db8f0f47ed:v1",
+    "base_sha": "565ca3cc3b78d6e5177b7834d496927b96b6c88c",
+    "heartbeat": "2026-10-30T06:02:47.126553+00:00",
+    "patch_sha256": "6cef756a77cfc0ac8507273d8880a1b513487de234056d60037cfaeb5d87650c",
+    "patch_saved": true
+}

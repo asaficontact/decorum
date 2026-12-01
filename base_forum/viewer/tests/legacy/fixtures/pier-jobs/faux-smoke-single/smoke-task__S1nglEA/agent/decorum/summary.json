@@ -1,0 +1,78 @@
+{
+  "decorum_version": "0.1.0",
+  "mode": "single",
+  "rulebook": {
+    "name": "base-0",
+    "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+    "visibility": "all",
+    "posting": "all",
+    "workspace": "shared",
+    "closing": "self",
+    "authority": "manager",
+    "budget": {
+      "usd_per_trial": 10,
+      "max_live_workers": 4,
+      "max_workers_total": 6,
+      "min_workers_total": 3,
+      "wall_clock_sec": 9000
+    },
+    "norms": ""
+  },
+  "models": {
+    "authority": "faux/authority",
+    "worker": null,
+    "authority_thinking": "high",
+    "worker_thinking": null
+  },
+  "repo": "/app",
+  "started_at": "2026-12-01T00:17:45.770Z",
+  "ended_at": "2026-12-01T00:17:45.934Z",
+  "duration_sec": 0.2,
+  "end_reason": "authority_done",
+  "base_sha": "438746cb357d1c2201eff505ca8892b37f8cdd32",
+  "final_sha": "438746cb357d1c2201eff505ca8892b37f8cdd32",
+  "auto_committed": false,
+  "commit_policy": "leave",
+  "commits_undone": 1,
+  "cost_usd": 0.0047062,
+  "tokens": {
+    "input": 4449,
+    "output": 54,
+    "cache_read": 1492,
+    "cache_write": 4449
+  },
+  "llm_calls": 3,
+  "authority_wakes": 0,
+  "agents": [
+    {
+      "name": "authority",
+      "role": "authority",
+      "model": "faux/authority",
+      "thinking": "high",
+      "cwd": "/app",
+      "branch": null,
+      "session_file": "sessions/authority/2026-12-01T00-17-45-807Z_01a22ef6-f34e-72d5-8fef-fedf41e5dc55.jsonl",
+      "usage": {
+        "input": 4449,
+        "output": 54,
+        "cacheRead": 1492,
+        "cacheWrite": 4449,
+        "costUsd": 0.0047062,
+        "llmCalls": 3,
+        "compactions": 0
+      },
+      "assignment": null,
+      "errors": []
+    }
+  ],
+  "forum": {
+    "threads": 0,
+    "posts": 0,
+    "assignments": 0,
+    "refusals": 0,
+    "events": 0
+  },
+  "refusals": [],
+  "evomas": null,
+  "errors": []
+}

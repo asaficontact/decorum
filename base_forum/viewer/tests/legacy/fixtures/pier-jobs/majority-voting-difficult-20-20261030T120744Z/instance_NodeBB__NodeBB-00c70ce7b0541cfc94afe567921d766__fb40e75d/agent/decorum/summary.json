@@ -1,0 +1,371 @@
+{
+  "decorum_version": "0.1.0",
+  "mode": "vote",
+  "rulebook": {
+    "name": "base-0",
+    "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced. (budget set for this run: max_live_workers=4, usd_per_trial=10)",
+    "visibility": "all",
+    "posting": "all",
+    "workspace": "shared",
+    "closing": "self",
+    "authority": "manager",
+    "budget": {
+      "usd_per_trial": 10,
+      "max_live_workers": 4,
+      "max_workers_total": 6,
+      "min_workers_total": 3,
+      "wall_clock_sec": 2880
+    },
+    "norms": ""
+  },
+  "models": {
+    "authority": "moonshotai/kimi-k2.7-code",
+    "worker": "moonshotai/kimi-k2.7-code",
+    "authority_thinking": "medium",
+    "worker_thinking": "medium"
+  },
+  "repo": "/app",
+  "started_at": "2026-10-30T12:09:53.849Z",
+  "ended_at": "2026-10-30T12:28:23.612Z",
+  "duration_sec": 1109.8,
+  "end_reason": "vote_no_patch",
+  "base_sha": "ae3fa85f40db0dca83d19dda1afb96064dffcc83",
+  "final_sha": "ae3fa85f40db0dca83d19dda1afb96064dffcc83",
+  "auto_committed": false,
+  "commit_policy": "leave",
+  "commits_undone": 0,
+  "cost_usd": 1.12511366,
+  "tokens": {
+    "input": 172618,
+    "output": 64217,
+    "cache_read": 3706624,
+    "cache_write": 0
+  },
+  "llm_calls": 288,
+  "authority_wakes": 0,
+  "agents": [
+    {
+      "name": "worker1",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thinking": "medium",
+      "cwd": "/tmp/decorum-work/worktrees/worker1",
+      "branch": "decorum/worker1",
+      "session_file": "sessions/worker1/2026-10-30T12-09-54-491Z_01a18cb7-703b-7509-86a7-94c484ee60b1.jsonl",
+      "usage": {
+        "input": 32230,
+        "output": 10605,
+        "cacheRead": 539648,
+        "cacheWrite": 0,
+        "costUsd": 0.17557161999999998,
+        "llmCalls": 58,
+        "compactions": 0
+      },
+      "assignment": {
+        "thread": "T1",
+        "persona": "",
+        "instructions": "A code repository is available in the `/tmp/decorum-work/worktrees/worker1` directory. Your task is to implement the changes necessary to satisfy the following Pull Request (PR) description:\n\n<pr_description>\n## Title: Post cache access and slug existence checks behave inconsistently\n\n\n### Description\nPost cache availability depends on when different application modules load and access the cache, which can cause configuration-dependent initialization and inconsistent cache operations.\nSlug existence checks also only handle a single slug reliably. Supplying multiple slugs does not return an ordered result for each input, and arrays containing invalid values are not rejected consistently.\n\n## Requirements\n- The post cache must use a shared instance so all cache operations observe the same state.\n\n- The post cache module must expose `getOrCreate()`, which returns the shared cache instance and creates it only when first requested.\n\n- All modules that read or modify the post cache must obtain it through `getOrCreate()` so they operate on the same shared instance.\n\n- The post cache module must expose `reset()` to clear the cache when the shared instance exists.\n\n- The post cache module must expose `del()`, which takes a cache key, or an array of cache keys, and removes exactly those entries from the shared cache when the instance exists, leaving every other entry in place.\n\n- `Meta.slugTaken` must accept either a single slug string or an array of slug strings.\n\n- For a single slug, `Meta.slugTaken` must return a boolean indicating whether the slug belongs to an existing user, group, or category.\n\n- For an array of slugs, `Meta.slugTaken` must return an array of booleans in the same order as the input.\n\n- `Meta.slugTaken` must throw an error with the message `[[error:invalid-data]]` for an empty string, `undefined`, or an array containing falsy values.\n\n- `Meta.userOrGroupExists` must remain an alias of `Meta.slugTaken` and provide the same behavior for scalar and array inputs.\n\n- Every input slug, whether given singly or as an array element, must be normalized to its slug form before lookup, exactly as the existing single-slug path already does, so that a display name such as `John Smith` matches the user whose userslug is `john-smith`. For example `['doesnot exist', 'John Smith']` yields `[false, true]` when a user with display name `John Smith` exists.\n\n- `User.getUidsByUserslugs` must return `null` for each slug that matches no user, and for known slugs each value must be strictly equal (`===`) to what `User.getUidByUserslug` returns for that slug.\n\n## New Interfaces\n- Path: `src/posts/cache.js`\n- Name: `getOrCreate`\n- Type: function\n- Input: `NA`\n- Output: `Cache instance object`\n- Description: Returns the shared post cache instance, creating it on first use.\n\n- Path: `src/posts/cache.js`\n- Name: `reset`\n- Type: function\n- Input: `NA`\n- Output: `void`\n- Description: Clears the post cache when the shared instance exists.\n\n- Path: `src/posts/cache.js`\n- Name: `del`\n- Type: function\n- Input: `cache key, or an array of cache keys`\n- Output: `void`\n- Description: Removes exactly the given cache key or keys from the shared cache when the instance exists, leaving every other entry in place.\n\n- Path: `src/user/index.js`\n- Name: `getUidsByUserslugs`\n- Type: function\n- Input: `userslugs (string array)`\n- Output: `array of uid values`\n- Description: Returns the user ids corresponding to each userslug in order.\n</pr_description>\n\nConstraints:\n\n* Do not reference, look up, or copy existing solutions, external PRs, or online workarounds. The implementation must be entirely your own independent work.",
+        "status": "finished",
+        "summary": "Patch: 7 files (src/controllers/admin/cache.js, src/meta/index.js, src/posts/cache.js, src/posts/parse.js, src/socket.io/admin/cache.js, src/user/index.js, test/socket.io.js), 6043 bytes."
+      },
+      "errors": [
+        "429: {\"message\":\"The engine is currently overloaded, please try again later\",\"type\":\"engine_overloaded_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4001110, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4013199, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4016065, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4017786, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4029516, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4012116, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4021451, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4034112, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted><ak-<redacted>> request reached organization max RPM: 200, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4021416, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4036790, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4014157, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted><ak-<redacted>> request reached organization max RPM: 200, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"The engine is currently overloaded, please try again later\",\"type\":\"engine_overloaded_error\"}"
+      ]
+    },
+    {
+      "name": "worker2",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thinking": "medium",
+      "cwd": "/tmp/decorum-work/worktrees/worker2",
+      "branch": "decorum/worker2",
+      "session_file": "sessions/worker2/2026-10-30T12-09-54-494Z_01a18cb7-703e-7509-86a7-94c7ba350c76.jsonl",
+      "usage": {
+        "input": 33878,
+        "output": 11737,
+        "cacheRead": 878336,
+        "cacheWrite": 0,
+        "costUsd": 0.24601594,
+        "llmCalls": 64,
+        "compactions": 0
+      },
+      "assignment": {
+        "thread": "T1",
+        "persona": "",
+        "instructions": "A code repository is available in the `/tmp/decorum-work/worktrees/worker2` directory. Your task is to implement the changes necessary to satisfy the following Pull Request (PR) description:\n\n<pr_description>\n## Title: Post cache access and slug existence checks behave inconsistently\n\n\n### Description\nPost cache availability depends on when different application modules load and access the cache, which can cause configuration-dependent initialization and inconsistent cache operations.\nSlug existence checks also only handle a single slug reliably. Supplying multiple slugs does not return an ordered result for each input, and arrays containing invalid values are not rejected consistently.\n\n## Requirements\n- The post cache must use a shared instance so all cache operations observe the same state.\n\n- The post cache module must expose `getOrCreate()`, which returns the shared cache instance and creates it only when first requested.\n\n- All modules that read or modify the post cache must obtain it through `getOrCreate()` so they operate on the same shared instance.\n\n- The post cache module must expose `reset()` to clear the cache when the shared instance exists.\n\n- The post cache module must expose `del()`, which takes a cache key, or an array of cache keys, and removes exactly those entries from the shared cache when the instance exists, leaving every other entry in place.\n\n- `Meta.slugTaken` must accept either a single slug string or an array of slug strings.\n\n- For a single slug, `Meta.slugTaken` must return a boolean indicating whether the slug belongs to an existing user, group, or category.\n\n- For an array of slugs, `Meta.slugTaken` must return an array of booleans in the same order as the input.\n\n- `Meta.slugTaken` must throw an error with the message `[[error:invalid-data]]` for an empty string, `undefined`, or an array containing falsy values.\n\n- `Meta.userOrGroupExists` must remain an alias of `Meta.slugTaken` and provide the same behavior for scalar and array inputs.\n\n- Every input slug, whether given singly or as an array element, must be normalized to its slug form before lookup, exactly as the existing single-slug path already does, so that a display name such as `John Smith` matches the user whose userslug is `john-smith`. For example `['doesnot exist', 'John Smith']` yields `[false, true]` when a user with display name `John Smith` exists.\n\n- `User.getUidsByUserslugs` must return `null` for each slug that matches no user, and for known slugs each value must be strictly equal (`===`) to what `User.getUidByUserslug` returns for that slug.\n\n## New Interfaces\n- Path: `src/posts/cache.js`\n- Name: `getOrCreate`\n- Type: function\n- Input: `NA`\n- Output: `Cache instance object`\n- Description: Returns the shared post cache instance, creating it on first use.\n\n- Path: `src/posts/cache.js`\n- Name: `reset`\n- Type: function\n- Input: `NA`\n- Output: `void`\n- Description: Clears the post cache when the shared instance exists.\n\n- Path: `src/posts/cache.js`\n- Name: `del`\n- Type: function\n- Input: `cache key, or an array of cache keys`\n- Output: `void`\n- Description: Removes exactly the given cache key or keys from the shared cache when the instance exists, leaving every other entry in place.\n\n- Path: `src/user/index.js`\n- Name: `getUidsByUserslugs`\n- Type: function\n- Input: `userslugs (string array)`\n- Output: `array of uid values`\n- Description: Returns the user ids corresponding to each userslug in order.\n</pr_description>\n\nConstraints:\n\n* Do not reference, look up, or copy existing solutions, external PRs, or online workarounds. The implementation must be entirely your own independent work.",
+        "status": "finished",
+        "summary": "Patch: 7 files (src/controllers/admin/cache.js, src/meta/index.js, src/posts/cache.js, src/posts/parse.js, src/socket.io/admin/cache.js, src/user/index.js, test/socket.io.js), 5986 bytes."
+      },
+      "errors": [
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4008606, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4010735, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4013089, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4004584, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted><ak-<redacted>> request reached organization max RPM: 200, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4006361, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4006633, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4017418, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4025154, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4010948, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4021977, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4009465, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}"
+      ]
+    },
+    {
+      "name": "worker3",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thinking": "medium",
+      "cwd": "/tmp/decorum-work/worktrees/worker3",
+      "branch": "decorum/worker3",
+      "session_file": "sessions/worker3/2026-10-30T12-09-54-494Z_01a18cb7-703e-7509-86a7-94c96e9128d3.jsonl",
+      "usage": {
+        "input": 37585,
+        "output": 14078,
+        "cacheRead": 1000704,
+        "cacheWrite": 0,
+        "costUsd": 0.28215151000000005,
+        "llmCalls": 73,
+        "compactions": 0
+      },
+      "assignment": {
+        "thread": "T1",
+        "persona": "",
+        "instructions": "A code repository is available in the `/tmp/decorum-work/worktrees/worker3` directory. Your task is to implement the changes necessary to satisfy the following Pull Request (PR) description:\n\n<pr_description>\n## Title: Post cache access and slug existence checks behave inconsistently\n\n\n### Description\nPost cache availability depends on when different application modules load and access the cache, which can cause configuration-dependent initialization and inconsistent cache operations.\nSlug existence checks also only handle a single slug reliably. Supplying multiple slugs does not return an ordered result for each input, and arrays containing invalid values are not rejected consistently.\n\n## Requirements\n- The post cache must use a shared instance so all cache operations observe the same state.\n\n- The post cache module must expose `getOrCreate()`, which returns the shared cache instance and creates it only when first requested.\n\n- All modules that read or modify the post cache must obtain it through `getOrCreate()` so they operate on the same shared instance.\n\n- The post cache module must expose `reset()` to clear the cache when the shared instance exists.\n\n- The post cache module must expose `del()`, which takes a cache key, or an array of cache keys, and removes exactly those entries from the shared cache when the instance exists, leaving every other entry in place.\n\n- `Meta.slugTaken` must accept either a single slug string or an array of slug strings.\n\n- For a single slug, `Meta.slugTaken` must return a boolean indicating whether the slug belongs to an existing user, group, or category.\n\n- For an array of slugs, `Meta.slugTaken` must return an array of booleans in the same order as the input.\n\n- `Meta.slugTaken` must throw an error with the message `[[error:invalid-data]]` for an empty string, `undefined`, or an array containing falsy values.\n\n- `Meta.userOrGroupExists` must remain an alias of `Meta.slugTaken` and provide the same behavior for scalar and array inputs.\n\n- Every input slug, whether given singly or as an array element, must be normalized to its slug form before lookup, exactly as the existing single-slug path already does, so that a display name such as `John Smith` matches the user whose userslug is `john-smith`. For example `['doesnot exist', 'John Smith']` yields `[false, true]` when a user with display name `John Smith` exists.\n\n- `User.getUidsByUserslugs` must return `null` for each slug that matches no user, and for known slugs each value must be strictly equal (`===`) to what `User.getUidByUserslug` returns for that slug.\n\n## New Interfaces\n- Path: `src/posts/cache.js`\n- Name: `getOrCreate`\n- Type: function\n- Input: `NA`\n- Output: `Cache instance object`\n- Description: Returns the shared post cache instance, creating it on first use.\n\n- Path: `src/posts/cache.js`\n- Name: `reset`\n- Type: function\n- Input: `NA`\n- Output: `void`\n- Description: Clears the post cache when the shared instance exists.\n\n- Path: `src/posts/cache.js`\n- Name: `del`\n- Type: function\n- Input: `cache key, or an array of cache keys`\n- Output: `void`\n- Description: Removes exactly the given cache key or keys from the shared cache when the instance exists, leaving every other entry in place.\n\n- Path: `src/user/index.js`\n- Name: `getUidsByUserslugs`\n- Type: function\n- Input: `userslugs (string array)`\n- Output: `array of uid values`\n- Description: Returns the user ids corresponding to each userslug in order.\n</pr_description>\n\nConstraints:\n\n* Do not reference, look up, or copy existing solutions, external PRs, or online workarounds. The implementation must be entirely your own independent work.",
+        "status": "finished",
+        "summary": "Patch: 7 files (src/controllers/admin/cache.js, src/meta/index.js, src/posts/cache.js, src/posts/parse.js, src/socket.io/admin/cache.js, src/user/index.js, test/socket.io.js), 6116 bytes."
+      },
+      "errors": [
+        "429: {\"message\":\"The engine is currently overloaded, please try again later\",\"type\":\"engine_overloaded_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4021670, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted><ak-<redacted>> request reached organization max RPM: 200, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4023678, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4031274, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4003700, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4023029, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4017811, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4028834, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4010095, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4021294, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}"
+      ]
+    },
+    {
+      "name": "worker4",
+      "role": "worker",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thinking": "medium",
+      "cwd": "/tmp/decorum-work/worktrees/worker4",
+      "branch": "decorum/worker4",
+      "session_file": "sessions/worker4/2026-10-30T12-09-54-495Z_01a18cb7-703f-7509-86a7-94ca82f71b9c.jsonl",
+      "usage": {
+        "input": 29746,
+        "output": 10171,
+        "cacheRead": 598272,
+        "cacheWrite": 0,
+        "costUsd": 0.18261437999999997,
+        "llmCalls": 63,
+        "compactions": 0
+      },
+      "assignment": {
+        "thread": "T1",
+        "persona": "",
+        "instructions": "A code repository is available in the `/tmp/decorum-work/worktrees/worker4` directory. Your task is to implement the changes necessary to satisfy the following Pull Request (PR) description:\n\n<pr_description>\n## Title: Post cache access and slug existence checks behave inconsistently\n\n\n### Description\nPost cache availability depends on when different application modules load and access the cache, which can cause configuration-dependent initialization and inconsistent cache operations.\nSlug existence checks also only handle a single slug reliably. Supplying multiple slugs does not return an ordered result for each input, and arrays containing invalid values are not rejected consistently.\n\n## Requirements\n- The post cache must use a shared instance so all cache operations observe the same state.\n\n- The post cache module must expose `getOrCreate()`, which returns the shared cache instance and creates it only when first requested.\n\n- All modules that read or modify the post cache must obtain it through `getOrCreate()` so they operate on the same shared instance.\n\n- The post cache module must expose `reset()` to clear the cache when the shared instance exists.\n\n- The post cache module must expose `del()`, which takes a cache key, or an array of cache keys, and removes exactly those entries from the shared cache when the instance exists, leaving every other entry in place.\n\n- `Meta.slugTaken` must accept either a single slug string or an array of slug strings.\n\n- For a single slug, `Meta.slugTaken` must return a boolean indicating whether the slug belongs to an existing user, group, or category.\n\n- For an array of slugs, `Meta.slugTaken` must return an array of booleans in the same order as the input.\n\n- `Meta.slugTaken` must throw an error with the message `[[error:invalid-data]]` for an empty string, `undefined`, or an array containing falsy values.\n\n- `Meta.userOrGroupExists` must remain an alias of `Meta.slugTaken` and provide the same behavior for scalar and array inputs.\n\n- Every input slug, whether given singly or as an array element, must be normalized to its slug form before lookup, exactly as the existing single-slug path already does, so that a display name such as `John Smith` matches the user whose userslug is `john-smith`. For example `['doesnot exist', 'John Smith']` yields `[false, true]` when a user with display name `John Smith` exists.\n\n- `User.getUidsByUserslugs` must return `null` for each slug that matches no user, and for known slugs each value must be strictly equal (`===`) to what `User.getUidByUserslug` returns for that slug.\n\n## New Interfaces\n- Path: `src/posts/cache.js`\n- Name: `getOrCreate`\n- Type: function\n- Input: `NA`\n- Output: `Cache instance object`\n- Description: Returns the shared post cache instance, creating it on first use.\n\n- Path: `src/posts/cache.js`\n- Name: `reset`\n- Type: function\n- Input: `NA`\n- Output: `void`\n- Description: Clears the post cache when the shared instance exists.\n\n- Path: `src/posts/cache.js`\n- Name: `del`\n- Type: function\n- Input: `cache key, or an array of cache keys`\n- Output: `void`\n- Description: Removes exactly the given cache key or keys from the shared cache when the instance exists, leaving every other entry in place.\n\n- Path: `src/user/index.js`\n- Name: `getUidsByUserslugs`\n- Type: function\n- Input: `userslugs (string array)`\n- Output: `array of uid values`\n- Description: Returns the user ids corresponding to each userslug in order.\n</pr_description>\n\nConstraints:\n\n* Do not reference, look up, or copy existing solutions, external PRs, or online workarounds. The implementation must be entirely your own independent work.",
+        "status": "finished",
+        "summary": "Patch: 7 files (src/controllers/admin/cache.js, src/meta/index.js, src/posts/cache.js, src/posts/parse.js, src/socket.io/admin/cache.js, src/socket.io/admin/plugins.js, src/user/index.js), 6584 bytes."
+      },
+      "errors": [
+        "429: {\"message\":\"The engine is currently overloaded, please try again later\",\"type\":\"engine_overloaded_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4025592, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4016893, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted><ak-<redacted>> request reached organization max RPM: 200, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4017779, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted><ak-<redacted>> request reached organization max RPM: 200, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4016085, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4017597, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4030258, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4033141, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4025383, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Your account org-<redacted> / proj-<redacted> <ak-<redacted>> request reached organization TPM rate limit, current: 4003537, limit: 4000000, see https://platform.moonshot.ai/docs/pricing/limits\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"Organization Rate limit exceeded, please try again after 1 seconds\",\"type\":\"rate_limit_reached_error\"}",
+        "429: {\"message\":\"The engine is currently overloaded, please try again later\",\"type\":\"engine_overloaded_error\"}"
+      ]
+    },
+    {
+      "name": "aggregator",
+      "role": "aggregator",
+      "model": "moonshotai/kimi-k2.7-code",
+      "thinking": "medium",
+      "cwd": "/app",
+      "branch": null,
+      "session_file": "sessions/aggregator/2026-10-30T12-19-51-215Z_01a18cc0-8b2f-7509-86a7-94ccc86958db.jsonl",
+      "usage": {
+        "input": 39179,
+        "output": 17626,
+        "cacheRead": 689664,
+        "cacheWrite": 0,
+        "costUsd": 0.23876020999999997,
+        "llmCalls": 30,
+        "compactions": 0
+      },
+      "assignment": null,
+      "errors": []
+    }
+  ],
+  "forum": {
+    "threads": 2,
+    "posts": 1,
+    "assignments": 4,
+    "refusals": 0,
+    "events": 14
+  },
+  "refusals": [],
+  "evomas": {
+    "topology": "vote",
+    "agents_per_layer": 4,
+    "reserve": 0.15,
+    "layers": [
+      {
+        "role": "worker",
+        "kind": "coder",
+        "stopped": null,
+        "reports": [
+          {
+            "agent": "worker1",
+            "ok": true,
+            "report": "[redacted: 6043 chars]",
+            "patch_bytes": 6043,
+            "files": [
+              "src/controllers/admin/cache.js",
+              "src/meta/index.js",
+              "src/posts/cache.js",
+              "src/posts/parse.js",
+              "src/socket.io/admin/cache.js",
+              "src/user/index.js",
+              "test/socket.io.js"
+            ],
+            "error": null
+          },
+          {
+            "agent": "worker2",
+            "ok": true,
+            "report": "[redacted: 5986 chars]",
+            "patch_bytes": 5986,
+            "files": [
+              "src/controllers/admin/cache.js",
+              "src/meta/index.js",
+              "src/posts/cache.js",
+              "src/posts/parse.js",
+              "src/socket.io/admin/cache.js",
+              "src/user/index.js",
+              "test/socket.io.js"
+            ],
+            "error": null
+          },
+          {
+            "agent": "worker3",
+            "ok": true,
+            "report": "[redacted: 6116 chars]",
+            "patch_bytes": 6116,
+            "files": [
+              "src/controllers/admin/cache.js",
+              "src/meta/index.js",
+              "src/posts/cache.js",
+              "src/posts/parse.js",
+              "src/socket.io/admin/cache.js",
+              "src/user/index.js",
+              "test/socket.io.js"
+            ],
+            "error": null
+          },
+          {
+            "agent": "worker4",
+            "ok": true,
+            "report": "[redacted: 6584 chars]",
+            "patch_bytes": 6584,
+            "files": [
+              "src/controllers/admin/cache.js",
+              "src/meta/index.js",
+              "src/posts/cache.js",
+              "src/posts/parse.js",
+              "src/socket.io/admin/cache.js",
+              "src/socket.io/admin/plugins.js",
+              "src/user/index.js"
+            ],
+            "error": null
+          }
+        ]
+      }
+    ],
+    "aggregator": {
+      "ran": true,
+      "answer_chars": 5329,
+      "error": null,
+      "patch_bytes": 5330,
+      "patch_files": [
+        "src/posts/cache.js",
+        "src/posts/parse.js",
+        "src/controllers/admin/cache.js",
+        "src/socket.io/admin/cache.js",
+        "src/meta/index.js",
+        "src/user/index.js",
+        "test/socket.io.js"
+      ],
+      "apply": {
+        "applied": false,
+        "method": null,
+        "output": "[redacted: 271 chars]"
+      },
+      "same_as": null
+    }
+  },
+  "errors": []
+}

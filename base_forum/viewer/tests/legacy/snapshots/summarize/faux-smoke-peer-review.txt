@@ -1,0 +1,9 @@
+$ python3 <BASE_FORUM>/scripts/summarize.py <FIXTURES>/pier-jobs/faux-smoke-peer-review
+exit 0
+--- stdout
+task        reward  graded_by  reference  cost_usd  agent_minutes  workers  threads  posts  refusals  end_reason        exception
+smoke-task  1.00    pier       -          0.02      0.00           6        4        5      0         peer_review_done  -        
+
+1 trials, 1 graded, 1 passed (100%)
+cost $0.02 total, $0.02 per trial; workers used in 1 of 1 trials
+--- stderr

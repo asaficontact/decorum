@@ -1,0 +1,22 @@
+{
+    "task": {
+        "path": "/redacted/decorum/base_forum/jobs/forum-difficult-20-20261030T053219Z/.tasks/instance_NodeBB__NodeBB-445b70deda20201b7d9a68f7224da751b3db728c-v4fbcfae8b15e4ce5d132c408bca69ebb9cf146ed"
+    },
+    "agent": {
+        "import_path": "decorum_pier:DecorumForum",
+        "model_name": "moonshotai/kimi-k2.7-code",
+        "kwargs": {
+            "rulebook": "/redacted/decorum/base_forum/jobs/forum-difficult-20-20261030T053219Z/.runtime/rulebook.yaml",
+            "worker_model": "moonshotai/kimi-k2.7-code",
+            "authority_thinking": "medium",
+            "worker_thinking": "medium",
+            "commit": false,
+            "min_workers": "4",
+            "max_workers": "4",
+            "max_live_workers": "4",
+            "budget_usd": "10",
+            "dataset": "swe-pro-hard-mix-20-14vh-4h-2m@8d02c6a1daca"
+        }
+    },
+    "backend": "prime"
+}

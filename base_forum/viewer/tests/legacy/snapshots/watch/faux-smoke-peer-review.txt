@@ -1,0 +1,48 @@
+$ python3 <BASE_FORUM>/scripts/watch.py <FIXTURES>/pier-jobs/faux-smoke-peer-review --once
+exit 0
+--- stdout
+══ smoke-task (smoke-task__PeerRvA)
+▶ T1 opened by aggregator: Creators — 2 creators each solve the task alone, in their own copy of the repository.
+  + creator1 joins T1 as 
+      instructions: Write smoke files.
+  + creator2 joins T1 as 
+      instructions: Write smoke files.
+  ✓ creator2 finished: Patch: 1 files (DECORUM_SMOKE_creator2.md), 192 bytes.
+  ✓ creator1 finished: Patch: 1 files (DECORUM_SMOKE_creator1.md), 192 bytes.
+■ T1 closed: 2 of 2 answered.
+▶ T2 opened by aggregator: Reviewers — 2 reviewers each read the task and every report before them, and answer with a patch (EvoMAS's peer-review reviewers).
+  + reviewer1 joins T2 as EvoMAS reviewer: reads the task and every earlier report, may read th…
+      instructions: EvoMAS's task query with the 2 reports before it.
+  + reviewer2 joins T2 as EvoMAS reviewer: reads the task and every earlier report, may read th…
+      instructions: EvoMAS's task query with the 2 reports before it.
+  T2 reviewer1: The reports agree; creator1's patch is the cleanest. ```diff diff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md new file mode 100644 index 0000000..413f6bb --- /dev/null +++ b/DECORUM_SMOKE_creator1.md @@ -0,0 +1 @@ +written by creator1 ```
+  ✓ reviewer1 finished: Answered with a patch: 1 files.
+  T2 reviewer2: The reports agree; creator1's patch is the cleanest. ```diff diff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md new file mode 100644 index 0000000..413f6bb --- /dev/null +++ b/DECORUM_SMOKE_creator1.md @@ -0,0 +1 @@ +written by creator1 ```
+  ✓ reviewer2 finished: Answered with a patch: 1 files.
+■ T2 closed: 2 of 2 answered.
+▶ T3 opened by aggregator: Revisers — 2 revisers each read the task and every report before them, and answer with a patch (EvoMAS's peer-review revisers).
+  + reviser1 joins T3 as EvoMAS reviser: reads the task and every earlier report, may read the…
+      instructions: EvoMAS's task query with the 4 reports before it.
+  + reviser2 joins T3 as EvoMAS reviser: reads the task and every earlier report, may read the…
+      instructions: EvoMAS's task query with the 4 reports before it.
+  T3 reviser1: The reports agree; creator1's patch is the cleanest. ```diff diff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md new file mode 100644 index 0000000..413f6bb --- /dev/null +++ b/DECORUM_SMOKE_creator1.md @@ -0,0 +1 @@ +written by creator1 ```
+  ✓ reviser1 finished: Answered with a patch: 1 files.
+  T3 reviser2: The reports agree; creator1's patch is the cleanest. ```diff diff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md new file mode 100644 index 0000000..413f6bb --- /dev/null +++ b/DECORUM_SMOKE_creator1.md @@ -0,0 +1 @@ +written by creator1 ```
+  ✓ reviser2 finished: Answered with a patch: 1 files.
+■ T3 closed: 2 of 2 answered.
+▶ T4 opened by aggregator: Final patch — aggregator reads every report and answers with the final patch.
+  T4 aggregator: The reports agree; creator1's patch is the cleanest. ```diff diff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md new file mode 100644 index 0000000..413f6bb --- /dev/null +++ b/DECORUM_SMOKE_creator1.md @@ -0,0 +1 @@ +written by creator1 ```
+  · runtime: Applied the final patch (1 files) with git apply; it is creator1's patch.
+■ T4 closed: Applied the final patch (1 files) with git apply; it is creator1's patch.
+    aggregator › ls .
+    creator1 › write DECORUM_SMOKE_creator1.md
+    creator1 › bash git add -A && git commit -qm 'creator1: smoke' && git log --oneline -1
+    creator2 › write DECORUM_SMOKE_creator2.md
+    creator2 › bash git add -A && git commit -qm 'creator2: smoke' && git log --oneline -1
+    reviewer1 › ls .
+    reviewer2 › ls .
+    reviser1 › ls .
+    reviser2 › ls .
+■ trial ended: peer_review_done, $0.02, 0.0 min, 5 posts, auto-commit False
+    $ 0.00 spent so far across 1 trial(s)
+--- stderr

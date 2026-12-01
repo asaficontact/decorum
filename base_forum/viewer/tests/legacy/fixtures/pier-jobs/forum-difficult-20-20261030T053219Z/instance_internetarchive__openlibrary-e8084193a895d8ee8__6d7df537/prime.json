@@ -1,0 +1,54 @@
+{
+    "phase": "finished",
+    "created_at": "2026-10-30T05:32:20.078786+00:00",
+    "started_at": "2026-10-30T06:03:19.330433+00:00",
+    "task_sha256": "9c382526809c6e378b178f48d79bc108028be2b8bb3f94ab9a4608301a44ad29",
+    "sandboxes": {
+        "agent": {
+            "id": "mcs1nvp2cy3vei6cg2lrsh33",
+            "deleted": true,
+            "image": "prime/<redacted>/decorum-b61b80e814c816ce72e79564:v1"
+        },
+        "verifier": {
+            "id": "f7we3rogyzbd45r9nc6kjop2",
+            "deleted": true,
+            "image": "prime/<redacted>/decorum-b61b80e814c816ce72e79564:v1"
+        }
+    },
+    "jobs": {
+        "agent": {
+            "launching": true,
+            "started_at": "2026-10-30T06:08:17.605272+00:00",
+            "deadline": 1793343497.605281,
+            "handle": {
+                "job_id": "4e4be73f",
+                "sandbox_id": "mcs1nvp2cy3vei6cg2lrsh33",
+                "stdout_log_file": "/tmp/job_4e4be73f.stdout.log",
+                "stderr_log_file": "/tmp/job_4e4be73f.stderr.log",
+                "exit_file": "/tmp/job_4e4be73f.exit"
+            },
+            "finished_at": "2026-10-30T06:14:42.992552+00:00",
+            "exit_code": 0
+        },
+        "verifier": {
+            "launching": true,
+            "started_at": "2026-10-30T06:14:53.274317+00:00",
+            "deadline": 1793343893.274323,
+            "handle": {
+                "job_id": "01fe05da",
+                "sandbox_id": "f7we3rogyzbd45r9nc6kjop2",
+                "stdout_log_file": "/tmp/job_01fe05da.stdout.log",
+                "stderr_log_file": "/tmp/job_01fe05da.stderr.log",
+                "exit_file": "/tmp/job_01fe05da.exit"
+            },
+            "finished_at": "2026-10-30T06:14:57.689451+00:00",
+            "exit_code": 0
+        }
+    },
+    "image_preparing": "prime/<redacted>/decorum-b61b80e814c816ce72e79564:v1",
+    "image": "prime/<redacted>/decorum-b61b80e814c816ce72e79564:v1",
+    "base_sha": "8d41b319745228044947e039f629c44a5da08a09",
+    "heartbeat": "2026-10-30T06:14:57.514985+00:00",
+    "patch_sha256": "b148779ce332933230dd5c127cfe2e5c5d61b2b34929438786cd240a94b9f616",
+    "patch_saved": true
+}

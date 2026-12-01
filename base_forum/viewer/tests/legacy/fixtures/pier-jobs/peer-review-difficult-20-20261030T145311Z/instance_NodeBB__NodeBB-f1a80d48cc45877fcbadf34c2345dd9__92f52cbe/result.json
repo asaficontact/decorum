@@ -1,0 +1,42 @@
+{
+    "backend": "prime",
+    "task_name": "instance_NodeBB__NodeBB-f1a80d48cc45877fcbadf34c2345dd9709722c7f-v4fbcfae8b15e4ce5d132c408bca69ebb9cf146ed",
+    "config": {
+        "task": {
+            "path": "/redacted/decorum/base_forum/jobs/peer-review-difficult-20-20261030T145311Z/.tasks/instance_NodeBB__NodeBB-f1a80d48cc45877fcbadf34c2345dd9709722c7f-v4fbcfae8b15e4ce5d132c408bca69ebb9cf146ed"
+        },
+        "agent": {
+            "import_path": "decorum_pier:DecorumPeerReview",
+            "model_name": "moonshotai/kimi-k2.7-code",
+            "kwargs": {
+                "rulebook": "/redacted/decorum/base_forum/jobs/peer-review-difficult-20-20261030T145311Z/.runtime/rulebook.yaml",
+                "worker_model": "moonshotai/kimi-k2.7-code",
+                "authority_thinking": "medium",
+                "worker_thinking": "medium",
+                "commit": false,
+                "max_live_workers": "4",
+                "budget_usd": "10",
+                "workers": "4",
+                "dataset": "swe-pro-hard-mix-20-14vh-4h-2m@8d02c6a1daca"
+            }
+        },
+        "backend": "prime"
+    },
+    "started_at": "2026-10-30T15:29:34.141848+00:00",
+    "finished_at": "2026-10-30T17:08:47.461454+00:00",
+    "agent_execution": {
+        "started_at": "2026-10-30T15:30:48.245389+00:00",
+        "finished_at": "2026-10-30T15:50:09.298Z"
+    },
+    "verifier_result": null,
+    "exception_info": {
+        "exception_type": "AgentExecutionFailure",
+        "exception_message": "Creator3 issued pkill -f \"node.*decorum-work\", killing its own runtime before review and aggregation."
+    },
+    "excluded_from_scoring": false,
+    "classification_correction": {
+        "at": "2026-10-30T17:30:42.606067+00:00",
+        "earlier_metadata": "result-before-cause-correction.json",
+        "evidence": "../signal-source-audit.json"
+    }
+}
