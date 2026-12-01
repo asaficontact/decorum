@@ -112,6 +112,18 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
   so `--resume` re-ran nothing; the harness also passed three infra trials. Spend $0 (the trials were still
   building images). Being fixed on `evolver/resume-fix`; Q-E6-4 is re-run after.
 
+- 2026-12-01: E6 paid tests PASSED on the real M4 kernel (owner-approved, total $8.17 of $17): Q-E6-3 one locked
+  trial (schema 2, valid, reward 1, $0.79; digest renders it; archive accepts it), Q-E6-4 kill mid-trial and resume
+  (3 valid trials, each recorded once, ledger = results, $2.44), Q-E6-5 real cost cap via `<job>/STOP` (exit 3
+  `max_cost`, second trial never launched, $3.16). Found and fixed on the way: trials cut short by our own stop were
+  recorded as finished (resume re-ran nothing); Pier imported `decorum_pier` from the owner's main checkout (old
+  runtime; phase 1 fixed pier-launch, PR #34); harness gaps (weak criteria, $1 cap above one trial, cap across calls,
+  archive check). Measured trial cost so far $0.48–$3.16 (mean about $1.0): input to WE6.5 calibration.
+- 2026-12-01: phase 1 relocked twice before any noise run (owner-approved): `phase1-m6a.1` (a kernel-aborted model
+  call no longer counts as an exhausted retry) and `phase1-m6a.2` (per-call idle timeout 600 s and cap 900 s → the
+  trial ends infra_invalid/model_api). Final kernel_sha256 e577c38e86310e88bb9798026f6c395c730f0e5d69705d6ba9e01791c195a090
+  (lock commit 92159d5); version hashes unchanged. Signature 1 cites it.
+
 ## Decisions made where the docs are silent
 
 1. Import convention for the loop package (above). Recorded in `loop/__init__.py`.
