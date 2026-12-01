@@ -36,6 +36,10 @@
 // file and key when not. `complete` prints the rulebook with every missing key filled from its default, in canonical
 // key order (R-24).
 //
+//   node src/main.ts gate rules | default-check | equivalence | trace ...
+//
+// the kernel's half of decorum/evolver/check.sh (steps 4, 8, 9, 10; gate.ts says what each does). Only check.sh calls it.
+//
 //   node src/main.ts hash kernel | hash version <dir> | hash tree <path>
 //
 // prints one content hash (V-3; contracts/cli.md section 4, hash.ts). It loads no npm package, so it runs in a tree
@@ -65,6 +69,7 @@ const USAGE = `usage: decorum-forum run --version-dir DIR --instruction-file F -
                          (aliases of --set forum.team.min, forum.team.max, forum.team.max_live, limits.usd_per_trial)
        decorum-forum rulebook check --version-dir DIR [--set SECTION.KEY=VALUE]... [--rule-mode ENTRY]...
        decorum-forum rulebook complete --version-dir DIR
+       decorum-forum gate rules|default-check|equivalence|trace ...   (check.sh only; see gate.ts)
        decorum-forum hash kernel | hash version DIR | hash tree PATH`;
 
 /** B-1 aliases: the M3 flag name and its M4 alias name one setting. */
@@ -88,6 +93,7 @@ async function main(argv: string[]): Promise<number> {
 	const [cmd, ...rest] = argv;
 	if (cmd === "hash") return hashMain(rest);
 	if (cmd === "rulebook") return rulebookCommand(rest);
+	if (cmd === "gate") return (await import("./gate.ts")).gateMain(rest);
 	if (cmd !== "run") {
 		process.stderr.write(USAGE + "\n");
 		return cmd === "--help" || cmd === "-h" ? 0 : 2;
