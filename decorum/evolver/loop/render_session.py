@@ -14,11 +14,11 @@ its folder is the workspace root, whose parent is outside the workspace.
 """
 
 if __package__ in (None, ""):  # run as a script: nothing beside this file may shadow the standard library
+    import os  # already loaded at start-up, like sys, so neither can be shadowed; nothing else is imported first
     import sys
-    from pathlib import Path
 
-    _here = Path(__file__).resolve().parent
-    sys.path[:] = [p for p in sys.path if Path(p or ".").resolve() != _here]
+    _here = os.path.dirname(os.path.realpath(__file__))
+    sys.path[:] = [p for p in sys.path if os.path.realpath(p or ".") != _here]
 
 import argparse
 import json

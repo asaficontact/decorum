@@ -52,12 +52,20 @@ CANDIDATES_TABLE_ROWS = 30  # EP-33
 # Small helpers
 
 
+class TraceSchemaError(ValueError):
+    """A trace that is not schema 2 (EP-17): the Evolver runs forum mode only."""
+
+
 def _write_atomic(path: Path, text: str) -> None:
     """EA-10: write `<name>.tmp`, then rename."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _json_text(obj: object) -> str:
@@ -100,7 +108,7 @@ def _mmss(seconds: float | None) -> str:
 
 
 def _cell(value: object) -> str:
-    return str(value).replace("|", "\\|").replace("\n", " ")
+    return str(value).replace("|", "\\|").replace("\r", " ").replace("\n", " ")
 
 
 def _row(cells: Iterable[object]) -> str:
@@ -301,14 +309,55 @@ def _real_dir(path: Path) -> bool:
     return path.is_dir() and not path.is_symlink()
 
 
+_HOOK_COUNTS = ("evaluations", "allow", "refuse", "defer", "notify", "route", "errors")
+_REQUEST_COUNTS = ("opened", "approved", "rejected", "expired", "approved_then_refused")
+_SUMMARY_COUNTS = ("rule_errors", "notifications_dropped", "manager_wakes", "peak_live_members")
+
+
+def _counts(obj: object, keys: Iterable[str]) -> bool:
+    return isinstance(obj, dict) and all(type(obj.get(k)) is int for k in keys)
+
+
+def _task_fits(task: object) -> bool:
+    return (isinstance(task, dict) and all(isinstance(task.get(k), str) for k in ("id", "title", "state"))
+            and isinstance(task.get("depends_on"), list) and "owner" in task and "thread" in task)
+
+
+def _summary_fits(s: object) -> bool:
+    """Whether a parsed `summary.json` is schema 2 with every field the loop reads in the shape it reads it (04
+    section 5; TR-5): the rule counts, validity, rule errors, plan, members, requests, end reason, rulebook. A
+    summary that does not fit is not archived, so no later reader (gates, digest, tables) can fail on it."""
+    try:
+        rulebook = s["rulebook"]
+        return (s["schema_version"] == 2
+                and all(isinstance(s[k], str) for k in ("validity", "rule_mode", "end_reason"))
+                and isinstance(s["version"]["name"], str) and _counts(s, _SUMMARY_COUNTS)
+                and _counts(s["requests"], _REQUEST_COUNTS)
+                and isinstance(rulebook.get("forum", {}), dict)
+                and all(isinstance(t, dict) for t in rulebook.get("thread_types", {}).values())
+                and isinstance(s["plan"]["tasks"], list) and all(_task_fits(t) for t in s["plan"]["tasks"])
+                and isinstance(s["members"], list)
+                and all(isinstance(m, dict) and isinstance(m.get("name"), str) and "role_card" in m
+                        for m in s["members"])
+                and isinstance(s["rules"], dict)
+                and all(isinstance(r, dict) and isinstance(r["by_hook"], dict)
+                        and all(_counts(c, _HOOK_COUNTS) for c in r["by_hook"].values()) for r in s["rules"].values()))
+    except (KeyError, TypeError, AttributeError):
+        return False
+
+
 def _read_trace(trial_dir: Path, prefixes: Mapping[str, str]) -> tuple[str | None, str | None, dict[str, str]]:
     """`summary.json`, `forum.jsonl` and the one `.jsonl` of each `sessions/<agent>/` (TR-6), by a fixed list."""
     summary = _read_trace_file(trial_dir / "summary.json", prefixes)
     if summary is not None:
         try:
-            json.loads(summary)
+            parsed = json.loads(summary)
         except ValueError:
-            log.warning("summary.json does not parse; not copied: %s", trial_dir)
+            parsed = None
+        if isinstance(parsed, dict) and parsed.get("schema_version", 2) != 2:
+            raise TraceSchemaError(f"summary.json is not trace schema 2 (EP-17): {trial_dir}")
+        if not _summary_fits(parsed):
+            log.warning("summary.json is not a schema 2 summary the loop can read; not copied: %s", trial_dir)
             summary = None
     forum = _read_trace_file(trial_dir / "forum.jsonl", prefixes)
     sessions: dict[str, str] = {}
@@ -383,7 +432,7 @@ def _trial_md(record: Mapping, summary: str | None, forum: str | None, sessions:
         return render_trial(record, forum, json.loads(summary), sessions)
     except TraceSchemaError:
         raise
-    except (ValueError, KeyError, TypeError, IndexError) as e:
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError) as e:
         log.warning("the trace does not render (%s: %s); trial.md has the short form: %s", type(e).__name__, e,
                     trial_dir)
         return render_untraced(record, "The trace does not render (see summary.json and forum.jsonl)")
@@ -391,10 +440,6 @@ def _trial_md(record: Mapping, summary: str | None, forum: str | None, sessions:
 
 # --------------------------------------------------------------------------------------------------------------------
 # trial.md (04 section 6)
-
-
-class TraceSchemaError(ValueError):
-    """A trace that is not schema 2 (EP-17): the Evolver runs forum mode only."""
 
 
 def _heading(attempt: Mapping) -> str:
@@ -517,7 +562,8 @@ def _decision_text(e: Mapping, session_lines: Mapping[str, list[str]]) -> str:
         parts.append(f"request {e['request']}")
     lines = session_lines.get(e["member"] or "", [])
     call_id = e.get("tool_call_id")
-    hit = next((i for i, line in enumerate(lines, 1) if call_id and call_id in line), None)
+    quoted = json.dumps(call_id) if call_id else None  # the whole id as a JSON string, never a substring
+    hit = next((i for i, line in enumerate(lines, 1) if quoted and quoted in line), None)
     if hit:
         parts.append(f"sessions/{e['member']}.jsonl:L{hit}")
     return " · ".join(parts)
@@ -563,7 +609,7 @@ def _describe(e: Mapping, requests: dict[str, Mapping], session_lines: Mapping[s
         p = e["post"]
         mentions = f" · mentions {', '.join(p['mentions'])}" if p["mentions"] else ""
         return [f"POST {p['thread']} ({p['kind']}){mentions}",
-                *(f"  > {line}" for line in clip(p["text"], CLIP_POST).split("\n"))]
+                *(f"  > {line}" for line in re.split(r"\r\n|\r|\n", clip(p["text"], CLIP_POST)))]
     if kind == "decision":
         return [_decision_text(e, session_lines)]
     if kind == "notification":
@@ -648,8 +694,9 @@ def render_trial(attempt: Mapping, forum_jsonl: str, summary: Mapping, sessions:
     the copied session files by agent name. Trace schema 2 only (EP-17). Same inputs, same bytes (EP-18)."""
     raw_lines = split_lines(forum_jsonl)
     first = json.loads(raw_lines[0]) if raw_lines else None
-    if (not isinstance(first, dict) or first.get("kind") != "trial_started" or first.get("schema") != 2
-            or summary.get("schema_version") != 2):
+    if not isinstance(first, dict) or first.get("kind") != "trial_started":
+        raise ValueError("forum.jsonl does not start with trial_started")
+    if first.get("schema") != 2 or summary.get("schema_version") != 2:
         raise TraceSchemaError("render_trial accepts trace schema 2 only (EP-17, TR-1)")
     events = sorted(((i, json.loads(line)) for i, line in enumerate(raw_lines, 1) if line.strip()),
                     key=lambda item: item[1]["seq"])
@@ -707,13 +754,15 @@ class Attempt:
         return _read_json(self.folder / "summary.json")
 
     def events(self) -> list[dict]:
-        """The events of `forum.jsonl`; a line that does not parse (a truncated trace) is skipped."""
+        """The events of `forum.jsonl`; a line that does not parse as an event (a truncated trace) is skipped."""
         events = []
         for line in split_lines((self.folder / "forum.jsonl").read_bytes().decode("utf-8", errors="replace")):
             try:
-                events.append(json.loads(line))
+                event = json.loads(line)
             except ValueError:
                 continue
+            if isinstance(event, dict) and isinstance(event.get("kind"), str):
+                events.append(event)
         return events
 
 
@@ -950,13 +999,13 @@ def failure_digest(run_dir: Path, parent_id: str, classes: Mapping[str, str]) ->
     EVOLVE task to the parent's class, as in its `tasks/index.md`."""
     attempts = read_attempts(run_dir / "candidates" / parent_id)
     grouped = _by_task(attempts)
-    traced = {id(a): (a.summary(), a.events()) for a in attempts if a.traced}
+    traced = {a.folder: (a.summary(), a.events()) for a in attempts if a.traced}
     tasks = sorted(_evolve(run_dir)["tasks"], key=lambda t: (CLASSES.index(classes[t]), t))
     rows_a = []
     for task in tasks:
         mine = grouped.get(task, [])
         scored = [a for a in mine if a.data["scored"]]
-        trace = [traced[id(a)] for a in mine if id(a) in traced]
+        trace = [traced[a.folder] for a in mine if a.folder in traced]
         sums: Counter = Counter()
         refusals: Counter = Counter()
         for summary, events in trace:
@@ -977,9 +1026,9 @@ def failure_digest(run_dir: Path, parent_id: str, classes: Mapping[str, str]) ->
     by_outcome: dict[str, Counter] = {"total": Counter(), "in_failed": Counter(), "in_passed": Counter()}
     task_sets: dict[tuple, set] = defaultdict(set)
     for a in attempts:
-        if id(a) not in traced:
+        if a.folder not in traced:
             continue
-        counts = _decisions([traced[id(a)][0]])
+        counts = _decisions([traced[a.folder][0]])
         by_outcome["total"].update(counts)
         if a.data["pass"] is not None:
             by_outcome["in_passed" if a.data["pass"] else "in_failed"].update(counts)
@@ -1057,11 +1106,14 @@ ATTEMPT_FILES = {"attempt.json", "trial.md", "summary.json", "forum.jsonl"}
 
 def check_layout(run_dir: Path) -> list[str]:
     """Every way the run folder departs from the agreed layout, as messages; empty when it matches. Used by the
-    tests and by `evolve.py status`."""
+    tests and by `evolve.py status`. A symbolic link is reported and never followed; a file that does not parse is
+    reported, never raised."""
     entries = _listdir(run_dir)
     problems = [f"{name}: not part of a run folder" for name in entries if name not in RUN_ENTRIES]
     problems += [f"{name}: missing" for name in RUN_REQUIRED if name not in entries]
-    for top, dirs, files in os.walk(run_dir / "candidates"):
+    problems += [f"{name}: a symbolic link" for name in entries if (run_dir / name).is_symlink()]
+    candidates = run_dir / "candidates"
+    for top, dirs, files in os.walk(candidates) if not candidates.is_symlink() else ():
         for name in dirs + files:
             if os.path.islink(os.path.join(top, name)):
                 problems.append(f"{os.path.relpath(os.path.join(top, name), run_dir)}: a symbolic link")
@@ -1072,12 +1124,19 @@ def check_layout(run_dir: Path) -> list[str]:
             evolve = set(state["dataset"]["tasks"])
         except (TypeError, KeyError):
             problems.append("state.json: does not parse or names no dataset.tasks")
-    for cid in _listdir(run_dir / "candidates"):
-        problems += _check_candidate(run_dir / "candidates" / cid, cid, evolve)
+    for cid in _entries(candidates):
+        problems += _check_candidate(candidates / cid, cid, evolve)
     return problems
 
 
+def _entries(path: Path) -> list[str]:
+    """The entries of a folder that is not a symbolic link (a link is reported, never followed)."""
+    return [] if path.is_symlink() else _listdir(path)
+
+
 def _json_or_none(path: Path) -> object:
+    if path.is_symlink():
+        return None
     try:
         return _read_json(path)
     except (OSError, ValueError):
@@ -1086,18 +1145,22 @@ def _json_or_none(path: Path) -> object:
 
 def _check_candidate(cdir: Path, cid: str, evolve: set[str] | None) -> list[str]:
     where = f"candidates/{cid}"
+    if cdir.is_symlink():
+        return []
     if not CANDIDATE_ID.fullmatch(cid) or not cdir.is_dir():
         return [f"{where}: not a candidate folder"]
-    entries = set(_listdir(cdir))
+    entries = set(_entries(cdir))
     allowed = CANDIDATE_ENTRIES - NOT_IN_BASE if cid == "c000" else CANDIDATE_ENTRIES
     problems = [f"{where}/{e}: not part of a candidate folder" for e in sorted(entries - allowed)]
     problems += [f"{where}/{e}: missing" for e in ("version", "meta.json") if e not in entries]
-    if (cdir / "version").is_dir() and set(_listdir(cdir / "version")) != VERSION_ENTRIES:
+    if "meta.json" in entries and not isinstance(_json_or_none(cdir / "meta.json"), dict):
+        problems.append(f"{where}/meta.json: does not parse")
+    if (cdir / "version").is_dir() and set(_entries(cdir / "version")) != VERSION_ENTRIES:
         problems.append(f"{where}/version: entries are not those of a version folder (V-1)")
-    if "stage0" in entries and _listdir(cdir / "stage0") != ["check-result.json"]:
+    if "stage0" in entries and _entries(cdir / "stage0") != ["check-result.json"]:
         problems.append(f"{where}/stage0: holds something other than check-result.json")
     tasks_dir = cdir / "tasks"
-    task_names = [t for t in _listdir(tasks_dir) if t != "index.md"]
+    task_names = [t for t in _entries(tasks_dir) if t != "index.md"]
     if task_names and not (tasks_dir / "index.md").is_file():
         problems.append(f"{where}/tasks/index.md: missing")
     for task in task_names:
@@ -1106,12 +1169,14 @@ def _check_candidate(cdir: Path, cid: str, evolve: set[str] | None) -> list[str]
 
 
 def _check_task(tdir: Path, where: str, cid: str, task: str, evolve: set[str] | None) -> list[str]:
+    if tdir.is_symlink():
+        return []
     if not tdir.is_dir():
         return [f"{where}: not a task folder"]
     problems = [] if evolve is None or task in evolve else [f"{where}: not an EVOLVE task"]
     if not (tdir / "task.md").is_file():
         problems.append(f"{where}/task.md: missing")
-    for name in _listdir(tdir):
+    for name in _entries(tdir):
         m = ATTEMPT_DIR.fullmatch(name)
         if name == "task.md":
             continue
@@ -1123,12 +1188,14 @@ def _check_task(tdir: Path, where: str, cid: str, task: str, evolve: set[str] | 
 
 
 def _check_attempt(adir: Path, where: str, cid: str, task: str, n: int) -> list[str]:
-    entries = set(_listdir(adir))
+    if adir.is_symlink():
+        return []
+    entries = set(_entries(adir))
     problems = [f"{where}/{e}: not part of an attempt folder" for e in sorted(entries - ATTEMPT_FILES - {"sessions"})]
     problems += [f"{where}/{e}: missing" for e in ("attempt.json", "trial.md") if e not in entries]
     if "sessions" in entries and not (adir / "sessions").is_dir():
         problems.append(f"{where}/sessions: not a folder")
-    for name in _listdir(adir / "sessions"):
+    for name in _entries(adir / "sessions"):
         agent = name.removesuffix(".jsonl")
         if name == agent or not AGENT_NAME.fullmatch(agent) or not (adir / "sessions" / name).is_file():
             problems.append(f"{where}/sessions/{name}: not a session file")

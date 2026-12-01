@@ -931,3 +931,112 @@ def test_q_e3_2_fallback_cost_must_be_positive():
     for bad in (0, 0.0, -1.0):
         with pytest.raises(ValueError, match="positive"):
             digest.trial_cost(trial, bad)
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Second review: malformed traces never reach the archive; the checker never follows a link
+
+
+def summary_variants() -> dict[str, str]:
+    good = json.loads((FIXTURES / "trial-decisions/agent/decorum/summary.json").read_text())
+    no_plan = {k: v for k, v in good.items() if k != "plan"}
+    bad_count = json.loads(json.dumps(good))
+    bad_count["rules"]["task.close"]["by_hook"]["task.close"]["refuse"] = "1"
+    return {"no plan": json.dumps(no_plan), "rules a list": json.dumps({**good, "rules": []}),
+            "a JSON list": "[1, 2]", "a count as text": json.dumps(bad_count),
+            "members a dict": json.dumps({**good, "members": {"m1": {}}})}
+
+
+@pytest.mark.parametrize("variant", sorted(summary_variants()))
+def test_q_e3_2_a_summary_the_loop_cannot_read_is_not_archived(variant, tmp_path, run_dir, caplog):
+    """Q-E3-2 (EA-19, EP-17): a summary.json without the shape the loop reads is not copied, the attempt is
+    untraced with the short trial.md, and the digest, the rule-activity table and task_classes.json still build."""
+    trials = copy_trials(tmp_path / "jobs")
+    (trials / "trial-decisions/agent/decorum/summary.json").write_text(summary_variants()[variant])
+    ds = dataset("fixture-2")
+    write_json(run_dir / "state.json", {"kernel_sha256": "0" * 64,
+                                        "dataset": {"name": "fixture-2", "hash": ds.hash, "tasks": list(ds.tasks)}})
+    write_json(run_dir / "candidates/c000/meta.json", meta("c000", "v000-base", None, "flagged"))
+    (folder, *_) = collect(run_dir, "c000", RESULTS, trials, ds, "host/c000/eval/noise-1", "noise")
+    assert not (folder / "summary.json").exists() and (folder / "forum.jsonl").exists()
+    assert (folder / "trial.md").read_text().splitlines()[2] == (
+        "No kernel output: summary.json missing; infra_reason none.")
+    assert "not a schema 2 summary the loop can read" in caplog.text
+    attempts = digest.read_attempts(run_dir / "candidates/c000")
+    assert not next(a for a in attempts if a.folder == folder).traced
+    classes = {TASK_A: "flaky", TASK_B: "unknown"}
+    assert "A. Per task" in digest.failure_digest(run_dir, "c000", classes)
+    digest.write_rule_activity(run_dir, "c000", run_dir / "host/rule-activity.md")
+    assert json.loads(digest.write_task_classes(run_dir, classes, HEALTH).read_text())["passes"] == 1
+
+
+def test_q_e3_2_schema_1_summary_and_empty_forum(tmp_path, run_dir):
+    """Q-E3-2 (EP-17): a schema 1 summary.json is an error that leaves nothing behind; an empty forum.jsonl gets the
+    short trial.md."""
+    trials = copy_trials(tmp_path / "jobs")
+    decorum_dir = trials / "trial-decisions/agent/decorum"
+    ds = dataset("fixture-2")
+    call = digest.Call("host/c000/eval/noise-1", 1, "attempt-1", "0" * 64, "0" * 64, ds, (), 1.5)
+    trial = {**RESULTS["attempts"][0]["trials"][0], "trial_dir": str(decorum_dir)}
+    cdir = run_dir / "candidates/c000"
+    good = (decorum_dir / "summary.json").read_text()
+    (decorum_dir / "summary.json").write_text(good.replace('"schema_version": 2', '"schema_version": 1', 1))
+    with pytest.raises(digest.TraceSchemaError):
+        digest.write_attempt(trial, cdir, "noise", 1, call=call)
+    assert not list(cdir.rglob("attempt-*"))
+    (decorum_dir / "summary.json").write_text(good)
+    (decorum_dir / "forum.jsonl").write_text("")
+    folder = digest.write_attempt(trial, cdir, "noise", 1, call=call)
+    assert (folder / "trial.md").read_text().splitlines()[2].startswith("The trace does not render")
+
+
+def test_q_e3_3_carriage_returns_and_whole_tool_call_ids(tmp_path, run_dir):
+    """Q-E3-3: a CR in a post or a table cell never breaks a line of trial.md; a session pointer matches the whole
+    tool call id, not a longer id that contains it."""
+    trials = copy_trials(tmp_path / "jobs")
+    decorum_dir = trials / "trial-decisions/agent/decorum"
+    forum = decorum_dir / "forum.jsonl"
+    forum.write_text(forum.read_text().replace("[placeholder note to m1]", "one\\rtwo\\r\\nthree"))
+    summary = decorum_dir / "summary.json"
+    summary.write_text(summary.read_text().replace('"Implement the change in alpha"', '"Implement\\rit"'))
+    (session,) = (decorum_dir / "sessions/m2").glob("*.jsonl")
+    session.write_text(session.read_text().replace("[placeholder: thread header and posts]",
+                                                   "close_task_2_1dc639a1_older", 1))
+    (folder, *_) = collect(run_dir, "c000", RESULTS, trials, dataset("fixture-2"), "host/c000/eval/noise-1", "noise")
+    text = (folder / "trial.md").read_text(encoding="utf-8", newline="")
+    assert "\r" not in text and "  > @m1 one\n  > two\n  > three\n" in text and "| K1 | Implement it |" in text
+    assert "close_task_2_1dc639a1_older" in (folder / "sessions/m2.jsonl").read_text()
+    assert "sessions/m2.jsonl:L9" in text
+
+
+def test_write_atomic_leaves_no_tmp_on_failure(tmp_path, monkeypatch):
+    """EA-10: a failed atomic write leaves neither the file nor `<name>.tmp`."""
+    def fail(*_args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(digest.os, "replace", fail)
+    with pytest.raises(OSError):
+        digest._write_atomic(tmp_path / "history.md", "x")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_q_e3_1_layout_checker_never_follows_a_link(synthetic_run, tmp_path):
+    """Q-E3-1: a symbolic link is reported and never descended into (no host file name is listed); a malformed
+    meta.json is a finding."""
+    rebuild(synthetic_run)
+    (synthetic_run / "host/rule-activity.md").unlink()
+    outside = tmp_path / "outside"
+    for name in ("secret-a", "secret-b"):
+        (outside / name).mkdir(parents=True)
+        (outside / name / "passwd").write_text("x")
+    tasks_dir = synthetic_run / "candidates/c001/tasks"
+    os.symlink(outside, tasks_dir / "linked-task")
+    os.symlink(outside, synthetic_run / "candidates/c009")
+    (synthetic_run / "candidates/c002/meta.json").write_text("{")
+    problems = digest.check_layout(synthetic_run)
+    assert sorted(problems) == sorted(["candidates/c001/tasks/linked-task: a symbolic link",
+                                       "candidates/c009: a symbolic link", "candidates/c002/meta.json: does not parse"])
+    assert "secret" not in "".join(problems)
+    shutil.rmtree(synthetic_run / "candidates")
+    os.symlink(outside, synthetic_run / "candidates")
+    assert digest.check_layout(synthetic_run) == ["candidates: a symbolic link"]
