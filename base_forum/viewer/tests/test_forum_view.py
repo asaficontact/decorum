@@ -1683,6 +1683,26 @@ def test_the_chosen_tasks_are_saved_as_a_named_dataset_once(jobs: Path, stores: 
         store.save_dataset({"benchmark": "swebenchpro", "name": "Off", "tasks": ids})
 
 
+def test_save_writes_the_contract_form_when_the_tasks_can_be_described_and_the_older_form_otherwise(
+    jobs: Path, stores: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = fv.Store([jobs])
+    ids = start_body()["tasks"]
+    meta = {t: {"repo": "ansible/ansible", "language": "python", "patch_lines": 3} for t in ids}
+    monkeypatch.setattr(fv.datasets, "compute_task_meta", lambda benchmark, tasks, catalog_dir=None: meta)
+    store.save_dataset({"benchmark": "swebenchpro", "name": "Described pair", "tasks": ids})
+    saved = json.loads((stores / "described-pair.json").read_text())
+    assert saved["schema_version"] == 1 and saved["task_meta"] == meta and re.fullmatch(r"[0-9a-f]{12}", saved["hash"])
+
+    def undescribable(benchmark, tasks, catalog_dir=None):
+        raise fv.datasets.DatasetError("no reference patch (the task folders are fetched by run_baseline.sh)")
+
+    monkeypatch.setattr(fv.datasets, "compute_task_meta", undescribable)
+    store.save_dataset({"benchmark": "swebenchpro", "name": "Plain pair", "tasks": ids})
+    plain = json.loads((stores / "plain-pair.json").read_text())
+    assert "task_meta" not in plain and "schema_version" not in plain and plain["tasks"] == ids
+
+
 def test_a_run_on_a_dataset_sends_the_dataset_not_a_task_list_and_is_listed_with_it(
     jobs: Path, stores: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

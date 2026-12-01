@@ -83,6 +83,8 @@ RUN_SETTINGS = (
     "WORKERS",
     "AGGREGATOR_RESERVE",
     "DATASET",
+    "TASK_IDS",
+    "RULE_MODE",
 )
 FORUM_TOOLS = {
     "open_thread",
@@ -764,6 +766,13 @@ class Store:
         cats = self.catalog()["benchmarks"]
         if key not in cats:
             raise ValueError(f"benchmark must be one of {', '.join(cats)}")
+        # the file of layouts.md section 6 (hash, task_meta) when the task folders are here to describe the tasks;
+        # otherwise the older form, which `datasets.py upgrade` completes before the file is committed
+        try:
+            datasets.compute_task_meta(key, list(body.get("tasks") or []))
+            with_meta = True
+        except (datasets.DatasetError, TypeError):
+            with_meta = False
         with self.lock:
             d = datasets.save_dataset(
                 body.get("name"),
@@ -772,6 +781,7 @@ class Store:
                 body.get("description", ""),
                 body.get("how", ""),
                 known_tasks={t["id"] for t in cats[key]["tasks"]},
+                with_meta=with_meta,
             )
         return {"slug": d["slug"], "ref": datasets.ref_of(d), "name": d["name"], "tasks": len(d["tasks"])}
 

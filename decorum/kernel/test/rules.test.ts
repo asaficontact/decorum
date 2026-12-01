@@ -8,7 +8,7 @@ import { Forum, ForumError } from "../src/forum.ts";
 import { BASE_RULEBOOK, describeRules, loadRulebook, parseRulebook, RulebookError, withBudget } from "../src/rulebook.ts";
 import { tempDir } from "./helpers.ts";
 
-const RULEBOOKS = join(import.meta.dirname, "..", "..", "rulebooks");
+const RULEBOOKS = join(import.meta.dirname, "..", "..", "..", "base_forum", "rulebooks");
 
 test("the shipped base-0 rulebook equals the runtime's default", () => {
 	assert.deepEqual(loadRulebook(join(RULEBOOKS, "base-0.yaml")), BASE_RULEBOOK);
