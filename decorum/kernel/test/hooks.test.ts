@@ -9,13 +9,18 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
 import type { HookName } from "../src/api.ts";
 import { HOOKS } from "../src/api.ts";
 import { MANAGER, RULE_TEXT_MAX_CHARS } from "../src/constants.ts";
 import type { HookObservation } from "../src/hooks.ts";
 import { actorOf, KERNEL_ACTOR, ruleTextChars, threadRef } from "../src/hooks.ts";
-import { baseRule, fakeRuntime, member, rule, team } from "./bus-fixtures.ts";
+import { baseRule, fakeRuntime, member, rule, team , takeFakes, traceProblems } from "./bus-fixtures.ts";
+
+// Every fake trial's trace validates against trace.schema.json and folds to the counters (TR-5, stream D's foldDiffs).
+afterEach(() => {
+	for (const f of takeFakes()) assert.deepEqual(traceProblems(f), []);
+});
 
 /** SHA-256 of decorum/kernel/src/api.ts at the tag phase1-contracts (MC). api.ts is frozen. */
 const API_TS_AT_PHASE1_CONTRACTS = "aa6e68670d47a780c7ffab556da7e6f96de4b208f91ae71d5e873730a5afaf02";

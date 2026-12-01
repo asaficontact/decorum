@@ -4,11 +4,16 @@
 // and never waking, F-24b text_chars, F-13 truncation; the quiescence wake of the manager (N-4), once per episode.
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
 import { MANAGER, NOTIFY_MAX_PER_TRIAL, NOTIFY_MIN_GAP_SEC, RULE_TEXT_MAX_CHARS } from "../src/constants.ts";
 import { checkQuiescence, inboxOf, setWaker, takeInbox, waitFor } from "../src/delivery.ts";
 import { actorOf, ruleTextChars } from "../src/hooks.ts";
-import { type Fake, fakeRuntime, rule, team } from "./bus-fixtures.ts";
+import { type Fake, fakeRuntime, rule, team , takeFakes, traceProblems } from "./bus-fixtures.ts";
+
+// Every fake trial's trace validates against trace.schema.json and folds to the counters (TR-5, stream D's foldDiffs).
+afterEach(() => {
+	for (const f of takeFakes()) assert.deepEqual(traceProblems(f), []);
+});
 
 const tool = (f: Fake, who = "m1") => f.bus.raise("tool.call", { actor: actorOf(who), thread: null, task: null, tool: "read", input: {}, paths: [], mutating: false }, { agent: who, tool: "read" });
 const usage = (f: Fake, who = "m1") => f.bus.raise("usage.update", { actor: actorOf(who), thread: null, task: null, delta_usd: 0.01 }, { agent: who, tool: "usage" });
@@ -47,7 +52,7 @@ test("F-23: per (rule, recipient) at most one notification per NOTIFY_MIN_GAP_SE
 	const chars = f.trace.of("notification").filter((e) => e.rule === "n.tell").reduce((s, e) => s + e.text_chars, 0);
 	assert.equal(f.stats.rules["n.tell"]!.chars, chars);
 	assert.ok(f.trace.of("notification").every((e) => e.text_chars === e.text.length && e.reason === e.text && e.hook === "tool.call" && e.member === "m1"));
-	assert.equal(ruleTextChars(f.rt, "m2"), "call 0".length + "call 60".length, "only notifications that reached it");
+	assert.equal(ruleTextChars(f.rt, "m2"), "call 0".length * 2 + "call 60".length, "every notification event listing it, dropped ones included (the fold of forum.jsonl)");
 });
 
 test("F-23: at most NOTIFY_MAX_PER_TRIAL per (rule, recipient) per trial", async () => {

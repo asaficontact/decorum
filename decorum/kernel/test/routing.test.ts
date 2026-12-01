@@ -3,13 +3,18 @@
 // deliver wins), F-28 requests and outcomes not routable, F-29 the read-permission notice, F-30 threadsForList.
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
 import type { RoutedMessage } from "../src/api.ts";
 import { MANAGER } from "../src/constants.ts";
 import { deliverTo, inboxOf, queueTo, routeMessage, setWaker, takeInbox, threadsForList, waitFor } from "../src/delivery.ts";
 import { actorOf, threadRef } from "../src/hooks.ts";
 import type { Schema2Event } from "../src/trace.ts";
-import { baseRule, type Fake, fakeRuntime, rule, team } from "./bus-fixtures.ts";
+import { baseRule, type Fake, fakeRuntime, rule, team , takeFakes, traceProblems } from "./bus-fixtures.ts";
+
+// Every fake trial's trace validates against trace.schema.json and folds to the counters (TR-5, stream D's foldDiffs).
+afterEach(() => {
+	for (const f of takeFakes()) assert.deepEqual(traceProblems(f), []);
+});
 
 /** Emits a post event in `thread` and routes it; returns the event. */
 function post(f: Fake, thread: string, author: string, text: string): Schema2Event {

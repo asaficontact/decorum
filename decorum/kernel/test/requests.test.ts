@@ -4,13 +4,18 @@
 // trace order of the fixture trial-decisions; F-17 (manager approver only) is in hooks.test.ts.
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
 import type { HookEvents } from "../src/api.ts";
 import { MANAGER } from "../src/constants.ts";
 import { inboxOf } from "../src/delivery.ts";
 import { actorOf, threadRef } from "../src/hooks.ts";
 import { RequestError, requestSentText } from "../src/requests.ts";
-import { baseRule, type Fake, fakeRuntime, rule, team } from "./bus-fixtures.ts";
+import { baseRule, type Fake, fakeRuntime, rule, team , takeFakes, traceProblems } from "./bus-fixtures.ts";
+
+// Every fake trial's trace validates against trace.schema.json and folds to the counters (TR-5, stream D's foldDiffs).
+afterEach(() => {
+	for (const f of takeFakes()) assert.deepEqual(traceProblems(f), []);
+});
 
 const lines = (f: Fake, name: string) => inboxOf(f.rt, name).map((i) => i.line);
 

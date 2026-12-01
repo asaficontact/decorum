@@ -13,7 +13,8 @@ import { Requests } from "../src/requests.ts";
 import { loadRuleFile, loadRuleSource, type SandboxRule } from "../src/sandbox.ts";
 import { ManualScheduler } from "../src/scheduler.ts";
 import type { NewSchema2Event, Schema2Event, TrialStats } from "../src/trace.ts";
-import { emptyStats } from "../src/trace.ts";
+import { emptyStats, foldDiffs } from "../src/trace.ts";
+import { eventProblems } from "./trace-validate.ts";
 import type { ForumRuntime } from "../src/trial.ts";
 
 export const START_MS = Date.parse("2026-12-02T10:00:00.000Z");
@@ -255,7 +256,7 @@ export function fakeRuntime(rules: readonly SandboxRule[], forumValues: { [key: 
 		bus: () => bus,
 	} as unknown as ForumRuntime;
 	const bus = new HookBus(rules, forumHookHost(rt));
-	return {
+	const fake: Fake = {
 		rt,
 		bus,
 		trace,
@@ -277,6 +278,15 @@ export function fakeRuntime(rules: readonly SandboxRule[], forumValues: { [key: 
 			};
 		},
 	};
+	created.push(fake);
+	return fake;
+}
+
+const created: Fake[] = [];
+
+/** The fakes made since the last call (a test file's afterEach checks each one's traceProblems). */
+export function takeFakes(): Fake[] {
+	return created.splice(0, created.length);
 }
 
 /** Adds the manager and members (with agents) to a fake runtime. */
@@ -286,4 +296,21 @@ export function team(f: Fake, ...names: Array<[string, MemberState]>): void {
 		f.members.set(name, member(name, state));
 		if (state !== "unspawned") f.agents.set(name, fakeAgent(name));
 	}
+}
+
+/**
+ * Everything wrong with a fake trial's trace: each event checked against trace.schema.json, and the counters the
+ * summary is built from (rt.stats, requests, members' rule_text_chars) compared with the fold of the events
+ * (stream D's foldDiffs, TR-5). Empty when consistent.
+ */
+export function traceProblems(f: Fake): string[] {
+	// The events stream B writes (a test's hand-made post or task events are not checked); `$defs.event` is a
+	// oneOf, so a bad event lists every branch's complaint: keep only those of its own kind's branch.
+	const own = ["decision", "notification", "routing", "rule_error", "request_opened", "request_closed", "quiescent"];
+	const schema = f.trace.events
+		.filter((e) => own.includes(e.kind))
+		.flatMap((e) => eventProblems(e).filter((p) => !/\/kind (const|enum)|required property '(schema|mode)'/.test(p)).map((p) => `event ${e.seq} ${e.kind}: ${p}`));
+	const members = [...f.members.values()].map((m) => ({ name: m.name, rule_text_chars: m.rule_text_chars }));
+	const summary = { rules: f.stats.rules, rule_errors: f.stats.rule_errors, notifications_dropped: f.stats.notifications_dropped, requests: f.requests.counts(), members };
+	return [...schema, ...foldDiffs(summary as never, f.trace.events)];
 }
