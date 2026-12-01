@@ -5,7 +5,9 @@ fixture trial folder (`trial-decisions/`, or `trial-rule-error/` for a rule erro
 `summary.json`), patches it so the trial, its task and `results.json` agree (as `contracts/cli.md` section 6.1
 says for faux), and rewrites a `results.json` that passes the frozen schema after every trial. It honours
 `--tasks`, `--max-cost-usd`, `--abort-after-invalid`, `--retry-infra` and `--resume` as `cli.md` section 5.4
-defines them, and appends fingerprint lines like the real backend.
+defines them, and appends fingerprint lines like the real backend. It runs `--attempts N` (attempt k of every task
+as job `attempt-<k>`, cli.md 5.4) and records the call's `--mode` and `--rule-mode` entries in `results.json` and
+`summary.json` (cli.md 5.2) and in `calls`, so the VALIDATION and TEST calls of `finalists.py` run on it.
 
 Three ways to run the same class:
 
@@ -64,16 +66,17 @@ class FakeBackend(Backend):
         self._stored: dict[Path, dict] = {}  # memory mode: out -> results
         self._summaries: dict[Path, dict] = {}  # memory mode: out -> {(attempt, task): summary}
         self._runs: dict[Path, int] = {}  # memory mode: out -> runs started
+        self.calls: list[dict] = []  # every launched call: out, mode, rule_modes, attempts, command (for tests)
         self._calls = 0  # memory mode: calls fingerprinted
         self._fixture_summaries: dict[str, dict] = {}
 
     # ------------------------------------------------------------------------------------------ a call
     def _launch(self, req: EvalRequest, on_progress: Progress | None) -> tuple[int | None, bool]:
-        if req.attempts != 1:
-            raise ValueError("the fake backend runs one attempt per task, as every call of the noise run and the "
-                             "rounds does (02 section 6.3)")
+        """One call: attempts 1 to `--attempts` in order (cli.md 5.4: attempt k of every task is one job), each
+        trial written as it finishes; `--resume` keeps what an earlier run finished."""
         knobs = self.scenario.call(req.out)
-        failing = self._run_count(req.out) < knobs.get("fail_runs", 1)
+        run = self._run_count(req.out)
+        failing = run < knobs.get("fail_runs", 1)
         version = read_json(req.version_dir / "manifest.json")["name"]
         version_sha = hashes.hash_version(req.version_dir)
         results = self._load(req.out) if req.resume else None
@@ -81,48 +84,64 @@ class FakeBackend(Backend):
             results = self._skeleton(req, version, version_sha)  # nothing usable to resume: start over
         if results["complete"]:
             return 0, False
-        job = self._start_job(req.out)
+        if self.memory:
+            self._runs[req.out] = run + 1
+        self.calls.append({"out": self._relative(req.out), "mode": req.mode, "rule_modes": dict(req.rule_modes),
+                           "attempts": req.attempts, "concurrency": req.concurrency,
+                           "max_cost_usd": req.max_cost_usd, "resume": req.resume, "command": self.command(req)})
         results["stopped"] = None
         if req.max_cost_usd <= 0 and not results["attempts"]:  # cli.md 5.4: launches no trial
+            self._start_job(req.out, 1, run)
             results["stopped"] = "max_cost"
             self._store(req.out, results)
             return 3, False
-        if not results["attempts"]:
-            results["attempts"].append({"attempt": 1, "job": job, "started_at": utc_now(), "complete": False,
-                                        "trials": []})
-        entry = results["attempts"][0]
-        self._collect_finished(req.out, entry)
         tasks = list(req.tasks) if req.tasks is not None else _dataset_tasks(req.dataset)
-        missing = [t for t in tasks if t not in {trial["task"] for trial in entry["trials"]}]
-        self._store(req.out, results)
         vknobs = self.scenario.version(version, version_sha)
         exit_code = None
-        for i, task in enumerate(missing):
-            if failing and knobs.get("crash_after_trials") is not None and i >= knobs["crash_after_trials"]:
-                exit_code = knobs.get("exit_code", 1)
-                if exit_code == 3:
-                    results["stopped"] = knobs.get("stop", "max_cost")
-                break
-            if results["summary"]["cost_usd"] >= req.max_cost_usd:
-                results["stopped"] = "max_cost"
-                break
-            trial, summary = self._trial(req, knobs, self.scenario.task(vknobs, task), version, version_sha, task,
-                                         job)
-            self._write_trial(req.out, job, trial, summary)
-            self.fault_point(f"trial-written:{self._relative(req.out)}:{len(entry['trials']) + 1}")
-            entry["trials"].append(trial)
-            _summarise(results)
+        ran = 0
+        for k in range(1, req.attempts + 1):
+            entry = next((e for e in results["attempts"] if e["attempt"] == k), None)
+            if entry is not None and entry["complete"]:
+                continue
+            job = self._start_job(req.out, k, run)
+            if entry is None:
+                entry = {"attempt": k, "job": job, "started_at": utc_now(), "complete": False, "trials": []}
+                results["attempts"].append(entry)
+            self._collect_finished(req.out, entry, k)
+            skipped = {t for t in tasks if self._code(knobs, t, k) == "-"}  # no trial at all (outcomes knob)
+            missing = [t for t in tasks if t not in {trial["task"] for trial in entry["trials"]} | skipped]
             self._store(req.out, results)
-            if on_progress is not None:
-                on_progress(req, copy.deepcopy(results))
-            self.fault_point(f"trial:{self._relative(req.out)}:{len(entry['trials'])}")
-            time.sleep(float(knobs.get("trial_sec", 0)))
-            if req.abort_after_invalid is not None and \
-                    results["summary"]["invalid"] + results["summary"]["infra_errors"] > req.abort_after_invalid:
-                results["stopped"] = "too_many_invalid"
+            for task in missing:
+                if failing and knobs.get("crash_after_trials") is not None and ran >= knobs["crash_after_trials"]:
+                    exit_code = knobs.get("exit_code", 1)
+                    if exit_code == 3:
+                        results["stopped"] = knobs.get("stop", "max_cost")
+                    break
+                if results["summary"]["cost_usd"] >= req.max_cost_usd:
+                    results["stopped"] = "max_cost"
+                    break
+                trial, summary = self._trial(req, knobs, self.scenario.task(vknobs, task), version, version_sha,
+                                             task, job, k)
+                self._write_trial(req.out, job, trial, summary, k)
+                self.fault_point(f"trial-written:{self._relative(req.out)}:{len(entry['trials']) + 1}")
+                entry["trials"].append(trial)
+                ran += 1
+                _summarise(results)
+                self._store(req.out, results)
+                if on_progress is not None:
+                    on_progress(req, copy.deepcopy(results))
+                self.fault_point(f"trial:{self._relative(req.out)}:{len(entry['trials'])}")
+                time.sleep(float(knobs.get("trial_sec", 0)))
+                if req.abort_after_invalid is not None and \
+                        results["summary"]["invalid"] + results["summary"]["infra_errors"] > req.abort_after_invalid:
+                    results["stopped"] = "too_many_invalid"
+                    break
+            entry["complete"] = {trial["task"] for trial in entry["trials"]} | skipped >= set(tasks)
+            if results["stopped"] or exit_code is not None:
                 break
-        entry["complete"] = {trial["task"] for trial in entry["trials"]} >= set(tasks)
-        results["complete"] = results["stopped"] is None and exit_code is None and entry["complete"]
+        done = {e["attempt"] for e in results["attempts"] if e["complete"]}
+        results["complete"] = results["stopped"] is None and exit_code is None and \
+            done >= set(range(1, req.attempts + 1))
         _summarise(results)
         self._store(req.out, results)
         if failing and knobs.get("bad_results"):
@@ -131,21 +150,37 @@ class FakeBackend(Backend):
             return exit_code, False
         return (3 if results["stopped"] else 0), False
 
+    @staticmethod
+    def _code(call: dict, task: str, attempt: int) -> str | None:
+        """The `outcomes` knob of a call: task (or "*") -> one character per attempt, `1` pass, `0` fail, `E` rule
+        error, `I` infra error (not scored), `-` no trial; the last character repeats. None when not scripted."""
+        table = call.get("outcomes") or {}
+        pattern = table.get(task, table.get("*"))
+        if not pattern:
+            return None
+        return pattern[attempt - 1] if attempt <= len(pattern) else pattern[-1]
+
     def _trial(self, req: EvalRequest, call: dict, task_knobs: dict, version: str, version_sha: str, task: str,
-               job: str) -> tuple[dict, dict | None]:
+               job: str, attempt: int = 1) -> tuple[dict, dict | None]:
         n = call_number(req.out)
-        rule_error = [task, 1] in (call.get("rule_error_on") or [])
-        infra_times = next((times for t, a, times in call.get("infra_error_on") or [] if (t, a) == (task, 1)), 0)
+        code = self._code(call, task, attempt)
+        rule_error = [task, attempt] in (call.get("rule_error_on") or []) or code == "E"
+        infra_times = next((times for t, a, times in call.get("infra_error_on") or [] if (t, a) == (task, attempt)),
+                           0)
+        if code == "I":
+            infra_times = self.retry_infra + 1
         runs = 1 if rule_error else min(infra_times, self.retry_infra) + 1  # a rule error is never re-run
         infra = not rule_error and infra_times >= runs
         rewards = task_knobs.get("rewards") or []
-        if n <= len(rewards):
+        if code in ("0", "1"):
+            reward = int(code)
+        elif n <= len(rewards):
             reward = int(rewards[n - 1])
         else:
-            draw = random.Random(f"{self.scenario.seed}|{version_sha}|{task}|{req.out.name}|1").random()
+            draw = random.Random(f"{self.scenario.seed}|{version_sha}|{task}|{req.out.name}|{attempt}").random()
             reward = int(draw < float(task_knobs.get("p_pass", 1.0)))
         per_run = float(task_knobs.get("cost_usd", self.scenario.cost_usd))
-        cost = None if [task, 1] in (call.get("zero_cost_on") or []) else round(per_run * runs, 4)
+        cost = None if [task, attempt] in (call.get("zero_cost_on") or []) else round(per_run * runs, 4)
         grade = "faux" if self.label == "faux" else "verifier"
         trial = {"task": task, "trial_dir": self._trial_dir(req.out, job, task), "reward": reward, "outcome": "passed",
                  "valid": True, "validity": "valid", "infra_reason": None, "infra_retries": runs - 1,
@@ -164,36 +199,43 @@ class FakeBackend(Backend):
         summary["version"].update(name=version, sha256=version_sha)
         summary["kernel"]["sha256"] = self.kernel_sha256
         summary["cost_usd"] = cost
-        for activation in _activations(task_knobs.get("activation"), call, task, n):
+        rule_mode, rule_modes = _rule_mode(req)
+        summary.update(mode=req.mode, rule_mode=rule_mode, rule_modes=rule_modes)
+        for activation in _activations(task_knobs.get("activation"), call, task, n, attempt):
             _activate(summary, activation)
         return trial, summary
 
     # ------------------------------------------------------------------------------- files or memory
     def _skeleton(self, req: EvalRequest, version: str, version_sha: str) -> dict:
         dataset = json.loads(req.dataset.read_text(encoding="utf-8"))
+        models = dict(self.scenario.call(req.out).get("models") or MODELS)  # the call knob `models` overrides
+        if req.mode != "forum":
+            models["member"] = None  # cli.md 5.7: null only in --mode single
         results = {"schema_version": 1, "complete": False, "stopped": None, "unlocked": False, "version": version,
                    "version_sha256": version_sha, "kernel_sha256": self.kernel_sha256,
                    "dataset": f"{req.dataset.stem}@{dataset['hash']}",
-                   "tasks_requested": list(req.tasks) if req.tasks is not None else None, "mode": "forum",
-                   "rule_mode": "enforce", "rule_modes": {}, "backend": self.label, "concurrency": req.concurrency,
-                   "models": dict(MODELS), "thinking": dict(THINKING), "attempts": []}
+                   "tasks_requested": list(req.tasks) if req.tasks is not None else None, "mode": req.mode,
+                   "rule_mode": _rule_mode(req)[0], "rule_modes": _rule_mode(req)[1], "backend": self.label,
+                   "concurrency": req.concurrency, "models": models, "thinking": dict(THINKING), "attempts": []}
         _summarise(results)
         return results
 
     def _run_count(self, out: Path) -> int:
+        """Runs of a call started so far. On disk: from the job names, `attempt-<k>` in the first run and
+        `attempt-<k>-resume-<r>` in run r (cli.md 5.4)."""
         if self.memory:
             return self._runs.get(out, 0)
         jobs = out / "jobs"
-        return len([p for p in jobs.iterdir() if p.is_dir()]) if jobs.is_dir() else 0
+        names = [p.name for p in jobs.iterdir() if p.is_dir()] if jobs.is_dir() else []
+        if not names:
+            return 0
+        return 1 + max(int(n.rsplit("-resume-", 1)[1]) if "-resume-" in n else 0 for n in names)
 
-    def _start_job(self, out: Path) -> str:
-        """The job of this run, named as `cli.md` 5.4 says: `attempt-1`, then `attempt-1-resume-<r>`."""
-        count = self._run_count(out)
-        job = "attempt-1" if count == 0 else f"attempt-1-resume-{count}"
-        if self.memory:
-            self._runs[out] = count + 1
-        else:
-            (out / "jobs" / job).mkdir(parents=True)
+    def _start_job(self, out: Path, attempt: int = 1, run: int = 0) -> str:
+        """The job of attempt `attempt` in run `run`: `attempt-<k>`, then `attempt-<k>-resume-<r>` (cli.md 5.4)."""
+        job = f"attempt-{attempt}" if run == 0 else f"attempt-{attempt}-resume-{run}"
+        if not self.memory:
+            (out / "jobs" / job).mkdir(parents=True, exist_ok=True)
         return job
 
     def _load(self, out: Path) -> dict | None:
@@ -216,7 +258,7 @@ class FakeBackend(Backend):
         suffix = hashlib.sha256(f"{out}|{job}|{task}".encode()).hexdigest()[:7]
         return str(out / "jobs" / job / f"{task[:32]}__{suffix}" / "agent" / "decorum")
 
-    def _collect_finished(self, out: Path, entry: dict) -> None:
+    def _collect_finished(self, out: Path, entry: dict, attempt: int = 1) -> None:
         """`cli.md` 5.4: a resume first takes every trial that finished in an earlier job but is not yet in
         `results.json` (a kill between a trial's end and the rewrite), so no finished trial runs again."""
         if self.memory:
@@ -225,18 +267,21 @@ class FakeBackend(Backend):
             shutil.rmtree(partial)
         known = {trial["task"] for trial in entry["trials"]}
         for record in sorted((out / "jobs").glob(f"*/*/{FINISHED}")):
+            job = record.parent.parent.name
+            if job != f"attempt-{attempt}" and not job.startswith(f"attempt-{attempt}-resume-"):
+                continue
             trial = read_json(record)
             if trial["task"] not in known:
                 entry["trials"].append(trial)
                 known.add(trial["task"])
 
-    def _write_trial(self, out: Path, job: str, trial: dict, summary: dict | None) -> None:
+    def _write_trial(self, out: Path, job: str, trial: dict, summary: dict | None, attempt: int = 1) -> None:
         """A trial folder laid out as `contracts/layouts.md` section 8, patched as `cli.md` section 6.1 says,
         built under a hidden name and renamed into place whole, with the trial's results entry beside it
         (`FINISHED`, a backend-specific file, layouts.md 8.3) for a later resume to find."""
         if self.memory:
             if summary is not None:
-                self._summaries.setdefault(out, {})[(1, trial["task"])] = summary
+                self._summaries.setdefault(out, {})[(attempt, trial["task"])] = summary
             return
         final = Path(trial["trial_dir"]).parents[1]
         folder = final.with_name(f".{final.name}.tmp")
@@ -273,6 +318,8 @@ class FakeBackend(Backend):
             results = {"schema_version": 1, "complete": True}
         elif how == "wrong_hash":
             results["version_sha256"] = "0" * 64
+        elif how == "unlocked":
+            results["unlocked"] = True
         else:
             raise ValueError(f"unknown bad_results {how!r}")
         if results is not None:
@@ -368,18 +415,32 @@ class FakeBackend(Backend):
             os.kill(os.getpid(), signal.SIGKILL)
 
 
+def _rule_mode(req: EvalRequest) -> tuple[str, dict]:
+    """`rule_mode` and the `rule_modes` map of `results.json` and `summary.json` for the call's `--rule-mode`
+    entries (cli.md 5.2): `enforce` and {}; `describe_only` with every rule key of the version; `per_rule` with
+    exactly the given keys."""
+    modes = dict(req.rule_modes)
+    if modes.get("all", "enforce") == "enforce" and all(v == "enforce" for v in modes.values()):
+        return "enforce", {}
+    if modes.get("all") == "describe_only":
+        rules = req.version_dir / "rules"
+        keys = sorted(p.name[:-3] for p in rules.glob("*.ts") if not p.name.endswith(".test.ts"))
+        return "describe_only", {k: "describe_only" for k in keys}
+    return "per_rule", {k: v for k, v in modes.items() if k != "all"}
+
+
 def _dataset_tasks(dataset: Path) -> list[str]:
     return json.loads(dataset.read_text(encoding="utf-8"))["tasks"]
 
 
-def _activations(task_knob: dict | list | None, call: dict, task: str, n: int) -> list[dict]:
+def _activations(task_knob: dict | list | None, call: dict, task: str, n: int, attempt: int = 1) -> list[dict]:
     """The activation overrides of one trial (02 section 6.5: per version, task and attempt). A version or task
     `activation` is one override for every trial, or a list with one entry (or null) per call `<stage>-<n>`; a
     call's `activation_on: [[task, attempt index, {rule, hook, effect, count}]]` is applied after it."""
     if isinstance(task_knob, list):
         task_knob = task_knob[n - 1] if n <= len(task_knob) else None
     found = [task_knob] if task_knob else []
-    return found + [a for t, i, a in call.get("activation_on") or [] if (t, i) == (task, 1)]
+    return found + [a for t, i, a in call.get("activation_on") or [] if (t, i) == (task, attempt)]
 
 
 def _activate(summary: dict, activation: dict) -> None:
@@ -459,7 +520,9 @@ def cli_request(args: argparse.Namespace, out: Path, tasks: tuple[str, ...] | No
                        bucket=out.name.rsplit("-", 1)[0], candidate=out.parent.parent.name,
                        concurrency=args.concurrency, max_cost_usd=args.max_cost_usd,
                        version_sha256=hashes.hash_version(Path(args.version)), tasks=tasks,
-                       abort_after_invalid=args.abort_after_invalid, attempts=args.attempts, resume=args.resume)
+                       abort_after_invalid=args.abort_after_invalid, attempts=args.attempts, resume=args.resume,
+                       mode=args.mode,
+                       rule_modes=tuple(tuple(e.split("=", 1)) for e in args.rule_mode) or (("all", "enforce"),))
 
 
 if __name__ == "__main__":

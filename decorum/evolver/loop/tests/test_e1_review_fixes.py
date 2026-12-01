@@ -264,7 +264,8 @@ def test_q_e1_7_subprocess_mode_names_bucket_and_candidate(tmp_path):
     folder `host/<candidate>/eval/<bucket>-<n>`."""
     args = argparse.Namespace(version=str(FIXTURES / "v900-fixture"),
                               dataset=str(LOOP_FIXTURES / "datasets/fixture-2.json"), concurrency=1,
-                              max_cost_usd=8.0, abort_after_invalid=None, attempts=1, resume=False)
+                              max_cost_usd=8.0, abort_after_invalid=None, attempts=1, resume=False,
+                              mode="forum", rule_mode=[])
     req = fake_backend.cli_request(args, tmp_path / "host" / "c004" / "eval" / "parent_rerun-1", None)
     assert (req.bucket, req.candidate) == ("parent_rerun", "c004")
 
