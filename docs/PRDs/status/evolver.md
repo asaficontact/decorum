@@ -86,6 +86,14 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
 - 2026-12-01: phase 1 pasted the guide text (three blocks and corrections C-1 to C-10) into `phase1/m4` (dc6031e);
   their gate suite with the documentation test passes.
 
+- 2026-12-01: E6 free part prepared on `evolver/e6-prep` (no paid run). `loop/hashes.py` takes every hash from
+  `main.ts hash` when the tree has it (detected; node from `DECORUM_NODE` or PATH, 22.18+), else the reference;
+  `test_e6_hashes.py` compares the two. Faux runs the kernel's `--faux smoke` scripted trial with the version, mode
+  and rule mode once the kernel has it (detected; `DECORUM_FAUX_TRIAL=kernel|fixture` forces one). Rewards-file
+  builder mirroring a fake scenario (`loop/fake/rewards.py`), Q-E6-6 parity (free on the fixture replay,
+  `needs_m4` on the kernel), Q-E6-2 (`needs_m4`), `loop/calibrate.py` (WE6.5), Q-E6-3/4/5 commands in
+  `tests/paid/run.py`.
+
 ## Decisions made where the docs are silent
 
 1. Import convention for the loop package (above). Recorded in `loop/__init__.py`.
@@ -113,6 +121,13 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
 14. A finished call found on resume (rounds, noise, finalists, test) is charged exactly once; `audit` checks every
    `results.json` of the run against the ledger.
 15. Returned model ids that are a subset of the baseline and of what the call requested are not a model change.
+16. Faux on the kernel's scripted trial (E6): only a valid rewards entry runs the kernel; `"rule_error"` stays
+   the fixture's rule error and an infra entry has no summary (cli.md 6.2 unchanged). The faux cost and the call's
+   models are written into the scripted trial's summary, and its sessions' `faux/*` model ids are relabelled with
+   the call's models, so the hold `model_changed` reads the same ids from scripted trials and fixture copies.
+17. Fake backend: an activation override applies to valid trials only (as faux, cli.md 6.2); a fake patch quotes a
+   rulebook value YAML 1.1 reads as a non-string (`"off"`), as the real kernel requires.
+18. Hash speed: within one process the kernel's answer is remembered per content, keyed by the reference hash.
 9. Isolation: host-side git always uses a host-owned git dir outside the workspace; any nested `.git` in the child
    is a G0.2 finding; `container_open_net` fails closed and is refused for paid rounds until a real-CLI check shows
    the CLI sandbox starts inside the container. Paid rounds need `container`.
