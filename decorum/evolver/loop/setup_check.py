@@ -691,8 +691,9 @@ def part_c(ctx, ceiling: float | None) -> tuple[list[dict], dict]:
         copy_dir = where / "version" / name
         shutil.rmtree(copy_dir, ignore_errors=True)
         shutil.copytree(version, copy_dir)
-        parent = tree / "decorum" / "versions" / read_json(version / "manifest.json").get("parent", DRY_RUN_PARENT)
-        gate = _gate(ctx, where / "check", version, name, parent if parent.is_dir() else None)
+        parent_name = read_json(version / "manifest.json").get("parent")
+        parent = tree / "decorum" / "versions" / parent_name if parent_name else None
+        gate = _gate(ctx, where / "check", version, name, parent if parent and parent.is_dir() else None)
         checks.append(_check(f"{name}: check.sh exits 0", gate.exit_code == 0, f"exit {gate.exit_code}"))
         if gate.exit_code != 0:
             continue

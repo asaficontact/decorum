@@ -7,8 +7,10 @@ from __future__ import annotations
 import json
 import shutil
 import tempfile
+from pathlib import Path
 
 import pytest
+import yaml
 
 from e1_support import Env, config
 from e7_support import cli, dry_run_text, gate_scripts, record, setup_env, tag
@@ -175,3 +177,58 @@ def test_without_part_runs_a_then_stops_at_the_first_failure(tmp_path, monkeypat
     assert _record(env)["parts"]["a"]["passed"] is True and "b1" not in _record(env)["parts"]
     assert "part (b1) cannot start" in capsys.readouterr().err
     assert json.loads((env.run_dir / order_gate.SETUP_RECORD).read_text())["history"][0]["part"] == "a"
+
+
+def _proc(env: Env, *args: str, scen: dict | None = None):
+    """`setup-check` as a subprocess (so a fault point can kill it), through the test command line."""
+    import os
+    import subprocess
+    import sys
+
+    from e1_support import SCENARIO_ENV, SWEPRO_DIR, write_yaml
+
+    path = env.scenario_path if scen is None else write_yaml(env.root / "scenarios" / "once.yaml", scen)
+    here = Path(__file__).resolve().parent
+    code = (f"import sys; sys.path[:0] = [{str(here)!r}, {str(here.parents[1])!r}]; "
+            "from e7_support import main; sys.exit(main(sys.argv[1:]))")
+    return subprocess.run([sys.executable, "-c", code, args[0], "--run", str(env.run_dir), *args[1:]],
+                          capture_output=True, text=True, cwd=env.root,
+                          env={**os.environ, SCENARIO_ENV: str(path), "SWEPRO_DIR": SWEPRO_DIR,
+                               "PYTHONDONTWRITEBYTECODE": "1"})
+
+
+def test_b2_on_the_fakes_noise_one_round_kill_during_the_canary(tmp_path, monkeypatch):
+    """(b2) end to end on the fakes: the 2-pass noise run on setup-3 (its always_tasks health check cannot hold on 3
+    tasks: that hold alone is released with a logged reason), one round with no fresh pass, the host killed during
+    the canary call and the same command resuming it with --resume; every (b2) check the host reads passes."""
+    env = setup_env(tmp_path, monkeypatch)
+    _ready(env)
+    record(env.tree, "b1")
+    scen = yaml.safe_load(env.scenario_path.read_text())
+    killed = _proc(env, "setup-check", "--part", "b2", scen={**scen, "kill_host_at": "trial:host/c001/eval/canary-1:1"})
+    assert killed.returncode == -9, killed.stderr
+    done = _proc(env, "setup-check", "--part", "b2")
+    assert done.returncode == evolve.OK, done.stdout + done.stderr
+    entry = _record(env)["parts"]["b2"]
+    assert entry["passed"] is True, [c for c in entry["checks"] if not c["pass"]]
+    assert env.decision("c001")["outcome"] == "flagged" and env.meta("c001")["fresh"]["state"] == "none"
+    released = env.state()["holds_released"]
+    assert [h["reason"] for h in released] == ["noise_health"] and "always_tasks" in released[0]["release_reason"]
+    assert env.state()["hold"] is None and env.spend()["total_usd"] <= 60
+
+
+def test_c_on_the_fakes_runs_each_comparison_canary(tmp_path, monkeypatch):
+    """(c) on the fakes: check.sh and one 3-task canary call per comparison rulebook, charged beside the cap as
+    `<rulebook>:canary:1`; the record holds each rulebook's hash version."""
+    from loop import hashes
+
+    env = setup_env(tmp_path, monkeypatch)
+    _ready(env)
+    hand = env.tree / "decorum" / "versions" / "c-hand"
+    shutil.copytree(env.tree / "decorum" / "versions" / "v000-base", hand)
+    assert cli(env, "setup-check", "--part", "c") == evolve.OK
+    entry = _record(env)["parts"]["c"]
+    assert entry["passed"] is True and entry["hash_version"] == {"c-hand": hashes.hash_version(hand)}
+    assert [e["id"] for e in env.spend()["entries"]] == ["c-hand:canary:1"]
+    results = read_json(env.run_dir / "host" / "comparison" / "c-hand" / "canary-1" / "results.json")
+    assert len(results["attempts"][0]["trials"]) == 3
