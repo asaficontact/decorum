@@ -1,0 +1,427 @@
+"""`FakeBackend`: the one fake backend (02 section 6.5; 06 WE1.4).
+
+It implements `Backend` inside the host process, with no Docker and no model. Per trial it copies a contract
+fixture trial folder (`trial-decisions/`, or `trial-rule-error/` for a rule error; an infra error has no
+`summary.json`), patches it so the trial, its task and `results.json` agree (as `contracts/cli.md` section 6.1
+says for faux), and rewrites a `results.json` that passes the frozen schema after every trial. It honours
+`--tasks`, `--max-cost-usd`, `--abort-after-invalid`, `--retry-infra` and `--resume` as `cli.md` section 5.4
+defines them, and appends fingerprint lines like the real backend.
+
+Three ways to run the same class:
+
+- file mode (the loop tests): `FakeBackend(scenario, run_dir, ...)`;
+- memory mode (the acceptance simulation): `FakeBackend(scenario, None, memory=True, ...)` writes no file at all;
+  `EvalResult.results` is the would-be `results.json` and `EvalResult.summaries` holds each trial's
+  `summary.json` by (attempt, task);
+- subprocess mode: `python -m loop.fake.backend <version> <dataset> [evaluate.sh flags]` behaves as
+  `evaluate.sh` does on the command line (exit codes, `--out`, `--dry-run`), so `EvaluateShBackend` and its
+  process-group timeout can be tested on it. It reads the scenario from `DECORUM_FAKE_SCENARIO` and the kernel
+  hash from `DECORUM_FAKE_KERNEL_SHA256`. Only this mode honours `hang_sec`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import hashlib
+import json
+import os
+import random
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from loop import hashes
+from loop.archive import call_number, read_json, utc_now, write_json_atomic
+from loop.backend import Backend, CheckResult, EvalRequest, EvalResult, Progress, check_results
+from loop.fake.scenario import Scenario
+
+EVOLVER = Path(__file__).resolve().parents[2]
+FIXTURES = EVOLVER / "contracts" / "fixtures"
+MODELS = {"manager": "moonshotai/kimi-k3", "member": "moonshotai/kimi-k2.7-code"}
+THINKING = {"manager": "max", "member": "high"}
+DURATION_SEC = 570.0
+KERNEL_ENV = "DECORUM_FAKE_KERNEL_SHA256"
+
+
+class FakeBackend(Backend):
+    takes_lock = False  # faux and fake calls take no host lock (EA-28)
+
+    def __init__(self, scenario: Scenario, run_dir: Path | None, *, memory: bool = False, kernel_sha256: str,
+                 harness_commit: str = "", retry_infra: int = 1, concurrency_total: int = 5,
+                 lock_path: str = "~/.decorum/evaluate.lock"):
+        super().__init__(None if memory else run_dir, label=scenario.label, kernel_sha256=kernel_sha256,
+                         harness_commit=harness_commit, retry_infra=retry_infra,
+                         concurrency_total=concurrency_total, lock_path=lock_path,
+                         evaluate_sh=EVOLVER / "evaluate.sh")
+        self.scenario = scenario
+        self.memory = memory
+        self.check_calls: list[dict] = []  # the fake gate records each call, `--workspace` included (02 6.5)
+        self._stored: dict[Path, dict] = {}  # memory mode: out -> results
+        self._summaries: dict[Path, dict] = {}  # memory mode: out -> {(attempt, task): summary}
+        self._runs: dict[Path, int] = {}  # memory mode: out -> runs started
+        self._calls = 0  # memory mode: calls fingerprinted
+        self._fixture_summaries: dict[str, dict] = {}
+
+    # ------------------------------------------------------------------------------------------ a call
+    def _launch(self, req: EvalRequest, on_progress: Progress | None) -> tuple[int | None, bool]:
+        if req.attempts != 1:
+            raise ValueError("the fake backend runs one attempt per task, as every call of the noise run and the "
+                             "rounds does (02 section 6.3)")
+        knobs = self.scenario.call(req.out)
+        failing = self._run_count(req.out) < knobs.get("fail_runs", 1)
+        version = read_json(req.version_dir / "manifest.json")["name"]
+        version_sha = hashes.hash_version(req.version_dir)
+        results = self._load(req.out) if req.resume else None
+        if results is None or check_results(results) or results["version_sha256"] != version_sha:
+            results = self._skeleton(req, version, version_sha)  # nothing usable to resume: start over
+        if results["complete"]:
+            return 0, False
+        job = self._start_job(req.out)
+        results["stopped"] = None
+        if req.max_cost_usd <= 0 and not results["attempts"]:  # cli.md 5.4: launches no trial
+            results["stopped"] = "max_cost"
+            self._store(req.out, results)
+            return 3, False
+        if not results["attempts"]:
+            results["attempts"].append({"attempt": 1, "job": job, "started_at": utc_now(), "complete": False,
+                                        "trials": []})
+        entry = results["attempts"][0]
+        tasks = list(req.tasks) if req.tasks is not None else _dataset_tasks(req.dataset)
+        missing = [t for t in tasks if t not in {trial["task"] for trial in entry["trials"]}]
+        self._store(req.out, results)
+        vknobs = self.scenario.version(version, version_sha)
+        exit_code = None
+        for i, task in enumerate(missing):
+            if failing and knobs.get("crash_after_trials") is not None and i >= knobs["crash_after_trials"]:
+                exit_code = knobs.get("exit_code", 1)
+                if exit_code == 3:
+                    results["stopped"] = knobs.get("stop", "max_cost")
+                break
+            if results["summary"]["cost_usd"] >= req.max_cost_usd:
+                results["stopped"] = "max_cost"
+                break
+            trial, summary = self._trial(req, knobs, self.scenario.task(vknobs, task), version, version_sha, task,
+                                         job)
+            entry["trials"].append(trial)
+            _summarise(results)
+            self._write_trial(req.out, job, trial, summary)
+            self._store(req.out, results)
+            if on_progress is not None:
+                on_progress(req, copy.deepcopy(results))
+            self.fault_point(f"trial:{self._relative(req.out)}:{len(entry['trials'])}")
+            time.sleep(float(knobs.get("trial_sec", 0)))
+            if req.abort_after_invalid is not None and \
+                    results["summary"]["invalid"] + results["summary"]["infra_errors"] > req.abort_after_invalid:
+                results["stopped"] = "too_many_invalid"
+                break
+        entry["complete"] = {trial["task"] for trial in entry["trials"]} >= set(tasks)
+        results["complete"] = results["stopped"] is None and exit_code is None and entry["complete"]
+        _summarise(results)
+        self._store(req.out, results)
+        if failing and knobs.get("bad_results"):
+            self._spoil(req.out, knobs["bad_results"])
+        if exit_code is not None:
+            return exit_code, False
+        return (3 if results["stopped"] else 0), False
+
+    def _trial(self, req: EvalRequest, call: dict, task_knobs: dict, version: str, version_sha: str, task: str,
+               job: str) -> tuple[dict, dict | None]:
+        n = call_number(req.out)
+        rule_error = [task, 1] in (call.get("rule_error_on") or [])
+        infra_times = next((times for t, a, times in call.get("infra_error_on") or [] if (t, a) == (task, 1)), 0)
+        runs = 1 if rule_error else min(infra_times, self.retry_infra) + 1  # a rule error is never re-run
+        infra = not rule_error and infra_times >= runs
+        rewards = task_knobs.get("rewards") or []
+        if n <= len(rewards):
+            reward = int(rewards[n - 1])
+        else:
+            draw = random.Random(f"{self.scenario.seed}|{version_sha}|{task}|{req.out.name}|1").random()
+            reward = int(draw < float(task_knobs.get("p_pass", 1.0)))
+        per_run = float(task_knobs.get("cost_usd", self.scenario.cost_usd))
+        cost = None if [task, 1] in (call.get("zero_cost_on") or []) else round(per_run * runs, 4)
+        grade = "faux" if self.label == "faux" else "verifier"
+        trial = {"task": task, "trial_dir": self._trial_dir(req.out, job, task), "reward": reward, "outcome": "passed",
+                 "valid": True, "validity": "valid", "infra_reason": None, "infra_retries": runs - 1,
+                 "rule_errors": 0, "end_reason": "manager_done", "cost_usd": cost, "duration_sec": DURATION_SEC,
+                 "grade_source": grade}
+        if infra:
+            trial.update(reward=None, outcome="infra_error", valid=False, validity="infra_invalid",
+                         infra_reason="no_summary", rule_errors=None, end_reason=None, duration_sec=None,
+                         grade_source=None)
+            return trial, None
+        if rule_error:
+            trial.update(reward=0, outcome="invalid", valid=False, validity="rule_invalid", rule_errors=1)
+        elif reward == 0:
+            trial["outcome"] = "failed"
+        summary = copy.deepcopy(self._fixture_summary("trial-rule-error" if rule_error else "trial-decisions"))
+        summary["version"].update(name=version, sha256=version_sha)
+        summary["kernel"]["sha256"] = self.kernel_sha256
+        summary["cost_usd"] = cost
+        if task_knobs.get("activation"):
+            _activate(summary, task_knobs["activation"])
+        return trial, summary
+
+    # ------------------------------------------------------------------------------- files or memory
+    def _skeleton(self, req: EvalRequest, version: str, version_sha: str) -> dict:
+        dataset = json.loads(req.dataset.read_text(encoding="utf-8"))
+        results = {"schema_version": 1, "complete": False, "stopped": None, "unlocked": False, "version": version,
+                   "version_sha256": version_sha, "kernel_sha256": self.kernel_sha256,
+                   "dataset": f"{req.dataset.stem}@{dataset['hash']}",
+                   "tasks_requested": list(req.tasks) if req.tasks is not None else None, "mode": "forum",
+                   "rule_mode": "enforce", "rule_modes": {}, "backend": self.label, "concurrency": req.concurrency,
+                   "models": dict(MODELS), "thinking": dict(THINKING), "attempts": []}
+        _summarise(results)
+        return results
+
+    def _run_count(self, out: Path) -> int:
+        if self.memory:
+            return self._runs.get(out, 0)
+        jobs = out / "jobs"
+        return len([p for p in jobs.iterdir() if p.is_dir()]) if jobs.is_dir() else 0
+
+    def _start_job(self, out: Path) -> str:
+        """The job of this run, named as `cli.md` 5.4 says: `attempt-1`, then `attempt-1-resume-<r>`."""
+        count = self._run_count(out)
+        job = "attempt-1" if count == 0 else f"attempt-1-resume-{count}"
+        if self.memory:
+            self._runs[out] = count + 1
+        else:
+            (out / "jobs" / job).mkdir(parents=True)
+        return job
+
+    def _load(self, out: Path) -> dict | None:
+        if self.memory:
+            return copy.deepcopy(self._stored.get(out))
+        try:
+            return read_json(out / "results.json")
+        except (OSError, ValueError):
+            return None
+
+    def _store(self, out: Path, results: dict) -> None:
+        if self.memory:
+            self._stored[out] = copy.deepcopy(results)
+        else:
+            write_json_atomic(out / "results.json", results)
+
+    def _trial_dir(self, out: Path, job: str, task: str) -> str:
+        if self.memory:
+            return f"memory:{out}/{task}"
+        suffix = hashlib.sha256(f"{out}|{job}|{task}".encode()).hexdigest()[:7]
+        return str(out / "jobs" / job / f"{task[:32]}__{suffix}" / "agent" / "decorum")
+
+    def _write_trial(self, out: Path, job: str, trial: dict, summary: dict | None) -> None:
+        """A trial folder laid out as `contracts/layouts.md` section 8, patched as `cli.md` section 6.1 says."""
+        if self.memory:
+            if summary is not None:
+                self._summaries.setdefault(out, {})[(1, trial["task"])] = summary
+            return
+        folder = Path(trial["trial_dir"]).parents[1]
+        source = FIXTURES / ("trial-rule-error" if trial["validity"] == "rule_invalid" else "trial-decisions")
+        shutil.copytree(source, folder)
+        decorum = folder / "agent" / "decorum"
+        result = read_json(folder / "result.json")
+        result["task_name"] = trial["task"]
+        result["agent_result"] = {"cost_usd": trial["cost_usd"]}
+        result["verifier_result"] = None if trial["reward"] is None else {"rewards": {"reward": trial["reward"]}}
+        write_json_atomic(folder / "result.json", result)
+        config = read_json(folder / "config.json")
+        config["task"]["path"] = f"/fake/tasks/{trial['task']}"
+        write_json_atomic(folder / "config.json", config)
+        if summary is None:
+            (decorum / "summary.json").unlink()
+            (folder / "verifier" / "reward.json").unlink()
+        else:
+            write_json_atomic(decorum / "summary.json", summary)
+            reward = read_json(folder / "verifier" / "reward.json")
+            reward["reward"] = trial["reward"]
+            write_json_atomic(folder / "verifier" / "reward.json", reward)
+
+    def _spoil(self, out: Path, how: str) -> None:
+        """The `bad_results` knob (EA-17): a results.json that is missing, breaks the schema or names another
+        version."""
+        results = self._load(out)
+        if how == "missing":
+            results = None
+        elif how == "invalid_schema":
+            results = {"schema_version": 1, "complete": True}
+        elif how == "wrong_hash":
+            results["version_sha256"] = "0" * 64
+        else:
+            raise ValueError(f"unknown bad_results {how!r}")
+        if results is not None:
+            self._store(out, results)
+        elif self.memory:
+            del self._stored[out]
+        else:
+            (out / "results.json").unlink()
+
+    def _fixture_summary(self, name: str) -> dict:
+        if name not in self._fixture_summaries:
+            self._fixture_summaries[name] = read_json(FIXTURES / name / "agent" / "decorum" / "summary.json")
+        return self._fixture_summaries[name]
+
+    def _relative(self, out: Path) -> str:
+        if self.run_dir is not None and out.is_relative_to(self.run_dir):
+            return str(out.relative_to(self.run_dir))
+        return str(out)
+
+    # ----------------------------------------------------------------------------- Backend overrides
+    def _evaluate(self, req: EvalRequest, on_progress: Progress | None) -> EvalResult:
+        if not self.memory:
+            return super()._evaluate(req, on_progress)
+        started = utc_now()
+        exit_code, timed_out = self._launch(req, on_progress)
+        results = copy.deepcopy(self._stored.get(req.out))
+        problem = None
+        if results is None:
+            problem = "missing"
+        elif check_results(results):
+            results, problem = None, "invalid_schema"
+        elif results["version_sha256"] != req.version_sha256 or results["kernel_sha256"] != self.kernel_sha256:
+            problem = "wrong_hash"
+        return EvalResult(req, exit_code, timed_out, results, problem, started, utc_now(),
+                          summaries=dict(self._summaries.get(req.out, {})))
+
+    def models_returned(self, result: EvalResult) -> set[str]:
+        """The `models_returned` knob for this call's index (counted over the run's fingerprint lines), else the
+        model ids of the fixture sessions."""
+        if self.memory:
+            self._calls += 1
+            index = self._calls
+        else:
+            path = self.run_dir / "host" / "fingerprints.jsonl"
+            index = (len(path.read_text(encoding="utf-8").splitlines()) if path.exists() else 0) + 1
+        scripted = self.scenario.models_for_call(index)
+        if scripted is not None:
+            return set(scripted)
+        return set(MODELS.values()) if self.memory else super().models_returned(result)
+
+    def dry_run(self, req: EvalRequest) -> int:
+        return int(self.scenario.command("dry_run").get("exit", 0))
+
+    def check(self, version_dir: Path, out_dir: Path, env: dict, workspace: bool = False) -> CheckResult:
+        """The fake gate: `check: {exit, findings}` of the scenario, written as `check-result.json` records."""
+        knobs = self.scenario.command("check")
+        exit_code = int(knobs.get("exit", 0))
+        self.check_calls.append({"version_dir": str(version_dir), "workspace": workspace})
+        if exit_code == 1:
+            records = [{"step": f.get("step", "static_checks"), "status": "fail", "code": None,
+                        "message": f.get("message", "fake gate finding"), "file": f.get("file"),
+                        "line": f.get("line"), "key": f.get("key"), "seconds": 0}
+                       for f in knobs.get("findings") or [{}]]
+        else:
+            records = [{"step": "fake_gate", "status": "pass", "code": None, "message": "fake gate",
+                        "file": None, "line": None, "key": None, "seconds": 0}]
+        if exit_code != 2:
+            write_json_atomic(out_dir / "check-result.json", records)
+        return CheckResult(exit_code, False, records if exit_code != 2 else [])
+
+    def new_version(self, parent: str, name: str, dest: Path, cwd: Path) -> int:
+        """`new_version.sh` behind its contract (`cli.md` section 2): copy the parent, set the manifest fields,
+        rename into place; exit 2 leaves nothing behind."""
+        exit_code = int(self.scenario.command("new_version").get("exit", 0))
+        if exit_code != 0:
+            return exit_code
+        parent_dir = Path(parent) if "/" in parent else dest / parent
+        if not parent_dir.is_dir() or (dest / name).exists():
+            return 2
+        tmp = dest / f".{name}.tmp"
+        shutil.rmtree(tmp, ignore_errors=True)
+        shutil.copytree(parent_dir, tmp)
+        manifest = read_json(tmp / "manifest.json")
+        manifest.update(name=name, parent=read_json(parent_dir / "manifest.json")["name"],
+                        parent_sha256=hashes.hash_version(parent_dir), changes=[], scores=[], created_at=utc_now(),
+                        kernel_sha256=self.kernel_sha256)
+        write_json_atomic(tmp / "manifest.json", manifest)
+        os.replace(tmp, dest / name)
+        return 0
+
+    def fault_point(self, name: str) -> None:
+        if name == self.scenario.kill_host_at:
+            os.kill(os.getpid(), signal.SIGKILL)
+
+
+def _dataset_tasks(dataset: Path) -> list[str]:
+    return json.loads(dataset.read_text(encoding="utf-8"))["tasks"]
+
+
+def _activate(summary: dict, activation: dict) -> None:
+    """Set `rules.<rule>.by_hook.<hook>.<effect>` to `count`, as the faux activation override does (cli.md 6.2)."""
+    rule = summary["rules"].setdefault(activation["rule"], {"enforcement": "prevented", "chars": 0,
+                                                            "max_handler_ms": 0, "errors": 0,
+                                                            "probe_evaluations": 0, "by_hook": {}})
+    hook = rule["by_hook"].setdefault(activation["hook"], {
+        "evaluations": activation["count"], "allow": 0, "refuse": 0, "defer": 0, "notify": 0, "route": 0,
+        "errors": 0})
+    hook[activation["effect"]] = activation["count"]
+
+
+def _summarise(results: dict) -> None:
+    """The `summary` block of `results.json` (cli.md 5.7)."""
+    rates, by_task = [], {}
+    trials = [t for entry in results["attempts"] for t in entry["trials"]]
+    for entry in results["attempts"]:
+        scored = [t for t in entry["trials"] if t["outcome"] != "infra_error"]
+        passed = sum(t["outcome"] == "passed" for t in scored)
+        rates.append(passed / len(scored) if scored else None)
+        for t in entry["trials"]:
+            by_task.setdefault(t["task"], set()).add(t["outcome"])
+    flagged = [entry["attempt"] for entry in results["attempts"]
+               if results["tasks_requested"] is None and entry["trials"]
+               and sum(t["outcome"] == "infra_error" for t in entry["trials"]) > 0.1 * len(entry["trials"])]
+    known = [r for r in rates if r is not None]
+    results["summary"] = {
+        "pass_rate_per_attempt": rates, "mean": sum(known) / len(known) if known else None,
+        "tasks_that_flipped": sum("passed" in o and bool(o & {"failed", "invalid"}) for o in by_task.values()),
+        "invalid": sum(t["outcome"] == "invalid" for t in trials),
+        "infra_errors": sum(t["outcome"] == "infra_error" for t in trials),
+        "cost_usd": round(sum(t["cost_usd"] or 0.0 for t in trials), 4), "infra_flagged_attempts": flagged}
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Subprocess mode: the `evaluate.sh` command line (02 section 6.3) run by the fake backend."""
+    parser = argparse.ArgumentParser(prog="fake evaluate.sh")
+    parser.add_argument("version")
+    parser.add_argument("dataset")
+    parser.add_argument("--attempts", type=int, default=1)
+    parser.add_argument("--tasks")
+    parser.add_argument("--mode", default="forum")
+    parser.add_argument("--backend", default="faux")
+    parser.add_argument("--rule-mode", action="append", default=[])
+    parser.add_argument("--concurrency", type=int, default=1)
+    parser.add_argument("--max-cost-usd", type=float, default=float("inf"))
+    parser.add_argument("--abort-after-invalid", type=int)
+    parser.add_argument("--retry-infra", type=int, default=0)
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--no-manifest-write", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args(argv)
+    scenario = Scenario.from_env()
+    out = Path(args.out).resolve()
+    tasks = tuple(args.tasks.split(",")) if args.tasks else None
+    if args.dry_run:
+        print(f"launch: faux attempt=1 tasks={','.join(tasks or _dataset_tasks(Path(args.dataset)))}")
+        return int(scenario.command("dry_run").get("exit", 0))
+    backend = FakeBackend(scenario, None, kernel_sha256=os.environ[KERNEL_ENV], retry_infra=args.retry_infra)
+    knobs = scenario.call(out)
+    if knobs.get("hang_sec") and backend._run_count(out) < knobs.get("fail_runs", 1):
+        out.mkdir(parents=True, exist_ok=True)
+        child = "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(3600)"
+        subprocess.Popen([sys.executable, "-c", child, str(out / "hang-child.pid")])  # a child in our group
+        time.sleep(float(knobs["hang_sec"]))
+    req = EvalRequest(version_dir=Path(args.version).resolve(), dataset=Path(args.dataset).resolve(), out=out,
+                      bucket="", candidate="", concurrency=args.concurrency, max_cost_usd=args.max_cost_usd,
+                      version_sha256="", tasks=tasks, abort_after_invalid=args.abort_after_invalid,
+                      attempts=args.attempts, resume=args.resume)
+    out.mkdir(parents=True, exist_ok=True)
+    exit_code, _ = backend._launch(req, None)
+    return exit_code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
