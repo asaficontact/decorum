@@ -16,9 +16,10 @@ import type { ForumEvent } from "./forum.ts";
 import { Forum, ForumError } from "./forum.ts";
 import { AUTHORITY, authoritySystemPrompt, digest, WORKER_NUDGE, workerFirstPrompt, workerSystemPrompt } from "./prompts.ts";
 import type { Rulebook } from "./rulebook.ts";
-import type { ForumHost, WorkerSpec } from "./tools.ts";
-import { authorityTools, workerTools } from "./tools.ts";
-import type { AgentReport, ApplyResult, LayerSpec, Topology } from "./evomas.ts";
+import type { ForumHost, WorkerSpec } from "./tools/shared.ts";
+import { authorityTools } from "./tools/manager.ts";
+import { workerTools } from "./tools/member.ts";
+import type { AgentReport, ApplyResult, LayerSpec, Topology } from "./modes/evomas.ts";
 import {
 	AGGREGATOR,
 	AGGREGATOR_MIN_SEC,
@@ -37,7 +38,7 @@ import {
 	topologyLayers,
 	workerInstruction,
 	worktreePatch,
-} from "./evomas.ts";
+} from "./modes/evomas.ts";
 import { commitAll, createIsolatedWorkspace, headSha, mergeBranch, prepareGit, removeStaleIndexLock, resetToBase } from "./workspace.ts";
 import type { Scheduler, TimerHandle } from "./scheduler.ts";
 import { realScheduler } from "./scheduler.ts";

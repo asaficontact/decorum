@@ -23,7 +23,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { git } from "./workspace.ts";
+import { git } from "../workspace.ts";
 
 export const AGGREGATOR = "aggregator";
 
