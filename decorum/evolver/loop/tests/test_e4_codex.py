@@ -411,6 +411,84 @@ def test_a_garbled_or_removed_rollout_is_tampering(tmp_path, damage):
     assert meter.tampered
 
 
+def _open_rollout(tmp_path: Path) -> tuple[Path, int, "proposer._RolloutMeter"]:
+    """A rollout Codex holds open for appending (as codex-cli does), and a meter that has read its first count."""
+    rollout = tmp_path / "sessions" / "2026" / "12" / "01" / "rollout-x.jsonl"
+    rollout.parent.mkdir(parents=True)
+    fd = os.open(rollout, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    meter = proposer._RolloutMeter(tmp_path / "sessions", PRICE, 1000.0)
+    meter.start()
+    os.write(fd, _rollout_line(200_000).encode())
+    meter.poll()
+    assert meter.reading == pytest.approx(3.0) and not meter.tampered
+    return rollout, fd, meter
+
+
+def test_a_copy_renamed_over_the_rollout_is_tampering(tmp_path):
+    """The session renames a padded copy over the rollout while Codex appends to the unlinked original: the file
+    under that name grows but never shows the real usage. A new inode marks the meter tampered (the time bound)."""
+    rollout, fd, meter = _open_rollout(tmp_path)
+    try:
+        copy = rollout.with_suffix(".new")
+        copy.write_bytes(rollout.read_bytes() + b"\n" * 10)
+        os.replace(copy, rollout)
+        os.write(fd, _rollout_line(2_000_000).encode())  # the real spend, now unseen
+        meter.poll()
+        assert meter.tampered
+    finally:
+        os.close(fd)
+
+
+def test_a_second_link_to_the_rollout_is_tampering(tmp_path):
+    rollout, fd, meter = _open_rollout(tmp_path)
+    try:
+        os.link(rollout, tmp_path / "kept")
+        meter.poll()
+        assert meter.tampered
+    finally:
+        os.close(fd)
+
+
+def test_bytes_already_read_rewritten_in_place_are_tampering(tmp_path):
+    """The session rewrites the rollout in place to a larger size: the bytes the meter read before have changed."""
+    rollout, fd, meter = _open_rollout(tmp_path)
+    try:
+        size = rollout.stat().st_size
+        with open(rollout, "r+b") as f:
+            f.write(b" " * (size - 1) + b"\n" + b"\n" * 50)
+        meter.poll()
+        assert meter.tampered
+    finally:
+        os.close(fd)
+
+
+def test_honest_appends_keep_the_meter_readable(tmp_path):
+    rollout, fd, meter = _open_rollout(tmp_path)
+    try:
+        for tokens in (300_000, 400_000):
+            os.write(fd, _rollout_line(tokens).encode())
+            meter.poll()
+        assert meter.reading == pytest.approx(6.0) and not meter.tampered
+    finally:
+        os.close(fd)
+
+
+def test_a_figure_too_large_for_a_float_is_tampering_and_never_blinds_a_repair_baseline(tmp_path):
+    """1e400 parses as infinity: as a baseline it would make every later reading NaN, which never reaches a cap."""
+    rollout = tmp_path / "sessions" / "rollout-x.jsonl"
+    rollout.parent.mkdir()
+    rollout.write_text('{"payload":{"info":{"total_token_usage":{"input_tokens":1e400}}}}\n')
+    meter = proposer._RolloutMeter(tmp_path / "sessions", PRICE, 1000.0)
+    meter.start()
+    assert meter.tampered and meter.reading == meter.reading  # not NaN
+    huge = tmp_path / "huge" / "rollout-y.jsonl"
+    huge.parent.mkdir()
+    huge.write_text(_rollout_line(10**12))  # $15 million: held to the ceiling, and a baseline there is tampering
+    meter = proposer._RolloutMeter(tmp_path / "huge", PRICE, 1000.0)
+    meter.start()
+    assert meter.best["rollout-y.jsonl"] == 1000.0 and meter.tampered
+
+
 def test_charge_rules_for_unfinished_sessions():
     cfg = codex_config()
     seen = proposer._Seen(tokens=5.0)

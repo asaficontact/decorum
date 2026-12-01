@@ -77,7 +77,8 @@ CODEX_COMMON = ("--json", "--skip-git-repo-check", "--ignore-user-config", "--ig
 # above the configured ones; the model catalog's default tier is the standard one), and the app, plugin, browser,
 # computer-use and image tools.
 CODEX_DISABLED = ("multi_agent", "multi_agent_v2", "hooks", "memories", "fast_mode", "ultrafast_mode",
-                  "image_generation", "apps", "plugins", "browser_use", "computer_use", "in_app_browser")
+                  "image_generation", "apps", "plugins", "remote_plugin", "plugin_sharing", "recommended_plugins",
+                  "browser_use", "computer_use", "in_app_browser")
 SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 
 
@@ -935,13 +936,20 @@ class _RolloutMeter:
     last_token_usage, .. }, rate_limits }`; `TokenUsage { input_tokens, cached_input_tokens,
     cache_write_input_tokens, output_tokens, reasoning_output_tokens, total_tokens, .. }`). Any `total_token_usage`
     object found in a line counts. The session can write there, so the reading is a running maximum that never
-    falls, and a rollout that disappears, shrinks or holds a garbled complete line marks the meter `tampered`. The
-    `baseline` is what the rollouts held when the session started (a resumed session's rollout already holds the
-    first session's usage)."""
+    falls, and a rollout that disappears, shrinks, is replaced by another file (a new device and inode: a copy
+    renamed over it while Codex appends to the unlinked original), gains a second link, has the bytes already read
+    rewritten (the last `TAIL_CHECK` of them are read again) or holds a garbled complete line or a figure too large
+    for a float marks the meter `tampered`. Each file's value is held to the ceiling. The `baseline` is what the
+    rollouts held when the session started (a resumed session's rollout already holds the first session's usage); a
+    baseline at the ceiling would hide all further usage, so it marks the meter `tampered` too."""
+
+    TAIL_CHECK = 4096
 
     def __init__(self, folder: Path, price: Mapping, ceiling: float):
         self.folder, self.price, self.ceiling = folder, price, ceiling
         self.sizes: dict[str, int] = {}
+        self.ids: dict[str, tuple[int, int]] = {}  # (st_dev, st_ino) of each file when first seen
+        self.read_tail: dict[str, bytes] = {}  # the last TAIL_CHECK bytes read of each file
         self.tails: dict[str, bytes] = {}
         self.best: dict[str, float] = {}
         self.baseline = 0.0
@@ -950,10 +958,16 @@ class _RolloutMeter:
     def start(self) -> None:
         self.poll()
         self.baseline, self.usage_seen = sum(self.best.values()), False
+        if self.capped or not math.isfinite(self.baseline):
+            self.tampered = True
 
     @property
     def reading(self) -> float:
-        total = max(sum(self.best.values()) - self.baseline, 0.0)
+        total = sum(self.best.values()) - self.baseline
+        if not math.isfinite(total):
+            self.tampered = True
+            return self.ceiling
+        total = max(total, 0.0)
         if total > self.ceiling:
             self.capped = True
             return self.ceiling
@@ -971,12 +985,21 @@ class _RolloutMeter:
                 if not (stat.S_ISREG(st.st_mode) and rel.endswith(".jsonl")):
                     continue
                 found.add(rel)
+                if st.st_nlink != 1 or self.ids.setdefault(rel, (st.st_dev, st.st_ino)) != (st.st_dev, st.st_ino):
+                    self.tampered = True
+                    return
                 old = self.sizes.get(rel, 0)
                 if st.st_size < old:
                     self.tampered = True
                     return
                 if st.st_size > old:
-                    self._read(rel, workspace.read_range(dirfd, name, old, st.st_size))
+                    seen = self.read_tail.get(rel, b"")
+                    data = workspace.read_range(dirfd, name, old - len(seen), st.st_size)
+                    if data is None or data[:len(seen)] != seen:
+                        self.tampered = True
+                        return
+                    self._read(rel, data[len(seen):])
+                    self.read_tail[rel] = data[-self.TAIL_CHECK:]
                     self.sizes[rel] = st.st_size
         except workspace.TreeError:
             self.tampered = True
@@ -999,7 +1022,13 @@ class _RolloutMeter:
                 continue
             for usage in _total_usages(record):
                 self.usage_seen = True
-                self.best[rel] = max(self.best.get(rel, 0.0), _codex_usage_cost(usage, self.price))
+                cost = _codex_usage_cost(usage, self.price)
+                if not math.isfinite(cost):
+                    self.tampered = True
+                    cost = self.ceiling
+                if cost > self.ceiling:
+                    self.capped, cost = True, self.ceiling
+                self.best[rel] = max(self.best.get(rel, 0.0), cost)
 
 
 def _total_usages(value: object, depth: int = 0) -> Iterator[dict]:

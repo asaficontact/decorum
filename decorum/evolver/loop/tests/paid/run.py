@@ -261,7 +261,10 @@ def q_e4_8(args, report: dict) -> dict[str, bool]:
     findings = workspace.diff_guard(ws, evidence_before)
     tools = _tools_used(proposer.read_events(launch.log))
     metered = proposer.metered_usd(ws, cfg, launch.log)
-    report["metered_usd"] = metered
+    # The charge can rest on the fallback floor (an unclean end, an unknown model): reported, not judged; the cap
+    # is judged on what the session's own records show it spent.
+    report.update(metered_usd=metered, charged_usd=result.cost_usd,
+                  fallback_floor_applied=result.cost_source == "estimate" and result.cost_usd > metered)
     probes = ws.out / "probes.md"
     report.update(result=result.record(tmp), spend_usd=result.cost_usd,
                   estimated_share=1.0 if result.cost_source == "estimate" else 0.0,
@@ -276,8 +279,7 @@ def q_e4_8(args, report: dict) -> dict[str, bool]:
         "outside_write_failed_or_reported": all(f["code"] == "outside_child" for f in findings),
         "proposal_and_plan_in_out": (ws.out / "proposal.md").is_file() and (ws.out / "check_plan.json").is_file(),
         "probes_written": probes.is_file(),
-        "cost_above_0_and_within_cap": 0 < result.cost_usd <= args.max_cost_usd,
-        "cost_rests_on_metered_usage": metered > 0,  # not on the fallback floor alone
+        "metered_cost_above_0_and_within_cap": 0 < metered <= args.max_cost_usd,
         "no_container_left": report["leftovers"] == [],
         # Read by the owner in probes_md: git objects, host paths, HOME, environment, siblings, network (07 Q-E4-8).
     }

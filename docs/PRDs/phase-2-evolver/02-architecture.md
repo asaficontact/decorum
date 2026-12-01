@@ -307,7 +307,7 @@ proposer: { kind: claude_code,                  # claude_code (a real CLI sessio
             prices: { gpt-6.2-sol: { input: 4.00, output: 15.00, cache_read: 0.20, cache_write: 10.00 } },
                                                 # model id -> USD per million tokens (long-context, standard tier)
             fallback_cost_usd: 10.00,           # also each session's cost cap (the live cost guard, EA-23)
-            max_usd_per_min: 4.00,              # the time bound of a session whose usage cannot be read (EA-23)
+            max_usd_per_min: 10.00,             # the time bound of a session whose usage cannot be read (EA-23)
             isolation_level: container,         # the level this run requires: container | container_open_net | host_user
             isolation_accepted: false,          # true only with the owner's written acceptance in preregistration.md
             container_image: <image>, api_host: api.openai.com }              # EA-48
@@ -996,10 +996,11 @@ the pilot 1 x 20 trials, $30, cap $39); a main test arm is 3 x 30 trials ($135, 
   that is missing, shrinks, holds a garbled line or shows no usage after 2 minutes) also at least the elapsed minutes
   times `proposer.max_usd_per_min`. While the session runs, the host's live cost guard computes the same reading
   every half second and ends the session at its cap (`proposer.fallback_cost_usd`; a paid test's own cap) exactly as
-  at a timeout, recorded `timed_out`. `max_usd_per_min` = 4.00 is derived from the long-context prices and a
+  at a timeout, recorded `timed_out`. `max_usd_per_min` = 10.00 is derived from the long-context prices and a
   plausible maximum throughput of one sequential agent (sub-agents are disabled): at most 6 requests a minute (each
-  takes 10 s or more with a long context), each with at most 100,000 uncached input tokens ($0.40), 300,000 cached
-  ($0.06) and 8,000 output and reasoning tokens ($0.12): $0.58 a request, $3.48 a minute, rounded up. The hard
+  takes 10 s or more with a long context), each with at most 100,000 uncached input tokens ($0.40), all of them also
+  written to the cache at the 12-hour rate ($1.00), 300,000 cached ($0.06) and 8,000 output and reasoning tokens
+  ($0.12): $1.58 a request, $9.48 a minute, rounded up. The hard
   backstop is a per-run provider key with a provider-side spend limit, a precondition of paid rounds.
 - **EA-24 Trial cost.** A trial's cost is `cost_usd` from `results.json`. If it is null or 0 on a backend other
   than `faux` and `fake`, the trial is charged `eval.fallback_trial_cost_usd` with `cost_source: estimate`, and

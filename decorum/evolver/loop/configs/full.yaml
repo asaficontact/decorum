@@ -24,7 +24,7 @@ proposer: { kind: claude_code,                  # claude_code (a real CLI sessio
                                                 # USD per million tokens; OpenAI's long-context standard-tier rates
                                                 # (12-hour cache write), an upper bound for every request
             fallback_cost_usd: 10.00,           # also each session's cost cap (the live cost guard)
-            max_usd_per_min: 4.00,              # the time bound of a session whose usage cannot be read (02 EA-23)
+            max_usd_per_min: 10.00,             # the time bound of a session whose usage cannot be read (02 EA-23)
             isolation_level: container,         # paid rounds require container (02 EA-48)
             isolation_accepted: false,          # true only with the owner's line in preregistration.md
             container_image: <image>, api_host: api.openai.com }
