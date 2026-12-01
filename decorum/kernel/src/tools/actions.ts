@@ -324,12 +324,15 @@ function plannedTask(rt: ForumRuntime, t: RawTask, owner: string | null): Planne
 }
 
 /** One plan change: structural check, `plan.amend`, then the change. Returns the outcome line. */
-function amendOne(rt: ForumRuntime, agent: string, change: PlanChange, callId: string | null, tool: string, owner: string | null = null): string {
+function amendOne(rt: ForumRuntime, agent: string, change: PlanChange, callId: string | null, tool: string, owner: string | null = null, throwOnRefuse = false): string {
 	const problem = rt.plan.checkChange(change);
 	if (problem) throw new PlanError(problem);
 	if (owner !== null && !rt.plan.team.some((m) => m.name === owner)) throw new PlanError(`The owner "${owner}" is not in the team; add it with add_members first.`);
 	const o = rt.raise("plan.amend", { actor: actorFor(agent), thread: null, task: changeTask(change), change }, at(agent, tool, callId));
-	if (o.effect === "refuse") return rt.ports.render.refusal({ rule: o.rule ?? "", reason: o.reason ?? "" });
+	if (o.effect === "refuse") {
+		if (throwOnRefuse) refuse(rt, o);
+		return rt.ports.render.refusal({ rule: o.rule ?? "", reason: o.reason ?? "" });
+	}
 	if (o.effect === "defer") return deferredText(rt, o);
 	const text = applyAmend(rt, agent, change);
 	if (owner !== null && change.kind === "add_task") return `${text} ${assignTo(rt, agent, rt.plan.task(change.task.id), owner, callId, tool)}`;
@@ -434,7 +437,7 @@ export function doAssign(rt: ForumRuntime, by: string, t: TaskRecord, owner: str
 export function reopenTask(rt: ForumRuntime, agent: string, p: { task: string; reason: string }, callId: string | null = null): string {
 	requireManager(agent, "reopen_task");
 	const t = rt.plan.task(p.task);
-	const result = amendOne(rt, agent, { kind: "reopen_task", task: t.id, reason: String(p.reason ?? "").trim() }, callId, "reopen_task");
+	const result = amendOne(rt, agent, { kind: "reopen_task", task: t.id, reason: String(p.reason ?? "").trim() }, callId, "reopen_task", null, true);
 	tryStartTasks(rt);
 	return result;
 }
@@ -540,7 +543,7 @@ export function claimTask(rt: ForumRuntime, agent: string, p: { task: string }, 
 
 export function proposeTask(rt: ForumRuntime, agent: string, p: { title: string; goal: string; depends_on?: string[]; files?: string[] }, callId: string | null = null): string {
 	const change: PlanChange = { kind: "add_task", task: plannedTask(rt, { title: p.title, goal: p.goal, depends_on: p.depends_on ?? [], files: p.files ?? [] }, null) };
-	return amendOne(rt, agent, change, callId, "propose_task");
+	return amendOne(rt, agent, change, callId, "propose_task", null, true);
 }
 
 // =========================================================================================================
