@@ -276,7 +276,8 @@ class GateDecisions:
 
     def full(self, cid: str) -> dict:
         """G2.3 to G2.6: `{outcome, sentinel}`. The sentinel record's `drift_rerun` is false until the re-run of
-        G2.7 is collected; a `trigger` starts that re-run unless the round already ended here."""
+        G2.7 is collected. The trigger (G2.6) is evaluated only when G2.3 to G2.5 did not end the round
+        (orchestrator decision, 03 read literally): after an early end it is null and no hold is set."""
         meta, gate_cfg, start = self.archive.get(cid), self.cfg["gates"], self.archive.state()["full_start"]
         sentinels = self.trials(meta["parent"], cid, "sentinel-1")
         record = gates.sentinel_record(self.archive.attempts(meta["parent"]), cid, start["sentinel_treatment"],
@@ -287,6 +288,8 @@ class GateDecisions:
         outcome = gates.full_pass_outcome(self.trials(cid, cid, "full-1", ran=True),
                                           self.plan(cid)["treatment_tasks"],
                                           abort_after_invalid=self.cfg["eval"]["abort_after_invalid"])
+        if outcome is not None:  # 03 literally: G2.6 is reached only when G2.3 to G2.5 did not end the round; the
+            record = {**record, "trigger": None}  # round's flips still enter the cumulative window
         return {"outcome": outcome, "sentinel": {**record, "drift_rerun": False}}
 
     def parent_rerun(self, cid: str) -> str | None:

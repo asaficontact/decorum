@@ -812,7 +812,7 @@ file, `decorum/evolver/splits/<datasets.evolve>` (a dataset argument is always a
   | 3 | `stopped: "too_many_invalid"` | Collect what finished; the gate decides (G2.4). In a noise call: collect, do not start the next pass, set the hold `noise_health` and exit 4. In `fresh`: the fresh pass is pending (EA-51) |
   | 3 | `stopped: "max_cost"` | Collect; `void:budget`; stop the run (exit 3). In a noise call: collect and stop the run with `stop.reason: budget` (no candidate is void). In `fresh`: collect; the version stays flagged and is scored on what it has; the run stops with `stop.reason: budget` (EA-51) |
   | 2 | any | Stop the run with exit 2; the candidate stays `in_progress` for a later resume. In a noise call the pass stays incomplete and is resumed |
-  | 1 or timeout | any | One `--resume` call. If that also fails: the call is **infra-broken** (the gate maps it to a void outcome). An infra-broken noise call stops `noise` with exit 1 and is resumed by the next `evolve.py noise`; an infra-broken fresh call makes the fresh pass pending (EA-51) |
+  | 1 or timeout | any | One `--resume` call. The resume is counted by exits, persisted in `host/<cNNN>/eval/<stage>-<n>.exits.json`: it is used up only when a run exits with a failure, so a host kill during a run re-issues the same run and a killed and restarted state reaches the decision of an uninterrupted one. If that also fails: the call is **infra-broken** (the gate maps it to a void outcome). An infra-broken noise call stops `noise` with exit 1 and is resumed by the next `evolve.py noise`; an infra-broken fresh call makes the fresh pass pending (EA-51) |
 
   A `results.json` that is missing, fails the schema, or names a different version or kernel hash is handled as
   exit 1. A `results.json` with `unlocked: true` is never collected: it stops the run with exit 2 (EA-39).
@@ -954,8 +954,9 @@ the pilot 1 x 20 trials, $30, cap $39); a main test arm is 3 x 30 trials ($135, 
   and `evolve.log`; it is the only way the cap changes, and a setup run refuses it.
 - **EA-51 Fresh pass pending (D4).** `state.fresh_pending` lists flagged versions whose fresh pass did not
   complete. A fresh call that is infra-broken or stops with `too_many_invalid` sets `meta.fresh.state` to
-  `pending` and adds the id; the round goes on to RECORD. Before the next SELECT the host retries each pending
-  fresh pass once (the same call with `--resume`). A complete retry sets `done`; a second failure sets `failed`,
+  `pending` and adds the id; the round goes on to RECORD. Before the next SELECT, and before the run stops for
+  any reason other than `budget` or the operator's `STOP` file (so the finalists are not scored provisionally
+  for want of a retry), the host retries each pending fresh pass once (the same call with `--resume`). A complete retry sets `done`; a second failure sets `failed`,
   removes the id, and the pass is not tried again. A fresh pass that is not admitted, or that stops with exit 3
   `max_cost`, leaves the version flagged and pending, scored on what it has (`03` SC-2), and stops the run with
   `stop.reason: budget`; its retry is still available if the cap is raised. A pending or failed fresh pass

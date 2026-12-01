@@ -501,11 +501,38 @@ def _final(ctx: Ctx, cid: str, spec: CallSpec, resume_stopped: bool) -> EvalResu
     return None
 
 
-def _evaluate_state(ctx: Ctx, cid: str, specs: list[CallSpec], *,
-                    resume_stopped: bool = False) -> list[EvalResult] | None:
+def _exits_path(out: Path) -> Path:
+    """`host/<id>/eval/<stage>-<n>.exits.json`: the failed exits of a call (EA-17), beside its out folder."""
+    return out.with_name(out.name + ".exits.json")
+
+
+def _failed_exits(out: Path, generation: int) -> int:
+    """How many runs of this call EXITED with a failure (exit 1, a timeout, unusable results) in the current
+    attempt of its state (`generation`: a fresh pass's retry is a new attempt, EA-51). A run the host's kill cut
+    short did not exit: the next run continues it and uses no resume of its own."""
+    path = _exits_path(out)
+    if not path.exists():
+        return 0
+    record = read_json(path)
+    return record["failed"] if record["generation"] == generation else 0
+
+
+def _note_failed_exit(out: Path, generation: int) -> int:
+    failed = _failed_exits(out, generation) + 1
+    write_json_atomic(_exits_path(out), {"generation": generation, "failed": failed})
+    return failed
+
+
+def _evaluate_state(ctx: Ctx, cid: str, specs: list[CallSpec], *, resume_stopped: bool = False,
+                    generation: int = 0) -> list[EvalResult] | None:
     """Run the calls of one paid state (one, or the two of a stage 2 window) and charge them. Calls that already
-    ended are read, not repeated. Returns None when the state is not admitted (EA-22)."""
+    ended are read, not repeated; so is a call that already exited failed twice (the call and its one `--resume`,
+    EA-17): it is infra-broken, whether or not the host was killed between those exits and this decision.
+    Returns None when the state is not admitted (EA-22)."""
     results: list[EvalResult | None] = [_final(ctx, cid, s, resume_stopped) for s in specs]
+    for i, spec in enumerate(specs):
+        if results[i] is None and _failed_exits(_out(ctx, cid, spec), generation) >= 2:
+            results[i] = ctx.backend.read(_request(ctx, cid, spec, 0.0))
     todo = [i for i, r in enumerate(results) if r is None]
     if todo:
         _check_paid(ctx, cid)
@@ -519,7 +546,7 @@ def _evaluate_state(ctx: Ctx, cid: str, specs: list[CallSpec], *,
             cap = _call_cap(ctx, specs[i].bucket, left, _entry_usd(ctx, cid, specs[i]))
             left -= cap
             requests.append(_request(ctx, cid, specs[i], cap))
-        for i, result in zip(todo, _launch(ctx, cid, requests)):
+        for i, result in zip(todo, _launch(ctx, cid, requests, generation)):
             results[i] = result
     for spec, result in zip(specs, results):
         _charge_call(ctx, cid, spec, result)
@@ -530,9 +557,12 @@ def _evaluate_state(ctx: Ctx, cid: str, specs: list[CallSpec], *,
     return results
 
 
-def _launch(ctx: Ctx, cid: str, requests: list[EvalRequest]) -> list[EvalResult]:
+def _launch(ctx: Ctx, cid: str, requests: list[EvalRequest], generation: int = 0) -> list[EvalResult]:
     """Start the calls (two together in one window, EA-29), then give each crashed call one `--resume` call
-    (EA-17). A call that fails again is infra-broken; its status stays `crash`."""
+    (EA-17). A call that fails again is infra-broken; its status stays `crash`. The resume is counted by exits,
+    persisted beside the out folder (orchestrator decision): it is used up only when a run EXITS failed, so a host
+    kill during a run (first or resume) re-issues the same run, and a killed and restarted state reaches the same
+    decision as an uninterrupted one."""
     def progress(req: EvalRequest, results: dict) -> None:
         _charge_trials(ctx, cid, req, _trials_of(results), results["backend"], final=False)
 
@@ -542,10 +572,12 @@ def _launch(ctx: Ctx, cid: str, requests: list[EvalRequest]) -> list[EvalResult]
         results = [ctx.backend.evaluate(requests[0], on_progress=progress)]
     for i, result in enumerate(results):
         _after_call(ctx, cid, result)
-        if result.status == "crash":
+        if result.status == "crash" and _note_failed_exit(result.request.out, generation) < 2:
             retry = replace(result.request, resume=True, models_baseline=tuple(ctx.state()["models_baseline"]))
             results[i] = ctx.backend.evaluate(retry, on_progress=progress)
             _after_call(ctx, cid, results[i])
+            if results[i].status == "crash":
+                _note_failed_exit(result.request.out, generation)
     return results
 
 
@@ -682,9 +714,9 @@ def _write_decision(ctx: Ctx, cid: str, decision: dict) -> None:
 
 
 def _void_budget(ctx: Ctx, cid: str, stage: str) -> str:
-    """EA-22: a paid state that is not admitted, or a call stopped by `max_cost`: `void:budget` and the run stops
-    once the candidate is recorded."""
-    _stop(ctx, "budget")
+    """EA-22: a paid state that is not admitted, or a call stopped by `max_cost`: `void:budget`; the run stops
+    with `budget` at RECORD (`_st_record`), so no stop is ever set while this candidate is still before RECORD
+    (EA-27)."""
     return _end(ctx, cid, ("budget", stage))
 
 
@@ -1077,12 +1109,14 @@ def _st_full(ctx: Ctx, cid: str) -> str:
     full, sentinels = results
     kinds = {**{t: "always" for t in start["sentinel_always"]}, **{t: "treatment" for t in start["sentinel_treatment"]}}
     _collect(ctx, cid, full, "full")
-    _collect(ctx, meta["parent"], sentinels, "sentinel", for_candidate=cid, sentinel_kinds=kinds)
+    if sentinels.status != "crash":  # G2.3 wins (orchestrator decision): a broken sentinel call's partial trials
+        # are not attempts of the parent; its raw results stay in host/ for audit, and meta.sentinel.scored is 0
+        _collect(ctx, meta["parent"], sentinels, "sentinel", for_candidate=cid, sentinel_kinds=kinds)
     if "max_cost" in (full.status, sentinels.status):
         return _void_budget(ctx, cid, "full")
     gate = ctx.decisions.full(cid)
     trigger = gate["sentinel"]["trigger"]
-    if trigger:  # G2.6: the hold is set even when the round ends here; it blocks only the next SELECT
+    if trigger:  # G2.6, reached only when G2.3 to G2.5 did not end the round; the hold blocks only the next SELECT
         set_hold(ctx, "sentinel_drift", f"drift trigger {trigger} in the round of {cid} (parent {meta['parent']})")
     ctx.backend.fault_point("full:before_marker")
     ctx.archive.update(cid, sentinel=gate["sentinel"])
@@ -1167,7 +1201,7 @@ def _fresh_pass(ctx: Ctx, cid: str, *, resume_stopped: bool) -> None:
     meta = ctx.archive.get(cid)
     spec = CallSpec("fresh", 1, cid, None, ctx.config["eval"]["concurrency_full"],
                     ctx.config["eval"]["abort_after_invalid"])
-    results = _evaluate_state(ctx, cid, [spec], resume_stopped=resume_stopped)
+    results = _evaluate_state(ctx, cid, [spec], resume_stopped=resume_stopped, generation=meta["fresh"]["tries"])
     pending = set(ctx.state()["fresh_pending"])
     tries = meta["fresh"]["tries"]
     budget = results is None
@@ -1190,6 +1224,8 @@ def _fresh_pass(ctx: Ctx, cid: str, *, resume_stopped: bool) -> None:
     else:
         pending.discard(cid)
     ctx.archive.update_state(fresh_pending=sorted(pending))
+    if ctx.archive.get(cid)["stage"] == "done":  # a retry after RECORD: its spend joins meta.costs
+        ctx.archive.update(cid, costs=_costs(ctx, cid))
     decisions.write_evidence(ctx.archive, cid)
     ctx.log.event("fresh", candidate=cid, state="fresh", fresh=fresh)
     if budget:
@@ -1227,6 +1263,8 @@ def _st_record(ctx: Ctx, cid: str) -> str:
                           files=[str(p.relative_to(ctx.tree)) for p in filed])
     if not ctx.config["workspace"]["keep"]:
         workspace.remove(_workspace(ctx, cid))
+    if outcome == "void:budget" and not ctx.state()["stop"]:  # EA-22, EA-27: the stop of a void:budget round
+        _stop(ctx, "budget")
     ctx.backend.fault_point("record:before_marker")
     return "done"
 
@@ -1303,12 +1341,13 @@ def run_rounds(ctx: Ctx, limit: int | None) -> int:
         if limit is not None and started >= limit:
             return OK
         reason = should_stop(ctx)
+        if reason not in ("budget", "stop_file"):  # EA-51: pending fresh passes are retried before SELECT, and
+            _retry_fresh_passes(ctx)  # before the run stops for any reason but the budget and the operator's STOP
+            if ctx.state()["stop"] or ctx.state()["hold"]:
+                continue  # a retry stopped the run, or set a hold (EA-46): the top of the loop exits
         if reason:
             _stop(ctx, reason)
             return _stop_exit(reason)
-        _retry_fresh_passes(ctx)  # EA-51
-        if ctx.state()["stop"] or ctx.state()["hold"]:
-            continue  # a retry stopped the run, or set a hold (EA-46): the top of the loop exits
         selection = ctx.decisions.select_parent(st["round"] + 1)
         if selection is None:
             _stop(ctx, "no_never_tasks")
@@ -1338,7 +1377,8 @@ def run_noise(ctx: Ctx) -> None:
         if result.status == "max_cost":
             _stop(ctx, "budget")
             raise Exit(CAP, f"noise call {n} stopped at its cost cap")
-        if result.status == "crash":
+        if result.status == "crash":  # the next `evolve.py noise` is a new attempt with its own resume (EA-17)
+            _exits_path(result.request.out).unlink(missing_ok=True)
             raise Exit(CRASH, f"noise call {n} is infra-broken; run evolve.py noise again to resume it")
     ctx.backend.fault_point("noise:before_task_classes")
     record = decisions.write_task_classes(ctx.archive)
@@ -1671,7 +1711,9 @@ def cmd_raise_cap(args: argparse.Namespace) -> int:
 
 def cmd_readjudicate(args: argparse.Namespace) -> int:
     """EA-8: rebuild the inputs of `decide` from disk, decide again and print every difference from the stored
-    `decision.json`, which is never rewritten. Exit 0 either way; the printout says whether anything differs."""
+    `decision.json`, which is never rewritten. Strictly read-only: a candidate without its recorded
+    `decision-inputs.json` is reported as having no recorded inputs (nothing is written, nothing newer than the
+    decision is read). Exit 0 either way; the printout says whether anything differs."""
     archive = _existing_archive(args.run)
     cid = args.candidate
     stored = archive.decision(cid) if (archive.candidates_dir / cid / "meta.json").exists() else None
@@ -1679,6 +1721,10 @@ def cmd_readjudicate(args: argparse.Namespace) -> int:
         raise Exit(ENV, f"{cid} has no decision.json")
     if archive.get(cid)["parent"] is None:
         print(f"{cid}: {stored['outcome']} in {stored['stage']} has no parent and nothing to adjudicate")
+        return OK
+    if archive.decision_inputs(cid) is None:  # strictly read-only: never written here, never newer data
+        print(f"{cid}: {stored['outcome']}: no recorded inputs (host/{cid}/decision-inputs.json is missing); "
+              "nothing to adjudicate")
         return OK
     reason = stored["outcome"].split(":", 1)[1] if stored["outcome"].startswith("void:") else None
     host_void = (reason, stored["stage"]) if reason in decisions.HOST_VOIDS else None

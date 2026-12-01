@@ -48,6 +48,7 @@ THINKING = {"manager": "max", "member": "high"}
 DURATION_SEC = 570.0
 KERNEL_ENV = "DECORUM_FAKE_KERNEL_SHA256"
 FINISHED = "fake-trial.json"  # in a trial folder: its results.json entry, written last
+FAILED_RUNS = "fake-failed-runs"  # in an out folder: how many runs of the call ended with a failure knob applied
 
 
 class FakeBackend(Backend):
@@ -67,6 +68,7 @@ class FakeBackend(Backend):
         self._stored: dict[Path, dict] = {}  # memory mode: out -> results
         self._summaries: dict[Path, dict] = {}  # memory mode: out -> {(attempt, task): summary}
         self._runs: dict[Path, int] = {}  # memory mode: out -> runs started
+        self._failures: dict[Path, int] = {}  # memory mode: out -> runs that ended failed
         self.calls: list[dict] = []  # every launched call: out, mode, rule_modes, attempts, command (for tests)
         self._calls = 0  # memory mode: calls fingerprinted
         self._fixture_summaries: dict[str, dict] = {}
@@ -77,7 +79,7 @@ class FakeBackend(Backend):
         trial written as it finishes; `--resume` keeps what an earlier run finished."""
         knobs = self.scenario.call(req.out)
         run = self._run_count(req.out)
-        failing = run < knobs.get("fail_runs", 1)
+        failing = self._failed_runs(req.out) < knobs.get("fail_runs", 1)
         version = read_json(req.version_dir / "manifest.json")["name"]
         version_sha = hashes.hash_version(req.version_dir)
         results = self._load(req.out) if req.resume else None
@@ -147,7 +149,10 @@ class FakeBackend(Backend):
         self._store(req.out, results)
         if failing and knobs.get("bad_results"):
             self._spoil(req.out, knobs["bad_results"])
+            self._note_failed_run(req.out)
         if exit_code is not None:
+            if failing and knobs.get("crash_after_trials") is not None and not knobs.get("bad_results"):
+                self._note_failed_run(req.out)
             return exit_code, False
         return (3 if results["stopped"] else 0), False
 
@@ -231,6 +236,21 @@ class FakeBackend(Backend):
         if not names:
             return 0
         return 1 + max(int(n.rsplit("-resume-", 1)[1]) if "-resume-" in n else 0 for n in names)
+
+    def _failed_runs(self, out: Path) -> int:
+        """Runs of a call that ENDED with a failure knob applied (`fail_runs` counts these, not starts): a run the
+        host's kill cut short is continued by the next run and is no failed run of its own."""
+        if self.memory:
+            return self._failures.get(out, 0)
+        path = out / FAILED_RUNS
+        return int(path.read_text()) if path.exists() else 0
+
+    def _note_failed_run(self, out: Path) -> None:
+        if self.memory:
+            self._failures[out] = self._failures.get(out, 0) + 1
+        else:
+            out.mkdir(parents=True, exist_ok=True)
+            (out / FAILED_RUNS).write_text(str(self._failed_runs(out) + 1))
 
     def _start_job(self, out: Path, attempt: int = 1, run: int = 0) -> str:
         """The job of attempt `attempt` in run `run`: `attempt-<k>`, then `attempt-<k>-resume-<r>` (cli.md 5.4)."""

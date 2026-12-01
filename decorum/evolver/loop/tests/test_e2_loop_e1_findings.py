@@ -59,8 +59,11 @@ def test_fresh_pass_never_admitted_then_retried_is_try_one(tmp_path, monkeypatch
     assert env.meta("c001")["fresh"] == {"state": "pending", "tries": 0}
     assert env.evolve("raise-cap", "--usd", str(cap + 200), "--reason", "owner agreed") == 0
     assert env.evolve("run") == 0
-    assert env.meta("c001")["fresh"] == {"state": "pending", "tries": 1}
-    assert env.state()["fresh_pending"] == ["c001"] and env.meta("c001")["status"] == "flagged"
+    # the retry before round 2's SELECT is try 1 (infra-broken: pending, not failed); its one retry then runs
+    # before the run stops with max_rounds (EA-51, review P3) and completes
+    fresh = [e for e in env.log() if e["event"] == "fresh" and e["candidate"] == "c001"]
+    assert [e["fresh"] for e in fresh][-2:] == [{"state": "pending", "tries": 1}, {"state": "done", "tries": 2}]
+    assert env.state()["fresh_pending"] == [] and env.meta("c001")["status"] == "flagged"
     assert env.state()["stop"]["reason"] == "max_rounds"
 
 
