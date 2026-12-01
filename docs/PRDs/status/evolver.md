@@ -10,8 +10,8 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
 | Updated | 2026-11-30 |
 | Branch base | `phase1-contracts` (`1fa23a9`) |
 | Last tag | none yet (first: `evolver-e1`) |
-| In progress | E1 (loop core), and ahead of it, in parallel on their own branches: E2 decision code (pure), E3 digest, E5 `evaluate.sh`/collector/splits |
-| Next | E1 review and tag; then E2 wiring + simulation + MDE, E4 workspace and proposer |
+| In progress | E1 (loop core), and ahead of it, in parallel on their own branches: E2 decision code (pure), E3 digest, E4 workspace/proposer (no paid session), E5 `evaluate.sh`/collector/splits |
+| Next | E1 review and tag; then E2 wiring + simulation + MDE, E3/E5 loop-level tests |
 | Phase 1 tags seen | `phase1-contracts` |
 
 ## Milestones
@@ -21,7 +21,7 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
 | E1 archive, fake backend, loop skeleton | building (`evolver/e1-loop`) | | | |
 | E2 selection, gates, acceptance, simulation | pure code building (`evolver/e2-gates`); wiring, simulation, MDE after E1 | | | |
 | E3 evidence | building (`evolver/e3-digest`); end-to-end tests after E1 | | | |
-| E4 workspace, real proposer | after E1 | | | |
+| E4 workspace, real proposer | building (`evolver/e4-workspace`); paid Q-E4-8 written, not run | | | |
 | E5 `evaluate.sh`, collector, splits | building (`evolver/e5-evaluate`); the loop over faux (WE5.7) after E1 | | | |
 | E6 real trials | waits for `phase1-m4` | | | |
 | E7 real gate, setup check | waits for `phase1-m6a` | | | |
