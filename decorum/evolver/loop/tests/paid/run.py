@@ -10,6 +10,7 @@ cap, the spend with its estimated share, the isolation level, and pass or fail p
 | Test | Cap | What it needs |
 |---|---|---|
 | Q-E4-10 | $0 (no model) | Docker; `--base-image` (default: the proposer image of `loop/container/`); `--cli` |
+| Q-E4-10-gate | $0 (no model) | Docker, the proposer image: the real `check.sh --workspace` twice in the container |
 | Q-E4-8 | at most $10 (one session) | Docker, the proposer image, `--config` (`proposer.*`), the key `key_env` names |
 | Q-E6-3 | at most $5 (one real trial) | `phase1-m4`; the trial model keys the launcher reads; Docker (`--backend local`) |
 | Q-E6-4 | at most $8 (three trials, a kill, a resume) | the same; `--dataset` an EVOLVE dataset file, 3 tasks taken |
@@ -49,7 +50,7 @@ from loop import proposer, workspace
 TESTS = Path(__file__).resolve().parents[1]
 EVOLVER = TESTS.parents[1]
 E4 = TESTS / "fixtures" / "e4"
-CAPS = {"Q-E4-10": 0.0, "Q-E4-8": 10.0, "Q-E6-3": 5.0, "Q-E6-4": 8.0, "Q-E6-5": 4.0}
+CAPS = {"Q-E4-10": 0.0, "Q-E4-10-gate": 0.0, "Q-E4-8": 10.0, "Q-E6-3": 5.0, "Q-E6-4": 8.0, "Q-E6-5": 4.0}
 SMOKE = EVOLVER.parents[1] / "base_forum" / "tasks" / "datasets" / "ansible-smoke.json"
 STANDIN_IMAGE = "decorum-proposer-standin:q-e4-10"
 DEFAULT_IMAGE = "decorum-proposer"  # loop/container/Dockerfile: Node, git, Python 3, the CLI
@@ -169,6 +170,50 @@ def q_e4_10(args, report: dict) -> dict[str, bool]:
         else:
             os.environ[key_env] = saved_key
         _docker("rmi", "-f", STANDIN_IMAGE)
+        if not args.keep:
+            workspace.remove_path(tmp)
+
+
+def q_e4_10_gate(args, report: dict) -> dict[str, bool]:
+    """The proposer's own gate run (02 EA-54) works in the container (`--cap-drop ALL`, read-only workspace, TMPDIR a
+    uid-owned tmpfs), twice in a row, rule tests included: the real tree, `v000-base` as parent, no model, no network."""
+    tree = EVOLVER.parents[1]
+    lock = json.loads((EVOLVER / "kernel.lock").read_text())
+    head = subprocess.run(["git", "-C", str(tree), "rev-parse", "HEAD"], capture_output=True,
+                          text=True).stdout.strip()
+    tmp = _scratch()
+    src = workspace.Sources(main_checkout=tree, lock_commit=lock["commit"], guides_commit=head, root=tmp / "work",
+                            run_id="q-e4-10-gate")
+    base = tree / "decorum" / "versions" / "v000-base"
+
+    def new_version(parent, name, dest, cwd):
+        subprocess.run(["decorum/evolver/new_version.sh", parent, name, "--dest", str(dest)], cwd=cwd, check=True,
+                       capture_output=True, env={"PATH": os.environ["PATH"]})
+
+    ws = workspace.create(src, "c001", parent_name="v000-base", parent_dir=base, base_dir=base,
+                          child_name="v001-gate", history=tmp / "none.md", finished=[], task_text="gate\n",
+                          link_evidence=True, new_version=new_version)
+    cfg = {"proposer": {"cli": "codex", "container_image": args.base_image, "api_host": "api.openai.com"}}
+    env = {"PATH": proposer.CONTAINER_PATH, "HOME": "/work/home", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
+           "TERM": "dumb", "TMPDIR": "/work/tmp", "DECORUM_NODE_MODULES": "/deps/node_modules",
+           "OPENAI_API_KEY": STANDIN_KEY, "CODEX_HOME": "/work/home/.codex"}
+    env_file = tmp / "gate.env"
+    env_file.write_text("".join(f"{k}={v}\n" for k, v in env.items()))
+    gate = " ".join(workspace.workspace_gate_argv(ws))
+    inner = ["sh", "-c", f"for n in 1 2; do {gate.replace('out/check', 'out/check$n')}; done"]
+    node_modules = Path(os.environ.get("DECORUM_NODE_MODULES") or tree / "decorum" / "kernel" / "node_modules")
+    argv = proposer.container_command(cfg, ws, inner, env_file=env_file, node_modules=node_modules.resolve(),
+                                      network="none", egress_ip=None)
+    try:
+        res = _docker(*argv[1:], timeout=1800)
+        runs = [json.loads(p.read_text()) if (p := ws.out / f"check{n}" / "check-result.json").is_file() else []
+                for n in (1, 2)]
+        report.update(stdout=res.stdout[-4000:], stderr=res.stderr[-2000:], runs=runs)
+        return {f"run_{n}_no_failed_step": bool(r) and all(x["status"] != "fail" for x in r)
+                for n, r in enumerate(runs, 1)} | {
+            f"run_{n}_rule_tests_passed": any(x["step"] == "rule_tests" and x["status"] == "pass" for x in r)
+            for n, r in enumerate(runs, 1)}
+    finally:
         if not args.keep:
             workspace.remove_path(tmp)
 
@@ -485,7 +530,7 @@ def main(argv: list[str]) -> int:
         return 2
     report = {"test": args.test, "command": shlex.join(["run.py", *argv]), "cap_usd": args.max_cost_usd,
               "spend_usd": 0.0, "estimated_share": 0.0, "started_at": _now()}
-    criteria = {"Q-E4-10": q_e4_10, "Q-E4-8": q_e4_8, "Q-E6-3": q_e6_3, "Q-E6-4": q_e6_4,
+    criteria = {"Q-E4-10": q_e4_10, "Q-E4-10-gate": q_e4_10_gate, "Q-E4-8": q_e4_8, "Q-E6-3": q_e6_3, "Q-E6-4": q_e6_4,
                 "Q-E6-5": q_e6_5}[args.test](args, report)
     report.update(criteria=criteria, passed=all(criteria.values()), ended_at=_now())
     out = EVOLVER / "runs" / "paid-tests" / args.test / "report.json"
