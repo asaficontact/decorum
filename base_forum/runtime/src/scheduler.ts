@@ -55,7 +55,7 @@ export class ManualScheduler implements Scheduler {
 	/**
 	 * Move the clock forward by `ms`, firing every timer that falls due on the way (including ones those set). If a
 	 * timer throws, the error propagates and the clock stays at that timer's due time; the timers after it have not
-	 * fired, and a further advance() fires them.
+	 * fired, and a further advance() fires them. Await each advance() before the next: two at once would interleave.
 	 */
 	async advance(ms: number): Promise<void> {
 		const end = this.t + Math.max(0, ms);

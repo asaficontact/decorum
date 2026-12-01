@@ -19,8 +19,6 @@ import type { Capture, Delivered, RawCall } from "./harness.ts";
 
 export const GOLDEN_FORMAT = "decorum-golden/1";
 
-/** The comparison modes keep exact views: their agents hear from each other only through their prompts. */
-
 /** pi tools whose output is not deterministic (ripgrep and fd walk the tree in parallel): only the call is kept. */
 export const VOLATILE_TOOLS: readonly string[] = ["grep", "find"];
 

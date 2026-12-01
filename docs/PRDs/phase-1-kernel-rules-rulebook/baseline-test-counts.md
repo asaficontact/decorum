@@ -30,6 +30,6 @@ optional, additive `onRuntime` hook on `runTrial` (used by the invariant tests).
 | scripts | 100 | +24 legacy script snapshots (W0.8) |
 | viewer-py | 105 | +33 legacy viewer snapshots (W0.8) |
 
-The other suites are unchanged. From M0 the runtime suite runs with a private global git config (`test_all.sh`
-sets `GIT_CONFIG_GLOBAL`; the new test files import `test/isolate-git.ts`), because the runtime adds
-`safe.directory` to the global config on every trial.
+The other suites are unchanged. From M0 every suite runs with a private global git config (`test_all.sh` exports
+`GIT_CONFIG_GLOBAL`; `npm test` and the new test files load `test/isolate-git.ts`), because the runtime adds
+`safe.directory` to the global config on every trial and the developer's `~/.gitconfig` must not grow.

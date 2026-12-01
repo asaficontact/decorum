@@ -32,6 +32,8 @@ import { GROUPS, SCENARIOS } from "./golden/scenarios.ts";
 import { assertRecordable, GOLDEN_DIR, goldenFileName, PINNED_GROUPS, readGoldenFile, readPinned, sha256File } from "./golden/store.ts";
 
 const RUNS = Number(process.env.GOLDEN_DETERMINISM_RUNS ?? 200);
+// Scripted scenarios run on a clock that never moves, so a regression that makes one wait would hang: fail instead.
+const TEST_TIMEOUT_MS = 10 * 60_000;
 /** Child processes the runs are sharded over, and trials each runs at once. */
 const PROCS = Number(process.env.GOLDEN_PROCS ?? Math.max(2, Math.min(8, availableParallelism() - 2)));
 const PER_PROC = Number(process.env.GOLDEN_PER_PROC ?? 2);
@@ -90,7 +92,7 @@ test("every scenario has a golden, and every golden a scenario, in its mode's fi
 	}
 });
 
-test("(a) each recorded scenario, re-run, normalises equal to its golden", async (t) => {
+test("(a) each recorded scenario, re-run, normalises equal to its golden", { timeout: TEST_TIMEOUT_MS }, async (t) => {
 	const runs = await runJobs(SCENARIOS.map((s, i) => ({ i, name: s.name, seed: null })));
 	for (const [i, s] of SCENARIOS.entries()) {
 		await t.test(s.name, () => {
@@ -115,13 +117,18 @@ function cliSmoke(mode: Mode, flags: string[]): Promise<Capture> {
 				for (const d of [repo, out, work]) rmSync(d, { recursive: true, force: true });
 				return reject(new Error(`exit ${code}: ${err}`));
 			}
-			const summary = JSON.parse(readFileSync(join(out, "summary.json"), "utf8"));
-			resolve({ mode, events: readEvents(out), summary, calls: [], tree: treeOf(repo), roots: rootsOf({ repo, out, work }) });
+			try {
+				const summary = JSON.parse(readFileSync(join(out, "summary.json"), "utf8"));
+				resolve({ mode, events: readEvents(out), summary, calls: [], tree: treeOf(repo), roots: rootsOf({ repo, out, work }) });
+			} catch (e) {
+				for (const d of [repo, out, work]) rmSync(d, { recursive: true, force: true });
+				reject(e);
+			}
 		});
 	});
 }
 
-test("(a) --faux smoke from the CLI equals the smoke goldens in all four modes (trace, summary, tree)", async () => {
+test("(a) --faux smoke from the CLI equals the smoke goldens in all four modes (trace, summary, tree)", { timeout: TEST_TIMEOUT_MS }, async () => {
 	const cases: Array<[string, Mode, string[]]> = [
 		["smoke-forum", "forum", []],
 		["smoke-single", "single", []],
@@ -129,14 +136,17 @@ test("(a) --faux smoke from the CLI equals the smoke goldens in all four modes (
 		["smoke-peer-review", "peer-review", ["--workers", "2", "--commit-policy", "leave"]],
 	];
 	const caps = await Promise.all(cases.map(([, mode, flags]) => cliSmoke(mode, flags)));
-	for (const [i, [name]] of cases.entries()) {
-		const diffs = compare(goldens.get(name)!, normalise(name, caps[i]!), { skipViews: true });
-		disposeCapture(caps[i]!);
-		assert.deepEqual(diffs, [], `the CLI's ${name} differs:\n${fmt(diffs)}`);
-	}
+	const diffs = cases.map(([name], i) => {
+		try {
+			return compare(goldens.get(name)!, normalise(name, caps[i]!), { skipViews: true });
+		} finally {
+			disposeCapture(caps[i]!);
+		}
+	});
+	for (const [i, [name]] of cases.entries()) assert.deepEqual(diffs[i], [], `the CLI's ${name} differs:\n${fmt(diffs[i]!)}`);
 });
 
-test(`(b) determinism: ${RUNS} fresh runs with seeded 0-20 ms jitter per model call normalise equal to the goldens`, async () => {
+test(`(b) determinism: ${RUNS} fresh runs with seeded 0-20 ms jitter per model call normalise equal to the goldens`, { timeout: TEST_TIMEOUT_MS }, async () => {
 	const t0 = Date.now();
 	const jobs = Array.from({ length: RUNS }, (_, i) => ({ i, name: SCENARIOS[i % SCENARIOS.length]!.name, seed: i + 1 }));
 	const runs = await runJobs(jobs);
@@ -153,7 +163,7 @@ test(`(b) determinism: ${RUNS} fresh runs with seeded 0-20 ms jitter per model c
 
 // ---------- (c) sensitivity ----------
 
-test("(c) sensitivity: the comparer fails on each kind of change", async (t) => {
+test("(c) sensitivity: the comparer fails on each kind of change", { timeout: TEST_TIMEOUT_MS }, async (t) => {
 	const name = "forum-manager-refusal";
 	const s = SCENARIOS.find((x) => x.name === name)!;
 	const golden = goldens.get(name)!;

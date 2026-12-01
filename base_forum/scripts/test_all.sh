@@ -40,6 +40,10 @@ export PYTHONDONTWRITEBYTECODE=1
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/decorum-test-all.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
+# The runtime's prepareGit adds safe.directory to the global git config on every trial, and the runtime and adapter
+# suites run trials: give every suite a private global config so the developer's ~/.gitconfig never grows.
+: >"$TMP/gitconfig"
+export GIT_CONFIG_GLOBAL="$TMP/gitconfig"
 
 # The kernel package: decorum/kernel from M1 on, base_forum/runtime before.
 if [ -f "$ROOT/decorum/kernel/package.json" ]; then KERNEL_PKG="$ROOT/decorum/kernel"; else KERNEL_PKG="$ROOT/base_forum/runtime"; fi
@@ -103,9 +107,7 @@ evolver_markers() {
 for suite in "${SUITES[@]}"; do
   case "$suite" in
     runtime)
-      # The runtime's prepareGit adds safe.directory to the global git config on every trial: give the suite its own.
-      : >"$TMP/gitconfig"
-      GIT_CONFIG_GLOBAL="$TMP/gitconfig" node_suite runtime "$KERNEL_PKG" test/*.test.ts ;;
+      node_suite runtime "$KERNEL_PKG" test/*.test.ts ;;
     typecheck)
       echo "== typecheck"
       if [ -x "$NODE_MODULES/.bin/tsc" ]; then
