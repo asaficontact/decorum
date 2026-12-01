@@ -651,13 +651,24 @@ def _raise_on_status(run: Run, results: Sequence[EvalResult], what: str) -> None
 
 
 def _finished(run: Run, req: EvalRequest) -> EvalResult | None:
-    """A call that already finished (`complete: true`) is read, never repeated."""
+    """A call that already finished (`complete: true`) is read, never repeated, and charged (EA-20): a host killed
+    during the window leaves calls that went on and finished without it, so their cost is entered here. The entry
+    `<owner>:<bucket>:1` replaces any earlier one, so a cost is never counted twice."""
     if not (req.out / "results.json").exists():
         return None
     prior = run.backend.read(req)
     if prior.results is not None and prior.problem is None and prior.results["complete"]:
+        _charge_call(run, prior)
         return prior
     return None
+
+
+def _pause_on_stop_file(run: Run, what: str) -> None:
+    """EA-27, as the loop does before a paid call: a `STOP` file pauses the command before it starts a call; exit 0;
+    the command resumes when run again after the file is removed (02 EA-9)."""
+    if (run.run_dir / "STOP").exists():
+        run.event("paused", reason="stop_file", state=what)
+        raise FinalistsError(OK, f"STOP file: paused before the {what} calls; remove it and run the command again")
 
 
 def evolve_inputs(run: Run) -> tuple[list[dict], dict[str, list[dict]], list[str]]:
@@ -693,6 +704,7 @@ def run_validation(run: Run, finalists: Sequence[str]) -> dict[str, list[dict]]:
         else:
             todo.append(req)
     if todo:
+        _pause_on_stop_file(run, "VALIDATION")
         _check_kernel(run)
         for req in todo:
             if hashes.hash_version(req.version_dir) != req.version_sha256:
@@ -839,6 +851,7 @@ def run_test(run: Run) -> dict:
                                    rule_modes=tuple(arm["rule_modes"].items())))
     todo = [r for r in requests if _finished(run, r) is None]
     if todo:
+        _pause_on_stop_file(run, "TEST")
         _check_kernel(run)
         for req in todo:
             if hashes.hash_version(req.version_dir) != req.version_sha256:

@@ -7,14 +7,16 @@ Read-only. Checks, each reported as pass or FAIL:
 - the rows of `history.md` are exactly the attempt files (`candidates/*/tasks/*/attempt-N/attempt.json`);
 - `spend.json`: its totals are the sums of its entries; each evaluate entry equals the costs of the trials of the
   `results.json` it names (EA-24: a trial without a cost, on a backend other than faux, at the fallback); each
-  proposer or repair entry equals the `cost_usd` of its `result-N.json`; every `results.json` under `host/` has its
-  entry;
+  proposer or repair entry equals the `cost_usd` of its `result-N.json`; every `results.json` the run owns (under
+  `host/` and under `finalists/`, the VALIDATION and TEST calls) has its entry;
 - no entry of 0 dollars unless the run's backend is `fake` or `faux` (EA-25);
 - the share of the spend that is estimated (stated, not judged);
 - the layout check of Q-E3-1;
 - `host/fingerprints.jsonl` has one line per `evaluate.sh` call of `evolve.log`, and every returned model change
   has a hold `model_changed` (set or released);
-- promotion: which flagged versions were promoted, and which not (listed; git history is not read).
+- git: nothing committed during the rounds and one commit per promotion, checked on the tree's `evolver/main` when
+  it has that branch; otherwise listed as a MANUAL CHECK for the operator (not judged);
+- promotion: which flagged versions were promoted, and which not (listed).
 
 Exit 0 when every check passes, 1 otherwise; 2 for a run that does not exist.
 """
@@ -24,12 +26,14 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
 
 from loop import digest
 from loop.archive import FREE_BACKENDS, ROUND_BUCKETS, Archive, money, read_json, trial_cost
+from loop.backend import models_changed
 
 SESSION_BUCKETS = ("proposer", "repair")
 _ROW = re.compile(r"^\|(.*)\|\s*$")
@@ -135,11 +139,11 @@ def ledger_problems(run_dir: Path) -> list[str]:
         if usd != money(e["usd"]) or len(trials) != e["trials"]:
             problems.append(f"{e['id']}: ${e['usd']} for {e['trials']} trials, but {e['ref']} shows ${usd} for "
                             f"{len(trials)} trials")
-    for results in sorted(run_dir.glob("host/**/results.json")):
+    for results in sorted(run_dir.rglob("results.json")):  # host/ and finalists/ (validation, test)
         if "jobs" in results.relative_to(run_dir).parts:
-            continue
+            continue  # a trial's own files inside a job folder, not a call's results
         if results.resolve() not in refs:
-            problems.append(f"{results.relative_to(run_dir)} has no ledger entry")
+            problems.append(f"{results.relative_to(run_dir)} has no ledger entry: its cost is not recorded")
     return problems
 
 
@@ -167,13 +171,43 @@ def fingerprint_problems(run_dir: Path) -> list[str]:
         problems.append(f"{len(prints)} fingerprint lines for {len(calls)} evaluate.sh calls in evolve.log")
     st = read_json(run_dir / "state.json")
     holds = [h for h in st["holds_released"] + ([st["hold"]] if st["hold"] else []) if h["reason"] == "model_changed"]
-    changes = [p["out"] for p in prints if p.get("model_changed")]
+    baseline = st.get("models_baseline") or []
+    # the run's one model-change rule (backend.models_changed): ids outside the baseline or outside what the call
+    # requested are a change; a subset of both (a member that never spoke) is not
+    changes = [p["out"] for p in prints if p.get("model_changed")
+               or models_changed(p.get("models_returned"), baseline, p.get("models_requested"))]
     if changes and not holds:
         problems.append(f"returned model ids changed ({', '.join(changes[:3])}) and no model_changed hold was set")
-    returned = sorted({m for p in prints for m in p.get("models_returned") or []})
-    if not changes and len({tuple(p.get("models_returned") or []) for p in prints if p.get("models_returned")}) > 1:
-        problems.append(f"the calls returned different model ids {returned} without a hold")
     return problems
+
+
+def git_problems(run_dir: Path, tree: Path) -> tuple[list[str] | None, str]:
+    """EA-33 to EA-35 (`02` section 10): the loop commits nothing, and each promotion is one commit. Checked on the
+    tree's branch `evolver/main` when the tree is a git repository that has it: no commit between the run's
+    `created_at` and its stop other than a promotion's, and each promoted candidate's `promotion.commit` exists,
+    once. Returns (problems, how it was checked); problems is None when it cannot be checked mechanically."""
+    def git(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True)
+
+    if git("rev-parse", "--verify", "--quiet", "refs/heads/evolver/main").returncode != 0:
+        return None, ("manual: the tree has no branch evolver/main; check that nothing was committed during the "
+                      "rounds and that each promotion is one commit")
+    st = read_json(run_dir / "state.json")
+    start = st["created_at"]
+    stop = (st.get("stop") or {}).get("at")
+    promotions = {m["id"]: m["promotion"]["commit"] for m in Archive(run_dir).all()
+                  if (m.get("promotion") or {}).get("state") == "done"}
+    allowed = set(promotions.values())
+    window = ["log", "evolver/main", "--format=%H", f"--since={start}"] + ([f"--until={stop}"] if stop else [])
+    problems = [f"commit {c[:12]} on evolver/main during the run (between {start} and {stop or 'now'}) is not a "
+                "promotion" for c in git(*window).stdout.split() if c not in allowed]
+    for cid, commit in sorted(promotions.items()):
+        if not commit or git("cat-file", "-e", f"{commit}^{{commit}}").returncode != 0:
+            problems.append(f"{cid}: its promotion commit {commit} is not in the tree")
+    repeated = [c for c in allowed if list(promotions.values()).count(c) > 1]
+    if repeated:
+        problems.append(f"one commit records more than one promotion: {sorted(repeated)}")
+    return problems, f"on evolver/main from {start} to {stop or 'now'}"
 
 
 # --------------------------------------------------------------------------------------------------- audit
@@ -205,6 +239,12 @@ def audit(run_dir: Path, tree: Path) -> list[dict]:
     prints = fingerprint_problems(run_dir)
     checks.append(_check("one fingerprint per call; one set of returned model ids, or a hold per change", not prints,
                          "; ".join(prints)))
+    found, how = git_problems(run_dir, tree)
+    name = "nothing committed during the rounds; one commit per promotion"
+    if found is None:  # listed for the operator, not judged
+        checks.append(_check(f"MANUAL CHECK: {name}", True, how))
+    else:
+        checks.append(_check(name, not found, "; ".join(found) or how))
     flagged = [m for m in archive.all() if m["status"] == "flagged" and m["id"] != "c000"]
     promoted = [m["id"] for m in flagged if m["promotion"]["state"] == "done"]
     checks.append(_check("promotion listed", True, f"promoted {promoted or 'none'}; not promoted "
