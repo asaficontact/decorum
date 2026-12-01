@@ -1,22 +1,32 @@
 """E3 end to end (07 section 3, E3): Q-E3-1 (the layout, exactly), Q-E3-4 (index, history, task classes rebuilt to the
-same bytes) and Q-E3-6 (failure digest and candidates table at PROPOSE) on a `six_rounds` run; Q-E3-2 (attempt
-writing) and Q-E3-5 (only EVOLVE reaches the evidence) through the real `archive.add_attempts`."""
+same bytes), Q-E3-5 (no held-out id, repository or text anywhere the proposer or the evidence reaches), Q-E3-6
+(failure digest and candidates table at PROPOSE) and Q-E3-7 (a host path in a trace is scrubbed) on a `six_rounds`
+run; Q-E3-2 (attempt writing) and Q-E3-5 (only EVOLVE is stored) through the real `archive.add_attempts`.
+
+The `six_rounds` run here keeps its workspaces (`workspace.keep`), its VALIDATION and TEST split files are the
+held-out stand-ins of `fixtures/datasets/heldout-*.json` (disjoint ids, their own hashes, a marker in their text),
+and one trace of its third noise call carries host paths (a rule key named by them, through the fake's activation
+override), so the scrub is exercised end to end."""
 
 from __future__ import annotations
 
 import copy
 import json
 import os
+import re
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from conftest import FIXTURES
-from e1_support import TASKS, config, ready, scenario
+import yaml
+
+from conftest import FIXTURES, LOOP_FIXTURES
+from e1_support import GIT_ENV, GIT_ID, TASKS, Env, config, make_tree, ready, scenario
 from loop import decisions, digest
 from loop.archive import Archive, ArchiveError
-from six_rounds_support import OUTCOMES, six_rounds
+from six_rounds_support import OUTCOMES, SIX_ROUNDS
 from test_e3_digest import shuffle_listings
 
 RESULTS = json.loads((FIXTURES / "results-complete.json").read_text())
@@ -25,9 +35,70 @@ DECOY = "DECORUM-FIXTURE-DECOY-VERIFIER-OUTPUT"
 CANDIDATE = {"version", "proposal.md", "check_plan.json", "meta.json", "decision.json", "stage0", "tasks"}
 
 
+HELDOUT = {"validation-20": "heldout-validation", "test-30": "heldout-test"}
+MARKER = "HELDOUT-TEXT-MARKER-5c1e"
+INJECTED_CALL, INJECTED_TASK = "host/c000/eval/noise-3", TASKS[5]
+
+
+def heldout_terms() -> list[str]:
+    """Every held-out task id, repository and the marker of their text."""
+    terms = {MARKER}
+    for name in HELDOUT.values():
+        data = json.loads((LOOP_FIXTURES / "datasets" / f"{name}.json").read_text())
+        terms |= set(data["tasks"]) | {m["repo"] for m in data["task_meta"].values()}
+    return sorted(terms)
+
+
+def injected_paths(env: Env) -> list[str]:
+    return [str(env.run_dir / "host" / "injected"), str(Path.home() / ".injected")]
+
+
 @pytest.fixture(scope="module")
 def run(tmp_path_factory):
-    return six_rounds(tmp_path_factory.mktemp("e3-six-rounds"))
+    """`six_rounds` (`six_rounds_support.py`) with held-out splits, kept workspaces and host paths in one trace."""
+    root = tmp_path_factory.mktemp("e3-six-rounds")
+    tree = make_tree(root)
+    for split, name in HELDOUT.items():
+        shutil.copy(LOOP_FIXTURES / "datasets" / f"{name}.json", tree / "decorum/evolver/splits" / f"{split}.json")
+    git = {**os.environ, **GIT_ENV}
+    subprocess.run(["git", *GIT_ID, "-C", str(tree), "commit", "-q", "-a", "-m", "held-out splits"], check=True,
+                   env=git)
+    scen = copy.deepcopy(SIX_ROUNDS)
+    env = Env(root, None, config(root, stop={"max_rounds": 6}, noise={"passes": 5}, workspace={"keep": True}), scen)
+    scen["calls"][INJECTED_CALL] = {"activation_on": [
+        [INJECTED_TASK, 1, {"rule": path, "hook": "task.close", "effect": "notify", "count": 0}]
+        for path in injected_paths(env)]}
+    env.set_scenario(scen)
+    for command in ("init", "noise", "run"):
+        done = env.evolve_proc(command, *(["--config", str(env.config_path)] if command == "init" else []))
+        assert done.returncode == 0, (command, done.stdout[-2000:], done.stderr)
+    return env
+
+
+RAW_NAMES = ("verifier", "regrade", "reward.json", "reward.txt", "test-output.txt", "result.json", "config.json",
+             "jobs", "kernel_exit.json")
+
+
+def evidence_files(run_dir: Path) -> list[Path]:
+    """The evidence: everything under `candidates/` and the run-level `history.md` and `task_classes.json`."""
+    found = [p for p in (run_dir / "candidates").rglob("*")]
+    return found + [run_dir / n for n in ("history.md", "task_classes.json") if (run_dir / n).exists()]
+
+
+def workspace_files(env: Env) -> list[Path]:
+    root = Path(yaml.safe_load(env.config_path.read_text())["workspace"]["root"]) / env.run_dir.name
+    return list(root.rglob("*"))
+
+
+def raw_material(paths: list[Path]) -> list[str]:
+    """Paths that are, or hold, raw trial output: a raw file or folder name, the verifier decoy, a reward field."""
+    hits = [str(p) for p in paths if p.name in RAW_NAMES]
+    for p in paths:
+        if p.is_file() and not p.is_symlink():
+            text = p.read_bytes().decode("utf-8", errors="replace")
+            if DECOY in text or re.search(r'"(reward|grade_source)"\s*:', text):
+                hits.append(str(p))
+    return hits
 
 
 def files(root: Path) -> dict[str, bytes]:
@@ -174,10 +245,10 @@ def test_q_e3_2_attempts_through_add_attempts(tmp_path, monkeypatch):
     summary.write_text(summary.read_text().replace('"rule_errors": 0', '"rule_errors": 0 ', 1))
     assert archive.add_attempts("c000", results, "noise", archive.evolve_ref(), out=out) == []
     assert files(env.run_dir / "candidates") == before
-    # The fake keeps its raw trial folders (verifier/ included) in its job folders under host/, where evaluate.sh's
-    # job folders would be outside runs/ (EA-5); none of it is in the evidence.
-    evidence = [p for p in env.run_dir.rglob("*") if p.relative_to(env.run_dir).parts[0] != "host"]
-    assert not [p for p in evidence if p.name in ("verifier", "reward.json", "test-output.txt")]
+    # Raw trial folders (verifier/ included) stay in the call's job folders under host/ (cli.md `<out>/jobs/`,
+    # EA-5); none of them reaches the evidence.
+    assert (env.run_dir / OUT / "jobs" / "attempt-1" / "trial-decisions" / "verifier").is_dir()
+    assert not raw_material(evidence_files(env.run_dir))
 
 
 def test_q_e3_5_only_evolve_reaches_the_evidence(tmp_path, monkeypatch):
@@ -286,3 +357,55 @@ def test_q_e3_2_write_attempt_returns_its_warnings(tmp_path, monkeypatch):
     seen: list[str] = []
     archive.add_attempts("c000", results, "noise", archive.evolve_ref(), out=OUT, on_warning=seen.append)
     assert len(seen) == 1 and "sessions/m1/" in seen[0] and "EP-15" in seen[0]
+
+
+# -------------------------------------------------------------------- Q-E3-5, Q-E3-7, EA-5 on the six_rounds run
+def test_q_e3_5_no_heldout_id_repository_or_text_reaches_evidence_or_workspaces(run):
+    """Q-E3-5 (02 section 12; EA-31, EA-47): no VALIDATION or TEST task id, repository or text marker is under
+    `candidates/`, in `history.md` or `task_classes.json`, under `host/*/proposer/`, in any kept workspace or in
+    `evolve.log`. The terms are in the tree's split files, so the search could find them."""
+    splits = b"".join(p.read_bytes() for p in (run.tree / "decorum" / "evolver" / "splits").glob("*.json"))
+    terms = heldout_terms()
+    assert all(t.encode() in splits for t in terms if t != MARKER)
+    workspaces = workspace_files(run)
+    kept = {p.parents[1].name for p in workspaces if p.name == "history.md" and p.parent.name == "evidence"}
+    assert kept == set(OUTCOMES)  # every round's workspace was kept
+    places = [*evidence_files(run.run_dir), *run.run_dir.glob("host/*/proposer/**/*"), *workspaces,
+              run.run_dir / "host" / "evolve.log"]
+    hits = []
+    for path in places:
+        if path.is_file() and not path.is_symlink():
+            text = path.read_bytes().decode("utf-8", errors="replace")
+            hits += [f"{path}: {t}" for t in terms if t in text]
+        hits += [f"{path}: {t}" for t in terms if t in path.name]
+    assert hits == []
+
+
+def test_q_e3_7_host_paths_in_a_six_rounds_trace_are_scrubbed(run):
+    """Q-E3-7 (EP-43): the host paths injected into one trace of the third noise call (the run folder and the home
+    folder) are in the raw trial folder, and in the archive only as `<host>/...`; neither the evidence nor any
+    workspace's copy of it names the run folder, the tree or the home folder."""
+    archive = Archive(run.run_dir)
+    (record,) = [a for a in archive.attempts("c000") if a["source"]["out"] == INJECTED_CALL
+                 and a["task"] == INJECTED_TASK]
+    folder = run.run_dir / "candidates" / "c000" / "tasks" / INJECTED_TASK / f"attempt-{record['attempt']}"
+    summary = (folder / "summary.json").read_text()
+    assert '"<host>/host/injected"' in summary and '"<host>/.injected"' in summary
+    raw = list((run.run_dir / INJECTED_CALL / "jobs").glob(f"*/{INJECTED_TASK[:32]}__*/agent/decorum/summary.json"))
+    assert len(raw) == 1 and all(f'"{p}"' in raw[0].read_text() for p in injected_paths(run))
+    evidence = [*evidence_files(run.run_dir),
+                *(p for p in workspace_files(run) if "evidence" in p.relative_to(run.root).parts)]
+    assert any(p.name == "summary.json" for p in evidence)
+    needles = (str(run.run_dir), str(run.tree), f"{Path.home()}/")
+    assert [str(p) for p in evidence if p.is_file() and not p.is_symlink()
+            and any(n in p.read_bytes().decode("utf-8", errors="replace") for n in needles)] == []
+
+
+def test_ea_5_raw_trial_folders_stay_in_the_job_folders(run):
+    """EA-5, Q-E3-2 (as reworded with the E3 milestone review): raw trial folders stay in each call's job folders
+    `host/<c>/eval/<stage>-<n>/jobs/` (cli.md `<out>/jobs/`); no raw trial file, verifier output or reward is under
+    `candidates/`, in `history.md`, an index or `task_classes.json`, or in any workspace."""
+    raw = list(run.run_dir.glob("host/*/eval/*/jobs/*/*/verifier"))
+    assert raw and all(p.relative_to(run.run_dir).parts[2] == "eval" for p in raw)
+    assert raw_material(evidence_files(run.run_dir)) == []
+    assert raw_material(workspace_files(run)) == []

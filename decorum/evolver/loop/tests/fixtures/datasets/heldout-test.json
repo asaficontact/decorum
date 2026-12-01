@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "name": "heldout-test",
+  "benchmark": "swebenchpro",
+  "description": "Made-up held-out tasks with disjoint ids, for Q-E3-5 (nothing of them may reach the evidence).",
+  "how": "hand-written Evolver test fixture; made-up task ids",
+  "created_at": "2026-12-20T12:00:00Z",
+  "tasks": [
+    "instance_heldout__sigma-d5c784b0ea7346831437757281b6b72d86017103-v0000000000000000000000000000000000000000",
+    "instance_heldout__tau-4cbd8c8d5af917930da2243daa83962169d6741d-v0000000000000000000000000000000000000000",
+    "instance_heldout__tau-eef5b393f56915b8cfbc4fdf1bbeb82aa550560c-v0000000000000000000000000000000000000000"
+  ],
+  "hash": "6d99d9c9cc0c",
+  "task_meta": {
+    "instance_heldout__sigma-d5c784b0ea7346831437757281b6b72d86017103-v0000000000000000000000000000000000000000": {
+      "repo": "heldout/sigma",
+      "language": "go",
+      "patch_lines": 12
+    },
+    "instance_heldout__tau-4cbd8c8d5af917930da2243daa83962169d6741d-v0000000000000000000000000000000000000000": {
+      "repo": "heldout/tau",
+      "language": "js",
+      "patch_lines": 12
+    },
+    "instance_heldout__tau-eef5b393f56915b8cfbc4fdf1bbeb82aa550560c-v0000000000000000000000000000000000000000": {
+      "repo": "heldout/tau",
+      "language": "js",
+      "patch_lines": 12
+    }
+  }
+}
