@@ -4,14 +4,16 @@
 // worktree, a reader by the reports it holds, else "single").
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import type { AssistantMessage, Context } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import type { RuleValue } from "../src/api.ts";
-import { identifyAgent, transcript, turnOf } from "../src/faux.ts";
+import type { JsonValue, RuleValue } from "../src/api.ts";
+import { currentBrief, hasMade, identifyAgent, settled, transcript, turnOf, undecidedRequests } from "../src/faux.ts";
+import type { AgentScript, ScriptAction, ScriptedCall, ScriptTurn } from "../src/testing.ts";
+import { call as testingCall, calls as testingCalls, say as testingSay } from "../src/testing.ts";
 import type { FauxCall } from "../src/faux.ts";
 import type { Rulebook } from "../src/rulebook.ts";
 import { BASE_RULEBOOK } from "../src/rulebook.ts";
@@ -29,6 +31,34 @@ export const V0_DIR = join(import.meta.dirname, "..", "..", "versions", "v000-ba
 export const TEST_VERSION_DIR_ENV = "DECORUM_TEST_VERSION_DIR";
 export function testVersionDir(): string {
 	return process.env[TEST_VERSION_DIR_ENV] || V0_DIR;
+}
+
+/** v000-base (base-1), the forum v2 version folder the M4 scripted-trial tests run. */
+export const BASE_DIR = join(import.meta.dirname, "..", "..", "versions", "v000-base");
+/** The version folder of the forum v2 scripted-trial tests: TEST_VERSION_DIR_ENV (the mutation test), else v000-base. */
+export function baseVersionDir(): string {
+	return process.env[TEST_VERSION_DIR_ENV] || BASE_DIR;
+}
+
+/** The fixture rules of test/fixtures/rules (one per hook, W4.13). */
+export const FIXTURE_RULES_DIR = join(import.meta.dirname, "fixtures", "rules");
+
+/**
+ * A copy of a version folder (default: baseVersionDir()) with fixture rules added: each `fx.*` key is copied from
+ * test/fixtures/rules and given its value in the rulebook's `forum` section (the registry's completeness check, R-18,
+ * wants every rule key there). Returns the copy's folder.
+ */
+export function versionWithFixtures(fixtures: { readonly [key: string]: string }, from = baseVersionDir()): string {
+	const dir = join(tempDir("decorum-version-"), "v000-base");
+	cpSync(from, dir, { recursive: true });
+	for (const key of Object.keys(fixtures)) copyFileSync(join(FIXTURE_RULES_DIR, `${key}.ts`), join(dir, "rules", `${key}.ts`));
+	const file = join(dir, "rulebook.yaml");
+	const lines = readFileSync(file, "utf8").split("\n");
+	const at = lines.findIndex((l) => /^forum:\s*$/.test(l));
+	if (at < 0) throw new Error(`${file} has no forum section`);
+	lines.splice(at + 1, 0, ...Object.entries(fixtures).map(([k, v]) => `  ${k}: ${v}`));
+	writeFileSync(file, lines.join("\n"));
+	return dir;
 }
 
 export function tempDir(prefix = "decorum-test-"): string {
@@ -152,4 +182,67 @@ export async function runTrial(
 	opts.onRuntime?.(runtime);
 	const summary = await runtime.run();
 	return { summary, repo, outDir, runtime, calls };
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Forum v2 scripted trials (testing.ts runScriptedTrial): plan and script builders for the M4 tests
+// ---------------------------------------------------------------------------------------------------------
+
+/** A task of a `submit_plan` call; ids are K1, K2, ... in list order (P-2). */
+export function planTask(owner: string | null, extra: { [field: string]: JsonValue } = {}): { [field: string]: JsonValue } {
+	return { title: `Task of ${owner ?? "nobody"}`, goal: "Do the scripted work.", instructions: "Follow your script.", ...(owner !== null ? { owner } : {}), collaborators: [], depends_on: [], files: [], labels: [], ...extra };
+}
+
+/** A `submit_plan` input: tasks, a team (names, or entries), threads (T1 is the auto-opened general thread, so these are T2, T3, ...). */
+export function plan(tasks: JsonValue[], team: (string | { [field: string]: JsonValue })[], threads: JsonValue[] = []): { [field: string]: JsonValue } {
+	return { tasks, team: team.map((m) => (typeof m === "string" ? { name: m } : m)), threads };
+}
+
+/** A `work` thread for the given tasks. */
+export const workThread = (...tasks: string[]): JsonValue => ({ type: "work", title: `Work on ${tasks.join(", ")}`, goal: "Discuss the work.", tasks });
+
+/**
+ * The manager of a scripted trial: `before` actions (one per step), then `submit_plan` (when given), approving
+ * every request it is asked to decide, waiting (alternating `wait` and `list_tasks`) until the tasks of `settle`
+ * (default: every planned task) are closed, cancelled or stalled or `waitsMax` waits are spent, then `after`
+ * actions (each made once), then it ends.
+ */
+export function managerScript(o: { before?: ScriptAction[]; plan?: { [field: string]: JsonValue }; settle?: readonly string[]; after?: ScriptAction[]; waitsMax?: number } = {}): AgentScript {
+	const before = o.before ?? [];
+	const nTasks = Array.isArray(o.plan?.tasks) ? (o.plan.tasks as JsonValue[]).length : 0;
+	const settle = o.settle ?? Array.from({ length: nTasks }, (_, i) => `K${i + 1}`);
+	return (t) => {
+		if (t.step < before.length) return before[t.step]!;
+		if (o.plan !== undefined && !hasMade(t, "submit_plan")) return testingCall("submit_plan", o.plan);
+		const requests = undecidedRequests(t);
+		if (requests.length > 0) return testingCalls(...requests.map((id) => ({ tool: "decide", input: { request: id, decision: "approve" } })));
+		const waits = t.made.filter((c) => c.tool === "wait").length;
+		const planRefused = t.lastResults.some((r) => r.tool === "submit_plan" && r.isError);
+		if (o.plan === undefined || planRefused || settled(t.seen, settle) || waits >= (o.waitsMax ?? 12)) {
+			for (const a of o.after ?? []) {
+				if (!("calls" in a)) return a;
+				if (!a.calls.every((c) => t.made.some((m) => m.tool === c.tool && JSON.stringify(m.input) === JSON.stringify(c.input)))) return a;
+			}
+			return testingSay("Done.");
+		}
+		return t.made.at(-1)?.tool === "wait" ? testingCall("list_tasks") : testingCall("wait", { timeout_sec: 30 });
+	};
+}
+
+/**
+ * A member of a scripted trial: on each brief, the first of `actions(task, turn)` it has not made yet (a call is made
+ * when the agent made one with the same tool and input), then `close_task` with evidence (unless `close` is false),
+ * then it ends its turn. Stateless: progress is read from the calls it has made (ScriptTurn.made).
+ */
+export function memberScript(actions: (task: string, t: ScriptTurn) => ScriptedCall[] = () => [], close = true): AgentScript {
+	return (t) => {
+		const brief = currentBrief(t.seen);
+		if (brief === null) return testingSay("I have no task yet.");
+		const { task } = brief;
+		const next = actions(task, t).find((c) => !t.made.some((m) => m.tool === c.tool && JSON.stringify(m.input) === JSON.stringify(c.input)));
+		if (next !== undefined) return testingCall(next.tool, next.input);
+		if (close && !hasMade(t, "close_task", (i) => i.task === task))
+			return testingCall("close_task", { task, summary: `Closed ${task}.`, evidence: `$ echo ${task}\n${task} checked by the scripted member` });
+		return testingSay(`Done with ${task}.`);
+	};
 }

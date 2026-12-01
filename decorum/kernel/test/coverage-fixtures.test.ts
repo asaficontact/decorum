@@ -77,7 +77,7 @@ test("W4.13: every hook has exactly one fixture rule, fx.<hook>, that handles it
 for (const hook of HOOKS) {
 	test(`W4.13 ${hook}: each value of ${fixtureKey(hook)}, called through the sandbox, is applied or discarded as the hook table says`, () => {
 		const rule = loadRuleFile(join(FIXTURES_DIR, `${fixtureKey(hook)}.ts`));
-		for (const value of valuesOf(rule) as readonly string[]) {
+		for (const value of (valuesOf(rule) as readonly string[]).filter((v) => v !== "loop")) {
 			const o = callHandler(rule, hook, eventFor(hook), STATE, value);
 			assert.ok(o.called, `${hook} ${value}: called`);
 			const returned = value === "wrong" ? wrongEffect(hook) : RETURNS[value]!;
@@ -113,7 +113,7 @@ test("W4.13: across the fixtures every accepted (hook, effect) pair is applied a
 	const discarded = new Set<string>();
 	for (const hook of HOOKS) {
 		const rule = loadRuleFile(join(FIXTURES_DIR, `${fixtureKey(hook)}.ts`));
-		for (const value of valuesOf(rule) as readonly string[]) {
+		for (const value of (valuesOf(rule) as readonly string[]).filter((v) => v !== "loop")) {
 			const o = callHandler(rule, hook, eventFor(hook), STATE, value);
 			for (const e of o.effects) applied.add(`${hook} ${e.effect}`);
 			if (o.effects.length === 0 && o.errors.length === 0) applied.add(`${hook} allow`);
@@ -138,4 +138,11 @@ test("W4.13 / S-1 to S-11: fx.tool_call state_all reads every state view field a
 	const text = o.notifications[0]!.text;
 	const fields = ["clock", "manager", "limits", "plan", "members", "threads", "usage", "requests", "decisions", "rulebook", "posts", "toolCalls", "effects", "task", "thread", "member", "tasksOf", "dependentsOf", "openDependencies", "ownersOfFile", "minutesSince"];
 	assert.equal(text, `fx.tool_call state: ${fields.map((f) => `${f}=ok`).join(" ")}`);
+});
+
+test("Q-M4-21 fixture: fx.tool_call loop is stopped by the sandbox (rule error timeout); its default allows", () => {
+	const rule = loadRuleFile(join(FIXTURES_DIR, "fx.tool_call.ts"));
+	const o = callHandler(rule, "tool.call", { actor: member("m1"), tool: "read" }, STATE, "loop");
+	assert.deepEqual([o.outcome, o.errors.map((e) => e.code)], ["allow", ["timeout"]]);
+	assert.deepEqual(callHandler(rule, "tool.call", { actor: member("m1"), tool: "read" }, STATE, "allow").errors, []);
 });
