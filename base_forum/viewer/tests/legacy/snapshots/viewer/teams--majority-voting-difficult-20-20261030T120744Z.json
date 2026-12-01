@@ -1,0 +1,166 @@
+{
+ "request": "/api/teams?job=majority-voting-difficult-20-20261030T120744Z",
+ "status": 200,
+ "body": {
+  "run": {
+   "job": "majority-voting-difficult-20-20261030T120744Z",
+   "backend": "prime",
+   "name": null,
+   "benchmark": "SWE-bench Pro",
+   "mode": "vote",
+   "rulebook": "base-0",
+   "authority_model": "moonshotai/kimi-k2.7-code",
+   "worker_model": "moonshotai/kimi-k2.7-code",
+   "workers": "4",
+   "dataset": {
+    "ref": "swe-pro-hard-mix-20-14vh-4h-2m@8d02c6a1daca",
+    "slug": "swe-pro-hard-mix-20-14vh-4h-2m",
+    "name": "SWE Pro Hard Mix 20 (14VH-4H-2M)",
+    "changed": false
+   },
+   "faux": false,
+   "started_at": "2026-10-30T12:07:44.575099+00:00",
+   "finished_at": "2026-10-30T13:26:43.697156+00:00",
+   "status": "finished",
+   "planned": 1,
+   "pending": 0,
+   "counts": {
+    "running": 0,
+    "passed": 1,
+    "not_passed": 0,
+    "ungraded": 0,
+    "failed": 0
+   },
+   "cost_usd": 1.1251,
+   "earlier": [],
+   "retry": null,
+   "task_ids": [
+    "instance_NodeBB__NodeBB-00c70ce7b0541cfc94afe567921d7668cdc8f4ac-vnan"
+   ]
+  },
+  "setup": {
+   "rulebook": {
+    "name": "base-0",
+    "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced. (budget set for this run: max_live_workers=4, usd_per_trial=10)",
+    "visibility": "all",
+    "posting": "all",
+    "workspace": "shared",
+    "closing": "self",
+    "authority": "manager",
+    "budget": {
+     "usd_per_trial": 10,
+     "max_live_workers": 4,
+     "max_workers_total": 6,
+     "min_workers_total": 3,
+     "wall_clock_sec": 2880
+    },
+    "norms": ""
+   },
+   "models": {
+    "authority": "moonshotai/kimi-k2.7-code",
+    "worker": "moonshotai/kimi-k2.7-code",
+    "authority_thinking": "medium",
+    "worker_thinking": "medium"
+   },
+   "commit_policy": "leave"
+  },
+  "tasks": [
+   {
+    "trial": "instance_NodeBB__NodeBB-00c70ce7b0541cfc94afe567921d766__fb40e75d",
+    "task": "instance_NodeBB__NodeBB-00c70ce7b0541cfc94afe567921d7668cdc8f4ac-vnan",
+    "title": null,
+    "repository": "NodeBB/NodeBB",
+    "status": "finished",
+    "reward": 1.0,
+    "tests": {
+     "f2p_passed": 2,
+     "f2p_total": 2,
+     "p2p_passed": 0,
+     "p2p_total": 0
+    },
+    "cost_usd": 1.1251,
+    "duration_sec": 1109.8,
+    "problem": "Original grading error, superseded by explicit regrade: RuntimeError: Remote command exited 1: /tmp/decorum-model.patch:18: trailing whitespace. *2 /tmp/decorum-model.patch:19: trailing whitespace. $6 /tmp/decorum-model.patch:20: trailing whitespace. SELECT /tmp/decorum-model.patch:21: trailing whitespace. $1 /tmp/decorum-model.patch:22: trailing w",
+    "started_at": "2026-10-30T12:09:53.855Z",
+    "team": [
+     {
+      "worker": "worker1",
+      "persona": "",
+      "thread": "T1",
+      "title": "Workers",
+      "posts": 0,
+      "sent_back": 0,
+      "finished": true,
+      "role": "implementer"
+     },
+     {
+      "worker": "worker2",
+      "persona": "",
+      "thread": "T1",
+      "title": "Workers",
+      "posts": 0,
+      "sent_back": 0,
+      "finished": true,
+      "role": "implementer"
+     },
+     {
+      "worker": "worker3",
+      "persona": "",
+      "thread": "T1",
+      "title": "Workers",
+      "posts": 0,
+      "sent_back": 0,
+      "finished": true,
+      "role": "implementer"
+     },
+     {
+      "worker": "worker4",
+      "persona": "",
+      "thread": "T1",
+      "title": "Workers",
+      "posts": 0,
+      "sent_back": 0,
+      "finished": true,
+      "role": "implementer"
+     }
+    ],
+    "threads": 2,
+    "posts_authority": 0,
+    "posts_workers": 1,
+    "sent_back": 0,
+    "refusals": 0,
+    "mentions": [],
+    "thread_list": [
+     {
+      "id": "T1",
+      "title": "Workers",
+      "kind": "implementation",
+      "opened_at": "2026-10-30T12:09:53.855Z",
+      "closed_at": "2026-10-30T12:19:51.212Z",
+      "last_at": "2026-10-30T12:09:53.855Z",
+      "posts": 0,
+      "sent_back": 0,
+      "workers": [
+       "worker1",
+       "worker2",
+       "worker3",
+       "worker4"
+      ]
+     },
+     {
+      "id": "T2",
+      "title": "Final patch",
+      "kind": "implementation",
+      "opened_at": "2026-10-30T12:19:51.212Z",
+      "closed_at": "2026-10-30T12:28:23.603Z",
+      "last_at": "2026-10-30T12:28:23.214Z",
+      "posts": 1,
+      "sent_back": 0,
+      "workers": []
+     }
+    ],
+    "first_at": "2026-10-30T12:09:53.855Z"
+   }
+  ]
+ }
+}

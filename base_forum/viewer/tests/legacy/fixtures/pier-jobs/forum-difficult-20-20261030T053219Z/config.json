@@ -1,0 +1,44 @@
+{
+    "backend": "prime",
+    "job_name": "forum-difficult-20-20261030T053219Z",
+    "n_concurrent_trials": 10,
+    "rulebook_name": "base-0",
+    "agents": [
+        {
+            "import_path": "decorum_pier:DecorumForum",
+            "model_name": "moonshotai/kimi-k2.7-code",
+            "kwargs": {
+                "rulebook": "/redacted/decorum/base_forum/jobs/forum-difficult-20-20261030T053219Z/.runtime/rulebook.yaml",
+                "worker_model": "moonshotai/kimi-k2.7-code",
+                "authority_thinking": "medium",
+                "worker_thinking": "medium",
+                "commit": false,
+                "min_workers": "4",
+                "max_workers": "4",
+                "max_live_workers": "4",
+                "budget_usd": "10",
+                "dataset": "swe-pro-hard-mix-20-14vh-4h-2m@8d02c6a1daca"
+            }
+        }
+    ],
+    "datasets": [
+        {
+            "path": "/redacted/decorum/base_forum/.swebench-pro/v2/tasks",
+            "task_names": [
+                "instance_NodeBB__NodeBB-445b70deda20201b7d9a68f7224da751b3db728c-v4fbcfae8b15e4ce5d132c408bca69ebb9cf146ed",
+                "instance_internetarchive__openlibrary-e8084193a895d8ee81200f49093389a3887479ce-ve8c8d62a2b60610a3c4631f5f23ed866bada9818"
+            ]
+        }
+    ],
+    "prime": {
+        "team_id": null,
+        "region": null
+    },
+    "retry": {
+        "max_retries": 0
+    },
+    "n_attempts": 1,
+    "runtime_sha256": "aa2afe4b4731a0fdef1bf0c5d220a906927f1e6378890f1825ed8d22749ad305",
+    "runner_sha256": "924bcb283125394c630dbdba7c4bf0a6a5ae92f696203c57a72cc035a3cf2210",
+    "prime_sdk_version": "0.5.1"
+}

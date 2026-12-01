@@ -1,0 +1,9 @@
+$ python3 <BASE_FORUM>/scripts/summarize.py <FIXTURES>/pier-jobs/majority-voting-difficult-20-20261030T120744Z
+exit 0
+--- stdout
+task                                                                   reward  graded_by  reference  cost_usd  agent_minutes  workers  threads  posts  refusals  end_reason     exception
+instance_NodeBB__NodeBB-00c70ce7b0541cfc94afe567921d7668cdc8f4ac-vnan  1.00    regrade    -          1.13      18.50          4        2        1      0         vote_no_patch  -        
+
+1 trials, 1 graded, 1 passed (100%)
+cost $1.13 total, $1.13 per trial; workers used in 1 of 1 trials
+--- stderr

@@ -1,0 +1,1700 @@
+{
+	"format": "decorum-golden/1",
+	"group": "peer-review",
+	"scenarios": {
+		"smoke-peer-review": {
+			"format": "decorum-golden/1",
+			"scenario": "smoke-peer-review",
+			"mode": "peer-review",
+			"trace": [
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_opened",
+						"thread": {
+							"id": "T:aggregator:1",
+							"title": "Creators",
+							"goal": "2 creators each solve the task alone, in their own copy of the repository.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "open"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:creator1:1",
+							"thread": "T:aggregator:1",
+							"worker": "creator1",
+							"persona": "",
+							"instructions": "Write smoke files.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:creator2:1",
+							"thread": "T:aggregator:1",
+							"worker": "creator2",
+							"persona": "",
+							"instructions": "Write smoke files.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "creator2",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:creator2:1",
+							"thread": "T:aggregator:1",
+							"worker": "creator2",
+							"persona": "",
+							"instructions": "Write smoke files.",
+							"status": "finished",
+							"summary": "Patch: 1 files (DECORUM_SMOKE_creator2.md), 192 bytes."
+						}
+					}
+				},
+				{
+					"agent": "creator1",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:creator1:1",
+							"thread": "T:aggregator:1",
+							"worker": "creator1",
+							"persona": "",
+							"instructions": "Write smoke files.",
+							"status": "finished",
+							"summary": "Patch: 1 files (DECORUM_SMOKE_creator1.md), 192 bytes."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_closed",
+						"thread": {
+							"id": "T:aggregator:1",
+							"title": "Creators",
+							"goal": "2 creators each solve the task alone, in their own copy of the repository.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator",
+								"creator1",
+								"creator2"
+							],
+							"status": "closed",
+							"closingSummary": "2 of 2 answered."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_opened",
+						"thread": {
+							"id": "T:aggregator:2",
+							"title": "Reviewers",
+							"goal": "2 reviewers each read the task and every report before them, and answer with a patch (EvoMAS's peer-review reviewers).",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "open"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:reviewer1:1",
+							"thread": "T:aggregator:2",
+							"worker": "reviewer1",
+							"persona": "EvoMAS reviewer: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+							"instructions": "EvoMAS's task query with the 2 reports before it.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:reviewer2:1",
+							"thread": "T:aggregator:2",
+							"worker": "reviewer2",
+							"persona": "EvoMAS reviewer: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+							"instructions": "EvoMAS's task query with the 2 reports before it.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "reviewer2",
+					"event": {
+						"kind": "post",
+						"post": {
+							"id": "P:reviewer2:1",
+							"thread": "T:aggregator:2",
+							"author": "reviewer2",
+							"text": "The reports agree; creator1's patch is the cleanest.\n\n```diff\ndiff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n```",
+							"mentions": []
+						}
+					}
+				},
+				{
+					"agent": "reviewer2",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:reviewer2:1",
+							"thread": "T:aggregator:2",
+							"worker": "reviewer2",
+							"persona": "EvoMAS reviewer: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+							"instructions": "EvoMAS's task query with the 2 reports before it.",
+							"status": "finished",
+							"summary": "Answered with a patch: 1 files."
+						}
+					}
+				},
+				{
+					"agent": "reviewer1",
+					"event": {
+						"kind": "post",
+						"post": {
+							"id": "P:reviewer1:1",
+							"thread": "T:aggregator:2",
+							"author": "reviewer1",
+							"text": "The reports agree; creator1's patch is the cleanest.\n\n```diff\ndiff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n```",
+							"mentions": []
+						}
+					}
+				},
+				{
+					"agent": "reviewer1",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:reviewer1:1",
+							"thread": "T:aggregator:2",
+							"worker": "reviewer1",
+							"persona": "EvoMAS reviewer: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+							"instructions": "EvoMAS's task query with the 2 reports before it.",
+							"status": "finished",
+							"summary": "Answered with a patch: 1 files."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_closed",
+						"thread": {
+							"id": "T:aggregator:2",
+							"title": "Reviewers",
+							"goal": "2 reviewers each read the task and every report before them, and answer with a patch (EvoMAS's peer-review reviewers).",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator",
+								"reviewer1",
+								"reviewer2"
+							],
+							"status": "closed",
+							"closingSummary": "2 of 2 answered."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_opened",
+						"thread": {
+							"id": "T:aggregator:3",
+							"title": "Revisers",
+							"goal": "2 revisers each read the task and every report before them, and answer with a patch (EvoMAS's peer-review revisers).",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "open"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:reviser1:1",
+							"thread": "T:aggregator:3",
+							"worker": "reviser1",
+							"persona": "EvoMAS reviser: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+							"instructions": "EvoMAS's task query with the 4 reports before it.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:reviser2:1",
+							"thread": "T:aggregator:3",
+							"worker": "reviser2",
+							"persona": "EvoMAS reviser: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+							"instructions": "EvoMAS's task query with the 4 reports before it.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "reviser1",
+					"event": {
+						"kind": "post",
+						"post": {
+							"id": "P:reviser1:1",
+							"thread": "T:aggregator:3",
+							"author": "reviser1",
+							"text": "The reports agree; creator1's patch is the cleanest.\n\n```diff\ndiff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n```",
+							"mentions": []
+						}
+					}
+				},
+				{
+					"agent": "reviser1",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:reviser1:1",
+							"thread": "T:aggregator:3",
+							"worker": "reviser1",
+							"persona": "EvoMAS reviser: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+							"instructions": "EvoMAS's task query with the 4 reports before it.",
+							"status": "finished",
+							"summary": "Answered with a patch: 1 files."
+						}
+					}
+				},
+				{
+					"agent": "reviser2",
+					"event": {
+						"kind": "post",
+						"post": {
+							"id": "P:reviser2:1",
+							"thread": "T:aggregator:3",
+							"author": "reviser2",
+							"text": "The reports agree; creator1's patch is the cleanest.\n\n```diff\ndiff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n```",
+							"mentions": []
+						}
+					}
+				},
+				{
+					"agent": "reviser2",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:reviser2:1",
+							"thread": "T:aggregator:3",
+							"worker": "reviser2",
+							"persona": "EvoMAS reviser: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+							"instructions": "EvoMAS's task query with the 4 reports before it.",
+							"status": "finished",
+							"summary": "Answered with a patch: 1 files."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_closed",
+						"thread": {
+							"id": "T:aggregator:3",
+							"title": "Revisers",
+							"goal": "2 revisers each read the task and every report before them, and answer with a patch (EvoMAS's peer-review revisers).",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator",
+								"reviser1",
+								"reviser2"
+							],
+							"status": "closed",
+							"closingSummary": "2 of 2 answered."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_opened",
+						"thread": {
+							"id": "T:aggregator:4",
+							"title": "Final patch",
+							"goal": "aggregator reads every report and answers with the final patch.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "open"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "post",
+						"post": {
+							"id": "P:aggregator:1",
+							"thread": "T:aggregator:4",
+							"author": "aggregator",
+							"text": "The reports agree; creator1's patch is the cleanest.\n\n```diff\ndiff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n```",
+							"mentions": []
+						}
+					}
+				},
+				{
+					"agent": "kernel",
+					"event": {
+						"kind": "note",
+						"agent": "runtime",
+						"text": "Applied the final patch (<n> files) with git apply; it is creator1's patch."
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_closed",
+						"thread": {
+							"id": "T:aggregator:4",
+							"title": "Final patch",
+							"goal": "aggregator reads every report and answers with the final patch.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "closed",
+							"closingSummary": "Applied the final patch (1 files) with git apply; it is creator1's patch."
+						}
+					}
+				}
+			],
+			"summary": {
+				"decorum_version": "0.1.0",
+				"mode": "peer-review",
+				"rulebook": {
+					"name": "base-0",
+					"description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+					"visibility": "all",
+					"posting": "all",
+					"workspace": "shared",
+					"closing": "self",
+					"authority": "manager",
+					"budget": {
+						"usd_per_trial": 10,
+						"max_live_workers": 4,
+						"max_workers_total": 6,
+						"min_workers_total": 3,
+						"wall_clock_sec": 9000
+					},
+					"norms": ""
+				},
+				"models": {
+					"authority": "faux/authority",
+					"worker": "faux/worker",
+					"authority_thinking": "high",
+					"worker_thinking": "high"
+				},
+				"repo": "<repo>",
+				"end_reason": "peer_review_done",
+				"base_sha": "<sha>",
+				"final_sha": "<sha>",
+				"auto_committed": false,
+				"commit_policy": "leave",
+				"commits_undone": 0,
+				"llm_calls": 16,
+				"authority_wakes": 0,
+				"agents": [
+					{
+						"name": "creator1",
+						"role": "creator",
+						"model": "faux/worker",
+						"thinking": "high",
+						"cwd": "<work>/worktrees/creator1",
+						"branch": "decorum/creator1",
+						"session_file": "sessions/creator1/<session>.jsonl",
+						"usage": {
+							"llmCalls": 3,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:1",
+							"persona": "",
+							"instructions": "Write smoke files.",
+							"status": "finished",
+							"summary": "Patch: 1 files (DECORUM_SMOKE_creator1.md), 192 bytes."
+						},
+						"errors": []
+					},
+					{
+						"name": "creator2",
+						"role": "creator",
+						"model": "faux/worker",
+						"thinking": "high",
+						"cwd": "<work>/worktrees/creator2",
+						"branch": "decorum/creator2",
+						"session_file": "sessions/creator2/<session>.jsonl",
+						"usage": {
+							"llmCalls": 3,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:1",
+							"persona": "",
+							"instructions": "Write smoke files.",
+							"status": "finished",
+							"summary": "Patch: 1 files (DECORUM_SMOKE_creator2.md), 192 bytes."
+						},
+						"errors": []
+					},
+					{
+						"name": "reviewer1",
+						"role": "reviewer",
+						"model": "faux/worker",
+						"thinking": "high",
+						"cwd": "<repo>",
+						"branch": null,
+						"session_file": "sessions/reviewer1/<session>.jsonl",
+						"usage": {
+							"llmCalls": 2,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:2",
+							"persona": "EvoMAS reviewer: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+							"instructions": "EvoMAS's task query with the 2 reports before it.",
+							"status": "finished",
+							"summary": "Answered with a patch: 1 files."
+						},
+						"errors": []
+					},
+					{
+						"name": "reviewer2",
+						"role": "reviewer",
+						"model": "faux/worker",
+						"thinking": "high",
+						"cwd": "<repo>",
+						"branch": null,
+						"session_file": "sessions/reviewer2/<session>.jsonl",
+						"usage": {
+							"llmCalls": 2,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:2",
+							"persona": "EvoMAS reviewer: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+							"instructions": "EvoMAS's task query with the 2 reports before it.",
+							"status": "finished",
+							"summary": "Answered with a patch: 1 files."
+						},
+						"errors": []
+					},
+					{
+						"name": "reviser1",
+						"role": "reviser",
+						"model": "faux/worker",
+						"thinking": "high",
+						"cwd": "<repo>",
+						"branch": null,
+						"session_file": "sessions/reviser1/<session>.jsonl",
+						"usage": {
+							"llmCalls": 2,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:3",
+							"persona": "EvoMAS reviser: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+							"instructions": "EvoMAS's task query with the 4 reports before it.",
+							"status": "finished",
+							"summary": "Answered with a patch: 1 files."
+						},
+						"errors": []
+					},
+					{
+						"name": "reviser2",
+						"role": "reviser",
+						"model": "faux/worker",
+						"thinking": "high",
+						"cwd": "<repo>",
+						"branch": null,
+						"session_file": "sessions/reviser2/<session>.jsonl",
+						"usage": {
+							"llmCalls": 2,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:3",
+							"persona": "EvoMAS reviser: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+							"instructions": "EvoMAS's task query with the 4 reports before it.",
+							"status": "finished",
+							"summary": "Answered with a patch: 1 files."
+						},
+						"errors": []
+					},
+					{
+						"name": "aggregator",
+						"role": "aggregator",
+						"model": "faux/authority",
+						"thinking": "high",
+						"cwd": "<repo>",
+						"branch": null,
+						"session_file": "sessions/aggregator/<session>.jsonl",
+						"usage": {
+							"llmCalls": 2,
+							"compactions": 0
+						},
+						"assignment": null,
+						"errors": []
+					}
+				],
+				"forum": {
+					"threads": 4,
+					"posts": 5,
+					"assignments": 6,
+					"refusals": 0,
+					"events": 26
+				},
+				"refusals": [],
+				"evomas": {
+					"topology": "peer-review",
+					"agents_per_layer": 2,
+					"reserve": 0.45,
+					"layers": [
+						{
+							"role": "creator",
+							"kind": "coder",
+							"stopped": null,
+							"reports": [
+								{
+									"agent": "creator1",
+									"ok": true,
+									"report": "diff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n",
+									"patch_bytes": 192,
+									"files": [
+										"DECORUM_SMOKE_creator1.md"
+									],
+									"error": null
+								},
+								{
+									"agent": "creator2",
+									"ok": true,
+									"report": "diff --git a/DECORUM_SMOKE_creator2.md b/DECORUM_SMOKE_creator2.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator2.md\n@@ -0,0 +1 @@\n+written by creator2\n",
+									"patch_bytes": 192,
+									"files": [
+										"DECORUM_SMOKE_creator2.md"
+									],
+									"error": null
+								}
+							]
+						},
+						{
+							"role": "reviewer",
+							"kind": "reader",
+							"stopped": null,
+							"reports": [
+								{
+									"agent": "reviewer1",
+									"ok": true,
+									"report": "The reports agree; creator1's patch is the cleanest.\n\n```diff\ndiff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n```",
+									"patch_bytes": 192,
+									"files": [
+										"DECORUM_SMOKE_creator1.md"
+									],
+									"error": null
+								},
+								{
+									"agent": "reviewer2",
+									"ok": true,
+									"report": "The reports agree; creator1's patch is the cleanest.\n\n```diff\ndiff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n```",
+									"patch_bytes": 192,
+									"files": [
+										"DECORUM_SMOKE_creator1.md"
+									],
+									"error": null
+								}
+							]
+						},
+						{
+							"role": "reviser",
+							"kind": "reader",
+							"stopped": null,
+							"reports": [
+								{
+									"agent": "reviser1",
+									"ok": true,
+									"report": "The reports agree; creator1's patch is the cleanest.\n\n```diff\ndiff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n```",
+									"patch_bytes": 192,
+									"files": [
+										"DECORUM_SMOKE_creator1.md"
+									],
+									"error": null
+								},
+								{
+									"agent": "reviser2",
+									"ok": true,
+									"report": "The reports agree; creator1's patch is the cleanest.\n\n```diff\ndiff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n```",
+									"patch_bytes": 192,
+									"files": [
+										"DECORUM_SMOKE_creator1.md"
+									],
+									"error": null
+								}
+							]
+						}
+					],
+					"aggregator": {
+						"ran": true,
+						"answer_chars": 257,
+						"error": null,
+						"patch_bytes": 192,
+						"patch_files": [
+							"DECORUM_SMOKE_creator1.md"
+						],
+						"apply": {
+							"applied": true,
+							"method": "git apply",
+							"output": "git apply:"
+						},
+						"same_as": "creator1",
+						"retry": null
+					}
+				},
+				"errors": []
+			},
+			"views": {
+				"aggregator": [
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Repository: <repo>\nInstance ID: \n\nWrite smoke files.\n\nCRITICAL INSTRUCTIONS:\n1. Read and analyze the relevant files in the repository at <repo>\n2. Identify the exact code changes needed to fix the issue\n3. Generate a git diff patch in unified diff format\n\nYour response MUST be ONLY the git diff patch, starting with \"diff --git\" and following this exact format:\n\ndiff --git a/path/to/file.py b/path/to/file.py\n--- a/path/to/file.py\n+++ b/path/to/file.py\n@@ -line,count +line,count @@\n context line\n-removed line\n+added line\n context line\n\nDo NOT include any explanations, markdown formatting, or other text. ONLY output the raw diff patch.\n\nContext from other agents:\n\n--- creator1 ---\ndiff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n\n\n--- creator2 ---\ndiff --git a/DECORUM_SMOKE_creator2.md b/DECORUM_SMOKE_creator2.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator2.md\n@@ -0,0 +1 @@\n+written by creator2\n\n\n--- reviewer1 ---\nThe reports agree; creator1's patch is the cleanest.\n\n```diff\ndiff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n```\n\n--- reviewer2 ---\nThe reports agree; creator1's patch is the cleanest.\n\n```diff\ndiff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n```\n\n--- reviser1 ---\nThe reports agree; creator1's patch is the cleanest.\n\n```diff\ndiff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n```\n\n--- reviser2 ---\nThe reports agree; creator1's patch is the cleanest.\n\n```diff\ndiff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n```\n"
+							}
+						]
+					},
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "ls",
+								"text": ".git/\nREADME.md"
+							}
+						]
+					}
+				],
+				"creator1": [
+					{
+						"system": "f7ff7f0d34ce20f6ff41e7257959b0475011923ac2a55affffb4ba7a8a8fde16",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Write smoke files."
+							}
+						]
+					},
+					{
+						"system": "f7ff7f0d34ce20f6ff41e7257959b0475011923ac2a55affffb4ba7a8a8fde16",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "write",
+								"text": "Successfully wrote to DECORUM_SMOKE_creator1.md"
+							}
+						]
+					},
+					{
+						"system": "f7ff7f0d34ce20f6ff41e7257959b0475011923ac2a55affffb4ba7a8a8fde16",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "bash",
+								"text": "<sha> creator1: smoke\n"
+							}
+						]
+					}
+				],
+				"creator2": [
+					{
+						"system": "e5e45857e07e6bbc50f68b0aee9812c0b6770bcd35814a030b95c0671581b6da",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Write smoke files."
+							}
+						]
+					},
+					{
+						"system": "e5e45857e07e6bbc50f68b0aee9812c0b6770bcd35814a030b95c0671581b6da",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "write",
+								"text": "Successfully wrote to DECORUM_SMOKE_creator2.md"
+							}
+						]
+					},
+					{
+						"system": "e5e45857e07e6bbc50f68b0aee9812c0b6770bcd35814a030b95c0671581b6da",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "bash",
+								"text": "<sha> creator2: smoke\n"
+							}
+						]
+					}
+				],
+				"reviewer1": [
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Repository: <repo>\nInstance ID: \n\nWrite smoke files.\n\nCRITICAL INSTRUCTIONS:\n1. Read and analyze the relevant files in the repository at <repo>\n2. Identify the exact code changes needed to fix the issue\n3. Generate a git diff patch in unified diff format\n\nYour response MUST be ONLY the git diff patch, starting with \"diff --git\" and following this exact format:\n\ndiff --git a/path/to/file.py b/path/to/file.py\n--- a/path/to/file.py\n+++ b/path/to/file.py\n@@ -line,count +line,count @@\n context line\n-removed line\n+added line\n context line\n\nDo NOT include any explanations, markdown formatting, or other text. ONLY output the raw diff patch.\n\nContext from other agents:\n\n--- creator1 ---\ndiff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n\n\n--- creator2 ---\ndiff --git a/DECORUM_SMOKE_creator2.md b/DECORUM_SMOKE_creator2.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator2.md\n@@ -0,0 +1 @@\n+written by creator2\n\n"
+							}
+						]
+					},
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "ls",
+								"text": ".git/\nREADME.md"
+							}
+						]
+					}
+				],
+				"reviewer2": [
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Repository: <repo>\nInstance ID: \n\nWrite smoke files.\n\nCRITICAL INSTRUCTIONS:\n1. Read and analyze the relevant files in the repository at <repo>\n2. Identify the exact code changes needed to fix the issue\n3. Generate a git diff patch in unified diff format\n\nYour response MUST be ONLY the git diff patch, starting with \"diff --git\" and following this exact format:\n\ndiff --git a/path/to/file.py b/path/to/file.py\n--- a/path/to/file.py\n+++ b/path/to/file.py\n@@ -line,count +line,count @@\n context line\n-removed line\n+added line\n context line\n\nDo NOT include any explanations, markdown formatting, or other text. ONLY output the raw diff patch.\n\nContext from other agents:\n\n--- creator1 ---\ndiff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n\n\n--- creator2 ---\ndiff --git a/DECORUM_SMOKE_creator2.md b/DECORUM_SMOKE_creator2.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator2.md\n@@ -0,0 +1 @@\n+written by creator2\n\n"
+							}
+						]
+					},
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "ls",
+								"text": ".git/\nREADME.md"
+							}
+						]
+					}
+				],
+				"reviser1": [
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Repository: <repo>\nInstance ID: \n\nWrite smoke files.\n\nCRITICAL INSTRUCTIONS:\n1. Read and analyze the relevant files in the repository at <repo>\n2. Identify the exact code changes needed to fix the issue\n3. Generate a git diff patch in unified diff format\n\nYour response MUST be ONLY the git diff patch, starting with \"diff --git\" and following this exact format:\n\ndiff --git a/path/to/file.py b/path/to/file.py\n--- a/path/to/file.py\n+++ b/path/to/file.py\n@@ -line,count +line,count @@\n context line\n-removed line\n+added line\n context line\n\nDo NOT include any explanations, markdown formatting, or other text. ONLY output the raw diff patch.\n\nContext from other agents:\n\n--- creator1 ---\ndiff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n\n\n--- creator2 ---\ndiff --git a/DECORUM_SMOKE_creator2.md b/DECORUM_SMOKE_creator2.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator2.md\n@@ -0,0 +1 @@\n+written by creator2\n\n\n--- reviewer1 ---\nThe reports agree; creator1's patch is the cleanest.\n\n```diff\ndiff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n```\n\n--- reviewer2 ---\nThe reports agree; creator1's patch is the cleanest.\n\n```diff\ndiff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n```\n"
+							}
+						]
+					},
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "ls",
+								"text": ".git/\nREADME.md"
+							}
+						]
+					}
+				],
+				"reviser2": [
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Repository: <repo>\nInstance ID: \n\nWrite smoke files.\n\nCRITICAL INSTRUCTIONS:\n1. Read and analyze the relevant files in the repository at <repo>\n2. Identify the exact code changes needed to fix the issue\n3. Generate a git diff patch in unified diff format\n\nYour response MUST be ONLY the git diff patch, starting with \"diff --git\" and following this exact format:\n\ndiff --git a/path/to/file.py b/path/to/file.py\n--- a/path/to/file.py\n+++ b/path/to/file.py\n@@ -line,count +line,count @@\n context line\n-removed line\n+added line\n context line\n\nDo NOT include any explanations, markdown formatting, or other text. ONLY output the raw diff patch.\n\nContext from other agents:\n\n--- creator1 ---\ndiff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n\n\n--- creator2 ---\ndiff --git a/DECORUM_SMOKE_creator2.md b/DECORUM_SMOKE_creator2.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator2.md\n@@ -0,0 +1 @@\n+written by creator2\n\n\n--- reviewer1 ---\nThe reports agree; creator1's patch is the cleanest.\n\n```diff\ndiff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n```\n\n--- reviewer2 ---\nThe reports agree; creator1's patch is the cleanest.\n\n```diff\ndiff --git a/DECORUM_SMOKE_creator1.md b/DECORUM_SMOKE_creator1.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_creator1.md\n@@ -0,0 +1 @@\n+written by creator1\n```\n"
+							}
+						]
+					},
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "ls",
+								"text": ".git/\nREADME.md"
+							}
+						]
+					}
+				]
+			},
+			"tree": [
+				"DECORUM_SMOKE_creator1.md",
+				"README.md"
+			]
+		},
+		"peer-review-layers": {
+			"format": "decorum-golden/1",
+			"scenario": "peer-review-layers",
+			"mode": "peer-review",
+			"trace": [
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_opened",
+						"thread": {
+							"id": "T:aggregator:1",
+							"title": "Creators",
+							"goal": "2 creators each solve the task alone, in their own copy of the repository.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "open"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:creator1:1",
+							"thread": "T:aggregator:1",
+							"worker": "creator1",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:creator2:1",
+							"thread": "T:aggregator:1",
+							"worker": "creator2",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "creator2",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:creator2:1",
+							"thread": "T:aggregator:1",
+							"worker": "creator2",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "finished",
+							"summary": "Patch: 1 files (b.txt), 118 bytes."
+						}
+					}
+				},
+				{
+					"agent": "creator1",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:creator1:1",
+							"thread": "T:aggregator:1",
+							"worker": "creator1",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "finished",
+							"summary": "Patch: 1 files (a.txt), 118 bytes."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_closed",
+						"thread": {
+							"id": "T:aggregator:1",
+							"title": "Creators",
+							"goal": "2 creators each solve the task alone, in their own copy of the repository.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator",
+								"creator1",
+								"creator2"
+							],
+							"status": "closed",
+							"closingSummary": "2 of 2 answered."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_opened",
+						"thread": {
+							"id": "T:aggregator:2",
+							"title": "Reviewers",
+							"goal": "2 reviewers each read the task and every report before them, and answer with a patch (EvoMAS's peer-review reviewers).",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "open"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:reviewer1:1",
+							"thread": "T:aggregator:2",
+							"worker": "reviewer1",
+							"persona": "EvoMAS reviewer: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+							"instructions": "EvoMAS's task query with the 2 reports before it.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:reviewer2:1",
+							"thread": "T:aggregator:2",
+							"worker": "reviewer2",
+							"persona": "EvoMAS reviewer: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+							"instructions": "EvoMAS's task query with the 2 reports before it.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "reviewer1",
+					"event": {
+						"kind": "post",
+						"post": {
+							"id": "P:reviewer1:1",
+							"thread": "T:aggregator:2",
+							"author": "reviewer1",
+							"text": "Reviewed. creator2 is right:\n\n```diff\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b.txt\n```",
+							"mentions": []
+						}
+					}
+				},
+				{
+					"agent": "reviewer1",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:reviewer1:1",
+							"thread": "T:aggregator:2",
+							"worker": "reviewer1",
+							"persona": "EvoMAS reviewer: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+							"instructions": "EvoMAS's task query with the 2 reports before it.",
+							"status": "finished",
+							"summary": "Answered with a patch: 1 files."
+						}
+					}
+				},
+				{
+					"agent": "reviewer2",
+					"event": {
+						"kind": "post",
+						"post": {
+							"id": "P:reviewer2:1",
+							"thread": "T:aggregator:2",
+							"author": "reviewer2",
+							"text": "Reviewed. creator2 is right:\n\n```diff\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b.txt\n```",
+							"mentions": []
+						}
+					}
+				},
+				{
+					"agent": "reviewer2",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:reviewer2:1",
+							"thread": "T:aggregator:2",
+							"worker": "reviewer2",
+							"persona": "EvoMAS reviewer: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+							"instructions": "EvoMAS's task query with the 2 reports before it.",
+							"status": "finished",
+							"summary": "Answered with a patch: 1 files."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_closed",
+						"thread": {
+							"id": "T:aggregator:2",
+							"title": "Reviewers",
+							"goal": "2 reviewers each read the task and every report before them, and answer with a patch (EvoMAS's peer-review reviewers).",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator",
+								"reviewer1",
+								"reviewer2"
+							],
+							"status": "closed",
+							"closingSummary": "2 of 2 answered."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_opened",
+						"thread": {
+							"id": "T:aggregator:3",
+							"title": "Revisers",
+							"goal": "2 revisers each read the task and every report before them, and answer with a patch (EvoMAS's peer-review revisers).",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "open"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:reviser1:1",
+							"thread": "T:aggregator:3",
+							"worker": "reviser1",
+							"persona": "EvoMAS reviser: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+							"instructions": "EvoMAS's task query with the 4 reports before it.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:reviser2:1",
+							"thread": "T:aggregator:3",
+							"worker": "reviser2",
+							"persona": "EvoMAS reviser: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+							"instructions": "EvoMAS's task query with the 4 reports before it.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "reviser1",
+					"event": {
+						"kind": "post",
+						"post": {
+							"id": "P:reviser1:1",
+							"thread": "T:aggregator:3",
+							"author": "reviser1",
+							"text": "Revised:\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b.txt",
+							"mentions": []
+						}
+					}
+				},
+				{
+					"agent": "reviser1",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:reviser1:1",
+							"thread": "T:aggregator:3",
+							"worker": "reviser1",
+							"persona": "EvoMAS reviser: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+							"instructions": "EvoMAS's task query with the 4 reports before it.",
+							"status": "finished",
+							"summary": "Answered with a patch: 1 files."
+						}
+					}
+				},
+				{
+					"agent": "reviser2",
+					"event": {
+						"kind": "post",
+						"post": {
+							"id": "P:reviser2:1",
+							"thread": "T:aggregator:3",
+							"author": "reviser2",
+							"text": "Revised:\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b.txt",
+							"mentions": []
+						}
+					}
+				},
+				{
+					"agent": "reviser2",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:reviser2:1",
+							"thread": "T:aggregator:3",
+							"worker": "reviser2",
+							"persona": "EvoMAS reviser: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+							"instructions": "EvoMAS's task query with the 4 reports before it.",
+							"status": "finished",
+							"summary": "Answered with a patch: 1 files."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_closed",
+						"thread": {
+							"id": "T:aggregator:3",
+							"title": "Revisers",
+							"goal": "2 revisers each read the task and every report before them, and answer with a patch (EvoMAS's peer-review revisers).",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator",
+								"reviser1",
+								"reviser2"
+							],
+							"status": "closed",
+							"closingSummary": "2 of 2 answered."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_opened",
+						"thread": {
+							"id": "T:aggregator:4",
+							"title": "Final patch",
+							"goal": "aggregator reads every report and answers with the final patch.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "open"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "post",
+						"post": {
+							"id": "P:aggregator:1",
+							"thread": "T:aggregator:4",
+							"author": "aggregator",
+							"text": "diff --git a/b.txt b/b.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b.txt",
+							"mentions": []
+						}
+					}
+				},
+				{
+					"agent": "kernel",
+					"event": {
+						"kind": "note",
+						"agent": "runtime",
+						"text": "Applied the final patch (<n> files) with git apply; it is creator2's patch."
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_closed",
+						"thread": {
+							"id": "T:aggregator:4",
+							"title": "Final patch",
+							"goal": "aggregator reads every report and answers with the final patch.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "closed",
+							"closingSummary": "Applied the final patch (1 files) with git apply; it is creator2's patch."
+						}
+					}
+				}
+			],
+			"summary": {
+				"decorum_version": "0.1.0",
+				"mode": "peer-review",
+				"rulebook": {
+					"name": "base-0",
+					"description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+					"visibility": "all",
+					"posting": "all",
+					"workspace": "shared",
+					"closing": "self",
+					"authority": "manager",
+					"budget": {
+						"usd_per_trial": 10,
+						"max_live_workers": 4,
+						"max_workers_total": 6,
+						"min_workers_total": 0,
+						"wall_clock_sec": 9000
+					},
+					"norms": ""
+				},
+				"models": {
+					"authority": "faux/authority",
+					"worker": "faux/worker",
+					"authority_thinking": "off",
+					"worker_thinking": "off"
+				},
+				"repo": "<repo>",
+				"end_reason": "peer_review_done",
+				"base_sha": "<sha>",
+				"final_sha": "<sha>",
+				"auto_committed": false,
+				"commit_policy": "leave",
+				"commits_undone": 0,
+				"llm_calls": 14,
+				"authority_wakes": 0,
+				"agents": [
+					{
+						"name": "creator1",
+						"role": "creator",
+						"model": "faux/worker",
+						"thinking": "off",
+						"cwd": "<work>/worktrees/creator1",
+						"branch": "decorum/creator1",
+						"session_file": "sessions/creator1/<session>.jsonl",
+						"usage": {
+							"llmCalls": 2,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:1",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "finished",
+							"summary": "Patch: 1 files (a.txt), 118 bytes."
+						},
+						"errors": []
+					},
+					{
+						"name": "creator2",
+						"role": "creator",
+						"model": "faux/worker",
+						"thinking": "off",
+						"cwd": "<work>/worktrees/creator2",
+						"branch": "decorum/creator2",
+						"session_file": "sessions/creator2/<session>.jsonl",
+						"usage": {
+							"llmCalls": 2,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:1",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "finished",
+							"summary": "Patch: 1 files (b.txt), 118 bytes."
+						},
+						"errors": []
+					},
+					{
+						"name": "reviewer1",
+						"role": "reviewer",
+						"model": "faux/worker",
+						"thinking": "off",
+						"cwd": "<repo>",
+						"branch": null,
+						"session_file": "sessions/reviewer1/<session>.jsonl",
+						"usage": {
+							"llmCalls": 2,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:2",
+							"persona": "EvoMAS reviewer: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+							"instructions": "EvoMAS's task query with the 2 reports before it.",
+							"status": "finished",
+							"summary": "Answered with a patch: 1 files."
+						},
+						"errors": []
+					},
+					{
+						"name": "reviewer2",
+						"role": "reviewer",
+						"model": "faux/worker",
+						"thinking": "off",
+						"cwd": "<repo>",
+						"branch": null,
+						"session_file": "sessions/reviewer2/<session>.jsonl",
+						"usage": {
+							"llmCalls": 2,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:2",
+							"persona": "EvoMAS reviewer: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+							"instructions": "EvoMAS's task query with the 2 reports before it.",
+							"status": "finished",
+							"summary": "Answered with a patch: 1 files."
+						},
+						"errors": []
+					},
+					{
+						"name": "reviser1",
+						"role": "reviser",
+						"model": "faux/worker",
+						"thinking": "off",
+						"cwd": "<repo>",
+						"branch": null,
+						"session_file": "sessions/reviser1/<session>.jsonl",
+						"usage": {
+							"llmCalls": 2,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:3",
+							"persona": "EvoMAS reviser: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+							"instructions": "EvoMAS's task query with the 4 reports before it.",
+							"status": "finished",
+							"summary": "Answered with a patch: 1 files."
+						},
+						"errors": []
+					},
+					{
+						"name": "reviser2",
+						"role": "reviser",
+						"model": "faux/worker",
+						"thinking": "off",
+						"cwd": "<repo>",
+						"branch": null,
+						"session_file": "sessions/reviser2/<session>.jsonl",
+						"usage": {
+							"llmCalls": 2,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:3",
+							"persona": "EvoMAS reviser: reads the task and every earlier report, may read the code but not change it, and answers with a patch.",
+							"instructions": "EvoMAS's task query with the 4 reports before it.",
+							"status": "finished",
+							"summary": "Answered with a patch: 1 files."
+						},
+						"errors": []
+					},
+					{
+						"name": "aggregator",
+						"role": "aggregator",
+						"model": "faux/authority",
+						"thinking": "off",
+						"cwd": "<repo>",
+						"branch": null,
+						"session_file": "sessions/aggregator/<session>.jsonl",
+						"usage": {
+							"llmCalls": 2,
+							"compactions": 0
+						},
+						"assignment": null,
+						"errors": []
+					}
+				],
+				"forum": {
+					"threads": 4,
+					"posts": 5,
+					"assignments": 6,
+					"refusals": 0,
+					"events": 26
+				},
+				"refusals": [],
+				"evomas": {
+					"topology": "peer-review",
+					"agents_per_layer": 2,
+					"reserve": 0.45,
+					"layers": [
+						{
+							"role": "creator",
+							"kind": "coder",
+							"stopped": null,
+							"reports": [
+								{
+									"agent": "creator1",
+									"ok": true,
+									"report": "diff --git a/a.txt b/a.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+a.txt\n",
+									"patch_bytes": 118,
+									"files": [
+										"a.txt"
+									],
+									"error": null
+								},
+								{
+									"agent": "creator2",
+									"ok": true,
+									"report": "diff --git a/b.txt b/b.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b.txt\n",
+									"patch_bytes": 118,
+									"files": [
+										"b.txt"
+									],
+									"error": null
+								}
+							]
+						},
+						{
+							"role": "reviewer",
+							"kind": "reader",
+							"stopped": null,
+							"reports": [
+								{
+									"agent": "reviewer1",
+									"ok": true,
+									"report": "Reviewed. creator2 is right:\n\n```diff\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b.txt\n```",
+									"patch_bytes": 118,
+									"files": [
+										"b.txt"
+									],
+									"error": null
+								},
+								{
+									"agent": "reviewer2",
+									"ok": true,
+									"report": "Reviewed. creator2 is right:\n\n```diff\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b.txt\n```",
+									"patch_bytes": 118,
+									"files": [
+										"b.txt"
+									],
+									"error": null
+								}
+							]
+						},
+						{
+							"role": "reviser",
+							"kind": "reader",
+							"stopped": null,
+							"reports": [
+								{
+									"agent": "reviser1",
+									"ok": true,
+									"report": "Revised:\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b.txt",
+									"patch_bytes": 118,
+									"files": [
+										"b.txt"
+									],
+									"error": null
+								},
+								{
+									"agent": "reviser2",
+									"ok": true,
+									"report": "Revised:\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b.txt",
+									"patch_bytes": 118,
+									"files": [
+										"b.txt"
+									],
+									"error": null
+								}
+							]
+						}
+					],
+					"aggregator": {
+						"ran": true,
+						"answer_chars": 117,
+						"error": null,
+						"patch_bytes": 118,
+						"patch_files": [
+							"b.txt"
+						],
+						"apply": {
+							"applied": true,
+							"method": "git apply",
+							"output": "git apply:"
+						},
+						"same_as": "creator2",
+						"retry": null
+					}
+				},
+				"errors": []
+			},
+			"views": {
+				"aggregator": [
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Repository: <repo>\nInstance ID: \n\nDo the task.\n\nCRITICAL INSTRUCTIONS:\n1. Read and analyze the relevant files in the repository at <repo>\n2. Identify the exact code changes needed to fix the issue\n3. Generate a git diff patch in unified diff format\n\nYour response MUST be ONLY the git diff patch, starting with \"diff --git\" and following this exact format:\n\ndiff --git a/path/to/file.py b/path/to/file.py\n--- a/path/to/file.py\n+++ b/path/to/file.py\n@@ -line,count +line,count @@\n context line\n-removed line\n+added line\n context line\n\nDo NOT include any explanations, markdown formatting, or other text. ONLY output the raw diff patch.\n\nContext from other agents:\n\n--- creator1 ---\ndiff --git a/a.txt b/a.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+a.txt\n\n\n--- creator2 ---\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b.txt\n\n\n--- reviewer1 ---\nReviewed. creator2 is right:\n\n```diff\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b.txt\n```\n\n--- reviewer2 ---\nReviewed. creator2 is right:\n\n```diff\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b.txt\n```\n\n--- reviser1 ---\nRevised:\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b.txt\n\n--- reviser2 ---\nRevised:\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b.txt\n"
+							}
+						]
+					},
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "grep",
+								"text": "<volatile>"
+							}
+						]
+					}
+				],
+				"creator1": [
+					{
+						"system": "f7ff7f0d34ce20f6ff41e7257959b0475011923ac2a55affffb4ba7a8a8fde16",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Do the task."
+							}
+						]
+					},
+					{
+						"system": "f7ff7f0d34ce20f6ff41e7257959b0475011923ac2a55affffb4ba7a8a8fde16",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "write",
+								"text": "Successfully wrote to a.txt"
+							}
+						]
+					}
+				],
+				"creator2": [
+					{
+						"system": "e5e45857e07e6bbc50f68b0aee9812c0b6770bcd35814a030b95c0671581b6da",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Do the task."
+							}
+						]
+					},
+					{
+						"system": "e5e45857e07e6bbc50f68b0aee9812c0b6770bcd35814a030b95c0671581b6da",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "write",
+								"text": "Successfully wrote to b.txt"
+							}
+						]
+					}
+				],
+				"reviewer1": [
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Repository: <repo>\nInstance ID: \n\nDo the task.\n\nCRITICAL INSTRUCTIONS:\n1. Read and analyze the relevant files in the repository at <repo>\n2. Identify the exact code changes needed to fix the issue\n3. Generate a git diff patch in unified diff format\n\nYour response MUST be ONLY the git diff patch, starting with \"diff --git\" and following this exact format:\n\ndiff --git a/path/to/file.py b/path/to/file.py\n--- a/path/to/file.py\n+++ b/path/to/file.py\n@@ -line,count +line,count @@\n context line\n-removed line\n+added line\n context line\n\nDo NOT include any explanations, markdown formatting, or other text. ONLY output the raw diff patch.\n\nContext from other agents:\n\n--- creator1 ---\ndiff --git a/a.txt b/a.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+a.txt\n\n\n--- creator2 ---\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b.txt\n\n"
+							}
+						]
+					},
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "grep",
+								"text": "<volatile>"
+							}
+						]
+					}
+				],
+				"reviewer2": [
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Repository: <repo>\nInstance ID: \n\nDo the task.\n\nCRITICAL INSTRUCTIONS:\n1. Read and analyze the relevant files in the repository at <repo>\n2. Identify the exact code changes needed to fix the issue\n3. Generate a git diff patch in unified diff format\n\nYour response MUST be ONLY the git diff patch, starting with \"diff --git\" and following this exact format:\n\ndiff --git a/path/to/file.py b/path/to/file.py\n--- a/path/to/file.py\n+++ b/path/to/file.py\n@@ -line,count +line,count @@\n context line\n-removed line\n+added line\n context line\n\nDo NOT include any explanations, markdown formatting, or other text. ONLY output the raw diff patch.\n\nContext from other agents:\n\n--- creator1 ---\ndiff --git a/a.txt b/a.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+a.txt\n\n\n--- creator2 ---\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b.txt\n\n"
+							}
+						]
+					},
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "grep",
+								"text": "<volatile>"
+							}
+						]
+					}
+				],
+				"reviser1": [
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Repository: <repo>\nInstance ID: \n\nDo the task.\n\nCRITICAL INSTRUCTIONS:\n1. Read and analyze the relevant files in the repository at <repo>\n2. Identify the exact code changes needed to fix the issue\n3. Generate a git diff patch in unified diff format\n\nYour response MUST be ONLY the git diff patch, starting with \"diff --git\" and following this exact format:\n\ndiff --git a/path/to/file.py b/path/to/file.py\n--- a/path/to/file.py\n+++ b/path/to/file.py\n@@ -line,count +line,count @@\n context line\n-removed line\n+added line\n context line\n\nDo NOT include any explanations, markdown formatting, or other text. ONLY output the raw diff patch.\n\nContext from other agents:\n\n--- creator1 ---\ndiff --git a/a.txt b/a.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+a.txt\n\n\n--- creator2 ---\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b.txt\n\n\n--- reviewer1 ---\nReviewed. creator2 is right:\n\n```diff\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b.txt\n```\n\n--- reviewer2 ---\nReviewed. creator2 is right:\n\n```diff\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b.txt\n```\n"
+							}
+						]
+					},
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "grep",
+								"text": "<volatile>"
+							}
+						]
+					}
+				],
+				"reviser2": [
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Repository: <repo>\nInstance ID: \n\nDo the task.\n\nCRITICAL INSTRUCTIONS:\n1. Read and analyze the relevant files in the repository at <repo>\n2. Identify the exact code changes needed to fix the issue\n3. Generate a git diff patch in unified diff format\n\nYour response MUST be ONLY the git diff patch, starting with \"diff --git\" and following this exact format:\n\ndiff --git a/path/to/file.py b/path/to/file.py\n--- a/path/to/file.py\n+++ b/path/to/file.py\n@@ -line,count +line,count @@\n context line\n-removed line\n+added line\n context line\n\nDo NOT include any explanations, markdown formatting, or other text. ONLY output the raw diff patch.\n\nContext from other agents:\n\n--- creator1 ---\ndiff --git a/a.txt b/a.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+a.txt\n\n\n--- creator2 ---\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b.txt\n\n\n--- reviewer1 ---\nReviewed. creator2 is right:\n\n```diff\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b.txt\n```\n\n--- reviewer2 ---\nReviewed. creator2 is right:\n\n```diff\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b.txt\n```\n"
+							}
+						]
+					},
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "grep",
+								"text": "<volatile>"
+							}
+						]
+					}
+				]
+			},
+			"tree": [
+				"README.md",
+				"b.txt"
+			]
+		}
+	}
+}
