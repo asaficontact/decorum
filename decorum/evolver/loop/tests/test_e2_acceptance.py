@@ -7,7 +7,7 @@ from fractions import Fraction
 
 import pytest
 
-from e2_helpers import ALWAYS, PLAN, att, base_noise, full, inputs, sentinels, summ, trials
+from e2_helpers import ALWAYS, PLAN, TASKS, att, base_noise, full, inputs, sentinels, summ, trials
 from loop import gates
 from loop import select as selection
 
@@ -19,12 +19,20 @@ def confirm(results: dict[str, str], refusals: dict[str, int] | None = None) -> 
     return trials("c004", "confirm", results, refusals)
 
 
+def record(pairing: gates.Pairing, mean: Fraction) -> dict:
+    """`meta.confirm` as the loop writes it: G3.1 first, then the record."""
+    return gates.confirm_record(pairing, gates.stage2_conditions(pairing, mean)[0])
+
+
 def test_q_e2_11_parent_of_the_worked_examples():
-    """Q-E2-11: the parent's score is 13.8 exactly; `qute-h8` (11-01) is flaky with r 0.75."""
+    """Q-E2-11: the parent of `03` sections 1 and 6: score (the sum of r) exactly 13.8; `qute-h8` (11-01) is
+    flaky with r 0.75; noise totals 13, 14, 14, 14, 13."""
     parent = base_noise()
     tasks = sorted({a["task"] for a in parent})
     assert selection.score(parent, tasks) == Fraction(69, 5)
     assert selection.rates(parent, tasks)["qute-h8"] == Fraction(3, 4)
+    totals = [sum(a["pass"] is True for a in parent if a["attempt"] == n) for n in range(1, 6)]
+    assert totals == [13, 14, 14, 14, 13]  # their mean, 13.6, is not the score: two trials are unscored
     classes = selection.classes(parent, [], tasks)
     assert sum(c == "always" for c in classes.values()) == 11 and classes["qute-h8"] == "flaky"
 
@@ -41,7 +49,7 @@ def test_q_e2_11_example_1_flagged_and_confirm_tasks():
     assert [d["conditions"][c]["pass"] for c in ("c1", "c2", "c3", "c4")] == [True] * 4
     assert d["summary"].startswith("Total 15 >= parent mean 13.8 on 20 scored tasks")
     pairing = gates.pair(f, selection.classes(base_noise() + sentinels(), [], f.by_task()), PLAN)
-    assert gates.confirm_record(pairing, Fraction(69, 5)) == {"tasks": ["flipt-a1", "vuls-c3"], "skipped": False,
+    assert record(pairing, Fraction(69, 5)) == {"tasks": ["flipt-a1", "vuls-c3"], "skipped": False,
                                                              "retry_tasks": []}
 
 
@@ -77,7 +85,7 @@ def test_q_e2_11_examples_4_to_7_no_confirmation(example, passed, refusals, outc
     i = order.index(failing)
     assert [d["conditions"][c]["pass"] for c in order] == [True] * i + [False] + [None] * (2 - i)
     pairing = gates.pair(f, selection.classes(base_noise() + sentinels(), [], f.by_task()), PLAN)
-    assert gates.confirm_record(pairing, Fraction(69, 5)) == {"tasks": [], "skipped": True, "retry_tasks": []}
+    assert record(pairing, Fraction(69, 5)) == {"tasks": [], "skipped": True, "retry_tasks": []}
 
 
 def test_q_e2_11_example_8_unscored_confirmation_voids():
@@ -187,13 +195,56 @@ def test_q_e2_21_confirm_tasks_retry_and_unscored():
     a re-run always task that fails counts as a loss."""
     f = full(EX12, infra={"gin-e5"}, refusals={"flipt-a1": 1})
     pairing = gates.pair(f, selection.classes(base_noise() + sentinels(), [], f.by_task()), PLAN)
-    record = gates.confirm_record(pairing, Fraction(64, 5))
-    assert record == {"tasks": ["flipt-a1", "vuls-c3", "gin-e5"], "skipped": False, "retry_tasks": []}
+    meta_confirm = record(pairing, Fraction(64, 5))
+    assert meta_confirm == {"tasks": ["flipt-a1", "vuls-c3", "gin-e5"], "skipped": False, "retry_tasks": []}
     first = confirm({"flipt-a1": "I", "vuls-c3": "P", "gin-e5": "P"})
-    assert gates.retry_tasks(first, record["tasks"]) == ["flipt-a1"]
+    assert gates.retry_tasks(first, meta_confirm["tasks"]) == ["flipt-a1"]
     retried = gates.decide(inputs(f, confirm=first, confirm_retry=confirm({"flipt-a1": "P"}, {"flipt-a1": 1})))
     assert retried["outcome"] == "flagged" and retried["confirm"]["flipt-a1"] == "pass"
     still = gates.decide(inputs(f, confirm=first, confirm_retry=confirm({"flipt-a1": "I"})))
     assert still["outcome"] == "void:confirm_infra"
     broken = gates.decide(inputs(f, confirm=gates.Trials([], broken=True)))
     assert broken["outcome"] == "void:confirm_infra" and broken["stage"] == "confirm"
+
+
+@pytest.mark.parametrize("confirm1, outcome", [
+    ({"flipt-a1": "P", "vuls-c3": "P", "gin-e5": "I"}, "flagged"),
+    ({"flipt-a1": "I", "vuls-c3": "F", "gin-e5": "P"}, "rejected:loss_repeated"),
+    ({"flipt-a1": "I", "vuls-c3": "P", "gin-e5": "P"}, "void:confirm_infra"),
+])
+def test_q_e2_21_broken_retry_call_maps_its_tasks_to_unscored(confirm1, outcome):
+    """Q-E2-21 / G3.2, G3.3: an infra-broken retry call (`confirm-2`) maps its tasks to unscored and ACC-4
+    decides on the other trials: the fix repeated with the signature and the re-run always task unscored is
+    flagged; a lost task that failed again is `loss_repeated`; only a still-open answer voids."""
+    f = full(EX12, infra={"gin-e5"}, refusals={"flipt-a1": 1})
+    first = confirm(confirm1, {"flipt-a1": 1})
+    retry = trials("c004", "confirm", {t: "P" for t in gates.retry_tasks(first, list(confirm1))}, {"flipt-a1": 1},
+                   broken=True)
+    d = gates.decide(inputs(f, confirm=first, confirm_retry=retry))
+    assert d["outcome"] == outcome and d["stage"] == "decide"
+    assert all(d["confirm"][t] == "unscored" for t, r in confirm1.items() if r == "I")
+
+
+def test_q_e2_21_broken_first_call_voids_and_missing_confirm_is_an_error():
+    """G3.2: an infra-broken first confirmation call is `void:confirm_infra`; deciding without the confirmation
+    trials when ACC-1 to ACC-3 hold is a usage error."""
+    f = full(EX1, refusals={"flipt-a1": 2})
+    assert gates.decide(inputs(f, confirm=gates.Trials([], broken=True)))["outcome"] == "void:confirm_infra"
+    with pytest.raises(ValueError, match="confirmation trials"):
+        gates.decide(inputs(f))
+
+
+@pytest.mark.parametrize("reason, stage", [
+    ("interrupted", "propose"), ("workspace_failed", "propose"), ("proposer_failed", "propose"),
+    ("evidence_modified", "stage0"), ("budget", "full")])
+def test_decide_host_voids(reason, stage):
+    """`03` section 7: a void the host raised is recorded as such, whatever else the inputs hold."""
+    d = gates.decide(gates.DecisionInputs(id="c004", parent="c000", tasks=TASKS, parent_attempts=base_noise(),
+                                          ancestor_attempts=[], host_void=(reason, stage)))
+    assert (d["outcome"], d["stage"], d["conditions"], d["full"]) == (f"void:{reason}", stage, None, None)
+
+
+def test_decide_parent_rerun_infra():
+    """G2.7: an infra-broken drift re-run of the parent is `void:parent_rerun_infra`."""
+    d = gates.decide(gates.DecisionInputs(**{**inputs(full(EX1)).__dict__, "parent_rerun_broken": True}))
+    assert (d["outcome"], d["stage"], d["conditions"]) == ("void:parent_rerun_infra", "parent_rerun", None)

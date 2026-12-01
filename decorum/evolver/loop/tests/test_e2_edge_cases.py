@@ -133,11 +133,12 @@ def test_row_treatment_tasks_unscored_in_the_full_pass():
 
 def test_row_unscored_tasks_compare_on_s():
     """Up to 3 unscored tasks: ACC-1 compares on S; other unscored tasks are not re-run."""
-    f = full(EX1 - {"fl-3"}, infra={"fl-3", "qute-h8", "fl-x"}, refusals={"flipt-a1": 2})
+    f = full(EX1 - {"fl-3"}, infra={"fl-3", "qute-h8", "navi-p4"}, refusals={"flipt-a1": 2})
     pairing = gates.pair(f, selection.classes(base_noise() + sentinels(), [], TASKS), PLAN)
     mean = selection.parent_mean(base_noise(), pairing.scored)
     assert len(pairing.scored) == 17 and mean == Fraction(69, 5) - Fraction(3, 5) - Fraction(3, 4) - Fraction(1, 4)
-    assert gates.confirm_record(pairing, mean)["tasks"] == ["flipt-a1", "vuls-c3"]
+    assert gates.stage2_conditions(pairing, mean)[0] is None
+    assert gates.confirm_tasks(pairing) == ["flipt-a1", "vuls-c3"]
 
 
 def test_row_unscored_confirmation_trial():

@@ -47,7 +47,7 @@ def trials(cand: str, stage: str, results: dict[str, str], refusals: dict[str, i
 
 NEVER = ["flipt-a1", "nodebb-b2", "ol-j9", "tele-k1"]
 ALWAYS = ["vuls-c3", "ansible-d4", "gin-e5"] + [f"al-{i:02d}" for i in range(1, 9)]
-FLAKY = {"qute-h8": "11-01", "fl-x": "1-000", "fl-1": "11100", "fl-2": "11100", "fl-3": "11100"}
+FLAKY = {"qute-h8": "11-01", "navi-p4": "1-000", "fl-1": "01110", "fl-2": "00111", "fl-3": "01110"}
 TASKS = sorted(NEVER + ALWAYS + list(FLAKY))
 PLAN = {"treatment_tasks": ["flipt-a1", "nodebb-b2"],
         "expected": {"rule": "task.verify", "hook": "task.close", "effect": "refuse", "min_count": 1},
@@ -56,7 +56,8 @@ PLAN = {"treatment_tasks": ["flipt-a1", "nodebb-b2"],
 
 
 def base_noise() -> list[dict]:
-    """`c000`: 5 noise passes; 4 never, 11 always, 5 flaky; `qute-h8` is `11-01` (r = 0.75); score 13.8."""
+    """`c000` of `03` sections 1 and 6: 5 noise passes with totals 13, 14, 14, 14, 13 and two unscored trials;
+    4 never, 11 always, 5 flaky; `qute-h8` is `11-01` (r = 0.75); score (the sum of r) exactly 13.8."""
     out = []
     for t in TASKS:
         out += pattern("c000", t, "00000" if t in NEVER else "11111" if t in ALWAYS else FLAKY[t])

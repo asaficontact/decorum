@@ -1,9 +1,9 @@
 """Stage 0 to stage 3: the gates and the acceptance rule (`03` sections 3 to 7; `02` section 3).
 
-Pure: no clock, no network, no random source, no write, no backend call. The one reader is `read_version`,
-the edge of the stage 0 driver, which loads a version folder it is given into memory; every check works on that
-in-memory copy. Attempts are `attempt.json` contents (`02` section 5.6) and summaries are `summary.json`
-contents (TR-5), as plain dicts. Classes and scores come from `select.py`; exact fractions throughout.
+Pure: no clock, no network, no random source, no file access, no backend call. Version folders come in as
+in-memory file maps (`version_dir.read_version`). Attempts are `attempt.json` contents (`02` section 5.6) and
+summaries are `summary.json` contents (TR-5), as plain dicts. Classes and scores come from `select.py`; exact
+fractions throughout.
 """
 
 from __future__ import annotations
@@ -13,15 +13,12 @@ import json
 import re
 from dataclasses import dataclass, field
 from fractions import Fraction
-from typing import TYPE_CHECKING, Iterable, Mapping, NamedTuple, Sequence
+from typing import Iterable, Mapping, NamedTuple, Sequence
 
 import yaml
 
 from loop import leak
 from loop import select as selection
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 Attempt = Mapping[str, object]
 Summary = Mapping[str, object]
@@ -94,13 +91,7 @@ def signature(summary: Summary | None, expected: Mapping) -> bool:
     return n >= expected["min_count"] if form(expected) == APPEARANCE else n <= expected["max_count"]
 
 
-# --------------------------------------------------------------------------------- stage 0 inputs and the reader
-
-
-def read_version(root: Path) -> dict[str, bytes]:
-    """Every file under a version folder, by POSIX path relative to it."""
-    return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
-
+# ----------------------------------------------------------------------------------------------- stage 0 inputs
 
 class Limits(NamedTuple):
     """`config.yaml` `limits` (G0.5)."""
@@ -468,7 +459,10 @@ def validate_check_plan(plan: object, *, classes: Mapping[str, str], evolve_task
                                        "not never-passed (pooled over the parent and its ancestors)")
             for t in distinct if t in evolve and classes.get(t) != selection.NEVER]
     rule_file = f"rules/{expected['rule']}.ts"                                                       # CP-4
-    if rule_file not in child_files:
+    if not _is_rule(rule_file):
+        out.append(_cp("rule_not_changed", f"{expected['rule']!r} is not a rule key: a rule file is rules/<key>.ts, "
+                                           "never a *.test.ts"))
+    elif rule_file not in child_files:
         out.append(_cp("rule_not_changed", f"the child has no rule file {rule_file}"))
     elif (child_files[rule_file] == parent_files.get(rule_file)
           and not _rule_value_changed(parent_files, child_files, expected["rule"])):
@@ -489,9 +483,16 @@ def validate_check_plan(plan: object, *, classes: Mapping[str, str], evolve_task
 
 
 def proposal_findings(proposal: bytes) -> list[Finding]:
-    """G0.9: exactly the six `## ` headings, in order, each followed by non-blank text."""
+    """G0.9: exactly the six `## ` headings, in order, each followed by non-blank text. A `## ` line inside a
+    fenced code block is not a heading."""
     lines = proposal.decode("utf-8", errors="replace").splitlines()
-    heads = [(i, line[3:].strip()) for i, line in enumerate(lines) if line.startswith("## ")]
+    heads, fence = [], None
+    for i, line in enumerate(lines):
+        marker = line.lstrip()[:3]
+        if marker in ("```", "~~~") and fence in (None, marker):
+            fence = None if fence else marker
+        elif fence is None and line.startswith("## "):
+            heads.append((i, line[3:].strip()))
     found = [h for _, h in heads]
     out = []
     if tuple(found) != PROPOSAL_HEADINGS:
@@ -688,12 +689,15 @@ def stage2_conditions(pairing: Pairing, mean: Fraction) -> tuple[str | None, dic
     return failed, conditions
 
 
-def confirm_record(pairing: Pairing, mean: Fraction) -> dict:
-    """`meta.confirm` written before the confirmation call (G3.1, G3.2): the qualifying fixes, the lost tasks
-    and the always-passed tasks the full pass left unscored; `skipped` when ACC-1 to ACC-3 do not all hold."""
-    failed, _ = stage2_conditions(pairing, mean)
-    tasks = [] if failed else [*pairing.qualifying_fixes, *pairing.lost, *pairing.unscored_always]
-    return {"tasks": tasks, "skipped": failed is not None, "retry_tasks": []}
+def confirm_tasks(pairing: Pairing) -> list[str]:
+    """G3.2: the qualifying fixes, the lost tasks and the always-passed tasks the full pass left unscored."""
+    return [*pairing.qualifying_fixes, *pairing.lost, *pairing.unscored_always]
+
+
+def confirm_record(pairing: Pairing, failed: str | None) -> dict:
+    """`meta.confirm`, written before the confirmation call (G3.1, G3.2); `failed` is the first failing code of
+    `stage2_conditions`, and with one no call is bought (`skipped`)."""
+    return {"tasks": [] if failed else confirm_tasks(pairing), "skipped": failed is not None, "retry_tasks": []}
 
 
 def _status(attempt: Attempt | None) -> str:
@@ -711,10 +715,12 @@ def retry_tasks(first: Trials, tasks: Sequence[str]) -> list[str]:
 def confirm_trials(tasks: Sequence[str], first: Trials,
                    retry: Trials | None) -> dict[str, tuple[str, Summary | None]]:
     """G3.3: each confirmation task -> (pass | fail | unscored, the summary of the trial that counts); a task
-    retried in `confirm-2` takes its retry trial."""
+    retried in `confirm-2` takes its retry trial. An infra-broken retry call maps its tasks to `unscored`
+    (they were unscored after the first call), and ACC-4 decides on what there is."""
+    usable = retry if retry is not None and not retry.broken else None
     out = {}
     for t in tasks:
-        trials = retry if retry is not None and t in retry.by_task() else first
+        trials = usable if usable is not None and t in usable.by_task() else first
         out[t] = (_status(trials.by_task().get(t)), trials.summaries.get(t))
     return out
 
@@ -846,11 +852,12 @@ def decide(inputs: DecisionInputs) -> dict:
                     f"{head}; {len(pairing.qualifying_fixes)} qualifying fix(es) of {len(pairing.fixes)} fix(es); "
                     f"{len(pairing.lost)} loss(es); no confirmation bought.")
 
-    if inputs.confirm.broken or (inputs.confirm_retry is not None and inputs.confirm_retry.broken):
+    if inputs.confirm is None:
+        raise ValueError(f"{inputs.id}: ACC-1 to ACC-3 hold, so deciding needs the confirmation trials")
+    if inputs.confirm.broken:
         return done("void:confirm_infra", "confirm", f"{head}; the confirmation call was infra-broken.")
     expected = plan["expected"]
-    confirm_tasks_ = confirm_record(pairing, mean)["tasks"]
-    results = confirm_trials(confirm_tasks_, inputs.confirm, inputs.confirm_retry)
+    results = confirm_trials(confirm_tasks(pairing), inputs.confirm, inputs.confirm_retry)
     late = [t for t in pairing.unscored_always if results[t][0] == "fail"]
     lost = [*pairing.lost, *late]
     a, b, fix_repeats, loss_repeats = acc4(pairing.qualifying_fixes, pairing.lost, results, expected)

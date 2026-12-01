@@ -206,9 +206,10 @@ def select_parent(metas: Sequence[Meta], attempts_by_id: Mapping[str, Sequence[A
     is_exhausted = {v: exhausted(v) for v in order}
 
     def chosen(parent: str | None, reason: str) -> Selection:
-        return Selection(parent, order[0] if order else None,
-                         [v for v in order if is_stalled[v] and v != parent],
-                         [v for v in order if is_exhausted[v]], reason)
+        """The record names the stalled and exhausted versions passed over: those ranked above the parent."""
+        above = order[:order.index(parent)] if parent else order
+        return Selection(parent, order[0] if order else None, [v for v in above if is_stalled[v]],
+                         [v for v in above if is_exhausted[v]], reason)
 
     if not order:
         return chosen(None, "no_never_tasks")
@@ -234,13 +235,15 @@ def _sha256_hex(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def pick_preservation(always: Iterable[str], seed: int | str, child: str,
-                      rates_by_task: Mapping[str, Fraction]) -> tuple[str, bool]:
+def pick_preservation(always: Iterable[str], seed: int | str, child: str, rates_by_task: Mapping[str, Fraction],
+                      treatment: Iterable[str] = ()) -> tuple[str, bool]:
     """PRES-1: (task, preservation_fallback). With no always task the fallback of `03` section 10 takes the
-    task with the highest r_p, ties to the lowest id; `rates_by_task` holds r_p of every EVOLVE task."""
+    task with the highest r_p, ties to the lowest id; `rates_by_task` holds r_p of every EVOLVE task. Like an
+    always task, the fallback is never a treatment task, so the canary holds no task twice."""
     pool = sorted(always)
     if not pool:
-        return min(rates_by_task, key=lambda t: (-rates_by_task[t], t)), True
+        candidates = [t for t in rates_by_task if t not in set(treatment)]
+        return min(candidates, key=lambda t: (-rates_by_task[t], t)), True
     return pool[int(_sha256_hex(f"{seed}:{child}:preservation"), 16) % len(pool)], False
 
 

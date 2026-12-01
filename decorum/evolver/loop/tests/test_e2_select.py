@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import subprocess
 import sys
@@ -190,7 +191,7 @@ def test_q_e2_2_all_stalled_exhausted_and_none():
     rej = [("rejected:below_parent_mean"), ("rejected:loss_repeated")]
     stall = {"c000": [("c010", rej[0]), ("c011", rej[1])], "c002": [("c012", rej[0]), ("c013", rej[1])]}
     s = select({"c000": Fraction(14), "c002": Fraction(29, 2)}, stall)
-    assert (s.parent, s.reason, s.stalled) == ("c002", "all_stalled", ["c000"])
+    assert (s.parent, s.reason, s.stalled) == ("c002", "all_stalled", [])  # nothing ranked above c002
     s = select({"c000": Fraction(13), "c002": Fraction(29, 2)}, exhausted=frozenset({"c002"}))
     assert s.record() == {"top": "c002", "stalled": [], "exhausted": ["c002"], "reason": "top_exhausted"}
     assert s.parent == "c000"
@@ -274,3 +275,32 @@ def test_q_e2_3_preservation_fallback():
     rates = {"t03": Fraction(3, 5), "t01": Fraction(1, 5), "t02": Fraction(3, 5)}
     assert selection.pick_preservation([], SEED, "c001", rates) == ("t02", True)
     assert selection.pick_preservation(ALWAYS, SEED, "c001", rates) == ("t09", False)
+
+
+def test_q_e2_3_preservation_fallback_is_never_a_treatment_task():
+    """PRES-1 / `03` section 10: like an always task, the fallback is never a treatment task, even when every
+    r_p is 0."""
+    zero = {t: Fraction(0) for t in ("t01", "t02", "t03")}
+    assert selection.pick_preservation([], SEED, "c001", zero, treatment=["t01", "t02"]) == ("t03", True)
+
+
+def test_q_e2_1_unscored_fresh_trial_falls_back():
+    """SC-1, SC-2: an infra-invalid fresh trial is no scored score attempt, so r_v(t) (passes / scored) has no
+    value; it falls back to the stage 2 trial of t and the score is provisional."""
+    attempts = [att("c004", "a", "full", "P"), att("c004", "a", "fresh", "I"),
+                att("c004", "b", "full", "P"), att("c004", "b", "fresh", "F")]
+    assert selection.rates(attempts, ["a", "b"]) == {"a": 1, "b": 0}
+    assert selection.provisional(attempts, ["a", "b"])
+
+
+def test_q_e2_14_gates_and_select_touch_no_file():
+    """Q-E2-14 (static part): `gates.py` and `select.py` import no clock, network, random or file-system module
+    and call no `open`."""
+    banned = {"os", "pathlib", "io", "shutil", "tempfile", "glob", "fileinput", "time", "datetime", "random",
+              "socket", "urllib", "http", "subprocess"}
+    for name in ("gates.py", "select.py"):
+        tree = ast.parse((EVOLVER / "loop" / name).read_text())
+        imported = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+        imported |= {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
+        assert not imported & banned, (name, imported & banned)
+        assert not [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "open"]

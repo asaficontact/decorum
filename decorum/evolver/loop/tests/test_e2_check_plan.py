@@ -9,13 +9,13 @@ import pytest
 
 from conftest import CONTRACTS, EVOLVER, FIXTURES
 from e2_helpers import PLAN, TASKS, att, base_noise, pattern, summ
-from loop import gates
+from loop import gates, version_dir
 from loop import select as selection
 
 HOOK_EFFECTS = json.loads((EVOLVER / "loop" / "hook_effects.json").read_text())["hooks"]
 RULE = "rules/task.verify.ts"
-BASE = gates.read_version(FIXTURES / "v000-base")
-V900 = gates.read_version(FIXTURES / "v900-fixture")
+BASE = version_dir.read_version(FIXTURES / "v000-base")
+V900 = version_dir.read_version(FIXTURES / "v900-fixture")
 # The good change of `04` section 13: the rule file, its test and `task.verify: test_run`.
 GOOD = {**BASE, RULE: V900[RULE], "rules/task.verify.test.ts": V900["rules/task.verify.test.ts"],
         "rulebook.yaml": BASE["rulebook.yaml"].replace(b"  thread.create:",
@@ -164,3 +164,11 @@ def test_hook_effects_json_is_generated_from_the_contract():
     contract = json.loads((CONTRACTS / "hook-effects.json").read_text())
     rendered = json.dumps(contract, indent=2, sort_keys=True) + "\n"
     assert (EVOLVER / "loop" / "hook_effects.json").read_text() == rendered
+
+
+def test_q_e2_7_a_test_file_is_not_a_rule():
+    """CP-4: `expected.rule` names a rule key with a file `rules/<key>.ts`; a child that changed only
+    `rules/r.test.ts` cannot name `r.test` (G0.5: rule files are not `*.test.ts`)."""
+    child = {**GOOD, "rules/task.close.test.ts": GOOD["rules/task.close.test.ts"] + b"// 'task.close'\n"}
+    (f,) = check(plan(rule="task.close.test"), child=child)
+    assert f.detail == "rule_not_changed" and "not a rule key" in f.message

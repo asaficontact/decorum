@@ -16,7 +16,7 @@ import pytest
 
 from conftest import CONTRACTS, EVOLVER, FIXTURES
 from e2_helpers import PLAN, TASKS, base_noise, corpus, fixture_task, summ
-from loop import gates, hashes
+from loop import gates, hashes, version_dir
 from loop import select as selection
 
 CHILD = "v004-r1"
@@ -73,7 +73,7 @@ class Workspace:
         return gates.Stage0Inputs(
             try_number=try_number, child_name=CHILD, proposal=self.out.get("proposal.md"),
             plan=self.out.get("check_plan.json"), changed_paths=self.changed_paths(),
-            parent_files=gates.read_version(PARENT_DIR), child_files=gates.read_version(self.child),
+            parent_files=version_dir.read_version(PARENT_DIR), child_files=version_dir.read_version(self.child),
             parent_sha256=hashes.hash_version(PARENT_DIR), child_sha256=hashes.hash_version(self.child),
             gate=self.gate, corpus=self.corpus, classes=selection.classes(base_noise(), [], TASKS),
             evolve_tasks=TASKS, parent_traces=traces, hook_effects=HOOK_EFFECTS)
@@ -208,7 +208,7 @@ def test_q_e2_4_fail_then_repair(ws):
 
 # --------------------------------------------------------------------------------------------------- Q-E2-5
 
-PARENT = gates.read_version(PARENT_DIR)
+PARENT = version_dir.read_version(PARENT_DIR)
 
 
 def lines(n: int, tag: str = "x") -> bytes:
@@ -271,3 +271,11 @@ def test_q_e2_5_deleted_file_thread_type_tests_and_manifest():
     assert size(quiet) == {"rule_files": 0, "rulebook_keys": 0, "changed_lines": 0}
     assert gates.rulebook_changes(b"forum:\n  a: 1\n", b"forum:\n  a: true\n") == ["forum.a"]
     assert gates.rulebook_changes(PARENT["rulebook.yaml"], b"forum: [\n") == []  # G0.6 fails it instead
+
+
+def test_q_e2_4_headings_inside_code_fences_do_not_count():
+    """G0.9: a `## ` line inside a fenced code block is not a heading."""
+    fenced = PROPOSAL.replace("Text for change.", "Text for change.\n\n```md\n## Not a heading\n```\n\n~~~\n## No\n~~~")
+    assert gates.proposal_findings(fenced.encode()) == []
+    unclosed = PROPOSAL.replace("## Change", "```\n## Change")
+    assert [f.code for f in gates.proposal_findings(unclosed.encode())] == ["proposal_incomplete"]

@@ -6,9 +6,9 @@ import pytest
 
 from conftest import FIXTURES
 from e2_helpers import corpus, fixture_task, split_datasets
-from loop import gates, leak
+from loop import gates, leak, version_dir
 
-PARENT = gates.read_version(FIXTURES / "v000-base")
+PARENT = version_dir.read_version(FIXTURES / "v000-base")
 RULE = "rules/task.verify.ts"
 TEST = "rules/task.verify.test.ts"
 RULE_SOURCE = (FIXTURES / "v900-fixture" / RULE).read_bytes()
@@ -95,12 +95,35 @@ def test_q_e2_6_negatives(child, fixture_corpus):
 
 
 def test_q_e2_6_allowed_repository_and_inherited_line(tmp_path, fixture_corpus):
-    """Q-E2-6: a repository name listed in `gates.leak_allow_tokens` passes; the same leaking line already in the
-    parent passes (only added lines are scanned)."""
-    rulebook = PARENT["rulebook.yaml"] + b"# tuned on fixture/alpha\n"
-    assert scan({**PARENT, "rulebook.yaml": rulebook}, corpus(tmp_path, allow=("alpha",))) == []
-    parent = {**PARENT, "rulebook.yaml": rulebook}
-    assert scan({**parent, "rulebook.yaml": rulebook + b"# more\n"}, fixture_corpus, parent=parent) == []
+    """Q-E2-6: a repository name listed in `gates.leak_allow_tokens` passes, and only the listed form: allowing
+    the bare name `alpha` still flags `fixture/alpha`, allowing `fixture/alpha` still flags `alpha`. The same
+    leaking line already in the parent passes (only added lines are scanned)."""
+    def rulebook_with(line: str) -> dict[str, bytes]:
+        return {**PARENT, "rulebook.yaml": PARENT["rulebook.yaml"] + line.encode()}
+
+    bare, full_name = rulebook_with("# tuned on alpha\n"), rulebook_with("# tuned on fixture/alpha\n")
+    for name in ("bare", "full", "both"):
+        (tmp_path / name).mkdir()
+    allow_bare = corpus(tmp_path / "bare", allow=("alpha",))
+    assert scan(bare, allow_bare) == []
+    assert [f.message for f in scan(full_name, allow_bare)] == ["rulebook.yaml:50: names repository fixture/alpha"]
+    allow_full = corpus(tmp_path / "full", allow=("fixture/alpha",))
+    assert [f.code for f in scan(bare, allow_full)] == ["leak_repo_name"]
+    assert scan(full_name, corpus(tmp_path / "both", allow=("alpha", "fixture/alpha"))) == []
+    assert scan({**full_name, "rulebook.yaml": full_name["rulebook.yaml"] + b"# more\n"}, fixture_corpus,
+                parent=full_name) == []
+
+
+def test_q_e2_6_corpus_keeps_no_held_out_material(fixture_corpus):
+    """D8: the corpus keeps VALIDATION and TEST ids, repository names and spans only as digests; its readable
+    entries are all EVOLVE."""
+    readable = {*fixture_corpus.task_ids.evolve.values(), *fixture_corpus.spans.evolve.values()}
+    assert readable <= {fixture_task(r, n) for r, ns in (("alpha", (1, 3, 4, 5, 6)), ("beta", (2, 7, 8, 9, 10)))
+                        for n in ns}
+    assert set(fixture_corpus.repo_names.evolve.values()) == {"fixture/alpha", "fixture/beta"}
+    assert fixture_corpus.task_ids.held_out and all(len(d) == 64 for d in fixture_corpus.spans.held_out)
+    validation_span = tuple("make the change described below fixture task 13".split())
+    assert validation_span not in fixture_corpus.spans.evolve and list(fixture_corpus.spans.matches(validation_span))
 
 
 def test_q_e2_6_corpus_refuses_bad_dataset(tmp_path):
