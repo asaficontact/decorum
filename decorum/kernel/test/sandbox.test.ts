@@ -7,13 +7,12 @@
 // --max-old-space-size=128.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { copyFileSync, cpSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Script, createContext } from "node:vm";
-import type { RulebookView } from "../src/api.ts";
 import { HOOKS } from "../src/api.ts";
 import { HANDLER_TIMEOUT_MS, RULE_LOAD_TIMEOUT_MS, RULE_TEXT_MAX_CHARS } from "../src/constants.ts";
 import { threadRef } from "../src/hooks.ts";
@@ -35,12 +34,13 @@ import { deepFreeze, globMatches, makeEffectConstructors, stateViewFromData, typ
 import { ManualScheduler } from "../src/scheduler.ts";
 import { loadRule } from "../src/testing.ts";
 import type { ForumRuntime } from "../src/trial.ts";
-import { call, runTrial, say, tempDir, TEST_VERSION_DIR_ENV } from "./helpers.ts";
+import { settled } from "../src/faux.ts";
+import { call, plan, planTask, runTrial, say, tempDir, TEST_VERSION_DIR_ENV } from "./helpers.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FIXTURES = join(HERE, "fixtures", "rules", "sandbox");
 const V900 = join(HERE, "..", "..", "evolver", "contracts", "fixtures", "v900-fixture", "rules");
-const V0 = join(HERE, "..", "..", "versions", "v000-base0", "rules");
+const BASE = join(HERE, "..", "..", "versions", "v000-base");
 const SANDBOX_URL = new URL("../src/sandbox.ts", import.meta.url).href;
 const NOW = "2026-12-02T12:00:00.000Z";
 
@@ -574,10 +574,13 @@ const BURNERS = Number(process.env.DECORUM_Q_M1_10_BURNERS ?? 2);
 const BURNER = "const p = process.ppid, end = Date.now() + 300000; let n = 0; while (Date.now() < end) { if (++n % 1e6 === 0) { try { process.kill(p, 0); } catch { break; } } }";
 
 test("Q-M1-10: 10,000 raises through the hook bus with 200-entry histories while four agents run, CPU throttled: zero timeouts, p99 handler time under 10 ms", async (t) => {
-	const versionDir = tempDir("decorum-q-m1-10-");
-	mkdirSync(join(versionDir, "rules"));
-	for (const f of readdirSync(V0).filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))) copyFileSync(join(V0, f), join(versionDir, "rules", f));
-	copyFileSync(join(V900, "task.verify.ts"), join(versionDir, "rules", "task.verify.ts")); // reads the 200 tool calls
+	// base-1 (v000-base, its 19 rules) plus v900's task.verify, set to test_run everywhere: its task.close handler scans
+	// the whole tool-call history (and refuses: no test ran)
+	const versionDir = join(tempDir("decorum-q-m1-10-"), "v000-base");
+	cpSync(BASE, versionDir, { recursive: true, filter: (src) => !src.endsWith(".test.ts") });
+	copyFileSync(join(V900, "task.verify.ts"), join(versionDir, "rules", "task.verify.ts"));
+	const rulebookFile = join(versionDir, "rulebook.yaml");
+	writeFileSync(rulebookFile, readFileSync(rulebookFile, "utf8").replace(/^forum:\n/m, "forum:\n  task.verify: test_run\n").replace(/^  (general|work):\n/gm, "  $1:\n    task.verify: test_run\n"));
 	const before = process.env[TEST_VERSION_DIR_ENV];
 	process.env[TEST_VERSION_DIR_ENV] = versionDir;
 	const burners = Array.from({ length: BURNERS }, () => spawn(process.execPath, ["-e", BURNER], { stdio: "ignore" }));
@@ -585,35 +588,38 @@ test("Q-M1-10: 10,000 raises through the hook bus with 200-entry histories while
 	let measuring = false;
 	const workerSteps: Record<string, number> = {};
 	let measurement: Promise<string[]> | null = null;
-	const worker = (name: string) => ({ seen }: { seen: string }) => {
+	const MEMBERS = ["m1", "m2", "m3", "m4"];
+	const worker = (name: string) => () => {
 		if (measuring) workerSteps[name] = (workerSteps[name] ?? 0) + 1;
-		if (stop) return seen.includes("Finished; the authority") ? say("ok") : call("finish", { summary: "done" });
+		// after the measurement each member ends its turns until the kernel stalls its task (member.idle_turns)
+		if (stop) return say("ok");
 		// A scripted model answers through promise jobs only; yield to the event loop so the raises get their turn.
 		return new Promise<ReturnType<typeof call>>((res) => setImmediate(() => res(call("read_thread", { thread: "T1" }))));
 	};
+	const tasks = MEMBERS.map((m) => planTask(m));
 	let rt: ForumRuntime | null = null;
 	try {
 		const { summary } = await runTrial(
 			{
-				authority: ({ step, seen }) => {
-					if (step === 0) return call("open_thread", { title: "t", goal: "g" });
-					if (step === 1) {
+				manager: ({ step, seen, made }) => {
+					if (step === 0) {
 						measurement = measure(rt!).finally(() => (stop = true));
 						measurement.catch(() => undefined); // awaited after the trial; no unhandled rejection meanwhile
-						return call("assign_workers", { thread: "T1", workers: ["w1", "w2", "w3", "w4"].map((name) => ({ name, persona: "p", instructions: "i" })) });
+						return call("submit_plan", plan(tasks, MEMBERS));
 					}
-					return seen.split("finished its assignment").length > 4 ? say("done") : call("wait", { timeout_sec: 30 });
+					if (stop && settled(seen, ["K1", "K2", "K3", "K4"])) return say("done");
+					return made?.at(-1)?.tool === "wait" && stop ? call("list_tasks", {}) : call("wait", { timeout_sec: 30 });
 				},
-				w1: worker("w1"),
-				w2: worker("w2"),
-				w3: worker("w3"),
-				w4: worker("w4"),
+				m1: worker("m1"),
+				m2: worker("m2"),
+				m3: worker("m3"),
+				m4: worker("m4"),
 			},
-			{ extra: { scheduler: new ManualScheduler() }, onRuntime: (r) => (rt = r) },
+			{ set: { "forum.team.min": 0 }, extra: { scheduler: new ManualScheduler() }, onRuntime: (r) => (rt = r) },
 		);
 		const report = await measurement!;
 		for (const line of report) t.diagnostic(line);
-		assert.equal(summary.end_reason, "authority_done");
+		assert.equal((summary as unknown as { end_reason: string }).end_reason, "manager_done");
 	} finally {
 		for (const b of burners) b.kill("SIGKILL");
 		if (before === undefined) delete process.env[TEST_VERSION_DIR_ENV];
@@ -622,16 +628,16 @@ test("Q-M1-10: 10,000 raises through the hook bus with 200-entry histories while
 
 	async function measure(r: ForumRuntime): Promise<string[]> {
 		const bus = r.hooks!;
-		// task.verify set to test_run, so its handler scans the whole tool-call history (and refuses: no test ran)
-		(r as { rulebookView: RulebookView }).rulebookView = { ...r.rulebookView, forum: { ...r.rulebookView.forum, "task.verify": "test_run" } };
+		// wait until the four members are working (the plan was accepted and each started its task)
+		while (MEMBERS.some((m) => r.members.get(m)?.state !== "working")) await new Promise((res) => setImmediate(res));
 		// 200-entry histories: tool calls, decisions and posts
 		r.toolCalls.set("m1", Array.from({ length: 200 }, (_, i) => ({
 			seq: i + 1, at: NOW, tool: i % 2 ? "bash" : "read", paths: ["src/a.ts"], mutating: false, is_error: false,
 			exit_code: i % 2 ? 0 : null, task: "K1", command: i % 2 ? "ls -la src" : "",
 		})));
 		for (let i = 0; i < 200; i++)
-			bus.decisions.push({ seq: i + 1, at: NOW, rule: "posting", hook: "thread.post", effect: "refuse", actor: { name: "m1", role: "member" }, task: null, thread: "T1" });
-		const history = r.forum.openThread("authority", "history", "200 posts");
+			bus.decisions.push({ seq: i + 1, at: NOW, rule: "thread.post", hook: "thread.post", effect: "refuse", actor: { name: "m1", role: "member" }, task: null, thread: "T1" });
+		const history = r.forum.openThread("manager", "history", "200 posts");
 		for (let i = 0; i < 200; i++) r.forum.post(history.id, `m${(i % 4) + 1}`, `post ${i} `.padEnd(120, "x"));
 		// the handler time of a raise: the sandbox calls of its rules, timed by the sandbox (parse, freeze, handler, serialise)
 		let handlerMs = 0;
@@ -652,8 +658,6 @@ test("Q-M1-10: 10,000 raises through the hook bus with 200-entry histories while
 			() => bus.evaluate("tool.call", { actor, thread, task: null, tool: "write", input: { path: "src/a.ts" }, paths: ["src/a.ts"], mutating: true }),
 			() => bus.evaluate("thread.post", { actor, thread, task: null, text: "hello @m2", mentions: ["m2"], kind: "note" }),
 		];
-		// wait until the four workers are working
-		while (["w1", "w2", "w3", "w4"].some((w) => !r.agents.get(w)?.loop)) await new Promise((res) => setImmediate(res));
 		measuring = true;
 		const report: string[] = [`burners ${BURNERS}, cores ${availableParallelism()}`];
 		const p99 = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length * 0.99)]!;
@@ -686,7 +690,7 @@ test("Q-M1-10: 10,000 raises through the hook bus with 200-entry histories while
 			stop = true;
 		}
 		report.push(`worker steps during the measurement: ${JSON.stringify(workerSteps)}`);
-		for (const w of ["w1", "w2", "w3", "w4"]) assert.ok((workerSteps[w] ?? 0) > 10, `${w} ran during the measurement: ${report.join("; ")}`);
+		for (const w of MEMBERS) assert.ok((workerSteps[w] ?? 0) > 10, `${w} ran during the measurement: ${report.join("; ")}`);
 		assert.ok(Math.min(...handlerP99s) < 10, report.join("; "));
 		return report;
 	}

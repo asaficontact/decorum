@@ -207,7 +207,7 @@ def test_command_carries_both_models_and_the_version(tmp_path):
     # Q-M3-3: `_command` uses --version-dir, the uploaded version folder, and never --rulebook (B-1, W3.1).
     assert "--version-dir /installed-agent/decorum/version " in cmd and "--rulebook" not in cmd
     # whatever the version is called, the kernel runs the one staged as version/
-    assert "--version-dir /installed-agent/decorum/version " in make(tmp_path, version=str(VERSIONS_DIR / "v000-base0"))._command()
+    assert "--version-dir /installed-agent/decorum/version " in make(tmp_path, version=str(RUNTIME_DIR.parent / "evolver" / "contracts" / "fixtures" / "v900-fixture"))._command()
     single = make(tmp_path, cls=DecorumSingle)._command()
     assert "--mode single" in single and "--worker-model" not in single
     assert DecorumSingle.name() == "decorum-single"
@@ -300,9 +300,10 @@ def test_swebench_pro_settings_reach_the_runtime(tmp_path):
 
 
 def test_a_runs_worker_range_and_spend_cap_reach_the_runtime(tmp_path):
-    assert "--min-workers" not in make(tmp_path)._command()
+    """B-5 (M4): the worker range and spend cap reach the kernel as --set overrides (R-25)."""
+    assert "--set" not in make(tmp_path)._command()
     cmd = make(tmp_path, min_workers="2", max_workers=5, max_live_workers="3", budget_usd="7.5")._command()
-    assert "--min-workers 2 --max-workers 5 --max-live-workers 3 --budget-usd 7.5" in cmd
+    assert "--set forum.team.min=2 --set forum.team.max=5 --set forum.team.max_live=3 --set limits.usd_per_trial=7.5" in cmd
     with pytest.raises(ValueError, match="min_workers must be a whole number"):
         make(tmp_path, min_workers="2.5")
     with pytest.raises(ValueError, match="budget_usd must be a number"):
@@ -310,7 +311,7 @@ def test_a_runs_worker_range_and_spend_cap_reach_the_runtime(tmp_path):
     for bad in ("inf", "nan", True):
         with pytest.raises(ValueError, match="must be a number"):
             make(tmp_path, max_workers=bad)
-    assert "--budget-usd 1234567 " in make(tmp_path, budget_usd=1234567)._command() + " "  # no rounding
+    assert "--set limits.usd_per_trial=1234567 " in make(tmp_path, budget_usd=1234567)._command() + " "  # no rounding
 
 
 def test_configuration_errors_are_named(tmp_path):
@@ -318,7 +319,7 @@ def test_configuration_errors_are_named(tmp_path):
         DecorumForum(logs_dir=tmp_path, model_name="moonshotai/kimi-k3")
     with pytest.raises(ValueError, match="-m provider/model-id"):
         DecorumForum(logs_dir=tmp_path, worker_model="moonshotai/kimi-k2.7-code")
-    with pytest.raises(ValueError, match="No version 'nope': give a version name \\(.*v000-base0.*\\) or the path of a version folder"):
+    with pytest.raises(ValueError, match="No version 'nope': give a version name \\(.*v000-base.*\\) or the path of a version folder"):
         make(tmp_path, version="nope")
     with pytest.raises(ValueError, match="authority_thinking"):
         make(tmp_path, authority_thinking="huge")
@@ -344,10 +345,10 @@ def fake_decorum(root: Path, *, version: bool = True) -> Path:
     }
     if version:
         files |= {
-            "versions/v000-base0/manifest.json": json.dumps({"name": "v000-base0"}),
-            "versions/v000-base0/rulebook.yaml": "visibility: all\n",
-            "versions/v000-base0/rules/posting.ts": "// rule\n",
-            "versions/v000-base0/rules/posting.test.ts": "// rule test\n",
+            "versions/v000-base/manifest.json": json.dumps({"name": "v000-base"}),
+            "versions/v000-base/rulebook.yaml": "name: base-1\n",
+            "versions/v000-base/rules/posting.ts": "// rule\n",
+            "versions/v000-base/rules/posting.test.ts": "// rule test\n",
             "versions/v001-other/manifest.json": json.dumps({"name": "v001-other"}),
             "versions/v001-other/rulebook.yaml": "visibility: own\n",
             "versions/v001-other/rules/x.ts": "// another version: staged only when chosen\n",
@@ -407,7 +408,7 @@ def test_stage_tree_without_a_version_folder_stages_the_kernel_alone(tmp_path):
 def test_stage_tree_of_the_repository_stages_every_kernel_source_file(tmp_path):
     src = RUNTIME_DIR / "src"
     expected = {f"kernel/src/{p.relative_to(src).as_posix()}" for p in src.rglob("*") if p.is_file()} | {"kernel/package.json", "kernel/package-lock.json"}
-    version = RUNTIME_DIR.parent / "versions/v000-base0"
+    version = RUNTIME_DIR.parent / "versions/v000-base"
     expected |= {f"version/{p.relative_to(version).as_posix()}" for p in version.rglob("*") if p.is_file()}
     prompts = RUNTIME_DIR.parent / "prompts"
     if prompts.is_dir():
@@ -460,7 +461,7 @@ def test_setup_uploads_the_b2_layout_checks_the_version_and_hashes_it_on_the_hos
     uploaded = sorted(p.relative_to(env.uploaded).as_posix() for p in env.uploaded.rglob("*") if p.is_file())
     want = STAGED_VERSION if version is None else STAGED_OTHER
     assert uploaded == sorted(STAGED + STAGED_PROMPTS + want)
-    chosen = (decorum / "versions" / ("v000-base0" if version is None else "v001-other")).resolve()
+    chosen = (decorum / "versions" / ("v000-base" if version is None else "v001-other")).resolve()
     assert calls == [(chosen, decorum)]
     assert (forum.kernel_sha256, forum.version_sha256) == ("k" * 64, "v" * 64)
     link = env.commands[-1]
@@ -509,20 +510,25 @@ def test_trajectory_from_a_real_smoke_trial(tmp_path):
     g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
     out = tmp_path / "out"
     subprocess.run(
-        ["node", str(RUNTIME_DIR / "src" / "main.ts"), "run", "--version-dir", str(VERSIONS_DIR / "v000-base0"), "--instruction", "Write smoke files.", "--repo", str(repo),
+        ["node", str(RUNTIME_DIR / "src" / "main.ts"), "run", "--version-dir", str(VERSIONS_DIR / "v000-base"), "--instruction", "Write smoke files.", "--repo", str(repo),
          "--out", str(out), "--faux", "smoke", "--work-dir", str(tmp_path / "work")],
         check=True, capture_output=True, timeout=120,
     )  # fmt: skip
     summary = json.loads((out / "summary.json").read_text())
+    # Q-M4-24: a base-1 forum v2 trial (trace schema 2); members are linked from the manager's tool call by spawned_by
+    assert summary["schema_version"] == 2
     t = build_trajectory(summary, out, agent_name="decorum-forum", version="test")
     Trajectory.model_validate(t.to_json_dict())  # the schema Pier's viewer reads
-    assert t.agent.model_name == "faux/authority"
-    assert [s.trajectory_id for s in t.subagent_trajectories or []] == ["w1", "w2", "w3"]
-    assign = next(st for st in t.steps if st.tool_calls and st.tool_calls[0].function_name == "assign_workers")
-    refs = assign.observation.results[0].subagent_trajectory_ref
-    assert [r.trajectory_id for r in refs] == ["w1", "w2", "w3"]
+    assert t.agent.model_name == "faux/manager"
+    assert [s.trajectory_id for s in t.subagent_trajectories or []] == ["m1", "m2", "m3"]
+    spawning = [st for st in t.steps if st.observation and any(r.subagent_trajectory_ref for r in st.observation.results)]
+    assert len(spawning) == 1, "one manager tool call (the accepted submit_plan) spawned all three members"
+    assert spawning[0].tool_calls[0].function_name == "submit_plan"
+    refs = [r for res in spawning[0].observation.results for r in (res.subagent_trajectory_ref or [])]
+    assert [r.trajectory_id for r in refs] == ["m1", "m2", "m3"]
+    assert {m["spawned_by"] for m in summary["members"]} == {spawning[0].tool_calls[0].tool_call_id}
     assert t.final_metrics.total_cost_usd == pytest.approx(summary["cost_usd"])
-    assert t.final_metrics.extra["end_reason"] == "authority_done"
+    assert t.final_metrics.extra["end_reason"] == "manager_done"
     assert t.final_metrics.total_steps == sum(len(x.steps) for x in [t, *t.subagent_trajectories])
 
 
@@ -533,9 +539,9 @@ needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="needs node
 
 
 def test_version_is_a_name_under_decorum_versions_or_a_folder_path(tmp_path, monkeypatch):
-    base = (VERSIONS_DIR / "v000-base0").resolve()
-    assert make(tmp_path).version_dir == base, "default v000-base0 until M4"
-    assert make(tmp_path, version="v000-base0").version_dir == base
+    base = (VERSIONS_DIR / "v000-base").resolve()
+    assert make(tmp_path).version_dir == base, "default v000-base from M4 (W4.14)"
+    assert make(tmp_path, version="v000-base").version_dir == base
     fixture = CONTRACTS / "fixtures" / "v900-fixture"
     forum = make(tmp_path, version=str(fixture))
     assert forum.version_dir == fixture.resolve() and forum.version_name == "v900-fixture"
@@ -545,13 +551,13 @@ def test_version_is_a_name_under_decorum_versions_or_a_folder_path(tmp_path, mon
     # an unknown name lists the known versions
     with pytest.raises(ValueError) as e:
         make(tmp_path, version="v999-nope")
-    assert "No version 'v999-nope'" in str(e.value) and "v000-base0" in str(e.value)
+    assert "No version 'v999-nope'" in str(e.value) and "v000-base" in str(e.value)
     with pytest.raises(ValueError, match="not-a-folder"):
         make(tmp_path, version=str(tmp_path / "not-a-folder"))
     # a version name wins over a folder of the same name where Pier runs
-    (tmp_path / "v000-base0").mkdir()
+    (tmp_path / "v000-base").mkdir()
     monkeypatch.chdir(tmp_path)
-    assert resolve_version("v000-base0") == base
+    assert resolve_version("v000-base") == base
 
 
 def test_the_rulebook_kwarg_is_replaced_by_version(tmp_path):
@@ -562,11 +568,13 @@ def test_the_rulebook_kwarg_is_replaced_by_version(tmp_path):
     with pytest.raises(ValueError, match="The kwarg rulebook is replaced by version"):
         make(tmp_path, rulebook=str(other))
     legacy = tmp_path / "rulebook.yaml"
-    legacy.write_bytes((VERSIONS_DIR / "v000-base0" / "rulebook.yaml").read_bytes())
+    # the Prime runner (deferred) passes its snapshot's copy of the default version's rulebook with no version kwarg
+    legacy.write_bytes((VERSIONS_DIR / "v000-base" / "rulebook.yaml").read_bytes())
     forum = make(tmp_path, rulebook=str(legacy))
+    assert forum.version_name == "v000-base"
     # the kernel still runs the uploaded version folder: the legacy kwarg changes nothing on the command line
     assert forum.rulebook_path == legacy and forum._command() == make(tmp_path)._command()
-    assert make(tmp_path).rulebook_path == VERSIONS_DIR.resolve() / "v000-base0" / "rulebook.yaml"
+    assert make(tmp_path).rulebook_path == VERSIONS_DIR.resolve() / "v000-base" / "rulebook.yaml"
 
 
 @needs_node
@@ -602,10 +610,12 @@ def test_the_trial_metadata_records_the_version_and_both_hashes(tmp_path, monkey
     context = SimpleNamespace(metadata=None)
     forum.populate_context_post_run(context)
     assert context.metadata["decorum"] == {
-        "version": "v000-base0",
-        "version_dir": str((VERSIONS_DIR / "v000-base0").resolve()),
+        "version": "v000-base",
+        "version_dir": str((VERSIONS_DIR / "v000-base").resolve()),
         "version_sha256": "v" * 64,
         "kernel_sha256": "k" * 64,
+        "rule_mode": "enforce",
+        "rule_modes": {},
         "dataset": "fixture-2@1a28e53ed940",
     }
 
@@ -627,7 +637,7 @@ def test_kernel_exit_json_holds_the_kernels_exit_code(tmp_path, good):
     """Q-M3-9: the trial's agent/decorum/kernel_exit.json has the kernel's exit code, 0, and 2 on a bad version. The
     adapter's own command runs against the staged B-2 tree, with the sandbox's paths moved under tmp_path."""
     version = tmp_path / "v001-test"
-    shutil.copytree(VERSIONS_DIR / "v000-base0", version)
+    shutil.copytree(VERSIONS_DIR / "v000-base", version, ignore=shutil.ignore_patterns("*.test.ts"))
     if not good:
         (version / "rulebook.yaml").write_text("no_such_section: {}\n")
     forum = make(tmp_path / "logs", model_name=None, worker_model=None, faux="smoke", version=str(version), repo=str(tmp_path / "repo"))
@@ -652,3 +662,81 @@ def test_kernel_exit_json_holds_the_kernels_exit_code(tmp_path, good):
     assert json.loads((out / "kernel_exit.json").read_text()) == {"exit_code": want}
     assert (out / "stdout.txt").exists()
     assert (out / "summary.json").exists() == good
+
+
+# ---------- W4.24 rule mode (Q-M4-25) and W4.21 schema 2 summaries (Q-M4-24 ATIF) ----------
+
+
+def test_q_m4_25_the_rule_mode_kwarg_gives_one_kernel_rule_mode_per_entry(tmp_path):
+    assert "--rule-mode" not in make(tmp_path)._command()
+    cmd = make(tmp_path, rule_mode="task.close=describe_only thread.join=describe_only")._command()
+    assert "--rule-mode task.close=describe_only --rule-mode thread.join=describe_only" in cmd
+    assert cmd.count("--rule-mode") == 2
+    assert "--rule-mode all=describe_only" in make(tmp_path, rule_mode="all=describe_only")._command()
+    assert make(tmp_path, rule_mode="all=enforce")._command().count("--rule-mode") == 1
+    for bad, msg in [
+        ("task.nope=describe_only", "the version has no rule 'task.nope'"),
+        ("all=silent", "is not all=enforce, all=describe_only"),
+        ("task.close=enforce", "is not all=enforce"),
+        ("all=enforce all=describe_only", "cannot be combined"),
+    ]:
+        with pytest.raises(ValueError, match=msg):
+            make(tmp_path, rule_mode=bad)
+    with pytest.raises(ValueError, match="single mode loads no rule"):
+        make(tmp_path, cls=DecorumSingle, rule_mode="task.close=describe_only")
+    assert "--rule-mode all=enforce" in make(tmp_path, cls=DecorumSingle, rule_mode="all=enforce")._command()
+
+
+def test_q_m4_25_the_trial_metadata_records_rule_mode_and_rule_modes(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent_module, "host_hashes", fake_hashes([]))
+    forum = make(tmp_path, rule_mode="thread.join=describe_only task.close=describe_only")
+    forum._compute_hashes()
+    context = SimpleNamespace(metadata=None)
+    forum.populate_context_post_run(context)
+    d = context.metadata["decorum"]
+    assert (d["rule_mode"], d["rule_modes"]) == ("per_rule", {"task.close": "describe_only", "thread.join": "describe_only"})
+    every = make(tmp_path, rule_mode="all=describe_only")
+    every._compute_hashes()
+    every.populate_context_post_run(context)
+    assert context.metadata["decorum"]["rule_mode"] == "describe_only" and len(context.metadata["decorum"]["rule_modes"]) == 19
+
+
+TRIAL_DECISIONS = CONTRACTS / "fixtures" / "trial-decisions" / "agent" / "decorum"
+
+
+def test_q_m4_24_a_schema_2_trajectory_has_the_manager_at_its_root_and_members_linked_by_spawned_by():
+    """W4.21: the manager is the root; each member an embedded subagent, referenced from the manager's tool call
+    named by members[].spawned_by (contracts fixture trial-decisions)."""
+    summary = json.loads((TRIAL_DECISIONS / "summary.json").read_text())
+    t = build_trajectory(summary, TRIAL_DECISIONS, agent_name="decorum-forum", version="test").to_json_dict()
+    assert t["agent"]["name"] == "decorum-forum" and t["agent"]["extra"]["role"] == "manager"
+    assert t["agent"]["model_name"] == summary["manager"]["model"]
+    assert [s["trajectory_id"] for s in t["subagent_trajectories"]] == [m["name"] for m in summary["members"]]
+    for sub, m in zip(t["subagent_trajectories"], summary["members"]):
+        assert sub["agent"]["extra"]["role_card"] == m["role_card"] and sub["agent"]["extra"]["spawned_by"] == m["spawned_by"]
+        assert sub["steps"] and sub["steps"][0]["source"] != "system", "the member's own session"
+    linked = {
+        r["source_call_id"]: [x["trajectory_id"] for x in r["subagent_trajectory_ref"]]
+        for step in t["steps"]
+        for r in ((step.get("observation") or {}).get("results") or [])
+        if r.get("subagent_trajectory_ref")
+    }
+    want: dict = {}
+    for m in summary["members"]:
+        want.setdefault(m["spawned_by"], []).append(m["name"])
+    assert linked == want
+    fm = t["final_metrics"]
+    assert fm["total_cost_usd"] == summary["cost_usd"] and fm["extra"]["validity"] == summary["validity"]
+    assert fm["extra"]["end_reason"] == summary["end_reason"] and fm["extra"]["members"] == len(summary["members"])
+
+
+def test_w4_21_context_metadata_reads_schema_2_and_schema_1():
+    from decorum_pier.agent import _context_metadata
+
+    s2 = json.loads((TRIAL_DECISIONS / "summary.json").read_text())
+    m = _context_metadata(s2)
+    assert m["schema_version"] == 2 and m["members"] == len(s2["members"]) and m["rulebook"] == s2["rulebook"]["name"]
+    assert (m["valid"], m["validity"], m["end_reason"], m["rule_mode"]) == (s2["valid"], s2["validity"], s2["end_reason"], s2["rule_mode"])
+    assert m["tasks"] == len(s2["plan"]["tasks"]) and m["requests"] == s2["requests"]
+    s1 = {"mode": "single", "rulebook": {"name": "base-0"}, "end_reason": "authority_done", "agents": [{"name": "authority", "role": "authority"}]}
+    assert _context_metadata(s1)["workers"] == 0 and "schema_version" not in _context_metadata(s1)

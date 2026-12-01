@@ -16,12 +16,12 @@ from gate_harness import (
     CONTRACTS,
     GENERATE_MESSAGE,
     LOCKED_PATHS,
-    PENDING_FAILS,
     ROOT_FROZEN_COPY,
     SOURCE_ROOT,
-    STATIC,
     Tree,
+    assert_passes,
     fake_git_path,
+    git_calls_on,
     reference_hash,
 )
 
@@ -32,18 +32,6 @@ def lock_schema() -> dict:
     blocks = re.findall(r"^```json kernel-lock-schema[ \t]*\n(.*?)^```[ \t]*$", text, flags=re.M | re.S)
     assert len(blocks) == 1
     return json.loads(blocks[0])
-
-
-def assert_static_ok_until_m4(res, *, workspace: bool = False) -> None:
-    """Every implemented static step passed; the only failures are the not-yet-implemented parts."""
-    for step in STATIC:
-        recs = res.step(step)
-        if step == "outside_change" and workspace:
-            assert [(r["status"], r["code"]) for r in recs] == [("skip", "workspace")], res.explain()
-        elif step in PENDING_FAILS:
-            assert recs and all(r["status"] == "fail" and r["code"] == "not_implemented" for r in recs), (step, recs, res.explain())
-        else:
-            assert [r["status"] for r in recs] == ["pass"], (step, recs, res.explain())
 
 
 # ---- generate.sh ----
@@ -72,9 +60,10 @@ def test_lock_kernel_writes_the_frozen_format(tree: Tree):
     assert lock["api_version"] == 1
     # The lock was taken at the commit before the one that added kernel.lock.
     assert lock["commit"] == tree.git("rev-parse", "HEAD~1").stdout.strip()
-    # The root's frozen copy is v000-base's rulebook.yaml, playbook/ and team/.
+    # The root's frozen copy is v000-base's manifest.json, rulebook.yaml, rules/, playbook/ and team/ (gate steps 3, 9).
     copy, base = tree.p(ROOT_FROZEN_COPY), tree.version("v000-base")
-    for entry in ("rulebook.yaml", "playbook", "team"):
+    assert sorted(p.name for p in copy.iterdir()) == ["manifest.json", "playbook", "rulebook.yaml", "rules", "team"]
+    for entry in ("manifest.json", "rulebook.yaml", "rules", "playbook", "team"):
         assert reference_hash.hash_tree(copy / entry) == reference_hash.hash_tree(base / entry), entry
 
 
@@ -113,12 +102,16 @@ def test_lock_kernel_refuses_untracked_and_uncommitted_files(tree: Tree):
     assert tree.p("decorum/evolver/kernel.lock").read_bytes() == before
 
 
-def test_lock_kernel_corpus_regeneration_is_not_available_yet(tree: Tree):
-    """Without the test-tree override the real regeneration runs, and the corpus recorder (W6.2) does not exist yet."""
+def test_lock_kernel_refuses_without_the_corpus_recorder(tree: Tree):
+    """With regeneration on (no test-tree override), a missing corpus recorder (W6.2) stops the lock before the slow
+    re-recording starts; the recorder's own run is test/corpus.test.ts (kernel)."""
+    before = tree.p("decorum/evolver/kernel.lock").read_bytes()
+    tree.p("decorum/kernel/test/golden/corpus.ts").unlink()
     r = tree.lock_kernel(overrides={"LOCK_KERNEL_REGENERATE": "1", "LOCK_KERNEL_TEST_CMD": "true"})
-    # The corpus step refuses before the (slow) golden re-recording starts; no lock is written.
     assert r.returncode == 1, r.stderr
-    assert "corpus recorder" in r.stderr and "no lock written" in r.stderr
+    assert "corpus recorder" in r.stderr and "test/golden/corpus.ts" in r.stderr and "no lock written" in r.stderr
+    assert "re-recording" not in r.stderr
+    assert tree.p("decorum/evolver/kernel.lock").read_bytes() == before
 
 
 def test_lock_kernel_environment_errors(tree: Tree, tmp_path):
@@ -163,10 +156,8 @@ def test_new_version_by_name(tree: Tree):
     assert sorted(p.name for p in child.iterdir()) == ["manifest.json", "playbook", "rulebook.yaml", "rules", "team"]
     assert reference_hash.hash_version(child) == reference_hash.hash_version(parent)
     assert not [p for p in tree.p("decorum/versions").iterdir() if p.name.startswith(".")]
-    # The new folder passes the gate's implemented steps unchanged (Q-M6-6).
-    res = tree.check(child)
-    assert res.rc == 1, res.explain()  # the not-yet-implemented steps fail until M4
-    assert_static_ok_until_m4(res)
+    # The new folder passes the gate unchanged (Q-M6-6).
+    assert_passes(tree.check(child))
 
 
 def test_new_version_parent_as_a_path(tree: Tree):
@@ -185,12 +176,13 @@ def test_new_version_into_an_exported_copy(tree: Tree, tmp_path):
     ws = tree.export(tmp_path / "ws", git_init=False)  # no git history at all
     path, log = fake_git_path(tmp_path)
     env = {**ws.env, "PATH": path}
-    r = ws.new_version("v900-fixture", "v901-child", "--dest", str(ws.p("decorum/versions")), env=env)
+    r = ws.new_version("v000-base", "v901-child", "--dest", str(ws.p("decorum/versions")), env=env)
     assert r.returncode == 0, r.stderr
     assert log.read_text() == ""
     res = ws.check(ws.version("v901-child"), "--workspace", env=env)
-    assert_static_ok_until_m4(res, workspace=True)
-    assert log.read_text() == ""
+    assert_passes(res, workspace=True)
+    # No git command on the exported tree (the gate's trials use git only in their scratch repositories under $TMPDIR).
+    assert git_calls_on(log, ws.root, (Path(ws.env["TMPDIR"]),)) == []
 
 
 @pytest.mark.parametrize(

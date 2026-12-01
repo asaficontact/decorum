@@ -1,105 +1,144 @@
-// The forum's tools, as pi custom tools: what the authority's and the workers' tools share (tools/manager.ts,
-// tools/member.ts hold the rest). Each one raises its hook (hooks.ts) before acting; when the rules refuse, the
-// bus logs the refusal in the forum and the tool throws, so the agent sees the reason as the tool's error.
+// The forum's pi tools (Forum v2, 04 section 1): the ones every agent has. tools/manager.ts and tools/member.ts hold
+// the rest. Each tool is a thin wrapper over tools/actions.ts: the action raises its hook(s) and acts; a rule
+// refusal comes back as the tool's error (`Refused by the rulebook (<key>): ...`), and any other tool error is also
+// logged as a `note` (T-3, TR-4). Parameter schemas are fixed whatever the rulebook (T-1, T-4). `tool.call` (H-17)
+// is raised for every tool, these included, by the kernel's pi extension (agents.ts) before execute runs.
 
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { workerStatusLine } from "../agents.ts";
+import type { TSchema } from "typebox";
 import { WAIT_DEFAULT_SEC, WAIT_MAX_SEC, WAIT_MIN_SEC } from "../constants.ts";
-import type { Forum } from "../forum.ts";
-import { ForumError, mentionsIn } from "../forum.ts";
-import type { HookFields, Outcome, RaisedHook, RecordAt } from "../hooks.ts";
-import { actorOf, refusalText, threadRef } from "../hooks.ts";
-import type { Rulebook } from "../rulebook.ts";
+import { ForumError } from "../forum.ts";
+import { MANAGER } from "../constants.ts";
+import { PlanError } from "../plan.ts";
+import { setMemberState } from "../member_loop.ts";
 import type { ForumRuntime } from "../trial.ts";
-
-export interface WorkerSpec {
-	name?: string;
-	persona: string;
-	instructions: string;
-}
-
-/** What the tools need from the runtime. */
-export interface ForumHost {
-	readonly forum: Forum;
-	readonly rulebook: Rulebook;
-	assignWorkers(by: string, thread: string, specs: WorkerSpec[]): Promise<string>;
-	wait(agent: string, timeoutSec: number, signal: AbortSignal | undefined): Promise<string>;
-	finishWorker(agent: string, summary: string, evidence: string | undefined): string;
-	mergeWorker(worker: string): string;
-	overview(agent: string): string;
-	/** A real raise on the trial's hook bus (hooks.ts): a refusal is logged there. */
-	raise<H extends RaisedHook>(hook: H, fields: HookFields<H>, at: RecordAt): Outcome<H>;
-}
+import { joinThreadTool, listTasks, listThreads, logToolError, openThread, post, readThread } from "./actions.ts";
 
 export const text = (t: string) => ({ content: [{ type: "text" as const, text: t }], details: {} });
 
-/** Throws the refusal of an outcome as the tool's error (the bus has logged it). */
-export function throwIfRefused(outcome: Outcome): void {
-	if (outcome.effect === "refuse") throw new ForumError(refusalText(outcome));
+/** One forum tool: its pi definition, and the guide line of 04 section 1 (reference_guide.md.j2 `tools`). */
+export interface ForumToolSpec {
+	readonly name: string;
+	readonly label: string;
+	readonly description: string;
+	readonly parameters: TSchema;
+	readonly args: string;
+	readonly who: "all" | "manager" | "member";
+	run(p: any, callId: string, signal: AbortSignal | undefined): string | Promise<string>;
 }
 
-export function threadTools(host: ForumHost, agent: string): ToolDefinition[] {
-	const post = defineTool({
-		name: "post",
-		label: "Post",
-		description: "Post a message in a forum thread. Every participant of the thread receives it.",
-		parameters: Type.Object({
-			thread: Type.String({ description: "Thread id, e.g. T1" }),
-			text: Type.String({ description: "The message" }),
-		}),
-		execute: async (_id, p) => {
-			const t = host.forum.thread(p.thread);
-			throwIfRefused(
-				host.raise("thread.post", { actor: actorOf(agent), thread: threadRef(t.id), task: null, text: p.text, mentions: mentionsIn(p.text), kind: "note" }, { agent, tool: "post" }),
-			);
-			const posted = host.forum.post(p.thread, agent, p.text);
-			return text(`Posted ${posted.id} in ${p.thread}.`);
+/** Wraps an action as a pi tool: errors other than refusals are logged as notes and rethrown (T-3). */
+export function forumTool(rt: ForumRuntime, agent: string, spec: ForumToolSpec): ToolDefinition {
+	return defineTool({
+		name: spec.name,
+		label: spec.label,
+		description: spec.description,
+		parameters: spec.parameters,
+		execute: async (callId: string, p: unknown, signal?: AbortSignal) => {
+			try {
+				return text(await spec.run(p, callId, signal));
+			} catch (e) {
+				if (e instanceof ForumError || e instanceof PlanError) logToolError(rt, agent, spec.name, e.message);
+				throw e;
+			}
 		},
-	});
-	const readThread = defineTool({
-		name: "read_thread",
-		label: "Read thread",
-		description: "Read a forum thread: its goal, participants, and every post.",
-		parameters: Type.Object({ thread: Type.String({ description: "Thread id, e.g. T1" }) }),
-		execute: async (_id, p) => {
-			const t = host.forum.thread(p.thread);
-			throwIfRefused(host.raise("thread.read", { actor: actorOf(agent), thread: threadRef(t.id), task: null }, { agent, tool: "read_thread" }));
-			const posts = host.forum.posts(p.thread);
-			const head = `${t.id} "${t.title}" (${t.status}), owner ${t.owner}, participants ${t.participants.join(", ")}\nGoal: ${t.goal || "(none)"}`;
-			const body = posts.length ? posts.map((x) => `${x.id} ${x.author}: ${x.text}`).join("\n") : "(no posts)";
-			return text(`${head}\n\n${body}${t.closingSummary ? `\n\nClosed: ${t.closingSummary}` : ""}`);
-		},
-	});
-	const listThreads = defineTool({
-		name: "list_threads",
-		label: "List threads",
-		description: "List the forum's threads and every worker's state.",
-		parameters: Type.Object({}),
-		execute: async () => text(host.overview(agent)),
-	});
-	const wait = defineTool({
-		name: "wait",
-		label: "Wait",
-		description: "Block until a forum message arrives for you, or until the timeout. Returns the messages.",
-		parameters: Type.Object({
-			timeout_sec: Type.Optional(Type.Number({ description: "Seconds to wait, 10 to 1800 (default 600)" })),
-		}),
-		execute: async (_id, p, signal) => {
-			const t = Math.min(WAIT_MAX_SEC, Math.max(WAIT_MIN_SEC, p.timeout_sec ?? WAIT_DEFAULT_SEC));
-			return text(await host.wait(agent, t, signal));
-		},
-	});
-	return [post, readThread, listThreads, wait] as unknown as ToolDefinition[];
+	} as any) as unknown as ToolDefinition;
 }
 
-// ---------- what the runtime does for these tools (ForumHost; moved from runtime.ts unchanged) ----------
+const kinds = ["note", "question", "answer", "objection", "approval", "decision"] as const;
 
-export function overview(rt: ForumRuntime, _agent: string): string {
-	const threads = rt.forum.threads();
-	const lines = threads.length
-		? threads.map((t) => `${t.id} "${t.title}" (${t.status}) owner ${t.owner}; participants ${t.participants.join(", ")}; ${rt.forum.posts(t.id).length} posts`)
-		: ["(no threads)"];
-	return `${lines.join("\n")}\n\n${workerStatusLine(rt)}`;
+/** The specs of the tools every agent has, in fixed kernel order. */
+export function sharedToolSpecs(rt: ForumRuntime, agent: string): ForumToolSpec[] {
+	return [
+		{
+			name: "post",
+			label: "Post",
+			args: "thread, text, kind?",
+			who: "all",
+			description: "Post a message in a forum thread. Its participants and anyone named as @name receive it as the rules route it. kind tags the post (note, question, answer, objection, approval, decision; default note).",
+			parameters: Type.Object({
+				thread: Type.String({ description: "Thread id, e.g. T1" }),
+				text: Type.String({ description: "The message" }),
+				kind: Type.Optional(Type.Union(kinds.map((k) => Type.Literal(k)), { description: "note (default), question, answer, objection, approval or decision" })),
+			}),
+			run: (p, id) => post(rt, agent, p, id),
+		},
+		{
+			name: "read_thread",
+			label: "Read thread",
+			args: "thread",
+			who: "all",
+			description: "Read a forum thread: its header (type, status, owner, participants, tasks, goal) and every post.",
+			parameters: Type.Object({ thread: Type.String({ description: "Thread id, e.g. T1" }) }),
+			run: (p, id) => readThread(rt, agent, p, id),
+		},
+		{
+			name: "list_threads",
+			label: "List threads",
+			args: "",
+			who: "all",
+			description: "List the forum's threads (with how many posts you have not been sent) and every member's state.",
+			parameters: Type.Object({}),
+			run: () => listThreads(rt, agent),
+		},
+		{
+			name: "list_tasks",
+			label: "List tasks",
+			args: "",
+			who: "all",
+			description: "List the plan's tasks (state, owner, collaborators, open dependencies, thread) and the pending requests that involve you.",
+			parameters: Type.Object({}),
+			run: () => listTasks(rt, agent),
+		},
+		{
+			name: "open_thread",
+			label: "Open thread",
+			args: "type, title, goal, tasks?",
+			who: "all",
+			description: "Open a thread of a rulebook thread type, optionally linked to tasks. You own it.",
+			parameters: Type.Object({
+				type: Type.String({ description: "A thread type of the rulebook, e.g. work" }),
+				title: Type.String({ description: "Short title" }),
+				goal: Type.String({ description: "What the thread is for and what done means" }),
+				tasks: Type.Optional(Type.Array(Type.String(), { description: "Task ids to link, e.g. [\"K2\"]" })),
+			}),
+			run: (p, id) => openThread(rt, agent, p, id),
+		},
+		{
+			name: "join_thread",
+			label: "Join thread",
+			args: "thread",
+			who: "all",
+			description: "Become a participant of a thread, so its posts reach you.",
+			parameters: Type.Object({ thread: Type.String({ description: "Thread id" }) }),
+			run: (p, id) => joinThreadTool(rt, agent, p, id),
+		},
+		{
+			name: "wait",
+			label: "Wait",
+			args: "timeout_sec",
+			who: "all",
+			description: "Block until a forum message arrives for you, or until the timeout. Returns the messages.",
+			parameters: Type.Object({ timeout_sec: Type.Optional(Type.Number({ description: `Seconds to wait, ${WAIT_MIN_SEC} to ${WAIT_MAX_SEC} (default ${WAIT_DEFAULT_SEC})` })) }),
+			run: async (p, _id, signal) => {
+				const t = Math.min(WAIT_MAX_SEC, Math.max(WAIT_MIN_SEC, p.timeout_sec ?? WAIT_DEFAULT_SEC));
+				const rec = agent === MANAGER ? undefined : rt.members.get(agent);
+				if (rec && rec.state === "working") setMemberState(rt, rec, "waiting");
+				try {
+					return await rt.ports.wait(rt, agent, t, signal);
+				} finally {
+					if (rec && rec.state === "waiting" && !rt.stopped) setMemberState(rt, rec, "working");
+				}
+			},
+		},
+	];
 }
+
+/** The tools every agent has. */
+export function sharedTools(rt: ForumRuntime, agent: string): ToolDefinition[] {
+	return sharedToolSpecs(rt, agent).map((s) => forumTool(rt, agent, s));
+}
+
+export { ForumError };

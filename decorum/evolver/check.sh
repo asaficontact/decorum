@@ -11,11 +11,12 @@
 #
 # Exit: 0 no step failed; 1 a step failed; 2 usage or environment error (cli.md 3, exit codes).
 #
-# STATE AT phase1/m6a-scripts (before M4). Implemented: arguments, environment checks, records and output, per-step
-# time limits, step 1 manifest, step 2 kernel_hash, step 3 frozen_content and outside_change, step 4 static_checks
-# (version folder entries, symbolic links, rules/ file names and sibling tests, unlisted changes), step 5 type_check.
-# NOT YET IMPLEMENTED (see the PENDING section below): step 4's rule source checks, step 6 rulebook_check, steps 7 to
-# 11. Each records `fail` with code `not_implemented`, so the gate cannot pass before they exist.
+# Every step is implemented. Steps 4 (rule source checks), 8, 9 and 10 call the kernel's half of the gate,
+# `main.ts gate ...` (decorum/kernel/src/gate.ts); step 6 calls `main.ts rulebook check`; step 7 runs the rule tests
+# contained (see the step 7 section); step 8 reads the corpus decorum/kernel/test/golden/corpus.jsonl (E-8); step 9
+# runs the gate's scripted scenarios (kernel/src/gate_scenarios.ts) twice; step 10 runs `main.ts run --faux smoke`.
+# Steps 7 (the fixtures' scripted rule tests), 9 and 10 need forum v2 (M4 stream C): before it, step 10 fails with
+# code forum_not_v2 and says so.
 #
 # The program is the JavaScript after the marker line below, run by node (the kernel's runtime): the gate needs JSON,
 # YAML (from the kernel's node_modules) and child processes with time limits. It lives in this file because
@@ -27,7 +28,7 @@ PROGRAM="$(sed -n '/^#__CHECK_PROGRAM__$/,$p' "$SELF" | sed 1d)" || { echo "chec
 exec node --input-type=module --eval "$PROGRAM" -- "$SELF" "$@"
 exit 2
 #__CHECK_PROGRAM__
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -51,7 +52,8 @@ const LOCKED_PATHS = [
 ];
 /** The kernel.lock tooling: absent from the proposer workspace, so not compared under --workspace (cli.md 3.4). */
 const LOCK_TOOLING = ["decorum/evolver/lock_kernel.sh", "decorum/evolver/generate.sh"];
-/** Where lock_kernel.sh keeps the root's frozen copy (rulebook.yaml, playbook/, team/): step 3 for the root. */
+/** Where lock_kernel.sh keeps the root's frozen copy (manifest.json, rulebook.yaml, rules/, playbook/, team/): step 3
+ * compares the root's frozen content with it; step 9 runs it as the root's run A. */
 const ROOT_FROZEN_COPY = "decorum/kernel/test/golden/v000-base-frozen";
 /** Step 3 outside_change ignores these (cli.md 3.1 step 3): folders (trailing /) and files, relative to the tree. */
 const OUTSIDE_IGNORED_FOLDERS = [
@@ -67,7 +69,8 @@ const OUTSIDE_IGNORED_FILES = ["decorum/evolver/evaluate.sh", "decorum/evolver/c
 const VERSION_NAME = /^(v[0-9]{3}-[a-z0-9-]+|c-[a-z0-9-]+)$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const ROOT_NAME = "v000-base";
-/** Per-step time limits in seconds (cli.md 3.1). Step 11's is the trial's wall clock plus 10 minutes (set when wired). */
+/** Per-step time limits in seconds (cli.md 3.1). Step 11's is the trial's wall clock plus 10 minutes (set from the
+ * version's rulebook before step 11 runs). */
 const LIMITS = {
 	manifest: 120, kernel_hash: 120, frozen_content: 120, outside_change: 120, static_checks: 120, type_check: 120,
 	rulebook_check: 120, rule_tests: 120, default_check: 120, base_equivalence: 300, smoke: 300, real_smoke: 600,
@@ -88,8 +91,26 @@ const [SELF, ...ARGS] = process.argv.slice(1);
 const ROOT = path.resolve(fs.realpathSync(path.dirname(SELF)), "..", "..");
 const say = (text) => process.stderr.write(`check.sh: ${text}\n`);
 let SCRATCH = null;
+/** Adds the owner's write permission to every folder and file under `dir` (copies of a read-only tree keep its modes). */
+function makeWritable(dir) {
+	const visit = (p) => {
+		const st = fs.lstatSync(p);
+		if (st.isSymbolicLink()) return;
+		fs.chmodSync(p, (st.mode & 0o7777) | (st.isDirectory() ? 0o700 : 0o600));
+		if (st.isDirectory()) for (const n of fs.readdirSync(p)) visit(path.join(p, n));
+	};
+	try {
+		visit(dir);
+	} catch {}
+}
 process.on("exit", () => {
-	if (SCRATCH) fs.rmSync(SCRATCH, { recursive: true, force: true });
+	if (!SCRATCH) return;
+	try {
+		fs.rmSync(SCRATCH, { recursive: true, force: true });
+	} catch {
+		makeWritable(SCRATCH);
+		fs.rmSync(SCRATCH, { recursive: true, force: true });
+	}
 });
 function usageError(text) {
 	say(text);
@@ -376,8 +397,9 @@ function record(step, status, finding, seconds) {
 }
 
 /**
- * Run one step under its time limit. `fn(deadline)` returns a list of fail findings (empty: pass) or
- * { pass: message } for a pass that carries a message. Returns true when the step failed.
+ * Run one step under its time limit. `fn(deadline)` returns a list of fail findings (empty: pass),
+ * { pass: message } for a pass that carries a message, or { skip: { code, message } } for a step that decided not to
+ * run (step 9, code rule_removed). Returns true when the step failed.
  */
 async function runStep(step, fn) {
 	const t0 = Date.now();
@@ -396,6 +418,10 @@ async function runStep(step, fn) {
 	if (Array.isArray(findings) && findings.length > 0) {
 		for (const f of findings) record(step, "fail", f, seconds);
 		return true;
+	}
+	if (findings?.skip) {
+		record(step, "skip", findings.skip, seconds);
+		return false;
 	}
 	record(step, "pass", { message: findings?.pass ?? null }, seconds);
 	if (findings?.pass) say(`${step}: ${findings.pass}`);
@@ -614,7 +640,7 @@ async function stepOutsideChange(deadline) {
 // Step 4: static checks (structure part; the rule source checks are PENDING below)
 // ------------------------------------------------------------------------------------------------------------------
 
-async function stepStaticChecks() {
+async function stepStaticChecks(deadline) {
 	const { manifest: km, registry } = await kernel();
 	const findings = [];
 	// The five V-1 entries and no other (layouts.md 1.1).
@@ -647,7 +673,9 @@ async function stepStaticChecks() {
 	for (const k of [...keys].sort()) if (!tests.has(k)) findings.push({ code: "no_test", message: `rules/${k}.ts has no sibling test file rules/${k}.test.ts (R-15)`, file: `rules/${k}.ts`, key: k });
 	for (const k of [...tests].sort()) if (!keys.has(k)) findings.push({ code: "no_rule", message: `rules/${k}.test.ts has no rule file rules/${k}.ts`, file: `rules/${k}.test.ts`, key: k });
 	findings.push(...unlistedChanges());
-	findings.push(...pendingRuleSourceChecks());
+	// The rule source checks, by the kernel's own loader; a file_name already reported above is not repeated.
+	const seen = new Set(findings.map((f) => `${f.code}\0${f.file}`));
+	for (const f of ruleSourceChecks(deadline)) if (!seen.has(`${f.code}\0${f.file}`)) findings.push(f);
 	return findings;
 }
 
@@ -745,43 +773,380 @@ async function stepTypeCheck(deadline) {
 }
 
 // ------------------------------------------------------------------------------------------------------------------
-// PENDING UNTIL M4. These parts need kernel work that is not on phase1/main yet (the rule source checks, `main.ts
-// rulebook check`, the corpus of E-8, the golden scenarios run against a version folder, the scripted and real trial
-// with --version-dir). Each records `fail` with code `not_implemented`, so the gate can never pass before they exist.
-// Replace each function body when its kernel part lands; keep the step names and codes of cli.md 3.1 and P1 06 7.
+// The kernel's half of the gate: `main.ts gate ...` (kernel/src/gate.ts) and `main.ts rulebook check`
 // ------------------------------------------------------------------------------------------------------------------
 
-const pending = (what) => [{ code: "not_implemented", message: `not implemented until M4: ${what}` }];
+/**
+ * A copy of the tree's kernel at <dest>/decorum/: kernel/ (without node_modules) and prompts/, with
+ * kernel/node_modules a link to the gate's node_modules (the tree's own, or DECORUM_NODE_MODULES). Packages then
+ * resolve from the copy whatever the tree holds, and `hash kernel` of the copy equals the tree's (node_modules is not
+ * hashed). Returns <dest>/decorum.
+ */
+function kernelCopy(dest) {
+	const decorum = path.join(dest, "decorum");
+	fs.mkdirSync(decorum, { recursive: true });
+	fs.cpSync(path.join(ROOT, "decorum/kernel"), path.join(decorum, "kernel"), { recursive: true, filter: (src) => path.basename(src) !== "node_modules" });
+	if (isDir(path.join(ROOT, "decorum/prompts"))) fs.cpSync(path.join(ROOT, "decorum/prompts"), path.join(decorum, "prompts"), { recursive: true });
+	makeWritable(decorum);
+	fs.symlinkSync(NODE_MODULES, path.join(decorum, "kernel", "node_modules"));
+	return decorum;
+}
 
-/** Step 4, rest: declared key equals the file name (file_name), type-only imports (import), default export last
- * (export), forbidden identifiers R-10 (forbidden_identifier), strippable syntax R-11 (syntax). */
-function pendingRuleSourceChecks() {
-	return pending("rule source checks (declared key = file name, type-only imports, default export last, forbidden identifiers R-10, strippable syntax R-11)");
+/**
+ * How the gate runs the kernel CLI for the commands that need npm packages (gate, rulebook check, run): the tree's own
+ * decorum/kernel/src/main.ts when the tree has decorum/kernel/node_modules; otherwise (an exported copy, a test tree)
+ * the same files copied into the scratch folder (kernelCopy). `hash` needs no package and always runs from the tree
+ * (kernelHash).
+ */
+let kernelMain = null;
+function kernelNode() {
+	if (kernelMain === null)
+		kernelMain = isDir(path.join(ROOT, "decorum/kernel/node_modules"))
+			? path.join(ROOT, "decorum/kernel/src/main.ts")
+			: path.join(kernelCopy(path.join(SCRATCH, "kernel")), "kernel/src/main.ts");
+	return [kernelMain];
 }
-/** Step 6: `main.ts rulebook check --version-dir` (missing_key, bad_value, text_cap; R-13, R-17 to R-22). */
-async function stepRulebookCheck() {
-	return pending("rulebook check (main.ts rulebook check: schema, completeness, text caps)");
+/** The node arguments of `main.ts <args>`. */
+const mainArgs = (...args) => [...kernelNode(), ...args];
+/** Absolute paths inside the version folder (or the tree) made relative, for messages. */
+const relativeText = (text) => text.split(VERSION_DIR + path.sep).join("").split(VERSION_DIR).join(".").split(ROOT + path.sep).join("");
+
+/**
+ * Runs a command in its own process group and kills the whole group (SIGKILL) when it exits or at the step's deadline,
+ * so nothing it started outlives it (node --test runs each file in a child; a trial runs git and bash). At the
+ * deadline the step fails with step_timeout. Output is captured as UTF-8 (each stream capped at 64 MiB).
+ */
+function runGroup(cmd, args, { deadline, cwd = ROOT, env = childEnv() } = {}) {
+	return new Promise((resolve, reject) => {
+		let child;
+		try {
+			child = spawn(cmd, args, { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+		} catch (e) {
+			resolve({ status: -1, stdout: "", stderr: String(e.message) });
+			return;
+		}
+		const cap = 64 * 1024 * 1024;
+		let stdout = "";
+		let stderr = "";
+		let timedOut = false;
+		child.stdout.setEncoding("utf8").on("data", (d) => (stdout.length < cap ? (stdout += d) : null));
+		child.stderr.setEncoding("utf8").on("data", (d) => (stderr.length < cap ? (stderr += d) : null));
+		const killGroup = () => {
+			try {
+				process.kill(-child.pid, "SIGKILL");
+			} catch {}
+		};
+		const timer = setTimeout(() => {
+			timedOut = true;
+			killGroup();
+		}, Math.max(1, deadline - Date.now()));
+		child.on("error", (e) => {
+			clearTimeout(timer);
+			resolve({ status: -1, stdout, stderr: stderr + String(e.message) });
+		});
+		child.on("exit", killGroup);
+		child.on("close", (code) => {
+			clearTimeout(timer);
+			if (timedOut) reject(new StepTimeout(`${path.basename(cmd)} ${args.find((a) => !a.startsWith("-")) ?? ""}`.trim()));
+			else resolve({ status: code ?? -1, stdout, stderr });
+		});
+	});
 }
-/** Step 7: `node --test` over rules/*.test.ts (test_failed with the test name; a hang is step_timeout). */
-async function stepRuleTests() {
-	return pending("rule tests (node --test over rules/*.test.ts)");
+
+/** `main.ts gate <args>` (kernel/src/gate.ts): its one JSON object, or a StepFailure with `code` naming the step's problem. */
+async function kernelGate(args, deadline, code) {
+	const r = await runGroup(process.execPath, mainArgs("gate", ...args), { deadline });
+	if (r.status === 0) {
+		try {
+			return JSON.parse(r.stdout.trim().split("\n").at(-1));
+		} catch {}
+	}
+	throw new StepFailure({ code, message: `main.ts gate ${args[0]} failed (exit ${r.status}): ${relativeText((r.stderr || r.stdout).trim()).slice(0, 2000)}` });
 }
-/** Step 8: added rules are no-ops under their default on the recorded corpus (default_not_noop, key and hook). */
-async function stepDefaultCheck() {
-	return pending("default check over the recorded corpus (E-8)");
+
+/** Kernel findings as records: `file` already relative to the version folder; messages made relative. */
+const asFindings = (list) => list.map((f) => ({ code: f.code, message: relativeText(f.message), file: f.file ?? null, line: f.line ?? null, key: f.key ?? null }));
+
+// ------------------------------------------------------------------------------------------------------------------
+// Step 4, rest: the rule source checks
+// ------------------------------------------------------------------------------------------------------------------
+
+/**
+ * Each rule file loaded through the kernel's rule sandbox loader, as a trial loads it (`main.ts gate rules`): declared
+ * key = file name (file_name), type-only imports (import), default export last (export), forbidden identifiers R-10
+ * (forbidden_identifier, naming it), strippable syntax R-11 (syntax). Synchronous: step 4 runs no rule code but the
+ * rule's own factory and describe, inside the sandbox.
+ */
+function ruleSourceChecks(deadline) {
+	const r = run(process.execPath, mainArgs("gate", "rules", "--version-dir", VERSION_DIR), { deadline });
+	try {
+		if (r.status === 0) return asFindings(JSON.parse(r.stdout.trim().split("\n").at(-1)).findings);
+	} catch {}
+	return [{ code: "rule_source", message: `the rule source checks could not run (main.ts gate rules, exit ${r.status}): ${relativeText(r.stderr.trim()).slice(0, 2000)}` }];
 }
-/** Step 9 (E-6a): golden scenarios, parent vs parent's rulebook with this version's rules (not_equivalent;
- * skip rule_removed). For the root, against the goldens recorded by lock_kernel.sh. */
-async function stepBaseEquivalence() {
-	return pending("base equivalence (E-6a)");
+
+// ------------------------------------------------------------------------------------------------------------------
+// Step 6: rulebook check
+// ------------------------------------------------------------------------------------------------------------------
+
+/** The code of a `rulebook check` refusal (P1 06 section 7: missing_key, bad_value, text_cap). */
+function rulebookCode(message) {
+	if (/more than \d+|characters, more than/.test(message) && /\(R-13\)|\(R-20\)/.test(message)) return "text_cap";
+	if (/: missing \(|missing \(R-18|`default` is missing/.test(message)) return "missing_key";
+	if (/\/rules\/[^/]+\.ts: /.test(message) && !/rulebook\.yaml/.test(message)) return "rule_invalid";
+	if (/\(R-1[279]\)|\(R-2[0-2]\)|unknown key|unknown limit|unknown top-level|not a valid/.test(message)) return "bad_value";
+	return "rulebook_invalid";
 }
-/** Step 10: the scripted forum trial with this version's rulebook (rule_error, notifications_dropped, smoke_no_end). */
-async function stepSmoke() {
-	return pending("scripted smoke trial");
+
+async function stepRulebookCheck(deadline) {
+	const r = run(process.execPath, mainArgs("rulebook", "check", "--version-dir", VERSION_DIR), { deadline });
+	if (r.status === 0) return [];
+	const raw = (r.stderr.trim() || r.stdout.trim()).replace(/^decorum-forum: /, "");
+	const message = relativeText(raw).slice(0, 2000);
+	if (r.status !== 2) return [{ code: "rulebook_invalid", message: `main.ts rulebook check crashed (exit ${r.status}): ${message}` }];
+	const code = rulebookCode(raw);
+	const fileMatch = /(?:^|\s)(rules\/[^\s:]+\.ts|rulebook\.yaml|team\/[^\s:]+)/.exec(message);
+	const key =
+		/(?:^|[\s:])(?:forum|thread_types\.[a-z0-9_-]+)\.([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*):/.exec(message)?.[1] ??
+		/rules\/([^/\s:]+)\.ts:/.exec(message)?.[1] ??
+		/key "([^"]+)"/.exec(message)?.[1] ??
+		null;
+	return [{ code, message: `rulebook check: ${message}`, file: fileMatch?.[1] ?? null, key }];
 }
-/** Step 11 (--real-smoke): one real ansible-smoke task, job folder under the result folder. */
-async function stepRealSmoke() {
-	return pending("real smoke (one ansible-smoke task)");
+
+// ------------------------------------------------------------------------------------------------------------------
+// Step 7: rule tests, contained
+// ------------------------------------------------------------------------------------------------------------------
+//
+// Rule test files import the rule natively (`node --test`), so this step runs proposer code outside the rule
+// sandbox. Containment, in layers:
+//   - a separate process group (`node --test`, one child per file, at most two at once), killed whole with SIGKILL at
+//     the step's deadline (a hang fails with step_timeout) and as soon as it exits;
+//   - a heap cap (--max-old-space-size=1024) on every node process of the run (NODE_OPTIONS of the children);
+//   - a scrubbed environment: only PATH, a private HOME and TMPDIR inside the step's scratch folder, a git identity and
+//     an empty git config; no other variable of the caller (no API key, no NODE_OPTIONS of the caller) reaches it;
+//   - cwd is a copy of the version folder at $SCRATCH/rule-tests-*/decorum/versions/<name>/, beside copies of the
+//     tree's kernel/, prompts/ and v000-base (kernelCopy; node_modules linked), so nothing the tests do reaches the tree;
+//   - macOS: under /usr/bin/sandbox-exec with a profile that denies all network except Unix sockets and every file
+//     write outside that scratch folder and /dev. Linux: in a new user and network namespace (`unshare -rn`, no
+//     network) when the kernel allows unprivileged namespaces. Elsewhere, or when neither works, only the layers above
+//     apply; the step's pass message names what was used.
+
+/** A Seatbelt string literal. */
+const sbplString = (p) => `"${p.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+
+/** The OS layer of the containment: { prefix: [cmd, ...args], name }. */
+function osContainment(writable) {
+	if (process.platform === "darwin" && isFile("/usr/bin/sandbox-exec")) {
+		const profile = [
+			"(version 1)",
+			"(allow default)",
+			"(deny network*)",
+			"(allow network* (remote unix-socket))",
+			"(deny file-write*)",
+			`(allow file-write* (subpath ${sbplString(writable)}) (subpath "/dev"))`,
+		].join("");
+		const probe = spawnSync("/usr/bin/sandbox-exec", ["-p", profile, "/usr/bin/true"], { stdio: "ignore" });
+		if (probe.status === 0) return { prefix: ["/usr/bin/sandbox-exec", "-p", profile], name: "sandbox-exec (no network, writes only in its scratch folder)" };
+	}
+	if (process.platform === "linux") {
+		const probe = spawnSync("unshare", ["-rn", "true"], { stdio: "ignore" });
+		if (probe.status === 0) return { prefix: ["unshare", "-rn"], name: "unshare -rn (no network)" };
+	}
+	return { prefix: [], name: "no OS sandbox available" };
+}
+
+/** Failing leaf tests of node's TAP output: [{ name, file, line }]. A parent whose subtest failed is not repeated. */
+function tapFailures(tap, copy) {
+	const out = [];
+	const childFailed = new Map();
+	const lines = tap.split("\n");
+	for (let i = 0; i < lines.length; i++) {
+		const m = /^(\s*)(not ok|ok) \d+ - (.*?)(?:\s+#\s.*)?$/.exec(lines[i]);
+		if (!m) continue;
+		const depth = m[1].length;
+		const parent = childFailed.get(depth) === true;
+		childFailed.set(depth, false);
+		if (m[2] !== "not ok") continue;
+		childFailed.set(depth - 4, true);
+		if (parent) continue;
+		let file = null;
+		let line = null;
+		for (let j = i + 1; j < lines.length && j < i + 40; j++) {
+			if (/^\s*(not ok|ok) \d+ - /.test(lines[j])) break;
+			const loc = /location: '(.+?):(\d+):\d+'/.exec(lines[j]);
+			if (loc) {
+				file = loc[1];
+				line = Number(loc[2]);
+				break;
+			}
+		}
+		const rel = file && within(file, copy) ? posix(path.relative(copy, file)) : null;
+		out.push({ name: m[3].replace(/\\#/g, "#"), file: rel, line: rel ? line : null });
+	}
+	return out;
+}
+
+async function stepRuleTests(deadline) {
+	const rulesDir = path.join(VERSION_DIR, "rules");
+	const tests = isDir(rulesDir) ? fs.readdirSync(rulesDir).filter((n) => n.endsWith(".test.ts")).sort() : [];
+	if (tests.length === 0) return { pass: "no rule test files" };
+	const x = fs.realpathSync(fs.mkdtempSync(path.join(SCRATCH, "rule-tests-")));
+	const decorum = kernelCopy(x);
+	const copy = path.join(decorum, "versions", NAME);
+	fs.mkdirSync(path.dirname(copy), { recursive: true });
+	fs.cpSync(VERSION_DIR, copy, { recursive: true });
+	if (NAME !== ROOT_NAME) fs.cpSync(BASE_DIR, path.join(decorum, "versions", ROOT_NAME), { recursive: true });
+	makeWritable(path.join(decorum, "versions"));
+	const home = path.join(x, "home");
+	const tmp = path.join(x, "tmp");
+	fs.mkdirSync(home);
+	fs.mkdirSync(tmp);
+	fs.writeFileSync(path.join(home, ".gitconfig"), "[user]\n\tname = decorum-gate\n\temail = decorum-gate@localhost\n[init]\n\tdefaultBranch = main\n");
+	const env = {
+		PATH: process.env.PATH ?? "/usr/bin:/bin",
+		HOME: home,
+		TMPDIR: tmp,
+		LANG: "C",
+		GIT_CONFIG_NOSYSTEM: "1",
+		GIT_CONFIG_GLOBAL: path.join(home, ".gitconfig"),
+		NODE_OPTIONS: "--max-old-space-size=1024",
+		PI_TELEMETRY: "0",
+	};
+	const os_ = osContainment(x);
+	const nodeArgs = ["--max-old-space-size=1024", "--test", "--test-concurrency=2", "--test-reporter=tap", ...tests.map((t) => `rules/${t}`)];
+	const [cmd, ...args] = [...os_.prefix, process.execPath, ...nodeArgs];
+	const r = await runGroup(cmd, args, { deadline, cwd: copy, env });
+	if (r.status === 0) return { pass: `${tests.length} test files passed; contained: process group, heap cap, scrubbed environment, scratch copy, ${os_.name}` };
+	const fails = tapFailures(r.stdout, copy);
+	if (fails.length === 0) return [{ code: "test_failed", message: `node --test failed (exit ${r.status}) with no failing test named: ${relativeText((r.stderr + r.stdout).trim()).slice(-2000)}` }];
+	return fails.map((f) => ({
+		code: "test_failed",
+		message: `${f.file ?? "rules/"}${f.line ? `:${f.line}` : ""}: test failed: ${f.name}`,
+		file: f.file,
+		line: f.line,
+		key: f.file ? path.basename(f.file).replace(/\.test\.ts$/, "") : null,
+	}));
+}
+
+// ------------------------------------------------------------------------------------------------------------------
+// Step 8: default check over the corpus (R-3, E-8)
+// ------------------------------------------------------------------------------------------------------------------
+
+const CORPUS = "decorum/kernel/test/golden/corpus.jsonl";
+
+async function stepDefaultCheck(deadline) {
+	const res = await kernelGate(["default-check", "--version-dir", VERSION_DIR, "--base-dir", BASE_DIR, "--corpus", path.join(ROOT, CORPUS)], deadline, "default_check");
+	if (res.findings.length > 0) return asFindings(res.findings);
+	const keys = Object.entries(res.checked ?? {});
+	return { pass: keys.length ? keys.map(([k, n]) => `${k}: ${n} corpus entries`).join("; ") : "no rule added to v000-base: nothing to check" };
+}
+
+// ------------------------------------------------------------------------------------------------------------------
+// Step 9: base equivalence (E-6a)
+// ------------------------------------------------------------------------------------------------------------------
+
+async function stepBaseEquivalence(deadline) {
+	let parent;
+	if (isRootVersion()) {
+		// The root has no parent: run A is the copy of the root lock_kernel.sh recorded (its rules/ and rulebook).
+		parent = path.join(ROOT, ROOT_FROZEN_COPY);
+		if (!isDir(path.join(parent, "rules")))
+			return [{ code: "frozen_copy_missing", message: `the root's copy recorded by lock_kernel.sh has no rules/ (${ROOT_FROZEN_COPY}); re-run lock_kernel.sh`, file: ROOT_FROZEN_COPY }];
+	} else {
+		const p = findParent(MANIFEST.parent);
+		if (p.error) return [{ code: "parent", message: p.error, file: "manifest.json" }];
+		parent = p.dir;
+	}
+	const res = await kernelGate(["equivalence", "--version-dir", VERSION_DIR, "--parent-dir", parent, "--base-dir", BASE_DIR], deadline, "not_equivalent");
+	if (res.status === "skip") return { skip: { code: res.code ?? "rule_removed", message: relativeText(res.message) } };
+	if (res.status === "fail") return asFindings(res.findings);
+	return { pass: relativeText(res.message) };
+}
+
+// ------------------------------------------------------------------------------------------------------------------
+// Step 10: the scripted smoke trial (`main.ts run --faux smoke`)
+// ------------------------------------------------------------------------------------------------------------------
+
+/** The smoke trial's wall clock: it must end well inside the step's 300 s (smoke_no_end otherwise). */
+const SMOKE_WALL_CLOCK_SEC = 240;
+
+async function stepSmoke(deadline) {
+	const x = fs.mkdtempSync(path.join(SCRATCH, "smoke-"));
+	const repo = path.join(x, "repo");
+	const out = path.join(x, "out");
+	const work = path.join(x, "work");
+	fs.mkdirSync(repo);
+	fs.writeFileSync(path.join(repo, "README.md"), "A scratch repository for the gate's smoke trial.\n");
+	const g = (...args) => run("git", ["-C", repo, "-c", "user.name=decorum-gate", "-c", "user.email=decorum-gate@localhost", "-c", "commit.gpgsign=false", ...args], { deadline });
+	for (const args of [["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-qm", "base"]]) {
+		const r = g(...args);
+		if (r.status !== 0) return [{ code: "smoke_setup", message: `git ${args[0]} in the smoke repository failed: ${r.stderr.trim()}` }];
+	}
+	const args = mainArgs("run", "--version-dir", VERSION_DIR, "--mode", "forum", "--faux", "smoke", "--instruction", "Write the smoke files.", "--repo", repo, "--out", out, "--work-dir", work, "--wall-clock-sec", String(SMOKE_WALL_CLOCK_SEC));
+	const r = await runGroup(process.execPath, args, { deadline, env: childEnv({ PI_TELEMETRY: "0" }) });
+	if (r.status === 2) return [{ code: "smoke_config", message: `the smoke trial refused the version (main.ts run exit 2): ${relativeText(r.stderr.trim()).slice(0, 2000)}` }];
+	const res = await kernelGate(["trace", "--out", out], deadline, "smoke");
+	const findings = asFindings(res.findings);
+	if (r.status !== 0) findings.unshift({ code: "smoke_crash", message: `the smoke trial crashed (main.ts run exit ${r.status}): ${relativeText(r.stderr.trim()).slice(-1500)}`, file: null, line: null, key: null });
+	if (findings.length > 0) return findings;
+	const summary = JSON.parse(fs.readFileSync(path.join(out, "summary.json"), "utf8"));
+	return { pass: `ended ${summary.end_reason}, valid, 0 rule errors, 0 notifications dropped, ${summary.duration_sec ?? "?"} s` };
+}
+
+// ------------------------------------------------------------------------------------------------------------------
+// Step 11: real smoke (--real-smoke only; one real ansible-smoke task through the local launcher; costs money)
+// ------------------------------------------------------------------------------------------------------------------
+
+const REAL_SMOKE_DATASET = "base_forum/tasks/datasets/ansible-smoke.json";
+const LAUNCHER = "base_forum/scripts/run_baseline.sh";
+
+/** The version's trial wall clock (rulebook limits.wall_clock_sec) plus 10 minutes, in seconds (cli.md 3.1 step 11). */
+function realSmokeLimit() {
+	try {
+		const wall = parseYaml(fs.readFileSync(path.join(VERSION_DIR, "rulebook.yaml"), "utf8"))?.limits?.wall_clock_sec;
+		return (typeof wall === "number" && wall > 0 ? wall : 9000) + 600;
+	} catch {
+		return 9000 + 600;
+	}
+}
+
+async function stepRealSmoke(deadline) {
+	const launcher = path.join(ROOT, LAUNCHER);
+	const dataset = path.join(ROOT, REAL_SMOKE_DATASET);
+	if (!isFile(launcher) || !isFile(dataset)) return [{ code: "real_smoke_unavailable", message: `the tree has no ${!isFile(launcher) ? LAUNCHER : REAL_SMOKE_DATASET}` }];
+	const task = JSON.parse(fs.readFileSync(dataset, "utf8")).tasks?.[0];
+	if (typeof task !== "string") return [{ code: "real_smoke_unavailable", message: `${REAL_SMOKE_DATASET} lists no task` }];
+	const jobsDir = path.join(OUT_DIR, "real-smoke");
+	const jobName = `real-smoke-${new Date().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "")}`;
+	fs.mkdirSync(jobsDir, { recursive: true });
+	const env = childEnv({ VERSION: VERSION_DIR, DATASET: dataset, TASK_IDS: task, MODE: "forum", CONCURRENCY: "1", JOBS_DIR: jobsDir, JOB_NAME: jobName });
+	delete env.N_TASKS;
+	delete env.TASKS;
+	delete env.RULEBOOK;
+	delete env.FAUX;
+	const r = await runGroup("bash", [launcher], { deadline, env });
+	const job = path.join(jobsDir, jobName);
+	const trials = isDir(job) ? fs.readdirSync(job).map((n) => path.join(job, n)).filter((d) => isFile(path.join(d, "config.json"))) : [];
+	if (trials.length === 0) return [{ code: "real_smoke_no_trial", message: `the launcher wrote no trial folder (exit ${r.status}): ${relativeText(r.stderr.trim()).slice(-1500)}`, file: recordPath(job) }];
+	const findings = [];
+	const results = [];
+	for (const t of trials) {
+		const summaryFile = path.join(t, "agent/decorum/summary.json");
+		if (!isFile(summaryFile)) {
+			findings.push({ code: "real_smoke_no_summary", message: `${recordPath(t)}: no agent/decorum/summary.json`, file: recordPath(t) });
+			continue;
+		}
+		const s = JSON.parse(fs.readFileSync(summaryFile, "utf8"));
+		if (s.valid !== true) findings.push({ code: "real_smoke_invalid", message: `${recordPath(t)}: the trial is not valid (validity ${s.validity}, infra_reason ${s.infra_reason})`, file: recordPath(summaryFile) });
+		if (s.rule_errors !== 0) findings.push({ code: "rule_error", message: `${recordPath(t)}: ${s.rule_errors} rule errors`, file: recordPath(summaryFile) });
+		let reward = null;
+		try {
+			reward = JSON.parse(fs.readFileSync(path.join(t, "result.json"), "utf8"))?.verifier_result?.rewards?.reward ?? null;
+		} catch {}
+		results.push(`${path.basename(t)}: reward ${reward ?? "none"}`);
+	}
+	return findings.length ? findings : { pass: `valid, 0 rule errors; the task's result is reported, not required: ${results.join("; ")} (job ${recordPath(job)})` };
 }
 
 // ------------------------------------------------------------------------------------------------------------------
@@ -798,6 +1163,7 @@ staticFailed = (await runStep("static_checks", stepStaticChecks)) || staticFaile
 staticFailed = (await runStep("type_check", stepTypeCheck)) || staticFailed;
 staticFailed = (await runStep("rulebook_check", stepRulebookCheck)) || staticFailed;
 
+LIMITS.real_smoke = realSmokeLimit();
 let dynamicFailed = false;
 const dynamic = [
 	["rule_tests", stepRuleTests],

@@ -98,27 +98,25 @@ test("lint Q-M1-3: api.ts is byte-equal to the file tagged phase1-contracts", ()
 
 // ---------------------------------------------------------------- the rule-key detector (used by the end-state lint)
 
-test("lint: the rule-key detector flags rule-key uses and not the agent name or role \"authority\"", () => {
+test("lint: the rule-key detector flags reads of rule values and non-hook rule keys, not hook names or kernel options", () => {
 	const src = `
-		import type { Rulebook } from "./rulebook.ts";
-		export const AUTHORITY = "authority";
-		const role = "authority";
-		export function f(rb: Rulebook, a: { role: string; name: string }, d: { rule: string }) {
-			if (a.role === "authority" || a.name !== "authority") return { name: "authority", role: "manager" };
-			const x = rb.visibility;                        // 7: property read
-			const y = rb.budget.max_live_workers;           // 8: property read
-			const { closing } = rb;                         // 9: destructuring
-			const { max_workers_total: m } = rb.budget;     // 10: destructuring
-			const z = rb["authority"];                      // 11: index
-			if (d.rule === "authority") return 1;           // 12: compared with .rule
-			const e = { rule: "authority", reason: "r" };   // 13: a decision's rule
-			const s = \`over budget.min_workers_total now\`;  // 14: dotted key in a template
-			const t = "posting";                            // 15: plain key string
-			const o = { max_live_workers: 4, authority: "manager" }; // object keys are writes: not flagged
-			// rb.posting in a comment is not flagged
-			return [x, y, closing, m, z, e, s, t, o, role];
+		import type { RulebookView } from "./api.ts";
+		export function f(rb: RulebookView, rt: { raise(h: string): void }, type: string, d: { rule: string }) {
+			rt.raise("task.close");                             // a hook name: not flagged
+			const o = rb.forum["member.idle_turns"];             // a kernel option: not flagged
+			const a = rb.forum["task.close"];                   // 6: a rule value read (a hook-named key)
+			const b = rb.thread_types[type]["thread.join"];      // 7: a thread-type rule value
+			const c = rb.thread_types.work["thread.notify"];     // 8: by type name
+			const e = { rule: "team.max_live", reason: "r" };    // 9: a non-hook key as a string
+			if (d.rule === "role.tools") return 2;              // 10: compared with a non-hook key
+			if (d.rule === "trial.end") return 1;               // a hook name as a string: not flagged
+			const t = "team.maxima";                             // not a key
+			const w = { "team.max": 6, "--set": "forum.team.max=4" }; // an object key, a key in longer text: not flagged
+			const s = \`over forum.team.min now\`;               // template text: not flagged
+			// rb.forum["team.max"] in a comment is not flagged
+			return [o, a, b, c, e, s, t, w];
 		}
 	`;
 	const lines = ruleKeyUses("fixture.ts", src).map((f) => f.line);
-	assert.deepEqual(lines, [7, 8, 9, 10, 11, 12, 13, 14, 15]);
+	assert.deepEqual(lines, [6, 7, 8, 9, 10]);
 });

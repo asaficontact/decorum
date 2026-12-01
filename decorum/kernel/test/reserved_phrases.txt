@@ -1,0 +1,27 @@
+# Reserved policy phrases (04 C-4, Q-M4-18, Q-M4-19). Policy that a rule could change is stated only by that
+# rule's `describe` text in the reference guide, never by a fixed template (decorum/prompts/*.md.j2) or by the
+# playbook (versions/<v>/playbook/**). A test fails when any of these files contains one of these phrases.
+#
+# Format: one phrase per line; blank lines and lines starting with # are ignored. Matching is case-insensitive
+# on the text with every run of whitespace (line breaks included) collapsed to one space, and a phrase matches
+# anywhere, inside a longer word too.
+
+# The list 04 C-4 starts with.
+must not edit
+may not write
+only the manager
+only you commit
+at most
+at least
+between
+you may read only
+you may post only
+
+# Added with the M4 templates (stream E): further wordings of the same policies (TP-6 examples, BR-1, BR-3,
+# BR-9, BR-13, BR-18, BR-8).
+you do not edit files
+do not write or edit
+does not write or edit
+no more than
+fewer than
+only the owner

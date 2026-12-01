@@ -152,7 +152,7 @@ def test_the_runs_name_the_version_and_count_the_invalid_trial(server: str) -> N
     assert (a["version"], a["rulebook"], a["mode"], a["status"]) == ("v900-fixture", "base-1", "forum", "finished")
     assert a["counts"] == {"running": 0, "passed": 1, "not_passed": 1, "ungraded": 0, "failed": 0} and a["invalid"] == 1
     assert b["counts"] == {"running": 0, "passed": 0, "not_passed": 1, "ungraded": 0, "failed": 1} and b["invalid"] == 0
-    assert (a["cost_usd"], b["cost_usd"]) == (0.0795, 0.053)
+    assert (a["cost_usd"], b["cost_usd"]) == (0.1745, 0.1087)  # the contract fixtures as regenerated at M4 (W4.1)
     assert a["authority_model"] == "moonshotai/kimi-k3" and a["worker_model"] == "moonshotai/kimi-k2.7-code"
 
 
@@ -161,7 +161,7 @@ def test_the_runs_name_the_version_and_count_the_invalid_trial(server: str) -> N
     [
         ("placeholder question", [("post", "m2", "tester", "T2", "alpha change")] * 2),
         ("only the task's owner", [("refusal", "m2", "tester", "T2", "alpha change")] * 2),
-        ("empty-input", [("deferral", "m2", "tester", None, "")] * 2),
+        ("Accept the change add_task", [("deferral", "m2", "tester", None, "")] * 2),
         ("placeholder note to m1", [("post", "manager", "manager", "T1", "general")] * 2),
         ("progress note", [("post", "m1", "implementer", "T2", "beta change")]),
     ],
@@ -184,7 +184,7 @@ def test_compare_lists_both_runs_task_by_task_with_validity(server: str) -> None
     assert set(rows) == {JOB_A, JOB_B} and {r["how"] for r in rows.values()} == {"recorded"}
     a, b = rows[JOB_A], rows[JOB_B]
     assert (a["passed"], a["graded"], a["invalid"]) == (1, 2, 1)
-    assert a["cells"][sf.TASK_A] == {"status": "finished", "reward": 1.0, "cost_usd": 0.053, "trial": DECISIONS,
+    assert a["cells"][sf.TASK_A] == {"status": "finished", "reward": 1.0, "cost_usd": 0.1087, "trial": DECISIONS,
                                      "valid": True, "validity": "valid"}  # fmt: skip
     assert a["cells"][sf.TASK_B]["validity"] == "rule_invalid"
     assert (b["passed"], b["graded"], b["invalid"]) == (0, 1, 0)
@@ -209,7 +209,10 @@ def test_a_trial_without_its_summary_yet_folds_the_same_plan_from_its_events(sta
         d = store.detail(JOB_A, t, 0)
         assert d["trial"]["status"] == "running" and d["trial"]["schema"] == 2
         assert (d["trial"]["version"], d["trial"]["rulebook"]) == ("v900-fixture", "base-1")
-        strip = lambda p: [{k: v for k, v in x.items() if k not in ("goal", "instructions")} for x in p["tasks"]]  # noqa: E731
+        # Not in the events: goal and instructions; started_at (the kernel stamps the task's start when it decides it,
+        # its task_started event follows the member's spawn a few ms later); and the summary of a task a member
+        # proposed and the manager cancelled (plan_amended names an added task by id and title only, since M4).
+        strip = lambda p: [{k: v for k, v in x.items() if k not in ("goal", "instructions", "started_at") and not (k == "summary" and x["state"] == "cancelled")} for x in p["tasks"]]  # noqa: E731
         assert strip(d["plan"]) == strip(done[t]["plan"])
         for k in ("threads", "decisions", "decisions_by_rule", "requests", "rule_errors"):
             assert d[k] == done[t][k], k
