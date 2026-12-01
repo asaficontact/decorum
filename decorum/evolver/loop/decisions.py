@@ -93,6 +93,15 @@ def proposer_inputs(archive: Archive, cid: str) -> dict:
                                                         {c: s for c, s in scores.items() if s is not None})}
 
 
+def class_minimums(cfg: dict) -> tuple[int, int]:
+    """05 XP-13: the never-passed and always-passed tasks the noise run must find before rounds start: 2 and 5; in an
+    explore run (owner decision) 1 and `gates.sentinels_always`, so a base that solves most tasks still evolves
+    (one never task is a treatment; the always sentinels need that many always tasks)."""
+    if cfg["run"]["kind"] == "explore":
+        return 1, int(cfg["gates"]["sentinels_always"])
+    return 2, 5
+
+
 def noise_health(archive: Archive, classes: dict[str, str]) -> dict:
     """The health checks of `05` XP-13 over `c000`'s noise attempts: `{ checks[], passed }`."""
     noise = [a for a in archive.attempts(selection.BASE) if a["stage"] == "noise"]
@@ -103,11 +112,12 @@ def noise_health(archive: Archive, classes: dict[str, str]) -> dict:
     costs = [Fraction(str(a["cost_usd"])) for a in noise]
     per_trial = float(sum(costs) / len(costs)) if costs else 0.0
     fallback = archive.config()["eval"]["fallback_trial_cost_usd"]
+    never_min, always_min = class_minimums(archive.config())
     checks = [
         {"check": "infra_errors", "value": float(max(infra, default=0)), "threshold": 0.10},
         {"check": "rule_errors", "value": sum(a["validity"] == "rule_invalid" for a in noise), "threshold": 0},
-        {"check": "never_tasks", "value": counts["never"], "threshold": 2},
-        {"check": "always_tasks", "value": counts["always"], "threshold": 5},
+        {"check": "never_tasks", "value": counts["never"], "threshold": never_min},
+        {"check": "always_tasks", "value": counts["always"], "threshold": always_min},
         {"check": "cost_per_trial", "value": round(per_trial, 4), "threshold": round(1.5 * fallback, 4)},
     ]
     for check in checks:  # never and always tasks are minimums; the other three are maximums

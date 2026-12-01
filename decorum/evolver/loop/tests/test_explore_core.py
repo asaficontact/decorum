@@ -197,6 +197,54 @@ def test_explore_raise_cap_and_refused_commands(tmp_path, monkeypatch, capsys):
         assert f"an explore run refuses {command}" in capsys.readouterr().err
 
 
+# ------------------------------------------------------------------------------------- XP-13 minimums
+def one_never_scenario(base: dict) -> dict:
+    """The base never passes only TASKS[0] (it passes TASKS[1], which SKELETON fails): 1 never, 19 always."""
+    scen = copy.deepcopy(base)
+    scen["versions"]["v000-base"]["tasks"][TASKS[1]] = {"rewards": [1, 1, 1, 1, 1]}
+    return scen
+
+
+def test_class_minimums_by_run_kind(tmp_path):
+    cfg = config(tmp_path, gates={"sentinels_always": 4})
+    assert decisions.class_minimums(cfg) == (2, 5)
+    assert decisions.class_minimums({**cfg, "run": {**cfg["run"], "kind": "setup"}}) == (2, 5)
+    assert decisions.class_minimums({**cfg, "run": {**cfg["run"], "kind": "explore"}}) == (1, 4)
+
+
+def test_an_explore_run_evolves_a_base_with_one_never_task(tmp_path, monkeypatch):
+    """Explore: never >= 1 and always >= gates.sentinels_always suffice; the health checks pass and round 1 runs."""
+    env = explore_env(tmp_path, monkeypatch, passes=1, scen=one_never_scenario(SKELETON))
+    assert env.evolve("init") == 0 and env.evolve("noise") == 0
+    classes = json.loads((env.run_dir / "task_classes.json").read_text())
+    assert classes["counts"]["never"] == 1 and classes["health"]["passed"] is True
+    checks = {c["check"]: c for c in classes["health"]["checks"]}
+    assert (checks["never_tasks"]["threshold"], checks["always_tasks"]["threshold"]) == (1, 3)
+    assert env.evolve("run", "--rounds", "1") == 0
+    assert env.state()["round"] == 1 and env.state()["stop"] is None
+    assert env.meta("c001")["s_snapshot"]["never"] == [TASKS[0]]
+
+
+def test_a_main_run_keeps_two_never_tasks_as_its_minimum(tmp_path, monkeypatch):
+    env = Env(tmp_path, monkeypatch, config(tmp_path, noise={"passes": 1}), one_never_scenario(SKELETON))
+    assert env.evolve("init") == 0
+    assert env.evolve("noise") == evolve.HOLD
+    checks = {c["check"]: c for c in json.loads((env.run_dir / "task_classes.json").read_text())["health"]["checks"]}
+    assert checks["never_tasks"]["threshold"] == 2 and checks["never_tasks"]["pass"] is False
+    assert env.state()["hold"]["reason"] == "noise_health"
+
+
+def test_an_explore_run_without_a_never_task_starts_no_round(tmp_path, monkeypatch):
+    scen = copy.deepcopy(SKELETON)
+    scen["versions"]["v000-base"]["tasks"] = {}  # the base passes every task
+    env = explore_env(tmp_path, monkeypatch, passes=1, scen=scen)
+    assert env.evolve("init") == 0
+    assert env.evolve("noise") == evolve.HOLD  # never_tasks 0 < 1
+    assert env.evolve("release-hold", "--reason", "look at it anyway") == 0
+    assert env.evolve("run", "--rounds", "1") == 0
+    assert env.state()["stop"]["reason"] == "noise_remedy" and env.state()["round"] == 0
+
+
 # ------------------------------------------------------------------------------------------------ trial models
 def test_trial_env_of_the_trials_block():
     assert proposer.trial_env(None) == {}

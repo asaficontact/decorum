@@ -107,5 +107,7 @@ worktree's. The scripts never read the file.
 - An accepted version is in `candidates/<cNNN>/version/`. Nothing is promoted or committed.
 - A killed or interrupted run resumes with `evolve-continue.sh`: the round that was cut short, or the base pass,
   goes on from where it stopped.
+- Rounds need at least 1 never-passed and `gates.sentinels_always` (3) always-passed base tasks in an explore run
+  (2 and 5 in a main run), so a base that solves most tasks still evolves.
 - A hold, for example `noise_health` after a base pass whose health checks failed, pauses the run. Look at the base
   pass in the report, then add `--release-hold "<reason>"` to `evolve-continue.sh`.

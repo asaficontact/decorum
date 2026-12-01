@@ -1804,10 +1804,12 @@ def cmd_run(args: argparse.Namespace) -> int:
         if st["hold"] and st["hold"]["reason"] == "noise_health":
             raise Exit(HOLD, f"paused by the hold noise_health: {st['hold']['detail']}")
         counts = read_json(classes)["counts"]
-        if not st["stop"] and (counts["never"] < 2 or counts["always"] < 5):
+        never_min, always_min = decisions.class_minimums(ctx.config)  # 2 and 5; explore 1 and sentinels_always
+        if not st["stop"] and (counts["never"] < never_min or counts["always"] < always_min):
             # 05 XP-13 remedy: no rounds; the base is the result (stop reason noise_remedy, 02 section 5.2).
             ctx.log.say(f"no rounds: the noise run found {counts['never']} never-passed and {counts['always']} "
-                        "always-passed tasks (at least 2 and 5, 05 XP-13); the base is the result")
+                        f"always-passed tasks (at least {never_min} and {always_min}, 05 XP-13); the base is the "
+                        "result")
             _stop(ctx, "noise_remedy")
             return OK
         if refusal := order_gate.refusal(ctx.tree, ctx.config, "run"):
