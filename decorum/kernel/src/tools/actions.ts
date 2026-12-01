@@ -373,12 +373,27 @@ function changeTask(change: PlanChange): string | null {
 	}
 }
 
+/**
+ * The `change` of a `plan_amended` event ($defs.ev_plan_amended: `kind`, then ids and short fields such as `task`,
+ * `title`, `reason`, `member`): an added task by its id and title, an added member by name, the others as they are.
+ */
+function traceChange(change: PlanChange): { kind: PlanChange["kind"]; [k: string]: unknown } {
+	switch (change.kind) {
+		case "add_task":
+			return { kind: "add_task", task: change.task.id, title: change.task.title };
+		case "add_member":
+			return { kind: "add_member", member: change.member.name };
+		default:
+			return { ...change };
+	}
+}
+
 /** Performs an allowed plan change (also on approval of a deferred one) and logs it. Returns the result line. */
 export function applyAmend(rt: ForumRuntime, by: string, change: PlanChange): string {
 	const before = change.kind === "cancel_task" || change.kind === "reopen_task" ? { ...rt.plan.task(change.task) } : null;
 	const task = rt.plan.amend(change, by, nowIso(rt));
 	const actor = actorFor(by);
-	emit(rt, { kind: "plan_amended", revision: rt.plan.revision, change: { ...change } as { kind: PlanChange["kind"]; [k: string]: unknown }, actor, task: task?.id ?? null });
+	emit(rt, { kind: "plan_amended", revision: rt.plan.revision, change: traceChange(change), actor, task: task?.id ?? null });
 	switch (change.kind) {
 		case "add_member": {
 			ensureMember(rt, change.member);
