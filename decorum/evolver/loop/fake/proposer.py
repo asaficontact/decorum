@@ -200,7 +200,10 @@ def _apply_files(name: str, child: Path, context: dict) -> list[dict]:
 
 
 def _set_forum_key(text: str, key: str, value: str) -> str:
-    """Set `forum.<key>` in a rulebook's text, keeping every other line (and comment) as it is."""
+    """Set `forum.<key>` in a rulebook's text, keeping every other line (and comment) as it is. A string YAML 1.1
+    would read as something else (`off`, `on`, `yes`, a number) is quoted, as the kernel requires (layouts.md 2.3)."""
+    if isinstance(value, str) and yaml.safe_load(value) != value:
+        value = json.dumps(value)
     line = re.compile(rf"^(  {re.escape(key)}:[ \t]*)\S+", re.M)
     if line.search(text):
         return line.sub(lambda m: m.group(1) + str(value), text, count=1)

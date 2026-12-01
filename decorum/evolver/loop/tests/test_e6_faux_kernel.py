@@ -79,7 +79,7 @@ def test_q_e6_2_the_trial_is_the_kernel_s_scripted_trial_and_the_hashes_are_main
     assert (trial["outcome"], trial["validity"], trial["rule_errors"]) == ("passed", "valid", 0)
     assert (Path(trial["trial_dir"]) / "runtime.log").is_file()  # the kernel's own log: no fixture holds one
     assert load(Path(trial["trial_dir"]) / "kernel_exit.json") == {"exit_code": 0}
-    job = load(Path(trial["trial_dir"]).parents[1] / "config.json")
+    job = load(Path(trial["trial_dir"]).parents[2] / "config.json")  # the faux job folder
     assert job["faux_trial"] == "kernel"
     version_hash = hashes.kernel_hash("version", v900)
     assert r["version_sha256"] == s["version"]["sha256"] == version_hash == hashes.hash_version(v900)
