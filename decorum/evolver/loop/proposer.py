@@ -522,7 +522,7 @@ def _track(tracked: dict[int, str], leader: int) -> None:
     while grown:
         grown = False
         for pid, (ppid, start) in table.items():
-            if pid not in tracked and tracked.get(ppid) == table.get(ppid, (0, None))[1]:
+            if pid not in tracked and ppid in tracked and ppid in table and table[ppid][1] == tracked[ppid]:
                 tracked[pid] = start
                 grown = True
 
@@ -577,10 +577,20 @@ def _started_after(lstart: str, since: float) -> bool:
         return False
 
 
+def _protected() -> set[int]:
+    """The host process, its ancestors, and process 1: never killed, whatever a search returns."""
+    table, pid, seen = _process_table(), os.getpid(), {0, 1}
+    while pid not in seen:
+        seen.add(pid)
+        pid = table.get(pid, (0, ""))[0]
+    return seen
+
+
 def _kill_all(find: Callable[[], set[int]]) -> list[int]:
-    """Kill what `find` returns, up to three times. Returns what is still alive."""
+    """Kill what `find` returns (never a `_protected` process), up to three times. Returns what is still alive."""
+    protected = _protected()
     for _ in range(3):
-        pids = find()
+        pids = find() - protected
         if not pids:
             return []
         for pid in pids:
@@ -589,7 +599,7 @@ def _kill_all(find: Callable[[], set[int]]) -> list[int]:
             except (ProcessLookupError, PermissionError):
                 pass
         time.sleep(0.2)
-    return sorted(find())
+    return sorted(find() - protected)
 
 
 def _kill_group(proc: subprocess.Popen) -> None:

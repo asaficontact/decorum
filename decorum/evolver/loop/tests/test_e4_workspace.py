@@ -510,7 +510,8 @@ def test_q_e4_3_entries_a_version_folder_does_not_hold_are_findings_and_not_arch
                      ("G0.4", "forbidden_file", f"{child}/rules/node_modules")}
     h = workspace.snapshot(ws, tmp_path / "snap")
     assert h == ws.parent_sha256  # the hash never covered them, and now the archive does not hold them either
-    assert not (tmp_path / "snap" / "notes.txt").exists() and not (tmp_path / "snap" / "rules" / "node_modules").exists()
+    snap = tmp_path / "snap"
+    assert not (snap / "notes.txt").exists() and not (snap / "rules" / "node_modules").exists()
 
 
 def test_q_e4_3_folders_count_toward_the_child_limit(built, tmp_path, monkeypatch):

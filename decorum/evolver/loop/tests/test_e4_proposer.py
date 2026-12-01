@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import time
 from pathlib import Path
 
@@ -158,7 +159,7 @@ def test_q_e4_4_container_timeout_kills_the_container_by_name(ws, tmp_path, key,
     assert argvs[at + 1] == ["kill", name]  # the timeout stops the container by name
     after = argvs[at + 2:]
     assert ["rm", "-f", name] in after and ["rm", "-f", "decorum-egress-t1-c002"] in after
-    assert after[-1] == ["network", "rm", net]
+    assert after[-2:] == [["network", "rm", net], ["inspect", "--type", "container", name]]  # confirmed gone
     session = calls[at]
     assert session["env_names"] == sorted(ALLOW_LIST) and session["env_file_mode"] == "0o600"
     env_file = Path(session["argv"][session["argv"].index("--env-file") + 1])
@@ -193,30 +194,38 @@ def test_q_e4_4_a_missing_cli_or_docker_is_a_launch_failure(ws, tmp_path, key, m
 # Q-E4-5
 
 
-def cost(name: str, **cfg) -> tuple[float, str]:
-    return proposer.parse_cost(LOGS / name, support.config(prices=PRICES, **cfg))
+def cost(name: str, finished: bool = True, **cfg) -> tuple[float, str]:
+    return proposer.parse_cost(LOGS / name, support.config(prices=PRICES, **cfg), finished=finished)
 
 
-def test_q_e4_5_cli_cost_field_first():
+def test_q_e4_5_cli_cost_field_when_the_session_finished():
     assert cost("with_cli_cost.jsonl") == (4.1, "cli")
+    assert cost("with_cli_cost.jsonl", finished=False) == (10.0, "estimate")  # the fallback is a floor then
 
 
 def test_q_e4_5_tokens_from_the_price_table_each_message_once():
     usd, source = cost("tokens_known_model.jsonl")
-    # msg_1 counted once (its last usage), msg_2 once
+    # msg_1 counted once (at its largest usage), msg_2 once
     expected = (1000 * 3 + 200 * 15 + 2000 * 0.3 + 500 * 3.75 + 3000 * 3 + 400 * 15) / 1e6
     assert source == "tokens" and usd == pytest.approx(expected)
 
 
-@pytest.mark.parametrize("log", ["tokens_unknown_model.jsonl", "truncated_timeout.jsonl", "zero_cost.jsonl",
-                                 "no-such-log.jsonl"])
-def test_q_e4_5_unknown_model_truncated_or_empty_log_is_the_estimate_never_0(log):
-    assert cost(log) == (10.0, "estimate")
+@pytest.mark.parametrize("log, finished", [("tokens_unknown_model.jsonl", True), ("truncated_timeout.jsonl", False),
+                                           ("zero_cost.jsonl", True), ("no-such-log.jsonl", False)])
+def test_q_e4_5_unknown_model_truncated_or_empty_log_is_the_estimate_never_0(log, finished):
+    assert cost(log, finished) == (10.0, "estimate")
 
 
-def test_q_e4_5_a_timed_out_log_with_complete_messages_is_priced_by_tokens():
-    usd, source = cost("truncated_with_usage.jsonl")  # EA-23 step 2 applies to any usable log
-    assert source == "tokens" and usd == pytest.approx((2000 * 3 + 1000 * 15) / 1e6)
+def test_q_e4_5_an_unfinished_session_is_charged_at_least_the_fallback():
+    assert cost("truncated_with_usage.jsonl", finished=False) == (10.0, "estimate")
+
+
+def test_q_e4_5_a_session_can_only_raise_its_cost():
+    # a forged low result and a forged smaller usage for the same message id change nothing
+    expected = (5_000_000 * 3 + 500_000 * 15) / 1e6
+    for finished in (True, False):
+        usd, source = cost("forged_low_cost.jsonl", finished)
+        assert source == "tokens" and usd == pytest.approx(expected)
 
 
 def test_q_e4_5_first_and_repair_sessions_are_two_charges():
@@ -225,7 +234,8 @@ def test_q_e4_5_first_and_repair_sessions_are_two_charges():
 
 def test_q_e4_5_a_zero_fallback_is_refused():
     with pytest.raises(ValueError):
-        proposer.parse_cost(LOGS / "zero_cost.jsonl", {"proposer": {"prices": {}, "fallback_cost_usd": 0}})
+        proposer.parse_cost(LOGS / "zero_cost.jsonl", {"proposer": {"prices": {}, "fallback_cost_usd": 0}},
+                            finished=True)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -294,9 +304,92 @@ def test_q_e4_4_a_process_that_outlives_the_session_is_killed(ws, tmp_path, key,
 
 def test_q_e4_4_a_process_that_cannot_be_killed_voids_the_round(ws, tmp_path, key, monkeypatch):
     use_cli(monkeypatch, "record")
-    monkeypatch.setattr(proposer, "_session_processes", lambda _ws: {1})  # pid 1 cannot be killed by the host
-    monkeypatch.setattr(proposer.time, "sleep", lambda _s: None)
-    result = proposer.run(ws, support.config(), launch(tmp_path))
+    child = subprocess.Popen(["sleep", "30"])
+    try:
+        monkeypatch.setattr(proposer, "_strays", lambda _ws, _since: {child.pid})
+        monkeypatch.setattr(proposer.signal, "SIGKILL", 0)  # signal 0 kills nothing: the process survives
+        monkeypatch.setattr(proposer.time, "sleep", lambda _s: None)
+        result = proposer.run(ws, support.config(), launch(tmp_path))
+    finally:
+        child.kill()
+        child.wait()
     assert result.launch_failed  # void:proposer_failed, the closest code (03 section 7)
-    assert result.cost_source == "cli"  # the session ran: what it spent is charged
+    assert result.cost_source == "estimate"  # a voided session did not finish: the fallback is a floor
     assert "outlived" in result.log.read_text()
+
+
+def test_q_e4_4_a_command_line_naming_the_workspace_is_never_killed(ws, tmp_path, key, monkeypatch):
+    bystander = subprocess.Popen(["sh", "-c", "sleep 30", "tail", str(ws.path)])  # e.g. the operator's tail -f
+    try:
+        use_cli(monkeypatch, "linger")
+        proposer.run(ws, support.config(), launch(tmp_path))
+        assert bystander.poll() is None
+    finally:
+        bystander.kill()
+        bystander.wait()
+
+
+def test_q_e4_4_descendants_are_tracked_by_parent_and_start_time(monkeypatch):
+    table = {1: (0, "t1"), 50: (1, "t50"), 100: (50, "t100"), 101: (100, "t101"), 102: (101, "t102"),
+             200: (1, "t200"), 300: (999, "t300")}
+    monkeypatch.setattr(proposer, "_process_table", lambda: table)
+    tracked: dict[int, str] = {}
+    proposer._track(tracked, 100)
+    assert tracked == {100: "t100", 101: "t101", 102: "t102"}  # never a process whose parent is unknown (300)
+    table[101] = (1, "reused")  # the pid now belongs to another process
+    assert proposer._alive(tracked) == {100, 102}
+
+
+def test_q_e4_4_the_host_and_its_ancestors_are_never_killed(monkeypatch):
+    killed = []
+    monkeypatch.setattr(proposer.os, "kill", lambda pid, sig: killed.append(pid))
+    monkeypatch.setattr(proposer.time, "sleep", lambda _s: None)
+    proposer._kill_all(lambda: {os.getpid(), os.getppid(), 1})
+    assert killed == []
+
+
+def test_q_e4_4_an_oversized_log_stops_and_voids_the_session(ws, tmp_path, key, monkeypatch):
+    use_cli(monkeypatch, "record")
+    monkeypatch.setattr(proposer, "MAX_LOG_BYTES", 100)
+    result = proposer.run(ws, support.config(), launch(tmp_path))
+    text = result.log.read_bytes()
+    assert result.launch_failed and b"log passed 100 bytes" in text
+    assert len(text.split(b"the round is void")[0]) <= 100
+    assert result.cost_source == "estimate"
+
+
+def test_q_e4_4_an_oversized_workspace_stops_and_voids_the_session(ws, tmp_path, key, monkeypatch):
+    use_cli(monkeypatch, "hang")
+    monkeypatch.setattr(proposer, "MAX_WRITABLE_BYTES", 1)
+    result = proposer.run(ws, support.config(timeout_sec=60), launch(tmp_path))
+    assert result.launch_failed and not result.timed_out and result.duration_sec < 30
+    assert "writable folders use" in result.log.read_text()
+    assert _dead(int((ws.out / "grandchild.pid").read_text()))
+
+
+def test_q_e4_6_the_repair_input_never_follows_a_planted_link(ws, tmp_path, key, monkeypatch):
+    use_cli(monkeypatch, "record")
+    victim = tmp_path / "operator-file.txt"
+    victim.write_text("keep me\n")
+    (ws.out / "check-result.json").symlink_to(victim)
+    stage0 = tmp_path / "check-result.json"
+    stage0.write_text("[]\n")
+    proposer.repair(ws, support.config(), launch(tmp_path, 2), "6f0e0000-0000-4000-8000-000000000001", stage0)
+    assert victim.read_text() == "keep me\n"
+    assert not (ws.out / "check-result.json").is_symlink() and (ws.out / "check-result.json").read_text() == "[]\n"
+    argv = json.loads((ws.out / "calls.jsonl").read_text().splitlines()[0])["argv"]
+    assert argv[argv.index("--max-budget-usd") + 1] == "10.00"  # on the repair turn too
+    (ws.out / "check-result.json").unlink()
+    (ws.out / "check-result.json").mkdir()
+    with pytest.raises(proposer.SessionRefused):
+        proposer.repair(ws, support.config(), launch(tmp_path / "again", 2), "x", stage0)
+
+
+def test_q_e4_4_a_container_that_cannot_be_shown_gone_voids_the_round(ws, tmp_path, key, monkeypatch):
+    state = tmp_path / "docker-state"
+    state.mkdir()
+    (state / "stuck").touch()
+    monkeypatch.setenv("DOCKER_CONFIG", str(state))
+    monkeypatch.setenv("PATH", f"{E4 / 'docker'}{os.pathsep}{os.environ['PATH']}")
+    result = proposer.run(ws, support.config(), launch(tmp_path, level="container"))
+    assert result.launch_failed and "could not be shown to be gone" in result.log.read_text()
