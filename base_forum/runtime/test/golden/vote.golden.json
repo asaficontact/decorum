@@ -1,0 +1,2783 @@
+{
+	"format": "decorum-golden/1",
+	"group": "vote",
+	"scenarios": {
+		"smoke-vote": {
+			"format": "decorum-golden/1",
+			"scenario": "smoke-vote",
+			"mode": "vote",
+			"trace": [
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_opened",
+						"thread": {
+							"id": "T:aggregator:1",
+							"title": "Workers",
+							"goal": "3 workers each solve the task alone, in their own copy of the repository.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "open"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:worker1:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker1",
+							"persona": "",
+							"instructions": "Write smoke files.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:worker2:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker2",
+							"persona": "",
+							"instructions": "Write smoke files.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:worker3:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker3",
+							"persona": "",
+							"instructions": "Write smoke files.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "worker2",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:worker2:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker2",
+							"persona": "",
+							"instructions": "Write smoke files.",
+							"status": "finished",
+							"summary": "Patch: 1 files (DECORUM_SMOKE_worker2.md), 188 bytes."
+						}
+					}
+				},
+				{
+					"agent": "worker3",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:worker3:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker3",
+							"persona": "",
+							"instructions": "Write smoke files.",
+							"status": "finished",
+							"summary": "Patch: 1 files (DECORUM_SMOKE_worker3.md), 188 bytes."
+						}
+					}
+				},
+				{
+					"agent": "worker1",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:worker1:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker1",
+							"persona": "",
+							"instructions": "Write smoke files.",
+							"status": "finished",
+							"summary": "Patch: 1 files (DECORUM_SMOKE_worker1.md), 188 bytes."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_closed",
+						"thread": {
+							"id": "T:aggregator:1",
+							"title": "Workers",
+							"goal": "3 workers each solve the task alone, in their own copy of the repository.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator",
+								"worker1",
+								"worker2",
+								"worker3"
+							],
+							"status": "closed",
+							"closingSummary": "3 of 3 answered."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_opened",
+						"thread": {
+							"id": "T:aggregator:2",
+							"title": "Final patch",
+							"goal": "aggregator reads every report and answers with the final patch.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "open"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "post",
+						"post": {
+							"id": "P:aggregator:1",
+							"thread": "T:aggregator:2",
+							"author": "aggregator",
+							"text": "The reports agree; worker1's patch is the cleanest.\n\n```diff\ndiff --git a/DECORUM_SMOKE_worker1.md b/DECORUM_SMOKE_worker1.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_worker1.md\n@@ -0,0 +1 @@\n+written by worker1\n```",
+							"mentions": []
+						}
+					}
+				},
+				{
+					"agent": "kernel",
+					"event": {
+						"kind": "note",
+						"agent": "runtime",
+						"text": "Applied the final patch (<n> files) with git apply; it is worker1's patch."
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_closed",
+						"thread": {
+							"id": "T:aggregator:2",
+							"title": "Final patch",
+							"goal": "aggregator reads every report and answers with the final patch.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "closed",
+							"closingSummary": "Applied the final patch (1 files) with git apply; it is worker1's patch."
+						}
+					}
+				}
+			],
+			"summary": {
+				"decorum_version": "0.1.0",
+				"mode": "vote",
+				"rulebook": {
+					"name": "base-0",
+					"description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+					"visibility": "all",
+					"posting": "all",
+					"workspace": "shared",
+					"closing": "self",
+					"authority": "manager",
+					"budget": {
+						"usd_per_trial": 10,
+						"max_live_workers": 4,
+						"max_workers_total": 6,
+						"min_workers_total": 3,
+						"wall_clock_sec": 9000
+					},
+					"norms": ""
+				},
+				"models": {
+					"authority": "faux/authority",
+					"worker": "faux/worker",
+					"authority_thinking": "high",
+					"worker_thinking": "high"
+				},
+				"repo": "<repo>",
+				"end_reason": "vote_done",
+				"base_sha": "<sha>",
+				"final_sha": "<sha>",
+				"auto_committed": false,
+				"commit_policy": "leave",
+				"commits_undone": 0,
+				"llm_calls": 11,
+				"authority_wakes": 0,
+				"agents": [
+					{
+						"name": "worker1",
+						"role": "worker",
+						"model": "faux/worker",
+						"thinking": "high",
+						"cwd": "<work>/worktrees/worker1",
+						"branch": "decorum/worker1",
+						"session_file": "sessions/worker1/<session>.jsonl",
+						"usage": {
+							"llmCalls": 3,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:1",
+							"persona": "",
+							"instructions": "Write smoke files.",
+							"status": "finished",
+							"summary": "Patch: 1 files (DECORUM_SMOKE_worker1.md), 188 bytes."
+						},
+						"errors": []
+					},
+					{
+						"name": "worker2",
+						"role": "worker",
+						"model": "faux/worker",
+						"thinking": "high",
+						"cwd": "<work>/worktrees/worker2",
+						"branch": "decorum/worker2",
+						"session_file": "sessions/worker2/<session>.jsonl",
+						"usage": {
+							"llmCalls": 3,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:1",
+							"persona": "",
+							"instructions": "Write smoke files.",
+							"status": "finished",
+							"summary": "Patch: 1 files (DECORUM_SMOKE_worker2.md), 188 bytes."
+						},
+						"errors": []
+					},
+					{
+						"name": "worker3",
+						"role": "worker",
+						"model": "faux/worker",
+						"thinking": "high",
+						"cwd": "<work>/worktrees/worker3",
+						"branch": "decorum/worker3",
+						"session_file": "sessions/worker3/<session>.jsonl",
+						"usage": {
+							"llmCalls": 3,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:1",
+							"persona": "",
+							"instructions": "Write smoke files.",
+							"status": "finished",
+							"summary": "Patch: 1 files (DECORUM_SMOKE_worker3.md), 188 bytes."
+						},
+						"errors": []
+					},
+					{
+						"name": "aggregator",
+						"role": "aggregator",
+						"model": "faux/authority",
+						"thinking": "high",
+						"cwd": "<repo>",
+						"branch": null,
+						"session_file": "sessions/aggregator/<session>.jsonl",
+						"usage": {
+							"llmCalls": 2,
+							"compactions": 0
+						},
+						"assignment": null,
+						"errors": []
+					}
+				],
+				"forum": {
+					"threads": 2,
+					"posts": 1,
+					"assignments": 3,
+					"refusals": 0,
+					"events": 12
+				},
+				"refusals": [],
+				"evomas": {
+					"topology": "vote",
+					"agents_per_layer": 3,
+					"reserve": 0.15,
+					"layers": [
+						{
+							"role": "worker",
+							"kind": "coder",
+							"stopped": null,
+							"reports": [
+								{
+									"agent": "worker1",
+									"ok": true,
+									"report": "diff --git a/DECORUM_SMOKE_worker1.md b/DECORUM_SMOKE_worker1.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_worker1.md\n@@ -0,0 +1 @@\n+written by worker1\n",
+									"patch_bytes": 188,
+									"files": [
+										"DECORUM_SMOKE_worker1.md"
+									],
+									"error": null
+								},
+								{
+									"agent": "worker2",
+									"ok": true,
+									"report": "diff --git a/DECORUM_SMOKE_worker2.md b/DECORUM_SMOKE_worker2.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_worker2.md\n@@ -0,0 +1 @@\n+written by worker2\n",
+									"patch_bytes": 188,
+									"files": [
+										"DECORUM_SMOKE_worker2.md"
+									],
+									"error": null
+								},
+								{
+									"agent": "worker3",
+									"ok": true,
+									"report": "diff --git a/DECORUM_SMOKE_worker3.md b/DECORUM_SMOKE_worker3.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_worker3.md\n@@ -0,0 +1 @@\n+written by worker3\n",
+									"patch_bytes": 188,
+									"files": [
+										"DECORUM_SMOKE_worker3.md"
+									],
+									"error": null
+								}
+							]
+						}
+					],
+					"aggregator": {
+						"ran": true,
+						"answer_chars": 252,
+						"error": null,
+						"patch_bytes": 188,
+						"patch_files": [
+							"DECORUM_SMOKE_worker1.md"
+						],
+						"apply": {
+							"applied": true,
+							"method": "git apply",
+							"output": "git apply:"
+						},
+						"same_as": "worker1",
+						"retry": null
+					}
+				},
+				"errors": []
+			},
+			"views": {
+				"aggregator": [
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Repository: <repo>\nInstance ID: smoke__smoke-1\n\nWrite smoke files.\n\nCRITICAL INSTRUCTIONS:\n1. Read and analyze the relevant files in the repository at <repo>\n2. Identify the exact code changes needed to fix the issue\n3. Generate a git diff patch in unified diff format\n\nYour response MUST be ONLY the git diff patch, starting with \"diff --git\" and following this exact format:\n\ndiff --git a/path/to/file.py b/path/to/file.py\n--- a/path/to/file.py\n+++ b/path/to/file.py\n@@ -line,count +line,count @@\n context line\n-removed line\n+added line\n context line\n\nDo NOT include any explanations, markdown formatting, or other text. ONLY output the raw diff patch.\n\nContext from other agents:\n\n--- worker1 ---\ndiff --git a/DECORUM_SMOKE_worker1.md b/DECORUM_SMOKE_worker1.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_worker1.md\n@@ -0,0 +1 @@\n+written by worker1\n\n\n--- worker2 ---\ndiff --git a/DECORUM_SMOKE_worker2.md b/DECORUM_SMOKE_worker2.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_worker2.md\n@@ -0,0 +1 @@\n+written by worker2\n\n\n--- worker3 ---\ndiff --git a/DECORUM_SMOKE_worker3.md b/DECORUM_SMOKE_worker3.md\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/DECORUM_SMOKE_worker3.md\n@@ -0,0 +1 @@\n+written by worker3\n\n"
+							}
+						]
+					},
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "ls",
+								"text": ".git/\nREADME.md"
+							}
+						]
+					}
+				],
+				"worker1": [
+					{
+						"system": "214a6d2a360cd397f954693a52262d5657c93babf7d1df51609894e71f7910ca",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Write smoke files."
+							}
+						]
+					},
+					{
+						"system": "214a6d2a360cd397f954693a52262d5657c93babf7d1df51609894e71f7910ca",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "write",
+								"text": "Successfully wrote to DECORUM_SMOKE_worker1.md"
+							}
+						]
+					},
+					{
+						"system": "214a6d2a360cd397f954693a52262d5657c93babf7d1df51609894e71f7910ca",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "bash",
+								"text": "<sha> worker1: smoke\n"
+							}
+						]
+					}
+				],
+				"worker2": [
+					{
+						"system": "283a7d7907fde3a53c46beffbc8c21a91f94b31fca067aaa2cdbaa8def09c55f",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Write smoke files."
+							}
+						]
+					},
+					{
+						"system": "283a7d7907fde3a53c46beffbc8c21a91f94b31fca067aaa2cdbaa8def09c55f",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "write",
+								"text": "Successfully wrote to DECORUM_SMOKE_worker2.md"
+							}
+						]
+					},
+					{
+						"system": "283a7d7907fde3a53c46beffbc8c21a91f94b31fca067aaa2cdbaa8def09c55f",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "bash",
+								"text": "<sha> worker2: smoke\n"
+							}
+						]
+					}
+				],
+				"worker3": [
+					{
+						"system": "3ce509b310dff75e1e67b8ffef16385b485618b6a6f78e22e0c285125ca7c937",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Write smoke files."
+							}
+						]
+					},
+					{
+						"system": "3ce509b310dff75e1e67b8ffef16385b485618b6a6f78e22e0c285125ca7c937",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "write",
+								"text": "Successfully wrote to DECORUM_SMOKE_worker3.md"
+							}
+						]
+					},
+					{
+						"system": "3ce509b310dff75e1e67b8ffef16385b485618b6a6f78e22e0c285125ca7c937",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "bash",
+								"text": "<sha> worker3: smoke\n"
+							}
+						]
+					}
+				]
+			},
+			"tree": [
+				"DECORUM_SMOKE_worker1.md",
+				"README.md"
+			]
+		},
+		"vote-three-workers": {
+			"format": "decorum-golden/1",
+			"scenario": "vote-three-workers",
+			"mode": "vote",
+			"trace": [
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_opened",
+						"thread": {
+							"id": "T:aggregator:1",
+							"title": "Workers",
+							"goal": "3 workers each solve the task alone, in their own copy of the repository.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "open"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:worker1:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker1",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:worker2:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker2",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:worker3:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker3",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "worker2",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:worker2:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker2",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "finished",
+							"summary": "Patch: 1 files (b.txt), 118 bytes."
+						}
+					}
+				},
+				{
+					"agent": "worker1",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:worker1:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker1",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "finished",
+							"summary": "Patch: 1 files (a.txt), 118 bytes."
+						}
+					}
+				},
+				{
+					"agent": "worker3",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:worker3:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker3",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "finished",
+							"summary": "Patch: 1 files (c.txt), 118 bytes."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_closed",
+						"thread": {
+							"id": "T:aggregator:1",
+							"title": "Workers",
+							"goal": "3 workers each solve the task alone, in their own copy of the repository.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator",
+								"worker1",
+								"worker2",
+								"worker3"
+							],
+							"status": "closed",
+							"closingSummary": "3 of 3 answered."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_opened",
+						"thread": {
+							"id": "T:aggregator:2",
+							"title": "Final patch",
+							"goal": "aggregator reads every report and answers with the final patch.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "open"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "post",
+						"post": {
+							"id": "P:aggregator:1",
+							"thread": "T:aggregator:2",
+							"author": "aggregator",
+							"text": "worker2's patch is right.\n\n```diff\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b.txt\n```",
+							"mentions": []
+						}
+					}
+				},
+				{
+					"agent": "kernel",
+					"event": {
+						"kind": "note",
+						"agent": "runtime",
+						"text": "Applied the final patch (<n> files) with git apply; it is worker2's patch."
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_closed",
+						"thread": {
+							"id": "T:aggregator:2",
+							"title": "Final patch",
+							"goal": "aggregator reads every report and answers with the final patch.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "closed",
+							"closingSummary": "Applied the final patch (1 files) with git apply; it is worker2's patch."
+						}
+					}
+				}
+			],
+			"summary": {
+				"decorum_version": "0.1.0",
+				"mode": "vote",
+				"rulebook": {
+					"name": "base-0",
+					"description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+					"visibility": "all",
+					"posting": "all",
+					"workspace": "shared",
+					"closing": "self",
+					"authority": "manager",
+					"budget": {
+						"usd_per_trial": 10,
+						"max_live_workers": 4,
+						"max_workers_total": 6,
+						"min_workers_total": 0,
+						"wall_clock_sec": 9000
+					},
+					"norms": ""
+				},
+				"models": {
+					"authority": "faux/authority",
+					"worker": "faux/worker",
+					"authority_thinking": "off",
+					"worker_thinking": "off"
+				},
+				"repo": "<repo>",
+				"end_reason": "vote_done",
+				"base_sha": "<sha>",
+				"final_sha": "<sha>",
+				"auto_committed": false,
+				"commit_policy": "leave",
+				"commits_undone": 0,
+				"llm_calls": 8,
+				"authority_wakes": 0,
+				"agents": [
+					{
+						"name": "worker1",
+						"role": "worker",
+						"model": "faux/worker",
+						"thinking": "off",
+						"cwd": "<work>/worktrees/worker1",
+						"branch": "decorum/worker1",
+						"session_file": "sessions/worker1/<session>.jsonl",
+						"usage": {
+							"llmCalls": 2,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:1",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "finished",
+							"summary": "Patch: 1 files (a.txt), 118 bytes."
+						},
+						"errors": []
+					},
+					{
+						"name": "worker2",
+						"role": "worker",
+						"model": "faux/worker",
+						"thinking": "off",
+						"cwd": "<work>/worktrees/worker2",
+						"branch": "decorum/worker2",
+						"session_file": "sessions/worker2/<session>.jsonl",
+						"usage": {
+							"llmCalls": 2,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:1",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "finished",
+							"summary": "Patch: 1 files (b.txt), 118 bytes."
+						},
+						"errors": []
+					},
+					{
+						"name": "worker3",
+						"role": "worker",
+						"model": "faux/worker",
+						"thinking": "off",
+						"cwd": "<work>/worktrees/worker3",
+						"branch": "decorum/worker3",
+						"session_file": "sessions/worker3/<session>.jsonl",
+						"usage": {
+							"llmCalls": 2,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:1",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "finished",
+							"summary": "Patch: 1 files (c.txt), 118 bytes."
+						},
+						"errors": []
+					},
+					{
+						"name": "aggregator",
+						"role": "aggregator",
+						"model": "faux/authority",
+						"thinking": "off",
+						"cwd": "<repo>",
+						"branch": null,
+						"session_file": "sessions/aggregator/<session>.jsonl",
+						"usage": {
+							"llmCalls": 2,
+							"compactions": 0
+						},
+						"assignment": null,
+						"errors": []
+					}
+				],
+				"forum": {
+					"threads": 2,
+					"posts": 1,
+					"assignments": 3,
+					"refusals": 0,
+					"events": 12
+				},
+				"refusals": [],
+				"evomas": {
+					"topology": "vote",
+					"agents_per_layer": 3,
+					"reserve": 0.15,
+					"layers": [
+						{
+							"role": "worker",
+							"kind": "coder",
+							"stopped": null,
+							"reports": [
+								{
+									"agent": "worker1",
+									"ok": true,
+									"report": "diff --git a/a.txt b/a.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+a.txt\n",
+									"patch_bytes": 118,
+									"files": [
+										"a.txt"
+									],
+									"error": null
+								},
+								{
+									"agent": "worker2",
+									"ok": true,
+									"report": "diff --git a/b.txt b/b.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b.txt\n",
+									"patch_bytes": 118,
+									"files": [
+										"b.txt"
+									],
+									"error": null
+								},
+								{
+									"agent": "worker3",
+									"ok": true,
+									"report": "diff --git a/c.txt b/c.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/c.txt\n@@ -0,0 +1 @@\n+c.txt\n",
+									"patch_bytes": 118,
+									"files": [
+										"c.txt"
+									],
+									"error": null
+								}
+							]
+						}
+					],
+					"aggregator": {
+						"ran": true,
+						"answer_chars": 156,
+						"error": null,
+						"patch_bytes": 118,
+						"patch_files": [
+							"b.txt"
+						],
+						"apply": {
+							"applied": true,
+							"method": "git apply",
+							"output": "git apply:"
+						},
+						"same_as": "worker2",
+						"retry": null
+					}
+				},
+				"errors": []
+			},
+			"views": {
+				"aggregator": [
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Repository: <repo>\nInstance ID: demo__demo-1\n\nDo the task.\n\nCRITICAL INSTRUCTIONS:\n1. Read and analyze the relevant files in the repository at <repo>\n2. Identify the exact code changes needed to fix the issue\n3. Generate a git diff patch in unified diff format\n\nYour response MUST be ONLY the git diff patch, starting with \"diff --git\" and following this exact format:\n\ndiff --git a/path/to/file.py b/path/to/file.py\n--- a/path/to/file.py\n+++ b/path/to/file.py\n@@ -line,count +line,count @@\n context line\n-removed line\n+added line\n context line\n\nDo NOT include any explanations, markdown formatting, or other text. ONLY output the raw diff patch.\n\nContext from other agents:\n\n--- worker1 ---\ndiff --git a/a.txt b/a.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+a.txt\n\n\n--- worker2 ---\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b.txt\n\n\n--- worker3 ---\ndiff --git a/c.txt b/c.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/c.txt\n@@ -0,0 +1 @@\n+c.txt\n\n"
+							}
+						]
+					},
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "ls",
+								"text": ".git/\nREADME.md"
+							}
+						]
+					}
+				],
+				"worker1": [
+					{
+						"system": "214a6d2a360cd397f954693a52262d5657c93babf7d1df51609894e71f7910ca",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Do the task."
+							}
+						]
+					},
+					{
+						"system": "214a6d2a360cd397f954693a52262d5657c93babf7d1df51609894e71f7910ca",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "write",
+								"text": "Successfully wrote to a.txt"
+							}
+						]
+					}
+				],
+				"worker2": [
+					{
+						"system": "283a7d7907fde3a53c46beffbc8c21a91f94b31fca067aaa2cdbaa8def09c55f",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Do the task."
+							}
+						]
+					},
+					{
+						"system": "283a7d7907fde3a53c46beffbc8c21a91f94b31fca067aaa2cdbaa8def09c55f",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "write",
+								"text": "Successfully wrote to b.txt"
+							}
+						]
+					}
+				],
+				"worker3": [
+					{
+						"system": "3ce509b310dff75e1e67b8ffef16385b485618b6a6f78e22e0c285125ca7c937",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Do the task."
+							}
+						]
+					},
+					{
+						"system": "3ce509b310dff75e1e67b8ffef16385b485618b6a6f78e22e0c285125ca7c937",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "write",
+								"text": "Successfully wrote to c.txt"
+							}
+						]
+					}
+				]
+			},
+			"tree": [
+				"README.md",
+				"b.txt"
+			]
+		},
+		"vote-empty-worker": {
+			"format": "decorum-golden/1",
+			"scenario": "vote-empty-worker",
+			"mode": "vote",
+			"trace": [
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_opened",
+						"thread": {
+							"id": "T:aggregator:1",
+							"title": "Workers",
+							"goal": "2 workers each solve the task alone, in their own copy of the repository.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "open"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:worker1:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker1",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:worker2:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker2",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "worker2",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:worker2:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker2",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "stopped",
+							"summary": "No patch: No output generated"
+						}
+					}
+				},
+				{
+					"agent": "worker1",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:worker1:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker1",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "finished",
+							"summary": "Patch: 1 files (a.txt), 118 bytes."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_closed",
+						"thread": {
+							"id": "T:aggregator:1",
+							"title": "Workers",
+							"goal": "2 workers each solve the task alone, in their own copy of the repository.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator",
+								"worker1",
+								"worker2"
+							],
+							"status": "closed",
+							"closingSummary": "1 of 2 answered."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_opened",
+						"thread": {
+							"id": "T:aggregator:2",
+							"title": "Final patch",
+							"goal": "aggregator reads every report and answers with the final patch.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "open"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "post",
+						"post": {
+							"id": "P:aggregator:1",
+							"thread": "T:aggregator:2",
+							"author": "aggregator",
+							"text": "Nothing to add.",
+							"mentions": []
+						}
+					}
+				},
+				{
+					"agent": "kernel",
+					"event": {
+						"kind": "note",
+						"agent": "runtime",
+						"text": "aggregator's answer holds no diff; nothing to apply."
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_closed",
+						"thread": {
+							"id": "T:aggregator:2",
+							"title": "Final patch",
+							"goal": "aggregator reads every report and answers with the final patch.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "closed",
+							"closingSummary": "aggregator's answer holds no diff; nothing to apply."
+						}
+					}
+				}
+			],
+			"summary": {
+				"decorum_version": "0.1.0",
+				"mode": "vote",
+				"rulebook": {
+					"name": "base-0",
+					"description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+					"visibility": "all",
+					"posting": "all",
+					"workspace": "shared",
+					"closing": "self",
+					"authority": "manager",
+					"budget": {
+						"usd_per_trial": 10,
+						"max_live_workers": 4,
+						"max_workers_total": 6,
+						"min_workers_total": 0,
+						"wall_clock_sec": 9000
+					},
+					"norms": ""
+				},
+				"models": {
+					"authority": "faux/authority",
+					"worker": "faux/worker",
+					"authority_thinking": "off",
+					"worker_thinking": "off"
+				},
+				"repo": "<repo>",
+				"end_reason": "vote_no_patch",
+				"base_sha": "<sha>",
+				"final_sha": "<sha>",
+				"auto_committed": false,
+				"commit_policy": "commit",
+				"commits_undone": 0,
+				"llm_calls": 4,
+				"authority_wakes": 0,
+				"agents": [
+					{
+						"name": "worker1",
+						"role": "worker",
+						"model": "faux/worker",
+						"thinking": "off",
+						"cwd": "<work>/worktrees/worker1",
+						"branch": "decorum/worker1",
+						"session_file": "sessions/worker1/<session>.jsonl",
+						"usage": {
+							"llmCalls": 2,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:1",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "finished",
+							"summary": "Patch: 1 files (a.txt), 118 bytes."
+						},
+						"errors": []
+					},
+					{
+						"name": "worker2",
+						"role": "worker",
+						"model": "faux/worker",
+						"thinking": "off",
+						"cwd": "<work>/worktrees/worker2",
+						"branch": "decorum/worker2",
+						"session_file": "sessions/worker2/<session>.jsonl",
+						"usage": {
+							"llmCalls": 1,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:1",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "stopped",
+							"summary": "No patch: No output generated"
+						},
+						"errors": []
+					},
+					{
+						"name": "aggregator",
+						"role": "aggregator",
+						"model": "faux/authority",
+						"thinking": "off",
+						"cwd": "<repo>",
+						"branch": null,
+						"session_file": "sessions/aggregator/<session>.jsonl",
+						"usage": {
+							"llmCalls": 1,
+							"compactions": 0
+						},
+						"assignment": null,
+						"errors": []
+					}
+				],
+				"forum": {
+					"threads": 2,
+					"posts": 1,
+					"assignments": 2,
+					"refusals": 0,
+					"events": 10
+				},
+				"refusals": [],
+				"evomas": {
+					"topology": "vote",
+					"agents_per_layer": 2,
+					"reserve": 0.15,
+					"layers": [
+						{
+							"role": "worker",
+							"kind": "coder",
+							"stopped": null,
+							"reports": [
+								{
+									"agent": "worker1",
+									"ok": true,
+									"report": "diff --git a/a.txt b/a.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+a.txt\n",
+									"patch_bytes": 118,
+									"files": [
+										"a.txt"
+									],
+									"error": null
+								},
+								{
+									"agent": "worker2",
+									"ok": false,
+									"report": "Error: Agent worker2 execution failed: No output generated",
+									"patch_bytes": 0,
+									"files": [],
+									"error": "No output generated"
+								}
+							]
+						}
+					],
+					"aggregator": {
+						"ran": true,
+						"answer_chars": 15,
+						"error": null,
+						"patch_bytes": 0,
+						"patch_files": [],
+						"apply": null,
+						"same_as": null,
+						"retry": null
+					}
+				},
+				"errors": []
+			},
+			"views": {
+				"aggregator": [
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Repository: <repo>\nInstance ID: \n\nDo the task.\n\nCRITICAL INSTRUCTIONS:\n1. Read and analyze the relevant files in the repository at <repo>\n2. Identify the exact code changes needed to fix the issue\n3. Generate a git diff patch in unified diff format\n\nYour response MUST be ONLY the git diff patch, starting with \"diff --git\" and following this exact format:\n\ndiff --git a/path/to/file.py b/path/to/file.py\n--- a/path/to/file.py\n+++ b/path/to/file.py\n@@ -line,count +line,count @@\n context line\n-removed line\n+added line\n context line\n\nDo NOT include any explanations, markdown formatting, or other text. ONLY output the raw diff patch.\n\nContext from other agents:\n\n--- worker1 ---\ndiff --git a/a.txt b/a.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+a.txt\n\n\n--- worker2 ---\nError: Agent worker2 execution failed: No output generated\n"
+							}
+						]
+					}
+				],
+				"worker1": [
+					{
+						"system": "214a6d2a360cd397f954693a52262d5657c93babf7d1df51609894e71f7910ca",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Do the task."
+							}
+						]
+					},
+					{
+						"system": "214a6d2a360cd397f954693a52262d5657c93babf7d1df51609894e71f7910ca",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "write",
+								"text": "Successfully wrote to a.txt"
+							}
+						]
+					}
+				],
+				"worker2": [
+					{
+						"system": "283a7d7907fde3a53c46beffbc8c21a91f94b31fca067aaa2cdbaa8def09c55f",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Do the task."
+							}
+						]
+					}
+				]
+			},
+			"tree": [
+				"README.md"
+			]
+		},
+		"vote-combined-patch": {
+			"format": "decorum-golden/1",
+			"scenario": "vote-combined-patch",
+			"mode": "vote",
+			"trace": [
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_opened",
+						"thread": {
+							"id": "T:aggregator:1",
+							"title": "Workers",
+							"goal": "2 workers each solve the task alone, in their own copy of the repository.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "open"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:worker1:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker1",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:worker2:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker2",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "worker1",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:worker1:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker1",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "finished",
+							"summary": "Patch: 1 files (x.py), 114 bytes."
+						}
+					}
+				},
+				{
+					"agent": "worker2",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:worker2:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker2",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "finished",
+							"summary": "Patch: 1 files (x.py), 114 bytes."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_closed",
+						"thread": {
+							"id": "T:aggregator:1",
+							"title": "Workers",
+							"goal": "2 workers each solve the task alone, in their own copy of the repository.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator",
+								"worker1",
+								"worker2"
+							],
+							"status": "closed",
+							"closingSummary": "2 of 2 answered."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_opened",
+						"thread": {
+							"id": "T:aggregator:2",
+							"title": "Final patch",
+							"goal": "aggregator reads every report and answers with the final patch.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "open"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "post",
+						"post": {
+							"id": "P:aggregator:1",
+							"thread": "T:aggregator:2",
+							"author": "aggregator",
+							"text": "diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1,2 +1,2 @@\n-a = 1\n-b = 1\n+a = 2\n+b = 2",
+							"mentions": []
+						}
+					}
+				},
+				{
+					"agent": "kernel",
+					"event": {
+						"kind": "note",
+						"agent": "runtime",
+						"text": "Applied the final patch (<n> files) with git apply; it is no earlier agent's patch."
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_closed",
+						"thread": {
+							"id": "T:aggregator:2",
+							"title": "Final patch",
+							"goal": "aggregator reads every report and answers with the final patch.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "closed",
+							"closingSummary": "Applied the final patch (1 files) with git apply; it is no earlier agent's patch."
+						}
+					}
+				}
+			],
+			"summary": {
+				"decorum_version": "0.1.0",
+				"mode": "vote",
+				"rulebook": {
+					"name": "base-0",
+					"description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+					"visibility": "all",
+					"posting": "all",
+					"workspace": "shared",
+					"closing": "self",
+					"authority": "manager",
+					"budget": {
+						"usd_per_trial": 10,
+						"max_live_workers": 4,
+						"max_workers_total": 6,
+						"min_workers_total": 0,
+						"wall_clock_sec": 9000
+					},
+					"norms": ""
+				},
+				"models": {
+					"authority": "faux/authority",
+					"worker": "faux/worker",
+					"authority_thinking": "off",
+					"worker_thinking": "off"
+				},
+				"repo": "<repo>",
+				"end_reason": "vote_done",
+				"base_sha": "<sha>",
+				"final_sha": "<sha>",
+				"auto_committed": true,
+				"commit_policy": "commit",
+				"commits_undone": 0,
+				"llm_calls": 5,
+				"authority_wakes": 0,
+				"agents": [
+					{
+						"name": "worker1",
+						"role": "worker",
+						"model": "faux/worker",
+						"thinking": "off",
+						"cwd": "<work>/worktrees/worker1",
+						"branch": "decorum/worker1",
+						"session_file": "sessions/worker1/<session>.jsonl",
+						"usage": {
+							"llmCalls": 2,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:1",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "finished",
+							"summary": "Patch: 1 files (x.py), 114 bytes."
+						},
+						"errors": []
+					},
+					{
+						"name": "worker2",
+						"role": "worker",
+						"model": "faux/worker",
+						"thinking": "off",
+						"cwd": "<work>/worktrees/worker2",
+						"branch": "decorum/worker2",
+						"session_file": "sessions/worker2/<session>.jsonl",
+						"usage": {
+							"llmCalls": 2,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:1",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "finished",
+							"summary": "Patch: 1 files (x.py), 114 bytes."
+						},
+						"errors": []
+					},
+					{
+						"name": "aggregator",
+						"role": "aggregator",
+						"model": "faux/authority",
+						"thinking": "off",
+						"cwd": "<repo>",
+						"branch": null,
+						"session_file": "sessions/aggregator/<session>.jsonl",
+						"usage": {
+							"llmCalls": 1,
+							"compactions": 0
+						},
+						"assignment": null,
+						"errors": []
+					}
+				],
+				"forum": {
+					"threads": 2,
+					"posts": 1,
+					"assignments": 2,
+					"refusals": 0,
+					"events": 10
+				},
+				"refusals": [],
+				"evomas": {
+					"topology": "vote",
+					"agents_per_layer": 2,
+					"reserve": 0.15,
+					"layers": [
+						{
+							"role": "worker",
+							"kind": "coder",
+							"stopped": null,
+							"reports": [
+								{
+									"agent": "worker1",
+									"ok": true,
+									"report": "diff --git a/x.py b/x.py\nindex <sha>..<sha> 100644\n--- a/x.py\n+++ b/x.py\n@@ -1,2 +1,2 @@\n-a = 1\n+a = 2\n b = 1\n",
+									"patch_bytes": 114,
+									"files": [
+										"x.py"
+									],
+									"error": null
+								},
+								{
+									"agent": "worker2",
+									"ok": true,
+									"report": "diff --git a/x.py b/x.py\nindex <sha>..<sha> 100644\n--- a/x.py\n+++ b/x.py\n@@ -1,2 +1,2 @@\n a = 1\n-b = 1\n+b = 2\n",
+									"patch_bytes": 114,
+									"files": [
+										"x.py"
+									],
+									"error": null
+								}
+							]
+						}
+					],
+					"aggregator": {
+						"ran": true,
+						"answer_chars": 90,
+						"error": null,
+						"patch_bytes": 91,
+						"patch_files": [
+							"x.py"
+						],
+						"apply": {
+							"applied": true,
+							"method": "git apply",
+							"output": "git apply:"
+						},
+						"same_as": null,
+						"retry": null
+					}
+				},
+				"errors": []
+			},
+			"views": {
+				"aggregator": [
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Repository: <repo>\nInstance ID: \n\nDo the task.\n\nCRITICAL INSTRUCTIONS:\n1. Read and analyze the relevant files in the repository at <repo>\n2. Identify the exact code changes needed to fix the issue\n3. Generate a git diff patch in unified diff format\n\nYour response MUST be ONLY the git diff patch, starting with \"diff --git\" and following this exact format:\n\ndiff --git a/path/to/file.py b/path/to/file.py\n--- a/path/to/file.py\n+++ b/path/to/file.py\n@@ -line,count +line,count @@\n context line\n-removed line\n+added line\n context line\n\nDo NOT include any explanations, markdown formatting, or other text. ONLY output the raw diff patch.\n\nContext from other agents:\n\n--- worker1 ---\ndiff --git a/x.py b/x.py\nindex <sha>..<sha> 100644\n--- a/x.py\n+++ b/x.py\n@@ -1,2 +1,2 @@\n-a = 1\n+a = 2\n b = 1\n\n\n--- worker2 ---\ndiff --git a/x.py b/x.py\nindex <sha>..<sha> 100644\n--- a/x.py\n+++ b/x.py\n@@ -1,2 +1,2 @@\n a = 1\n-b = 1\n+b = 2\n\n"
+							}
+						]
+					}
+				],
+				"worker1": [
+					{
+						"system": "214a6d2a360cd397f954693a52262d5657c93babf7d1df51609894e71f7910ca",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Do the task."
+							}
+						]
+					},
+					{
+						"system": "214a6d2a360cd397f954693a52262d5657c93babf7d1df51609894e71f7910ca",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "write",
+								"text": "Successfully wrote to x.py"
+							}
+						]
+					}
+				],
+				"worker2": [
+					{
+						"system": "283a7d7907fde3a53c46beffbc8c21a91f94b31fca067aaa2cdbaa8def09c55f",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Do the task."
+							}
+						]
+					},
+					{
+						"system": "283a7d7907fde3a53c46beffbc8c21a91f94b31fca067aaa2cdbaa8def09c55f",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "write",
+								"text": "Successfully wrote to x.py"
+							}
+						]
+					}
+				]
+			},
+			"tree": [
+				"x.py"
+			]
+		},
+		"vote-not-asked-again": {
+			"format": "decorum-golden/1",
+			"scenario": "vote-not-asked-again",
+			"mode": "vote",
+			"trace": [
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_opened",
+						"thread": {
+							"id": "T:aggregator:1",
+							"title": "Workers",
+							"goal": "1 workers each solve the task alone, in their own copy of the repository.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "open"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:worker1:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker1",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "worker1",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:worker1:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker1",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "finished",
+							"summary": "Patch: 1 files (a.txt), 118 bytes."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_closed",
+						"thread": {
+							"id": "T:aggregator:1",
+							"title": "Workers",
+							"goal": "1 workers each solve the task alone, in their own copy of the repository.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator",
+								"worker1"
+							],
+							"status": "closed",
+							"closingSummary": "1 of 1 answered."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_opened",
+						"thread": {
+							"id": "T:aggregator:2",
+							"title": "Final patch",
+							"goal": "aggregator reads every report and answers with the final patch.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "open"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "post",
+						"post": {
+							"id": "P:aggregator:1",
+							"thread": "T:aggregator:2",
+							"author": "aggregator",
+							"text": "diff --git a/a.txt b/a.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+a.txt",
+							"mentions": []
+						}
+					}
+				},
+				{
+					"agent": "kernel",
+					"event": {
+						"kind": "note",
+						"agent": "runtime",
+						"text": "Applied the final patch (<n> files) with git apply; it is worker1's patch."
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_closed",
+						"thread": {
+							"id": "T:aggregator:2",
+							"title": "Final patch",
+							"goal": "aggregator reads every report and answers with the final patch.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "closed",
+							"closingSummary": "Applied the final patch (1 files) with git apply; it is worker1's patch."
+						}
+					}
+				}
+			],
+			"summary": {
+				"decorum_version": "0.1.0",
+				"mode": "vote",
+				"rulebook": {
+					"name": "base-0",
+					"description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+					"visibility": "all",
+					"posting": "all",
+					"workspace": "shared",
+					"closing": "self",
+					"authority": "manager",
+					"budget": {
+						"usd_per_trial": 10,
+						"max_live_workers": 4,
+						"max_workers_total": 6,
+						"min_workers_total": 0,
+						"wall_clock_sec": 9000
+					},
+					"norms": ""
+				},
+				"models": {
+					"authority": "faux/authority",
+					"worker": "faux/worker",
+					"authority_thinking": "off",
+					"worker_thinking": "off"
+				},
+				"repo": "<repo>",
+				"end_reason": "vote_done",
+				"base_sha": "<sha>",
+				"final_sha": "<sha>",
+				"auto_committed": true,
+				"commit_policy": "commit",
+				"commits_undone": 0,
+				"llm_calls": 3,
+				"authority_wakes": 0,
+				"agents": [
+					{
+						"name": "worker1",
+						"role": "worker",
+						"model": "faux/worker",
+						"thinking": "off",
+						"cwd": "<work>/worktrees/worker1",
+						"branch": "decorum/worker1",
+						"session_file": "sessions/worker1/<session>.jsonl",
+						"usage": {
+							"llmCalls": 2,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:1",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "finished",
+							"summary": "Patch: 1 files (a.txt), 118 bytes."
+						},
+						"errors": []
+					},
+					{
+						"name": "aggregator",
+						"role": "aggregator",
+						"model": "faux/authority",
+						"thinking": "off",
+						"cwd": "<repo>",
+						"branch": null,
+						"session_file": "sessions/aggregator/<session>.jsonl",
+						"usage": {
+							"llmCalls": 1,
+							"compactions": 0
+						},
+						"assignment": null,
+						"errors": []
+					}
+				],
+				"forum": {
+					"threads": 2,
+					"posts": 1,
+					"assignments": 1,
+					"refusals": 0,
+					"events": 8
+				},
+				"refusals": [],
+				"evomas": {
+					"topology": "vote",
+					"agents_per_layer": 1,
+					"reserve": 0.15,
+					"layers": [
+						{
+							"role": "worker",
+							"kind": "coder",
+							"stopped": null,
+							"reports": [
+								{
+									"agent": "worker1",
+									"ok": true,
+									"report": "diff --git a/a.txt b/a.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+a.txt\n",
+									"patch_bytes": 118,
+									"files": [
+										"a.txt"
+									],
+									"error": null
+								}
+							]
+						}
+					],
+					"aggregator": {
+						"ran": true,
+						"answer_chars": 117,
+						"error": null,
+						"patch_bytes": 118,
+						"patch_files": [
+							"a.txt"
+						],
+						"apply": {
+							"applied": true,
+							"method": "git apply",
+							"output": "git apply:"
+						},
+						"same_as": "worker1",
+						"retry": null
+					}
+				},
+				"errors": []
+			},
+			"views": {
+				"aggregator": [
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Repository: <repo>\nInstance ID: \n\nDo the task.\n\nCRITICAL INSTRUCTIONS:\n1. Read and analyze the relevant files in the repository at <repo>\n2. Identify the exact code changes needed to fix the issue\n3. Generate a git diff patch in unified diff format\n\nYour response MUST be ONLY the git diff patch, starting with \"diff --git\" and following this exact format:\n\ndiff --git a/path/to/file.py b/path/to/file.py\n--- a/path/to/file.py\n+++ b/path/to/file.py\n@@ -line,count +line,count @@\n context line\n-removed line\n+added line\n context line\n\nDo NOT include any explanations, markdown formatting, or other text. ONLY output the raw diff patch.\n\nContext from other agents:\n\n--- worker1 ---\ndiff --git a/a.txt b/a.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+a.txt\n\n"
+							}
+						]
+					}
+				],
+				"worker1": [
+					{
+						"system": "214a6d2a360cd397f954693a52262d5657c93babf7d1df51609894e71f7910ca",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Do the task."
+							}
+						]
+					},
+					{
+						"system": "214a6d2a360cd397f954693a52262d5657c93babf7d1df51609894e71f7910ca",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "write",
+								"text": "Successfully wrote to a.txt"
+							}
+						]
+					}
+				]
+			},
+			"tree": [
+				"README.md",
+				"a.txt"
+			]
+		},
+		"vote-live-cap": {
+			"format": "decorum-golden/1",
+			"scenario": "vote-live-cap",
+			"mode": "vote",
+			"trace": [
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_opened",
+						"thread": {
+							"id": "T:aggregator:1",
+							"title": "Workers",
+							"goal": "4 workers each solve the task alone, in their own copy of the repository.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "open"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:worker1:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker1",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:worker2:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker2",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "worker1",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:worker1:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker1",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "finished",
+							"summary": "Patch: 1 files (a), 102 bytes."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:worker3:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker3",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "worker2",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:worker2:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker2",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "finished",
+							"summary": "Patch: 1 files (b), 102 bytes."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:worker4:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker4",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "worker4",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:worker4:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker4",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "finished",
+							"summary": "Patch: 1 files (d), 102 bytes."
+						}
+					}
+				},
+				{
+					"agent": "worker3",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:worker3:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker3",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "finished",
+							"summary": "Patch: 1 files (c), 102 bytes."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_closed",
+						"thread": {
+							"id": "T:aggregator:1",
+							"title": "Workers",
+							"goal": "4 workers each solve the task alone, in their own copy of the repository.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator",
+								"worker1",
+								"worker2",
+								"worker3",
+								"worker4"
+							],
+							"status": "closed",
+							"closingSummary": "4 of 4 answered."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_opened",
+						"thread": {
+							"id": "T:aggregator:2",
+							"title": "Final patch",
+							"goal": "aggregator reads every report and answers with the final patch.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "open"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "post",
+						"post": {
+							"id": "P:aggregator:1",
+							"thread": "T:aggregator:2",
+							"author": "aggregator",
+							"text": "none",
+							"mentions": []
+						}
+					}
+				},
+				{
+					"agent": "kernel",
+					"event": {
+						"kind": "note",
+						"agent": "runtime",
+						"text": "aggregator's answer holds no diff; nothing to apply."
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_closed",
+						"thread": {
+							"id": "T:aggregator:2",
+							"title": "Final patch",
+							"goal": "aggregator reads every report and answers with the final patch.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "closed",
+							"closingSummary": "aggregator's answer holds no diff; nothing to apply."
+						}
+					}
+				}
+			],
+			"summary": {
+				"decorum_version": "0.1.0",
+				"mode": "vote",
+				"rulebook": {
+					"name": "base-0",
+					"description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+					"visibility": "all",
+					"posting": "all",
+					"workspace": "shared",
+					"closing": "self",
+					"authority": "manager",
+					"budget": {
+						"usd_per_trial": 10,
+						"max_live_workers": 2,
+						"max_workers_total": 6,
+						"min_workers_total": 0,
+						"wall_clock_sec": 9000
+					},
+					"norms": ""
+				},
+				"models": {
+					"authority": "faux/authority",
+					"worker": "faux/worker",
+					"authority_thinking": "off",
+					"worker_thinking": "off"
+				},
+				"repo": "<repo>",
+				"end_reason": "vote_no_patch",
+				"base_sha": "<sha>",
+				"final_sha": "<sha>",
+				"auto_committed": false,
+				"commit_policy": "commit",
+				"commits_undone": 0,
+				"llm_calls": 9,
+				"authority_wakes": 0,
+				"agents": [
+					{
+						"name": "worker1",
+						"role": "worker",
+						"model": "faux/worker",
+						"thinking": "off",
+						"cwd": "<work>/worktrees/worker1",
+						"branch": "decorum/worker1",
+						"session_file": "sessions/worker1/<session>.jsonl",
+						"usage": {
+							"llmCalls": 2,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:1",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "finished",
+							"summary": "Patch: 1 files (a), 102 bytes."
+						},
+						"errors": []
+					},
+					{
+						"name": "worker2",
+						"role": "worker",
+						"model": "faux/worker",
+						"thinking": "off",
+						"cwd": "<work>/worktrees/worker2",
+						"branch": "decorum/worker2",
+						"session_file": "sessions/worker2/<session>.jsonl",
+						"usage": {
+							"llmCalls": 2,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:1",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "finished",
+							"summary": "Patch: 1 files (b), 102 bytes."
+						},
+						"errors": []
+					},
+					{
+						"name": "worker3",
+						"role": "worker",
+						"model": "faux/worker",
+						"thinking": "off",
+						"cwd": "<work>/worktrees/worker3",
+						"branch": "decorum/worker3",
+						"session_file": "sessions/worker3/<session>.jsonl",
+						"usage": {
+							"llmCalls": 2,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:1",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "finished",
+							"summary": "Patch: 1 files (c), 102 bytes."
+						},
+						"errors": []
+					},
+					{
+						"name": "worker4",
+						"role": "worker",
+						"model": "faux/worker",
+						"thinking": "off",
+						"cwd": "<work>/worktrees/worker4",
+						"branch": "decorum/worker4",
+						"session_file": "sessions/worker4/<session>.jsonl",
+						"usage": {
+							"llmCalls": 2,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:1",
+							"persona": "",
+							"instructions": "Do the task.",
+							"status": "finished",
+							"summary": "Patch: 1 files (d), 102 bytes."
+						},
+						"errors": []
+					},
+					{
+						"name": "aggregator",
+						"role": "aggregator",
+						"model": "faux/authority",
+						"thinking": "off",
+						"cwd": "<repo>",
+						"branch": null,
+						"session_file": "sessions/aggregator/<session>.jsonl",
+						"usage": {
+							"llmCalls": 1,
+							"compactions": 0
+						},
+						"assignment": null,
+						"errors": []
+					}
+				],
+				"forum": {
+					"threads": 2,
+					"posts": 1,
+					"assignments": 4,
+					"refusals": 0,
+					"events": 14
+				},
+				"refusals": [],
+				"evomas": {
+					"topology": "vote",
+					"agents_per_layer": 4,
+					"reserve": 0.15,
+					"layers": [
+						{
+							"role": "worker",
+							"kind": "coder",
+							"stopped": null,
+							"reports": [
+								{
+									"agent": "worker1",
+									"ok": true,
+									"report": "diff --git a/a b/a\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/a\n@@ -0,0 +1 @@\n+a\n",
+									"patch_bytes": 102,
+									"files": [
+										"a"
+									],
+									"error": null
+								},
+								{
+									"agent": "worker2",
+									"ok": true,
+									"report": "diff --git a/b b/b\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b\n@@ -0,0 +1 @@\n+b\n",
+									"patch_bytes": 102,
+									"files": [
+										"b"
+									],
+									"error": null
+								},
+								{
+									"agent": "worker3",
+									"ok": true,
+									"report": "diff --git a/c b/c\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/c\n@@ -0,0 +1 @@\n+c\n",
+									"patch_bytes": 102,
+									"files": [
+										"c"
+									],
+									"error": null
+								},
+								{
+									"agent": "worker4",
+									"ok": true,
+									"report": "diff --git a/d b/d\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/d\n@@ -0,0 +1 @@\n+d\n",
+									"patch_bytes": 102,
+									"files": [
+										"d"
+									],
+									"error": null
+								}
+							]
+						}
+					],
+					"aggregator": {
+						"ran": true,
+						"answer_chars": 4,
+						"error": null,
+						"patch_bytes": 0,
+						"patch_files": [],
+						"apply": null,
+						"same_as": null,
+						"retry": null
+					}
+				},
+				"errors": []
+			},
+			"views": {
+				"aggregator": [
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Repository: <repo>\nInstance ID: \n\nDo the task.\n\nCRITICAL INSTRUCTIONS:\n1. Read and analyze the relevant files in the repository at <repo>\n2. Identify the exact code changes needed to fix the issue\n3. Generate a git diff patch in unified diff format\n\nYour response MUST be ONLY the git diff patch, starting with \"diff --git\" and following this exact format:\n\ndiff --git a/path/to/file.py b/path/to/file.py\n--- a/path/to/file.py\n+++ b/path/to/file.py\n@@ -line,count +line,count @@\n context line\n-removed line\n+added line\n context line\n\nDo NOT include any explanations, markdown formatting, or other text. ONLY output the raw diff patch.\n\nContext from other agents:\n\n--- worker1 ---\ndiff --git a/a b/a\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/a\n@@ -0,0 +1 @@\n+a\n\n\n--- worker2 ---\ndiff --git a/b b/b\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/b\n@@ -0,0 +1 @@\n+b\n\n\n--- worker3 ---\ndiff --git a/c b/c\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/c\n@@ -0,0 +1 @@\n+c\n\n\n--- worker4 ---\ndiff --git a/d b/d\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/d\n@@ -0,0 +1 @@\n+d\n\n"
+							}
+						]
+					}
+				],
+				"worker1": [
+					{
+						"system": "214a6d2a360cd397f954693a52262d5657c93babf7d1df51609894e71f7910ca",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Do the task."
+							}
+						]
+					},
+					{
+						"system": "214a6d2a360cd397f954693a52262d5657c93babf7d1df51609894e71f7910ca",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "write",
+								"text": "Successfully wrote to a"
+							}
+						]
+					}
+				],
+				"worker2": [
+					{
+						"system": "283a7d7907fde3a53c46beffbc8c21a91f94b31fca067aaa2cdbaa8def09c55f",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Do the task."
+							}
+						]
+					},
+					{
+						"system": "283a7d7907fde3a53c46beffbc8c21a91f94b31fca067aaa2cdbaa8def09c55f",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "write",
+								"text": "Successfully wrote to b"
+							}
+						]
+					}
+				],
+				"worker3": [
+					{
+						"system": "3ce509b310dff75e1e67b8ffef16385b485618b6a6f78e22e0c285125ca7c937",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Do the task."
+							}
+						]
+					},
+					{
+						"system": "3ce509b310dff75e1e67b8ffef16385b485618b6a6f78e22e0c285125ca7c937",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "write",
+								"text": "Successfully wrote to c"
+							}
+						]
+					}
+				],
+				"worker4": [
+					{
+						"system": "68da7168506eeae7485f589e7f0c182fcbb278f16027f21d49a535a5496ea11d",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Do the task."
+							}
+						]
+					},
+					{
+						"system": "68da7168506eeae7485f589e7f0c182fcbb278f16027f21d49a535a5496ea11d",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "write",
+								"text": "Successfully wrote to d"
+							}
+						]
+					}
+				]
+			},
+			"tree": [
+				"README.md"
+			]
+		},
+		"vote-own-copy-refusal": {
+			"format": "decorum-golden/1",
+			"scenario": "vote-own-copy-refusal",
+			"mode": "vote",
+			"trace": [
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_opened",
+						"thread": {
+							"id": "T:aggregator:1",
+							"title": "Workers",
+							"goal": "1 workers each solve the task alone, in their own copy of the repository.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "open"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "assigned",
+						"assignment": {
+							"id": "A:worker1:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker1",
+							"persona": "",
+							"instructions": "The repository is available in <work>/worktrees/worker1.",
+							"status": "working"
+						}
+					}
+				},
+				{
+					"agent": "worker1",
+					"event": {
+						"kind": "refusal",
+						"agent": "worker1",
+						"tool": "write",
+						"rule": "evomas.own_copy",
+						"reason": "<repo> is the shared checkout, which coding agents may not use. Your own copy of the repository is <work>/worktrees/worker1: read, change and test the code there."
+					}
+				},
+				{
+					"agent": "worker1",
+					"event": {
+						"kind": "finished",
+						"assignment": {
+							"id": "A:worker1:1",
+							"thread": "T:aggregator:1",
+							"worker": "worker1",
+							"persona": "",
+							"instructions": "The repository is available in <work>/worktrees/worker1.",
+							"status": "finished",
+							"summary": "Patch: 1 files (own.txt), 120 bytes."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_closed",
+						"thread": {
+							"id": "T:aggregator:1",
+							"title": "Workers",
+							"goal": "1 workers each solve the task alone, in their own copy of the repository.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator",
+								"worker1"
+							],
+							"status": "closed",
+							"closingSummary": "1 of 1 answered."
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_opened",
+						"thread": {
+							"id": "T:aggregator:2",
+							"title": "Final patch",
+							"goal": "aggregator reads every report and answers with the final patch.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "open"
+						}
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "post",
+						"post": {
+							"id": "P:aggregator:1",
+							"thread": "T:aggregator:2",
+							"author": "aggregator",
+							"text": "none",
+							"mentions": []
+						}
+					}
+				},
+				{
+					"agent": "kernel",
+					"event": {
+						"kind": "note",
+						"agent": "runtime",
+						"text": "aggregator's answer holds no diff; nothing to apply."
+					}
+				},
+				{
+					"agent": "aggregator",
+					"event": {
+						"kind": "thread_closed",
+						"thread": {
+							"id": "T:aggregator:2",
+							"title": "Final patch",
+							"goal": "aggregator reads every report and answers with the final patch.",
+							"owner": "aggregator",
+							"participants": [
+								"aggregator"
+							],
+							"status": "closed",
+							"closingSummary": "aggregator's answer holds no diff; nothing to apply."
+						}
+					}
+				}
+			],
+			"summary": {
+				"decorum_version": "0.1.0",
+				"mode": "vote",
+				"rulebook": {
+					"name": "base-0",
+					"description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+					"visibility": "all",
+					"posting": "all",
+					"workspace": "shared",
+					"closing": "self",
+					"authority": "manager",
+					"budget": {
+						"usd_per_trial": 10,
+						"max_live_workers": 4,
+						"max_workers_total": 6,
+						"min_workers_total": 0,
+						"wall_clock_sec": 9000
+					},
+					"norms": ""
+				},
+				"models": {
+					"authority": "faux/authority",
+					"worker": "faux/worker",
+					"authority_thinking": "off",
+					"worker_thinking": "off"
+				},
+				"repo": "<repo>",
+				"end_reason": "vote_no_patch",
+				"base_sha": "<sha>",
+				"final_sha": "<sha>",
+				"auto_committed": false,
+				"commit_policy": "commit",
+				"commits_undone": 0,
+				"llm_calls": 4,
+				"authority_wakes": 0,
+				"agents": [
+					{
+						"name": "worker1",
+						"role": "worker",
+						"model": "faux/worker",
+						"thinking": "off",
+						"cwd": "<work>/worktrees/worker1",
+						"branch": "decorum/worker1",
+						"session_file": "sessions/worker1/<session>.jsonl",
+						"usage": {
+							"llmCalls": 3,
+							"compactions": 0
+						},
+						"assignment": {
+							"thread": "T:aggregator:1",
+							"persona": "",
+							"instructions": "The repository is available in <work>/worktrees/worker1.",
+							"status": "finished",
+							"summary": "Patch: 1 files (own.txt), 120 bytes."
+						},
+						"errors": []
+					},
+					{
+						"name": "aggregator",
+						"role": "aggregator",
+						"model": "faux/authority",
+						"thinking": "off",
+						"cwd": "<repo>",
+						"branch": null,
+						"session_file": "sessions/aggregator/<session>.jsonl",
+						"usage": {
+							"llmCalls": 1,
+							"compactions": 0
+						},
+						"assignment": null,
+						"errors": []
+					}
+				],
+				"forum": {
+					"threads": 2,
+					"posts": 1,
+					"assignments": 1,
+					"refusals": 1,
+					"events": 9
+				},
+				"refusals": [
+					{
+						"agent": "worker1",
+						"tool": "write",
+						"rule": "evomas.own_copy",
+						"reason": "<repo> is the shared checkout, which coding agents may not use. Your own copy of the repository is <work>/worktrees/worker1: read, change and test the code there."
+					}
+				],
+				"evomas": {
+					"topology": "vote",
+					"agents_per_layer": 1,
+					"reserve": 0.15,
+					"layers": [
+						{
+							"role": "worker",
+							"kind": "coder",
+							"stopped": null,
+							"reports": [
+								{
+									"agent": "worker1",
+									"ok": true,
+									"report": "diff --git a/own.txt b/own.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/own.txt\n@@ -0,0 +1 @@\n+x\n",
+									"patch_bytes": 120,
+									"files": [
+										"own.txt"
+									],
+									"error": null
+								}
+							]
+						}
+					],
+					"aggregator": {
+						"ran": true,
+						"answer_chars": 4,
+						"error": null,
+						"patch_bytes": 0,
+						"patch_files": [],
+						"apply": null,
+						"same_as": null,
+						"retry": null
+					}
+				},
+				"errors": []
+			},
+			"views": {
+				"aggregator": [
+					{
+						"system": "55e8acfab30007d6b1ae6526897549fdffe5d40c41262a5d618bc36f69ac98fc",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "Repository: <repo>\nInstance ID: \n\nThe repository is available in <repo>.\n\nCRITICAL INSTRUCTIONS:\n1. Read and analyze the relevant files in the repository at <repo>\n2. Identify the exact code changes needed to fix the issue\n3. Generate a git diff patch in unified diff format\n\nYour response MUST be ONLY the git diff patch, starting with \"diff --git\" and following this exact format:\n\ndiff --git a/path/to/file.py b/path/to/file.py\n--- a/path/to/file.py\n+++ b/path/to/file.py\n@@ -line,count +line,count @@\n context line\n-removed line\n+added line\n context line\n\nDo NOT include any explanations, markdown formatting, or other text. ONLY output the raw diff patch.\n\nContext from other agents:\n\n--- worker1 ---\ndiff --git a/own.txt b/own.txt\nnew file mode 100644\nindex <sha>..<sha>\n--- /dev/null\n+++ b/own.txt\n@@ -0,0 +1 @@\n+x\n\n"
+							}
+						]
+					}
+				],
+				"worker1": [
+					{
+						"system": "214a6d2a360cd397f954693a52262d5657c93babf7d1df51609894e71f7910ca",
+						"delivered": [
+							{
+								"role": "user",
+								"text": "The repository is available in <work>/worktrees/worker1."
+							}
+						]
+					},
+					{
+						"system": "214a6d2a360cd397f954693a52262d5657c93babf7d1df51609894e71f7910ca",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "write",
+								"error": true,
+								"text": "<repo> is the shared checkout, which coding agents may not use. Your own copy of the repository is <work>/worktrees/worker1: read, change and test the code there."
+							}
+						]
+					},
+					{
+						"system": "214a6d2a360cd397f954693a52262d5657c93babf7d1df51609894e71f7910ca",
+						"delivered": [
+							{
+								"role": "tool",
+								"tool": "write",
+								"text": "Successfully wrote to <work>/worktrees/worker1/own.txt"
+							}
+						]
+					}
+				]
+			},
+			"tree": [
+				"README.md"
+			]
+		}
+	}
+}
