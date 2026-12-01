@@ -39,8 +39,8 @@
           "infra_retries": 0,
           "rule_errors": 0,
           "end_reason": "manager_done",
-          "cost_usd": 0.05296,
-          "duration_sec": 570.0,
+          "cost_usd": 0.10870669999999999,
+          "duration_sec": 0.3,
           "grade_source": "verifier"
         },
         {
@@ -54,8 +54,8 @@
           "infra_retries": 0,
           "rule_errors": 1,
           "end_reason": "manager_done",
-          "cost_usd": 0.026504,
-          "duration_sec": 270.0,
+          "cost_usd": 0.0657807,
+          "duration_sec": 0.2,
           "grade_source": "verifier"
         }
       ]
@@ -77,8 +77,8 @@
           "infra_retries": 0,
           "rule_errors": 0,
           "end_reason": "manager_done",
-          "cost_usd": 0.05296,
-          "duration_sec": 570.0,
+          "cost_usd": 0.10870669999999999,
+          "duration_sec": 0.3,
           "grade_source": "verifier"
         },
         {
@@ -108,7 +108,7 @@
     "tasks_that_flipped": 1,
     "invalid": 1,
     "infra_errors": 1,
-    "cost_usd": 0.132424,
+    "cost_usd": 0.283194,
     "infra_flagged_attempts": [
       2
     ]

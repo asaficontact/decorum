@@ -348,7 +348,7 @@ async function createMemberSession(rt: ForumRuntime, rec: MemberRecord, task: Ta
 	setWaker(rt, rec.name, (cause) => {
 		wakeMember(rt, rec.name, cause);
 	});
-	rt.trace.emit({ kind: "member_spawned", member: rec.name, role_card: rec.role_card, cwd, branch, spawned_by: rec.spawned_by, actor: KERNEL, task: task?.id ?? null });
+	rt.trace.emit({ kind: "member_spawned", member: rec.name, role_card: rec.role_card, cwd, branch, spawned_by: rec.spawned_by, actor: KERNEL, task: task?.id ?? null, thread: task?.thread ?? null, thread_type: typeOf(rt, task?.thread ?? null) });
 	log(rt, `spawned ${rec.name}${branch ? ` (worktree ${cwd}, branch ${branch})` : ""}`);
 	// auto_join: every open thread of a type with auto_join (H-12 cause auto)
 	for (const th of rt.forum.threads()) {

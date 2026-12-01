@@ -173,8 +173,8 @@ export interface TracePost {
 	at?: IsoTime;
 }
 
-/** $defs.rulebook: the resolved rulebook as the trace writes it (RulebookView without `description`). */
-export type TraceRulebook = Pick<RulebookView, "name" | "limits" | "forum" | "thread_types" | "norms">;
+/** $defs.rulebook: the resolved rulebook as the trace writes it (its `description` too, as the fixture trials carry it). */
+export type TraceRulebook = Pick<RulebookView, "name" | "limits" | "forum" | "thread_types" | "norms"> & { description?: string };
 
 /** $defs.action_fields: who acted, on which task and thread (all optional in the schema). */
 export interface ActionFields {
@@ -227,6 +227,13 @@ export type Schema2Event = WithSeq<NewSchema2Event>;
 export type Schema2Kind = Schema2Event["kind"];
 /** The new event of one kind (also for the members of the union whose `kind` is a pair, e.g. `thread_closed`). */
 export type EventOf<K extends Schema2Kind> = NewSchema2Event extends infer E ? (E extends { kind: infer EK } ? (K extends EK ? E & { kind: K } : never) : never) : never;
+/** The kinds whose events carry $defs.action_fields (the decision kinds carry them as rule_decision_fields). */
+const ACTION_KINDS: ReadonlySet<string> = new Set([
+	"plan_submitted", "plan_amended", "thread_opened", "thread_closed", "thread_joined", "post", "task_assigned", "member_spawned",
+	"task_started", "task_closed", "task_stalled", "task_reopened", "task_cancelled", "request_opened", "request_closed", "rule_error", "note",
+]);
+const ACTION_FIELD_NAMES = ["task", "thread", "thread_type"] as const;
+
 /**
  * Forum mode's trace log (TR-1..TR-7): numbers events (`seq` from 1, `trial_started` first), stamps `at` from the
  * kernel clock, appends one JSON line to forum.jsonl, and tells subscribers. Construction is inert (no file is
@@ -253,6 +260,9 @@ export class TraceLog {
 		if (this.events.length > 0 && ev.kind === "trial_started") throw new Error("trace: trial_started is emitted once, first (TR-1)");
 		const at = (this.opts.now ?? (() => new Date()))().toISOString();
 		const full = { seq: this.events.length + 1, at, ...ev } as unknown as WithSeq<E>;
+		// $defs.action_fields: an action event always carries `task`, `thread` and `thread_type`, null when none applies
+		// (the frozen fixture trials have them on every action event; W4.1 keeps every field).
+		if (ACTION_KINDS.has(ev.kind)) for (const f of ACTION_FIELD_NAMES) if ((full as { [k: string]: unknown })[f] === undefined) (full as { [k: string]: unknown })[f] = null;
 		this.events.push(full as unknown as Schema2Event);
 		if (this.opts.logPath !== undefined) {
 			if (!this.dirMade) {
@@ -354,7 +364,7 @@ export function trialLimits(rt: Pick<ForumRuntime, "registry" | "rulebook" | "o"
 /** The resolved rulebook as the trace writes it ($defs.rulebook): the loaded version's (else the legacy view), limits effective. */
 export function traceRulebook(rt: ForumRuntime): TraceRulebook {
 	const rb = rt.registry?.rulebook ?? rt.rulebookView;
-	return { name: rb.name, limits: trialLimits(rt), forum: rb.forum, thread_types: rb.thread_types, norms: rb.norms };
+	return { name: rb.name, description: rb.description, limits: trialLimits(rt), forum: rb.forum, thread_types: rb.thread_types, norms: rb.norms };
 }
 
 /** TR-1: the first event of a forum trial; at trial start, `rt.trace.emit(trialStartedEvent(rt))`. */
