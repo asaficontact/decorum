@@ -740,3 +740,182 @@ def test_w4_21_context_metadata_reads_schema_2_and_schema_1():
     assert m["tasks"] == len(s2["plan"]["tasks"]) and m["requests"] == s2["requests"]
     s1 = {"mode": "single", "rulebook": {"name": "base-0"}, "end_reason": "authority_done", "agents": [{"name": "authority", "role": "authority"}]}
     assert _context_metadata(s1)["workers"] == 0 and "schema_version" not in _context_metadata(s1)
+
+
+# ---------- agent/final.diff: the team's code change at trial end ----------
+
+
+def _git_repo(repo: Path) -> callable:
+    repo.mkdir()
+    g = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True, text=True).stdout
+    g("init", "-q")
+    (repo / ".gitignore").write_text("build/\n")
+    (repo / "a.py").write_text("one\n")
+    (repo / "gone.txt").write_text("bye\n")
+    g("add", "-A")
+    g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
+    return g
+
+
+@pytest.mark.skipif(shutil.which("git") is None or shutil.which("bash") is None, reason="needs git and bash")
+def test_final_diff_holds_commits_edits_untracked_and_binary_files_and_leaves_the_repo_untouched(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    g = _git_repo(repo)
+    base = g("rev-parse", "HEAD").strip()
+    (repo / "a.py").write_text("one\ntwo\n")
+    g("add", "a.py")
+    g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "auto commit")  # commit policy `commit`
+    (repo / "a.py").write_text("one\ntwo\nthree\n")  # a later, uncommitted edit
+    (repo / "new.py").write_text("print('new')\n")  # untracked
+    (repo / "blob.bin").write_bytes(bytes(range(256)))  # untracked binary
+    (repo / "gone.txt").unlink()
+    (repo / "build").mkdir()
+    (repo / "build" / "out.o").write_text("ignored\n")
+    status_before = g("status", "--porcelain")
+    objects_before = g("count-objects", "-v")
+    index_before = (repo / ".git" / "index").read_bytes()
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    monkeypatch.setattr(agent_module, "FINAL_DIFF", str(logs / "final.diff"))
+    monkeypatch.setattr(agent_module, "FINAL_DIFF_META", str(logs / "final_diff.json"))
+    forum = make(tmp_path / "trial", repo=str(repo))
+    subprocess.run(["bash", "-c", "set -o pipefail; " + forum._final_diff_command(base)], check=True, timeout=60)
+    diff = (logs / "final.diff").read_text()
+    assert "+three" in diff and "+two" in diff  # the committed and the uncommitted change, both against the base
+    assert "new.py" in diff and "blob.bin" in diff and "GIT binary patch" in diff
+    assert "deleted file mode" in diff and "gone.txt" in diff
+    assert "build/out.o" not in diff  # .gitignore respected
+    meta = json.loads((logs / "final_diff.json").read_text())
+    assert meta["base_sha"] == base and meta["head_sha"] == g("rev-parse", "HEAD").strip()
+    assert meta["truncated"] is False and meta["bytes"] == len(diff.encode()) and meta["files"] == 4
+    assert meta["gitlinks"] == 0 and meta["kernel"] == "ok"
+    # the repository is untouched: same status, same objects, same index
+    assert g("status", "--porcelain") == status_before
+    assert g("count-objects", "-v") == objects_before
+    assert (repo / ".git" / "index").read_bytes() == index_before
+    # the diff applies to the base
+    g("stash", "-u", "-q")
+    g("checkout", "-q", base)
+    g("apply", "--binary", str(logs / "final.diff"))
+    assert (repo / "a.py").read_text() == "one\ntwo\nthree\n" and (repo / "blob.bin").read_bytes() == bytes(range(256))
+
+
+@pytest.mark.skipif(shutil.which("git") is None or shutil.which("bash") is None, reason="needs git and bash")
+def test_final_diff_is_capped_and_says_so(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    g = _git_repo(repo)
+    base = g("rev-parse", "HEAD").strip()
+    (repo / "big.txt").write_text("x" * 5000 + "\n")
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    monkeypatch.setattr(agent_module, "FINAL_DIFF", str(logs / "final.diff"))
+    monkeypatch.setattr(agent_module, "FINAL_DIFF_META", str(logs / "final_diff.json"))
+    monkeypatch.setattr(agent_module, "FINAL_DIFF_MAX_BYTES", 1000)
+    forum = make(tmp_path / "trial", repo=str(repo))
+    subprocess.run(["bash", "-c", forum._final_diff_command(base)], check=True, timeout=60)
+    assert (logs / "final.diff").stat().st_size == 1000
+    meta = json.loads((logs / "final_diff.json").read_text())
+    assert meta["truncated"] is True and meta["bytes"] == 1000 and meta["max_bytes"] == 1000
+
+
+@pytest.mark.skipif(shutil.which("git") is None or shutil.which("bash") is None, reason="needs git and bash")
+def test_final_diff_applies_whatever_the_diff_config_and_counts_nested_repos(tmp_path, monkeypatch):
+    """Review findings: diff.noprefix / diff.relative in the repo config must not change the patch; a nested repository
+    is a gitlink (its content is not in the diff) and is counted; the kernel's end is recorded."""
+    repo = tmp_path / "repo"
+    g = _git_repo(repo)
+    base = g("rev-parse", "HEAD").strip()
+    g("config", "diff.noprefix", "true")
+    g("config", "diff.mnemonicPrefix", "true")
+    (repo / "a.py").write_text("one\nchanged\n")
+    (repo / "my file.txt").write_text("spaces\n")
+    nested = repo / "vendor"
+    nested.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=nested, check=True)
+    (nested / "x").write_text("x\n")
+    subprocess.run(["git", "add", "-A"], cwd=nested, check=True)
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "n"], cwd=nested, check=True)
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    monkeypatch.setattr(agent_module, "FINAL_DIFF", str(logs / "final.diff"))
+    monkeypatch.setattr(agent_module, "FINAL_DIFF_META", str(logs / "final_diff.json"))
+    forum = make(tmp_path / "trial", repo=str(repo))
+    subprocess.run(["bash", "-c", "set -o pipefail; " + forum._final_diff_command(base, "cancelled", 30)], check=True, timeout=60)
+    diff = (logs / "final.diff").read_text()
+    assert "diff --git a/a.py b/a.py" in diff and "my file.txt" in diff
+    meta = json.loads((logs / "final_diff.json").read_text())
+    assert meta["gitlinks"] == 1 and meta["files"] == 3 and meta["kernel"] == "cancelled"
+    shutil.rmtree(nested)
+    g("checkout", "-q", "--", ".")
+    g("clean", "-fdq")
+    g("apply", "--binary", "--exclude=vendor", str(logs / "final.diff"))
+    assert (repo / "a.py").read_text() == "one\nchanged\n" and (repo / "my file.txt").read_text() == "spaces\n"
+
+
+def test_the_final_diff_command_runs_under_a_timeout_inside_the_container(tmp_path):
+    forum = make(tmp_path)
+    cmd = forum._final_diff_command("a" * 40, "ok", 100)
+    assert cmd.startswith("if command -v timeout >/dev/null 2>&1; then timeout -k 5 100 bash -c ")
+
+
+class RunEnvironment:
+    """Answers rev-parse with a sha and records every command; the kernel command fails when `fail` is set."""
+
+    def __init__(self, fail: bool = False, base: str = "a" * 40):
+        self.commands: list[str] = []
+        self.fail, self.base = fail, base
+
+    async def exec(self, command, **kw):
+        self.commands.append(command)
+        if "rev-parse --verify -q HEAD" in command:
+            return SimpleNamespace(return_code=0, stdout=self.base + "\n", stderr="")
+        if self.fail and "main.ts run" in command:
+            return SimpleNamespace(return_code=1, stdout="", stderr="boom")
+        return SimpleNamespace(return_code=0, stdout="", stderr="")
+
+    def agent_process_env(self, env):
+        return env
+
+    async def upload_file(self, source, target):
+        pass
+
+
+@pytest.mark.parametrize("fail", [False, True], ids=["kernel-ok", "kernel-failed"])
+def test_run_records_the_final_diff_after_the_kernel_even_when_it_fails(tmp_path, fail):
+    forum = make(tmp_path)
+    env = RunEnvironment(fail=fail)
+    if fail:
+        with pytest.raises(Exception):
+            asyncio.run(forum.run("do it", env, SimpleNamespace(metadata=None)))
+    else:
+        asyncio.run(forum.run("do it", env, SimpleNamespace(metadata=None)))
+    kernel = next(i for i, c in enumerate(env.commands) if "main.ts run" in c)
+    base = next(i for i, c in enumerate(env.commands) if "rev-parse --verify -q HEAD" in c)
+    diff = [i for i, c in enumerate(env.commands) if "final.diff" in c and "main.ts run" not in c]
+    assert base < kernel and len(diff) == 1 and diff[0] > kernel
+    assert f"read-tree {'a' * 40}" in env.commands[diff[0]]
+    assert ("failed" if fail else "ok") in env.commands[diff[0]].split("max_bytes")[1]
+
+
+def test_a_cancelled_run_still_records_the_final_diff_with_a_short_budget(tmp_path):
+    forum = make(tmp_path)
+
+    class Cancelling(RunEnvironment):
+        async def exec(self, command, **kw):
+            if "main.ts run" in command:
+                self.commands.append(command)
+                raise asyncio.CancelledError
+            return await super().exec(command, **kw)
+
+    env = Cancelling()
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(forum.run("do it", env, SimpleNamespace(metadata=None)))
+    last = env.commands[-1]
+    assert "read-tree" in last and "timeout -k 5 30 " in last and "cancelled" in last
+
+
+def test_no_base_commit_means_no_final_diff_and_no_error(tmp_path):
+    forum = make(tmp_path)
+    env = RunEnvironment(base="")
+    asyncio.run(forum.run("do it", env, SimpleNamespace(metadata=None)))
+    assert not any("read-tree" in c for c in env.commands)
