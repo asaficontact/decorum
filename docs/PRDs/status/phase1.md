@@ -1,6 +1,6 @@
 # Phase 1 status
 
-Updated 2026-12-01 (evening). Tags pushed: `phase1-m0`, `phase1-m1`, `phase1-m3` (all merged to `main`). M4 tagged `phase1-m4` (Evolver E6 can start). Kernel RELOCKED at `phase1-m6a.1` (kernel_sha256 c468dc28…, lock commit 3bc4524; owner-approved, Evolver lead agreed, before any noise run): fix for limit-ended trials wrongly marked infra_invalid. Version hashes unchanged.
+Updated 2026-12-01 (evening). Tags pushed: `phase1-m0`, `phase1-m1`, `phase1-m3` (all merged to `main`). M4 tagged `phase1-m4` (Evolver E6 can start). Kernel RELOCKED at `phase1-m6a.2` (kernel_sha256 e577c38e…, lock commit 92159d5; owner-approved, Evolver lead agreed, before any noise run): K-2 fix, a model call idle 600 s or running past 900 s stops the trial as infra_invalid/model_api. Previous relock `phase1-m6a.1` (c468dc28…, 3bc4524) fixed K-1, limit-ended trials wrongly marked infra_invalid. Only `kernel_sha256` changed in the version manifests; rulebooks and rules unchanged.
 
 ## Milestones
 | Milestone | State | Tag |
@@ -26,7 +26,7 @@ Updated 2026-12-01 (evening). Tags pushed: `phase1-m0`, `phase1-m1`, `phase1-m3`
 - Capability cuts 6-8: none taken.
 
 ## Benchmarks (owner-approved, cap $50)
-- 2026-12-01: paid ansible-smoke reward 1 ($0.94). base-1 on the Oct hard-20 set: stopped by the Moonshot balance; 9 valid trials, 8 passed; 4 infra_invalid (model_api), 7 not started; $17.43 spent. Resume plan in the orchestrator notes; waits for the owner to recharge.
+- 2026-12-01 (final): base-1 on the Oct hard-20 set, all 20 graded: **14/18 valid passed (77.8%)**; 16/20 (80%) counting the 2 trials K-1 wrongly marked invalid (both reward 1; fixed in `phase1-m6a.1`). base-0 Oct 30: 12/16 graded (75%); on the 16 graded in both, 12 vs 12. Spend $35.87 of the $50 cap. Confounds: 9 trials ran an earlier M4 kernel; base-0 ran on Prime with different models/limits. Issues seen: K-2 no per-call model timeout (one 31-min hang; fixed in `phase1-m6a.2`); K-3 a task close doesn't wake dependent owners (by spec F-25; a rule-evolution target); R-1 `task.start: any` lets reviewers start early. Details: orchestrator notes `base1-hard20-results.md`.
 
 - 2026-12-01: pier-launch now loads the adapter of its own tree (PR #34); fixed the Evolver's Q-E6-3 old-runtime trap.
 
