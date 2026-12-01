@@ -33,6 +33,8 @@ import fcntl
 import hashlib
 import json
 import math
+import os
+import re
 import shutil
 import sys
 from collections.abc import Iterator
@@ -72,6 +74,7 @@ CONFIG_KEYS = {
 MAIN_RUN_KEYS = {"datasets": ("validation", "test"), "finalists": ("top_k", "validation_passes"),
                  "test": ("attempts", "arms", "optional_arms")}
 ISOLATION_LEVELS = ("container", "container_open_net", "host_user")
+RUN_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 
 
 class Exit(Exception):
@@ -92,20 +95,25 @@ class Decisions(Protocol):
     def select_parent(self, round_number: int) -> dict | None:
         """SEL-1 to SEL-6: `{parent, selection, s_snapshot}`; None when no flagged version has a never task."""
 
-    def stage0(self, cid: str, try_n: int, check: CheckResult) -> list[dict]:
-        """G0.1 to G0.9 on try `try_n`, given the host's gate run: findings `{id, code, message}` in G0 order."""
+    def stage0(self, cid: str, inputs: "Stage0Context") -> dict:
+        """G0.1 to G0.9 on one try: `{findings, size, repair, outcome}` (E2's `gates.Stage0Result`): findings
+        `{id, code, message, file, line, key}` in G0 order; `size` is `meta.size` (None when not measured);
+        `repair` gives the one repair turn; `outcome` is the `rejected:<code>` when the candidate is rejected."""
 
     def canary_plan(self, cid: str) -> dict:
-        """PRES-1: `{preservation_task, preservation_fallback, tasks, form}` (`meta.canary` without activation)."""
+        """PRES-1: `{preservation_task, preservation_fallback, tasks}` (`meta.canary` without form and
+        activation)."""
 
-    def canary(self, cid: str, result: EvalResult) -> tuple[str | None, dict]:
-        """G1.1 to G1.5: (outcome, or None to continue; the activation counts)."""
+    def canary(self, cid: str, result: EvalResult) -> dict:
+        """G1.1 to G1.5: `{outcome, findings, activation, form}` (E2's `gates.CanaryResult`); outcome None
+        continues."""
 
     def pick_sentinels(self, cid: str) -> tuple[list[str], list[str], int]:
         """SENT-1 to SENT-3: (treatment sentinels, always sentinels, the parent's new sentinel cursor)."""
 
-    def full(self, cid: str, full: EvalResult, sentinels: EvalResult) -> tuple[str | None, dict]:
-        """G2.2 to G2.6: (outcome or None; `meta.sentinel`, whose `trigger` starts the parent re-run)."""
+    def full(self, cid: str, full: EvalResult, sentinels: EvalResult) -> dict:
+        """G2.2 to G2.6: `{outcome, sentinel}`: outcome None continues; `sentinel` is `meta.sentinel`, whose
+        `trigger` starts the parent re-run."""
 
     def parent_rerun(self, cid: str, result: EvalResult) -> str | None:
         """G2.7: an outcome, or None to continue."""
@@ -121,6 +129,25 @@ class Decisions(Protocol):
 
     def score(self, cid: str) -> str:
         """SC-2, as `status` prints it."""
+
+
+@dataclass(frozen=True)
+class Stage0Context:
+    """What one stage 0 try has to look at (the fields of E2's `gates.Stage0Inputs` that only the host knows).
+    `proposal` and `plan` are the bytes of `proposal.md` and `check_plan.json` (None when absent);
+    `changed_paths` is the workspace's change set under `repo/`, relative to it, tracked and untracked (None
+    when its baseline is gone); `gate` is the host's full `check.sh` run (EA-54)."""
+
+    try_number: int
+    child_name: str
+    proposal: bytes | None
+    plan: bytes | None
+    changed_paths: list[str] | None
+    parent_dir: Path
+    child_dir: Path
+    parent_sha256: str
+    child_sha256: str
+    gate: CheckResult
 
 
 class Proposer(Protocol):
@@ -309,10 +336,10 @@ def _check_kernel(ctx: Ctx) -> None:
         raise Exit(ENV, "the kernel hash differs from the run's or from kernel.lock: a relock voids the run (EA-13)")
 
 
-def _check_paid(ctx: Ctx, cid: str, *, in_round: bool) -> None:
-    """EA-13, before a paid state: the kernel, the archived versions the state runs, no `STOP` file, no hold
-    that blocks it (EA-46). A `STOP` file found inside a round pauses before the paid state and leaves the round
-    resumable; between rounds it is a stop (EA-27)."""
+def _check_paid(ctx: Ctx, cid: str) -> None:
+    """EA-13, before a paid state (or a noise call): the kernel, the archived versions the state runs, no `STOP`
+    file, no hold that blocks it (EA-46). A `STOP` file found here pauses before the paid call and leaves the
+    round or the noise run resumable; only between rounds is it a stop (EA-27)."""
     _check_kernel(ctx)
     meta = ctx.archive.get(cid)
     for owner in filter(None, (cid, meta["parent"])):
@@ -320,23 +347,26 @@ def _check_paid(ctx: Ctx, cid: str, *, in_round: bool) -> None:
         if recorded and hashes.hash_version(ctx.archive.version_dir(owner)) != recorded:
             raise Exit(ENV, f"the archived version of {owner} changed after it was recorded (EA-13)")
     if (ctx.run_dir / "STOP").exists():
-        if in_round:
-            ctx.log.event("paused", candidate=cid, state=meta["stage"], reason="stop_file")
-            raise Exit(OK, f"STOP file: paused before a paid state of {cid}; remove it to finish the round")
-        _stop(ctx, "stop_file")
-        raise Exit(OK)
+        ctx.log.event("paused", candidate=cid, state=meta["stage"], reason="stop_file")
+        raise Exit(OK, f"STOP file: paused before a paid call of {cid}; remove it to go on")
     hold = ctx.state()["hold"]
     if hold is not None and hold["reason"] == "model_changed":
         raise Exit(HOLD, f"paused by the hold model_changed ({hold['detail']}); clear it with release-hold")
 
 
 def _startup(ctx: Ctx) -> None:
-    """EA-14, EA-15: a candidate folder without `meta.json` is a crash in `select` and becomes
-    `void:interrupted`; then the flagged list and the in-progress candidate must agree with `state.json`."""
+    """EA-14, EA-15: a crash in `select` (a candidate folder without `meta.json`, or `state.current` naming a
+    folder that was never created) becomes `void:interrupted`, and its id is not reused; then the flagged list
+    and the in-progress candidate must agree with `state.json`."""
+    current = ctx.state()["current"]
+    if current and not (ctx.archive.candidates_dir / current).is_dir():
+        (ctx.archive.candidates_dir / current).mkdir(parents=True)  # killed between state.json and the folder
     for cid in ctx.archive.meta_less_ids():
+        # the round of a crash in select is the one state.json counted with it; another orphan's is unknown
+        rnd = ctx.state()["round"] if cid == current else None
         _end(ctx, cid, "void:interrupted", "select", "The host stopped in select before meta.json was written.",
-             meta=_new_meta(cid, version_name=_version_name(ctx, cid), round=int(cid[1:]), stage="done",
-                            status="void", outcome="void:interrupted"))
+             meta=_new_meta(cid, version_name=_version_name(ctx, cid), round=rnd, stage="done", status="void",
+                            outcome="void:interrupted"))
         if ctx.state()["current"] == cid:
             ctx.archive.update_state(current=None)
     st = ctx.state()
@@ -382,14 +412,14 @@ def _final(ctx: Ctx, cid: str, spec: CallSpec, resume_stopped: bool) -> EvalResu
     return None
 
 
-def _evaluate_state(ctx: Ctx, cid: str, specs: list[CallSpec], *, in_round: bool = True,
+def _evaluate_state(ctx: Ctx, cid: str, specs: list[CallSpec], *,
                     resume_stopped: bool = False) -> list[EvalResult] | None:
     """Run the calls of one paid state (one, or the two of a stage 2 window) and charge them. Calls that already
     ended are read, not repeated. Returns None when the state is not admitted (EA-22)."""
     results: list[EvalResult | None] = [_final(ctx, cid, s, resume_stopped) for s in specs]
     todo = [i for i, r in enumerate(results) if r is None]
     if todo:
-        _check_paid(ctx, cid, in_round=in_round)
+        _check_paid(ctx, cid)
         own = sum(_entry_usd(ctx, cid, specs[i]) for i in todo)
         bucket = specs[todo[0]].bucket
         left = admit(ctx, bucket, sum(_planned(ctx, specs[i]) for i in todo), own)
@@ -402,9 +432,8 @@ def _evaluate_state(ctx: Ctx, cid: str, specs: list[CallSpec], *, in_round: bool
             requests.append(_request(ctx, cid, specs[i], cap))
         for i, result in zip(todo, _launch(ctx, cid, requests)):
             results[i] = result
-    for result in results:
-        if result.results is not None and result.problem is None:
-            _charge_results(ctx, cid, result.request, result.results, final=True)
+    for spec, result in zip(specs, results):
+        _charge_call(ctx, cid, spec, result)
     for result in results:
         if result.status in ("env_error", "unlocked"):
             raise Exit(ENV, f"{_rel(ctx, result.request.out)}: evaluate.sh "
@@ -416,7 +445,7 @@ def _launch(ctx: Ctx, cid: str, requests: list[EvalRequest]) -> list[EvalResult]
     """Start the calls (two together in one window, EA-29), then give each crashed call one `--resume` call
     (EA-17). A call that fails again is infra-broken; its status stays `crash`."""
     def progress(req: EvalRequest, results: dict) -> None:
-        _charge_results(ctx, cid, req, results, final=False)
+        _charge_trials(ctx, cid, req, _trials_of(results), results["backend"], final=False)
 
     if len(requests) == 2:
         results = list(ctx.backend.evaluate_pair(requests[0], requests[1], on_progress=progress))
@@ -460,14 +489,44 @@ def _entry_usd(ctx: Ctx, cid: str, spec: CallSpec) -> float:
     return sum(e["usd"] for e in ctx.archive.spend()["entries"] if e["id"] == entry_id)
 
 
-def _charge_results(ctx: Ctx, cid: str, req: EvalRequest, results: dict, *, final: bool) -> None:
+def _charge_call(ctx: Ctx, cid: str, spec: CallSpec, result: EvalResult) -> None:
+    """The final ledger entry of a call. Results the loop refuses to use (another hash, a broken schema) still
+    show money spent: their trials are charged as they read, the fallback for a cost that cannot be read; a
+    `results.json` that cannot be read at all is charged the call's planned trials at the fallback (EA-25). A
+    call that left no `results.json` launched nothing (`contracts/cli.md` 5.3)."""
+    path = result.request.out / "results.json"
+    shown = result.results
+    if shown is None and path.exists():
+        try:
+            shown = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            shown = {}
+    if shown is None:
+        return
+    trials = _trials_of(shown)
+    if trials is None:
+        trials = [{"cost_usd": None}] * _planned(ctx, spec)
+    _charge_trials(ctx, cid, result.request, trials, shown.get("backend"), final=True)
+
+
+def _trials_of(results: object) -> list[dict] | None:
+    """The trial entries a `results.json` shows, read leniently; None when it shows none it can be read for."""
+    attempts = results.get("attempts") if isinstance(results, dict) else None
+    if not isinstance(attempts, list):
+        return None
+    return [t for e in attempts if isinstance(e, dict) for t in e.get("trials") or [] if isinstance(t, dict)]
+
+
+def _charge_trials(ctx: Ctx, cid: str, req: EvalRequest, trials: list[dict], label: str | None, *,
+                   final: bool) -> None:
     """EA-18, EA-20, EA-24: the call's ledger entry `<candidate>:<bucket>:<n>`, rewritten in place as its
     `results.json` grows; a trial with no cost on a backend other than faux is charged the fallback."""
-    trials = [t for entry in results["attempts"] for t in entry["trials"]]
     if not trials:
         return
     fallback = ctx.config["eval"]["fallback_trial_cost_usd"]
-    costs = [trial_cost(t, results["backend"], fallback) for t in trials]
+    readable = [t["cost_usd"] if isinstance(t.get("cost_usd"), (int, float)) and not isinstance(t["cost_usd"], bool)
+                else None for t in trials]
+    costs = [trial_cost({"cost_usd": usd}, label, fallback) for usd in readable]
     estimated = sum(source == "estimate" for _, source in costs)
     entry = {"id": _entry_id(cid, req.bucket, call_number(req.out)), "bucket": req.bucket, "candidate": cid,
              "usd": sum(usd for usd, _ in costs), "source": "estimate" if estimated == len(trials) else "results",
@@ -563,7 +622,27 @@ def _build_workspace(ctx: Ctx, cid: str) -> Path | None:
         shutil.copy2(ctx.run_dir / "history.md", ws / "evidence" / "history.md")
     if ctx.backend.new_version(meta["parent_version_name"], meta["version_name"], versions, ws / "repo") != 0:
         return None
+    write_json_atomic(_baseline_path(ctx, cid), _tree_digest(ws / "repo"))
     return ws
+
+
+def _baseline_path(ctx: Ctx, cid: str) -> Path:
+    """The workspace's baseline before the session: E1's stand-in for E4's one-commit repository (EA-47 step 5,
+    `meta.proposer.baseline_commit`), a map of every file under `repo/` to its SHA-256."""
+    return _proposer_dir(ctx, cid) / "workspace-baseline.json"
+
+
+def _tree_digest(root: Path) -> dict[str, str]:
+    return {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def _changed_paths(ctx: Ctx, cid: str, ws: Path) -> list[str] | None:
+    """Paths under `repo/` added, changed or deleted since the baseline (EA-32 e), or None without one."""
+    if not _baseline_path(ctx, cid).exists():
+        return None
+    before, after = read_json(_baseline_path(ctx, cid)), _tree_digest(ws / "repo")
+    return sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p))
 
 
 def _ensure_workspace(ctx: Ctx, cid: str) -> Path:
@@ -661,35 +740,37 @@ def _finish_session(ctx: Ctx, cid: str, turn: int, ws: Path, result: dict) -> No
 
 
 # ------------------------------------------------------------------------------------------------ states
-def _st_select(ctx: Ctx, cid: str, resumed: bool) -> str:
+def _st_select(ctx: Ctx, cid: str) -> str:
     return "propose"  # meta.json, the marker, exists
 
 
-def _st_propose(ctx: Ctx, cid: str, resumed: bool) -> str:
+def _st_propose(ctx: Ctx, cid: str) -> str:
+    """The session writes its log first; so a log without `result-1.json` is a session the host lost (crash
+    table: `void:interrupted`, charged as EA-23 says), while a pause before the session left no log and simply
+    re-enters `propose`."""
     log = _proposer_dir(ctx, cid) / "session-1.jsonl"
     if (_proposer_dir(ctx, cid) / "result-1.json").exists():
         return "stage0"
-    if resumed:  # crash table: the session cannot be trusted or resumed
+    if log.exists():
         _charge_session(ctx, cid, 1, ctx.proposer.parse_cost(log))
         return _end(ctx, cid, "void:interrupted", "propose", "The host stopped during the proposer session.")
-    _check_paid(ctx, cid, in_round=True)
+    _check_paid(ctx, cid)
     if admit(ctx, "proposer", 0) is None:
         return _void_budget(ctx, cid, "propose")
     ws = _build_workspace(ctx, cid)
     if ws is None:
         return _end(ctx, cid, "void:workspace_failed", "propose", "new_version.sh failed; the run stops (exit 2).")
-    result = ctx.proposer.run(ws, _context(ctx, cid), log)
-    ctx.log.event("session", candidate=cid, state="propose", log=_rel(ctx, log), exit_code=result["exit_code"],
-                  timed_out=result["timed_out"], launch_failed=result["launch_failed"])
+    result = _run_turn(ctx, cid, 1, lambda: ctx.proposer.run(ws, _context(ctx, cid), log))
     if result["launch_failed"]:
         return _end(ctx, cid, "void:proposer_failed", "propose", "The proposer session did not start.")
     _finish_session(ctx, cid, 1, ws, result)
     return "stage0"
 
 
-def _st_stage0(ctx: Ctx, cid: str, resumed: bool) -> str:
-    """G0.1 to G0.9. The host runs the full gate on its own copy of the child, with the parent beside it (EA-54).
-    Free and deterministic, so a resumed `stage0` simply runs its try again."""
+def _st_stage0(ctx: Ctx, cid: str) -> str:
+    """G0.1 to G0.9. The host runs the full gate on its own copy of the child, with the parent beside it (EA-54),
+    and hands the try to the `stage0` decision. Free and deterministic, so a resumed `stage0` runs its try
+    again."""
     meta = ctx.archive.get(cid)
     try_n = 2 if (_proposer_dir(ctx, cid) / "result-2.json").exists() else 1
     host_try = ctx.archive.host_dir / cid / "stage0" / f"try-{try_n}"
@@ -703,26 +784,45 @@ def _st_stage0(ctx: Ctx, cid: str, resumed: bool) -> str:
             break
     else:
         raise Exit(ENV, f"{cid}: check.sh exited 2 twice")
-    findings = ctx.decisions.stage0(cid, try_n, check)
+    ws = _ensure_workspace(ctx, cid)
+    candidate = ctx.archive.candidates_dir / cid
+    result = ctx.decisions.stage0(cid, Stage0Context(
+        try_number=try_n, child_name=meta["version_name"], proposal=_read_bytes(candidate / "proposal.md"),
+        plan=_read_bytes(candidate / "check_plan.json"), changed_paths=_changed_paths(ctx, cid, ws),
+        parent_dir=ctx.archive.version_dir(meta["parent"]), child_dir=ctx.archive.version_dir(cid),
+        parent_sha256=ctx.archive.get(meta["parent"])["version_sha256"], child_sha256=meta["version_sha256"],
+        gate=check))
+    findings = result["findings"]
     records = check.records + [{"step": f["id"], "status": "fail", "code": f["code"], "message": f["message"],
-                                "file": None, "line": None, "key": None, "seconds": 0} for f in findings]
+                                "file": f.get("file"), "line": f.get("line"), "key": f.get("key"), "seconds": 0}
+                               for f in findings]
+    if result["size"] is not None:
+        ctx.archive.update(cid, size=result["size"])
     ctx.backend.fault_point("stage0:before_marker")
-    write_json_atomic(ctx.archive.candidates_dir / cid / "stage0" / "check-result.json", records)
+    write_json_atomic(candidate / "stage0" / "check-result.json", records)
     if not findings:
         return "canary"
-    if try_n == 1 and findings[0]["code"] != "no_change":
+    if result["repair"]:
         return "repair"
-    return _end(ctx, cid, f"rejected:{findings[0]['code']}", "stage0",
-                f"Stage 0 failed on try {try_n}: {', '.join(f['code'] for f in findings)}.", failed_checks=findings)
+    return _end(ctx, cid, result["outcome"], "stage0",
+                f"Stage 0 failed on try {try_n}: {', '.join(f['code'] for f in findings)}.",
+                failed_checks=[{k: f[k] for k in ("id", "code", "message")} for f in findings])
 
 
-def _st_repair(ctx: Ctx, cid: str, resumed: bool) -> str:
+def _read_bytes(path: Path) -> bytes | None:
+    return path.read_bytes() if path.is_file() else None
+
+
+def _st_repair(ctx: Ctx, cid: str) -> str:
+    """The repair turn (EP-35). As in `propose`, its log is written first: a log without `result-2.json` is a
+    turn the host lost (crash table: it counts as used; charge, snapshot what is on disk, run try 2); a pause
+    before the turn left no log and re-enters `repair`."""
     meta = ctx.archive.get(cid)
     log = _proposer_dir(ctx, cid) / "session-2.jsonl"
     if (_proposer_dir(ctx, cid) / "result-2.json").exists():
         return "stage0"
     ws = _ensure_workspace(ctx, cid)
-    if resumed:  # crash table: the repair turn counts as used; charge, snapshot what is on disk, run try 2
+    if log.exists():
         now = utc_now()
         cost = ctx.proposer.parse_cost(log)
         result = {"session_id": meta["proposer"]["session_id"], "model": meta["proposer"]["model"],
@@ -730,21 +830,34 @@ def _st_repair(ctx: Ctx, cid: str, resumed: bool) -> str:
                   "launch_failed": False, "isolation_level": meta["isolation_level"],
                   "cost_usd": cost[0] if cost else None, "cost_source": cost[1] if cost else None}
     else:
-        _check_paid(ctx, cid, in_round=True)
+        _check_paid(ctx, cid)
         if admit(ctx, "repair", 0) is None:
             return _void_budget(ctx, cid, "repair")
         check_result = ws / "out" / "check-result.json"
         shutil.copy2(ctx.archive.candidates_dir / cid / "stage0" / "check-result.json", check_result)
-        result = ctx.proposer.repair(ws, _context(ctx, cid), log, meta["proposer"]["session_id"], check_result)
-        ctx.log.event("session", candidate=cid, state="repair", log=_rel(ctx, log), exit_code=result["exit_code"],
-                      timed_out=result["timed_out"], launch_failed=result["launch_failed"])
+        result = _run_turn(ctx, cid, 2, lambda: ctx.proposer.repair(ws, _context(ctx, cid), log,
+                                                                   meta["proposer"]["session_id"], check_result))
         if result["launch_failed"]:
             return _end(ctx, cid, "void:proposer_failed", "repair", "The repair turn did not start.")
     _finish_session(ctx, cid, 2, ws, result)
     return "stage0"
 
 
-def _st_canary(ctx: Ctx, cid: str, resumed: bool) -> str:
+def _run_turn(ctx: Ctx, cid: str, turn: int, launch) -> dict:
+    """Run one proposer turn after writing its (empty) log, the mark that the session started. A launch failure
+    (EA-32 h) is charged only when its log holds a cost; otherwise nothing was spent and nothing is recorded."""
+    log = _proposer_dir(ctx, cid) / f"session-{turn}.jsonl"
+    write_text_atomic(log, "")
+    result = launch()
+    state = "propose" if turn == 1 else "repair"
+    ctx.log.event("session", candidate=cid, state=state, log=_rel(ctx, log), exit_code=result["exit_code"],
+                  timed_out=result["timed_out"], launch_failed=result["launch_failed"])
+    if result["launch_failed"] and (cost := ctx.proposer.parse_cost(log)) is not None:
+        _charge_session(ctx, cid, turn, cost)
+    return result
+
+
+def _st_canary(ctx: Ctx, cid: str) -> str:
     plan = ctx.decisions.canary_plan(cid)
     spec = CallSpec("canary", 1, cid, tuple(plan["tasks"]), ctx.config["eval"]["concurrency_small"], None)
     results = _evaluate_state(ctx, cid, [spec])
@@ -753,19 +866,22 @@ def _st_canary(ctx: Ctx, cid: str, resumed: bool) -> str:
     _collect(ctx, cid, results[0], "canary")
     if results[0].status == "max_cost":
         return _void_budget(ctx, cid, "canary")
-    outcome, activation = ctx.decisions.canary(cid, results[0])
+    gate = ctx.decisions.canary(cid, results[0])
     ctx.backend.fault_point("canary:before_marker")
-    ctx.archive.update(cid, canary={**plan, "activation": activation})
+    ctx.archive.update(cid, canary={**plan, "form": gate["form"], "activation": gate["activation"]})
     ctx.archive.write_history()
-    return _end(ctx, cid, outcome, "canary", f"Canary: {outcome}.") if outcome else "full"
+    if gate["outcome"] is None:
+        return "full"
+    return _end(ctx, cid, gate["outcome"], "canary", f"Canary: {gate['outcome']}.",
+                failed_checks=[{k: f[k] for k in ("id", "code", "message")} for f in gate["findings"]])
 
 
-def _st_full(ctx: Ctx, cid: str, resumed: bool) -> str:
+def _st_full(ctx: Ctx, cid: str) -> str:
     """G2.1 to G2.6: the sentinels, the cursor and `full_passes_started` are written in one atomic write before
     either call starts, and reused on resume (EA-45); then the full pass and the parent sentinels in one window."""
     cfg, meta, st = ctx.config, ctx.archive.get(cid), ctx.state()
     if not st["full_start"] or st["full_start"]["candidate"] != cid:
-        _check_paid(ctx, cid, in_round=True)
+        _check_paid(ctx, cid)
         sentinels = cfg["gates"]["sentinels_treatment"] + cfg["gates"]["sentinels_always"]
         if admit(ctx, "full", len(ctx.dataset["tasks"]) + sentinels) is None:
             return _void_budget(ctx, cid, "full")
@@ -789,16 +905,16 @@ def _st_full(ctx: Ctx, cid: str, resumed: bool) -> str:
     _collect(ctx, meta["parent"], sentinels, "sentinel", for_candidate=cid, sentinel_kinds=kinds)
     if "max_cost" in (full.status, sentinels.status):
         return _void_budget(ctx, cid, "full")
-    outcome, block = ctx.decisions.full(cid, full, sentinels)
+    gate = ctx.decisions.full(cid, full, sentinels)
     ctx.backend.fault_point("full:before_marker")
-    ctx.archive.update(cid, sentinel=block)
+    ctx.archive.update(cid, sentinel=gate["sentinel"])
     ctx.archive.write_history()
-    if outcome:
-        return _end(ctx, cid, outcome, "full", f"Stage 2: {outcome}.")
-    return "parent_rerun" if block["trigger"] else "confirm"
+    if gate["outcome"]:
+        return _end(ctx, cid, gate["outcome"], "full", f"Stage 2: {gate['outcome']}.")
+    return "parent_rerun" if gate["sentinel"]["trigger"] else "confirm"
 
 
-def _st_parent_rerun(ctx: Ctx, cid: str, resumed: bool) -> str:
+def _st_parent_rerun(ctx: Ctx, cid: str) -> str:
     """G2.7: the drift hold is set and the parent re-run in full; its attempts are the parent's (EA-6)."""
     meta = ctx.archive.get(cid)
     set_hold(ctx, "sentinel_drift", f"drift trigger {meta['sentinel']['trigger']} in the round of {cid} "
@@ -818,7 +934,7 @@ def _st_parent_rerun(ctx: Ctx, cid: str, resumed: bool) -> str:
     return _end(ctx, cid, outcome, "parent_rerun", f"Parent re-run: {outcome}.") if outcome else "confirm"
 
 
-def _st_confirm(ctx: Ctx, cid: str, resumed: bool) -> str:
+def _st_confirm(ctx: Ctx, cid: str) -> str:
     """G3.1 to G3.3: `meta.confirm` is written before any call and is the task list on resume; a retry call for
     trials still unscored writes `retry_tasks` before it starts (EA-45)."""
     meta = ctx.archive.get(cid)
@@ -849,7 +965,7 @@ def _st_confirm(ctx: Ctx, cid: str, resumed: bool) -> str:
     return "decide"
 
 
-def _st_decide(ctx: Ctx, cid: str, resumed: bool) -> str:
+def _st_decide(ctx: Ctx, cid: str) -> str:
     """ACC-1 to ACC-4. A `decision.json` already written is kept (crash table)."""
     if ctx.archive.decision(cid) is None:
         fields = ctx.decisions.decide(cid)
@@ -859,7 +975,7 @@ def _st_decide(ctx: Ctx, cid: str, resumed: bool) -> str:
     return "fresh" if flagged and ctx.config["run"]["kind"] != "setup" else "record"
 
 
-def _st_fresh(ctx: Ctx, cid: str, resumed: bool) -> str:
+def _st_fresh(ctx: Ctx, cid: str) -> str:
     _fresh_pass(ctx, cid, retry=False)
     return "record"
 
@@ -895,7 +1011,7 @@ def _fresh_pass(ctx: Ctx, cid: str, *, retry: bool) -> None:
         _stop(ctx, "budget")
 
 
-def _st_record(ctx: Ctx, cid: str, resumed: bool) -> str:
+def _st_record(ctx: Ctx, cid: str) -> str:
     """Set the status from the decision, rebuild the evidence, remove the workspace. Nothing is promoted
     (02 section 10); filing hook requests (EA-44) arrives with E4."""
     outcome = ctx.archive.decision(cid)["outcome"]
@@ -912,10 +1028,10 @@ HANDLERS = {"select": _st_select, "propose": _st_propose, "stage0": _st_stage0, 
             "decide": _st_decide, "fresh": _st_fresh, "record": _st_record}
 
 
-def run_candidate(ctx: Ctx, cid: str, resumed: bool) -> None:
+def run_candidate(ctx: Ctx, cid: str) -> None:
     """Drive one candidate from its `meta.stage` to `done` (EA-14). Each handler writes its files with its marker
-    last and returns the next state; `stage` is advanced after it. `resumed` is true for the first state
-    re-entered after a restart, which the crash table of 02 section 4 treats specially."""
+    last and returns the next state; `stage` is advanced after it. A handler re-entered after a restart finds
+    its own files and applies the crash table of 02 section 4."""
     while True:
         stage = ctx.archive.get(cid)["stage"]
         if stage == "done":
@@ -924,9 +1040,8 @@ def run_candidate(ctx: Ctx, cid: str, resumed: bool) -> None:
         if stage in BEFORE_DECIDE and ctx.archive.decision(cid) is not None:
             following = "record"  # an early end whose advance was lost in a crash
         else:
-            following = HANDLERS[stage](ctx, cid, resumed)
+            following = HANDLERS[stage](ctx, cid)
             ctx.backend.fault_point(f"{stage}:after_marker")
-        resumed = False
         ctx.archive.advance(cid, following)
         ctx.log.event("transition", candidate=cid, state=stage, to=following)
         ctx.log.say(f"r{ctx.archive.get(cid)['round']} {cid} {stage} -> {following}")
@@ -961,14 +1076,13 @@ def run_rounds(ctx: Ctx, limit: int | None) -> int:
     if st["stop"] and st["stop"]["reason"] == "budget" and st["current"] is None and _round_admission(ctx):
         ctx.archive.update_state(stop=None)
         ctx.log.event("stop_cleared", reason="budget")
-    started, resumed = 0, True
+    started = 0
     while True:
         current = ctx.state()["current"]
         if current:
-            run_candidate(ctx, current, resumed)
+            run_candidate(ctx, current)
             if ctx.archive.decision(current)["outcome"] == "void:workspace_failed":
                 raise Exit(ENV, f"{current}: new_version.sh failed (void:workspace_failed)")
-        resumed = False
         st = ctx.state()
         if st["stop"]:
             return _stop_exit(st["stop"]["reason"])
@@ -982,8 +1096,8 @@ def run_rounds(ctx: Ctx, limit: int | None) -> int:
             return _stop_exit(reason)
         for pending in st["fresh_pending"]:  # EA-51: each pending fresh pass is retried once before SELECT
             _fresh_pass(ctx, pending, retry=True)
-        if ctx.state()["stop"]:
-            continue
+        if ctx.state()["stop"] or ctx.state()["hold"]:
+            continue  # a retry stopped the run, or set a hold (EA-46): the top of the loop exits
         selection = ctx.decisions.select_parent(st["round"] + 1)
         if selection is None:
             _stop(ctx, "no_never_tasks")
@@ -999,7 +1113,7 @@ def run_noise(ctx: Ctx) -> None:
     cfg = ctx.config
     for n in range(1, cfg["noise"]["passes"] + 1):
         spec = CallSpec("noise", n, "c000", None, cfg["eval"]["concurrency_full"], cfg["eval"]["abort_after_invalid"])
-        results = _evaluate_state(ctx, "c000", [spec], in_round=False, resume_stopped=True)
+        results = _evaluate_state(ctx, "c000", [spec], resume_stopped=True)
         if results is None:
             _stop(ctx, "budget")
             raise Exit(CAP, f"noise call {n} is not admitted (EA-22)")
@@ -1026,10 +1140,12 @@ def run_noise(ctx: Ctx) -> None:
 
 # --------------------------------------------------------------------------------------------- set-up
 def _run_dir(arg: str) -> Path:
-    """`--run`: an id under this checkout's `decorum/evolver/runs/`, or a path `<tree>/decorum/evolver/runs/<id>`."""
+    """`--run`: an id under this checkout's `decorum/evolver/runs/`, or a path `<tree>/decorum/evolver/runs/<id>`;
+    the id matches `RUN_ID`."""
     path = Path(arg).expanduser().resolve() if "/" in arg else EVOLVER / "runs" / arg
-    if [p.name for p in path.parents[:3]] != ["runs", "evolver", "decorum"]:
-        raise Exit(ENV, f"--run {arg}: a run folder is <tree>/decorum/evolver/runs/<id>")
+    if [p.name for p in path.parents[:3]] != ["runs", "evolver", "decorum"] or not RUN_ID.fullmatch(path.name):
+        raise Exit(ENV, f"--run {arg}: a run folder is <tree>/decorum/evolver/runs/<id>, <id> matching "
+                        f"{RUN_ID.pattern}")
     return path
 
 
@@ -1080,21 +1196,27 @@ def _require_fakes(cfg: dict) -> None:
                         "E5, the real proposer in E4)")
 
 
-def _make_context(run_dir: Path, archive: Archive) -> Ctx:
-    """The run's backend, proposer and decisions. In E1 only the fakes exist (06 E1); the scenario file is named
-    by `DECORUM_FAKE_SCENARIO`."""
+def _make_context(run_dir: Path, archive: Archive, *, read_only: bool = False) -> Ctx:
+    """The run's backend, proposer and decisions. In E1 only the fakes exist (06 E1), so `loop.fake` is imported
+    here and only here (02 section 3). The scenario file is named by `DECORUM_FAKE_SCENARIO`; a command that
+    writes logs its SHA-256, so a resume on a changed scenario is visible. `read_only` (`status`) needs no
+    scenario."""
     cfg, st = archive.config(), archive.state()
     _require_fakes(cfg)
     from loop.fake.backend import FakeBackend
     from loop.fake.proposer import FakeProposer
-    from loop.fake.scenario import Scenario
+    from loop.fake.scenario import SCENARIO_ENV, Scenario
     from loop.fake.scripted import ScriptedDecisions
 
-    try:
-        scenario = Scenario.from_env()
-    except LookupError as e:
-        raise Exit(ENV, str(e)) from e
     log = Log(archive)
+    if read_only:
+        scenario = Scenario()
+    else:
+        try:
+            scenario = Scenario.from_env()
+        except LookupError as e:
+            raise Exit(ENV, str(e)) from e
+        log.event("scenario", path=os.environ[SCENARIO_ENV], sha256=_sha256(Path(os.environ[SCENARIO_ENV])))
     backend = FakeBackend(scenario, run_dir, kernel_sha256=st["kernel_sha256"], harness_commit=st["harness_commit"],
                           retry_infra=cfg["eval"]["retry_infra"], concurrency_total=cfg["eval"]["concurrency_total"],
                           lock_path=cfg["eval"]["lock_path"])
@@ -1147,8 +1269,6 @@ def cmd_init(args: argparse.Namespace) -> int:
     `c000`; last the dry-run pre-flight (EA-53). On any failure nothing is left behind."""
     run_dir = _run_dir(args.run)
     tree = _tree(run_dir)
-    if run_dir.exists():
-        raise Exit(ENV, f"{run_dir} exists")
     config_path = Path(args.config) if args.config else DEFAULT_CONFIG
     raw = config_path.read_bytes()
     cfg = yaml.safe_load(raw)
@@ -1185,6 +1305,10 @@ def cmd_init(args: argparse.Namespace) -> int:
     if not base.is_dir():
         raise Exit(ENV, f"{base} is missing")
     try:
+        run_dir.mkdir(parents=True)  # exclusive: of two inits on one id, the second stops here
+    except FileExistsError as e:
+        raise Exit(ENV, f"{run_dir} exists") from e
+    try:  # from here on the folder is this call's own: on any failure it is removed
         _create_run(run_dir, raw, cfg, lock, dataset, commit, base, reserved_final_usd(cfg, *sizes))
         archive = Archive(run_dir)
         ctx = _make_context(run_dir, archive)
@@ -1203,7 +1327,7 @@ def cmd_init(args: argparse.Namespace) -> int:
 
 def _create_run(run_dir: Path, raw: bytes, cfg: dict, lock: dict, dataset: dict, commit: str, base: Path,
                 reserved: float) -> None:
-    (run_dir / "host").mkdir(parents=True)
+    (run_dir / "host").mkdir()
     (run_dir / "config.yaml").write_bytes(raw)
     (run_dir / "config.yaml").chmod(0o444)  # read-only after init; run refuses a changed copy by its hash
     archive = Archive(run_dir)
@@ -1252,9 +1376,12 @@ def cmd_run(args: argparse.Namespace) -> int:
         if st["hold"] and st["hold"]["reason"] == "noise_health":
             raise Exit(HOLD, f"paused by the hold noise_health: {st['hold']['detail']}")
         counts = read_json(classes)["counts"]
-        if counts["never"] < 2 or counts["always"] < 5:
-            raise Exit(ENV, f"no rounds: the noise run found {counts['never']} never-passed and {counts['always']} "
-                            "always-passed tasks (at least 2 and 5, 05 XP-13); the base is the result")
+        if not st["stop"] and (counts["never"] < 2 or counts["always"] < 5):
+            # 05 XP-13 remedy: no rounds; the base is the result. 02 section 5.2 has one stop reason for it.
+            ctx.log.say(f"no rounds: the noise run found {counts['never']} never-passed and {counts['always']} "
+                        "always-passed tasks (at least 2 and 5, 05 XP-13); the base is the result")
+            _stop(ctx, "no_never_tasks")
+            return OK
         ctx.archive.update_state(phase="rounds")
         return run_rounds(ctx, args.rounds)
 
@@ -1263,10 +1390,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     """EA-38."""
     archive = _existing_archive(args.run)
     st, spend, cfg = archive.state(), archive.spend(), archive.config()
-    from loop.fake.scenario import Scenario
-    from loop.fake.scripted import ScriptedDecisions
-
-    decisions = ScriptedDecisions(Scenario(), archive)
+    decisions = _make_context(archive.run_dir, archive, read_only=True).decisions
     current = st["current"] or "none"
     if st["current"] and (archive.candidates_dir / st["current"] / "meta.json").exists():
         current += f" ({archive.get(st['current'])['stage']})"

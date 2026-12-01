@@ -2,9 +2,10 @@
 (02 section 6.5; 04 section 13, EP-36, EP-37; 06 WE1.5).
 
 The six patches are folders under `patches/`: `files/` (overlaid on the child, relative to the version folder),
-`patch.yaml` (`base`: a patch applied first; `rulebook`: `forum` keys set in `rulebook.yaml`; `changes`: entries
-appended to the manifest's `changes`), and the two output files. `__TREATMENT_JSON__`, `__TREATMENT_1__` and
-`__REPO_1__` in any of them are replaced by the round's treatment tasks and the first one's repository.
+`patch.yaml` (`base`: a patch applied first; `rulebook`: `forum` keys set in `rulebook.yaml`; `changes`: the
+entries appended to the manifest's `changes`, replacing the base's when given), and the two output files.
+`__TREATMENT_JSON__`, `__TREATMENT_1__` and `__REPO_1__` in any of them are replaced by the round's treatment
+tasks and the first one's repository.
 
 Knobs (scenario `proposer.knobs`): `no_change`, `oversize` and `leak` select the patches `null`, `oversize` and
 `leaking`; `bad_plan`, `missing_heading`, `touch_outside`, `modify_evidence`, `fail_then_repair` (EP-36: `broken`,
@@ -108,16 +109,20 @@ def _child(ws: Path, context: dict) -> Path:
 
 
 def apply_patch(name: str, child: Path, out: Path, context: dict) -> None:
-    """Apply patch `name` (after its `base`) to the version folder `child`; write its two output files to `out`."""
-    _apply_changes(name, child, context)
+    """Apply patch `name` to the version folder `child` and write its two output files to `out`. A `base` patch
+    is applied first; the patch's own `changes`, when it has them, replace the base's in the manifest."""
+    changes = _apply_files(name, child, context)
+    if changes:
+        manifest = read_json(child / "manifest.json")
+        write_json_atomic(child / "manifest.json", {**manifest, "changes": manifest["changes"] + changes})
     for output in ("proposal.md", "check_plan.json"):
         write_text_atomic(out / output, _fill((PATCHES / name / output).read_text(encoding="utf-8"), context))
 
 
-def _apply_changes(name: str, child: Path, context: dict) -> None:
+def _apply_files(name: str, child: Path, context: dict) -> list[dict]:
+    """Overlay the files and set the rulebook keys of `name` (after its base); return its manifest changes."""
     spec = yaml.safe_load((PATCHES / name / "patch.yaml").read_text(encoding="utf-8")) or {}
-    if spec.get("base"):
-        _apply_changes(spec["base"], child, context)
+    inherited = _apply_files(spec["base"], child, context) if spec.get("base") else []
     files = PATCHES / name / "files"
     for source in sorted(p for p in files.rglob("*") if p.is_file()) if files.is_dir() else []:
         write_text_atomic(child / source.relative_to(files), _fill(source.read_text(encoding="utf-8"), context))
@@ -126,10 +131,7 @@ def _apply_changes(name: str, child: Path, context: dict) -> None:
     for key, value in (spec.get("rulebook") or {}).items():
         text = _set_forum_key(text, key, value)
     write_text_atomic(rulebook, text)
-    if spec.get("changes"):
-        manifest = read_json(child / "manifest.json")
-        manifest["changes"] = manifest["changes"] + spec["changes"]
-        write_json_atomic(child / "manifest.json", manifest)
+    return spec.get("changes") or inherited
 
 
 def _set_forum_key(text: str, key: str, value: str) -> str:

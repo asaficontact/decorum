@@ -13,7 +13,7 @@ import json
 from statistics import fmean
 
 from loop.archive import Archive, read_json
-from loop.backend import CheckResult, EvalResult
+from loop.backend import EvalResult
 from loop.fake.scenario import Scenario
 
 STAGE0_STEPS = {"missing_output": "G0.1", "outside_child": "G0.2", "no_change": "G0.3", "forbidden_file": "G0.4",
@@ -61,34 +61,37 @@ class ScriptedDecisions:
                 "selection": {"top": script["parent"], "stalled": [], "exhausted": [], "reason": "top"},
                 "s_snapshot": script["s_snapshot"] or self._base_classes()}
 
-    def stage0(self, cid: str, try_n: int, check: CheckResult) -> list[dict]:
-        """G0.1 to G0.9: the findings of try `try_n` in G0 order ([] passes). The scenario's `stage0` entry for
-        the try (`pass` or a code) decides; without one the gate's exit code does."""
+    def stage0(self, cid: str, inputs) -> dict:
+        """G0.1 to G0.9 on one try (`inputs` is `evolve.Stage0Context`): the scenario's `stage0` entry for the
+        try (`pass` or a code) decides; without one the gate's exit code does. Sizes are not measured here."""
         script = self._round(cid)["stage0"]
-        code = script[try_n - 1] if try_n <= len(script) else (
-            "gate_timeout" if check.timed_out else "gate_failed" if check.exit_code == 1 else "pass")
+        n, gate = inputs.try_number, inputs.gate
+        code = script[n - 1] if n <= len(script) else (
+            "gate_timeout" if gate.timed_out else "gate_failed" if gate.exit_code == 1 else "pass")
         if code == "pass":
-            return []
-        return [{"id": STAGE0_STEPS[code], "code": code, "message": f"scripted stage 0 finding ({code})"}]
+            return {"findings": [], "size": None, "repair": False, "outcome": None}
+        finding = {"id": STAGE0_STEPS[code], "code": code, "message": f"scripted stage 0 finding ({code})",
+                   "file": None, "line": None, "key": None}
+        repair = n == 1 and code != "no_change"  # G0.3 gets no repair turn; try 2 findings reject
+        return {"findings": [finding], "size": None, "repair": repair,
+                "outcome": None if repair else f"rejected:{code}"}
 
     def canary_plan(self, cid: str) -> dict:
-        """PRES-1 and the canary's task list: `meta.canary` without `activation`."""
+        """PRES-1 and the canary's task list: `meta.canary` without `form` and `activation`."""
         treatment = self._treatment(cid)
         snapshot = self.archive.get(cid)["s_snapshot"]
         always = [t for t in snapshot["always"] if t not in treatment]
         fallback = not always
         if fallback:
             always = [t for t in self.archive.state()["dataset"]["tasks"] if t not in treatment]
+        return {"preservation_task": always[0], "preservation_fallback": fallback, "tasks": treatment + always[:1]}
+
+    def canary(self, cid: str, result: EvalResult) -> dict:
+        """G1.1 to G1.5: `{outcome, findings, activation, form}`; outcome None goes on to stage 2."""
         expected = self._plan(cid).get("expected")
         form = "removal" if isinstance(expected, dict) and "max_count" in expected else "appearance"
-        return {"preservation_task": always[0], "preservation_fallback": fallback, "tasks": treatment + always[:1],
-                "form": form}
-
-    def canary(self, cid: str, result: EvalResult) -> tuple[str | None, dict]:
-        """G1.1 to G1.5: (outcome, or None to go on to stage 2; `meta.canary.activation`)."""
-        if result.status == "crash":
-            return "void:canary_infra", {}
-        return _outcome(self._round(cid)["canary"]), {}
+        outcome = "void:canary_infra" if result.status == "crash" else _outcome(self._round(cid)["canary"])
+        return {"outcome": outcome, "findings": [], "activation": {}, "form": form}
 
     def pick_sentinels(self, cid: str) -> tuple[list[str], list[str], int]:
         """SENT-1 to SENT-3: (treatment sentinels, always sentinels, the parent's new cursor)."""
@@ -100,8 +103,8 @@ class ScriptedDecisions:
         picked = [always[(cursor + i) % len(always)] for i in range(n)]
         return self._treatment(cid)[:cfg["sentinels_treatment"]], picked, (cursor + n) % len(always) if always else 0
 
-    def full(self, cid: str, full: EvalResult, sentinels: EvalResult) -> tuple[str | None, dict]:
-        """G2.2 to G2.6: (outcome or None; `meta.sentinel`). A trigger in the block starts the parent re-run."""
+    def full(self, cid: str, full: EvalResult, sentinels: EvalResult) -> dict:
+        """G2.2 to G2.6: `{outcome, sentinel}`. A trigger in `sentinel` starts the parent re-run."""
         start = self.archive.state()["full_start"]
         trials = [t for e in (sentinels.results or {}).get("attempts", []) for t in e["trials"]]
         scored = [t for t in trials if t["outcome"] != "infra_error"]
@@ -109,9 +112,8 @@ class ScriptedDecisions:
         block = {"treatment": start["sentinel_treatment"], "always": start["sentinel_always"], "scored": len(scored),
                  "treatment_passes": [], "flips": [], "cumulative": {"trials": len(scored), "passes": len(scored)},
                  "trigger": "flips" if script == "drift" else None, "drift_rerun": False}
-        if full.status == "crash":
-            return "void:infra_broken", block
-        return (None if script == "drift" else _outcome(script)), block
+        outcome = "void:infra_broken" if full.status == "crash" else None if script == "drift" else _outcome(script)
+        return {"outcome": outcome, "sentinel": block}
 
     def parent_rerun(self, cid: str, result: EvalResult) -> str | None:
         """G2.7: an outcome, or None to go on to the confirmation."""

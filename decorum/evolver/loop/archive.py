@@ -17,6 +17,7 @@ folder) and `Archive.write_history`. `Archive.write_task_classes` stands in for 
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -121,6 +122,7 @@ class Archive:
         self.candidates_dir = self.run_dir / "candidates"
         self.host_dir = self.run_dir / "host"
         self._config: dict | None = None
+        self._state: dict | None = None  # state.json as last read or written; this process is its only writer
         self._spend_lock = threading.Lock()  # the two calls of a stage 2 window charge from two threads
 
     # ------------------------------------------------------------------------------------------- run files
@@ -130,10 +132,15 @@ class Archive:
         return self._config
 
     def state(self) -> dict:
-        return read_json(self.run_dir / "state.json")
+        """`state.json`, read once and then kept as written (the run lock makes this process its only writer)."""
+        if self._state is None:
+            self._state = read_json(self.run_dir / "state.json")
+        return copy.deepcopy(self._state)
 
     def write_state(self, state: dict) -> None:
-        write_json_atomic(self.run_dir / "state.json", {"schema_version": SCHEMA_VERSION, **state})
+        state = {"schema_version": SCHEMA_VERSION, **state}
+        write_json_atomic(self.run_dir / "state.json", state)
+        self._state = copy.deepcopy(state)
 
     def update_state(self, **fields) -> dict:
         state = self.state()

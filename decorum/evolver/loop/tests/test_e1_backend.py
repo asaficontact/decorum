@@ -202,6 +202,7 @@ def test_q_e1_7_subprocess_call_polls_and_fingerprints(tmp_path, monkeypatch):
                              concurrency_total=5, lock_path=tmp_path / "lock", evaluate_sh=script, trial_margin_sec=1)
     assert not faux.takes_lock
     assert faux.dry_run(subprocess_request(tmp_path, FIXTURES / "v900-fixture")) == 0
+    assert "launch: faux attempt=1" in (tmp_path / "host" / "dry-run.log").read_text()  # finding 15: own group
 
 
 def test_q_e1_7_stage_2_window_respects_the_total_concurrency(tmp_path):
