@@ -86,6 +86,11 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
 - 2026-12-01: phase 1 pasted the guide text (three blocks and corrections C-1 to C-10) into `phase1/m4` (dc6031e);
   their gate suite with the documentation test passes.
 
+- 2026-12-01: contract PR #30 (phase 1 M4: trial fixtures regenerated from the real kernel, `hook-status.md`, cli.md
+  3.1 step 9) reviewed against our full suite (Q-E6-1): our code handles the new fixtures; ten of our tests pinned
+  old fixture values and now read the fixtures (pass on both sets); one fixture value (`summary.cost_usd` rounded)
+  fixed by phase 1; approved; merged into `evolver/main` with the fixture-independent tests (874 green).
+
 ## Decisions made where the docs are silent
 
 1. Import convention for the loop package (above). Recorded in `loop/__init__.py`.
