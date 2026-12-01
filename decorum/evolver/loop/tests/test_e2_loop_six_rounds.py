@@ -86,15 +86,50 @@ def test_q_e2_14_readjudicate_reports_a_difference(runs, tmp_path, capsys):
         path.write_text(original)
 
 
-@pytest.mark.parametrize("module", ["gates.py", "select.py"])
-def test_q_e2_14_gates_and_select_are_pure(module):
-    """EA-8: no clock, network, random or file module is imported, and no file is opened."""
-    tree = ast.parse((EVOLVER / "loop" / module).read_text())
-    imported = set()
+# The corpus loaders of leak.py (D8): the host builds the corpus through them (decisions.GateDecisions.corpus); the
+# pure modules never call them, so leak's file reading (and dataset_file, which it imports) is confined to them.
+CORPUS_LOADERS = {"read_dataset", "task_text", "load_corpus"}
+FILE_SIDE = {"leak", "dataset_file"}
+
+
+def _loop_imports(tree: ast.AST) -> tuple[set[str], set[str]]:
+    """(top-level modules imported, loop modules imported) of a parsed module."""
+    imported, loop = set(), set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             imported |= {a.name.split(".")[0] for a in node.names}
         elif isinstance(node, ast.ImportFrom) and node.module:
             imported.add(node.module.split(".")[0])
-        assert not (isinstance(node, ast.Call) and getattr(node.func, "id", None) == "open"), module
-    assert not imported & FORBIDDEN, imported & FORBIDDEN
+            if node.module == "loop":
+                loop |= {a.name for a in node.names}
+            elif node.module.startswith("loop."):
+                loop.add(node.module.split(".")[1])
+    return imported, loop
+
+
+@pytest.mark.parametrize("module", ["gates", "select"])
+def test_q_e2_14_gates_and_select_are_pure(module):
+    """EA-8, transitively over the loop modules they import: no clock, network, random or file module is imported
+    and no file is opened, except in leak.py's corpus loaders (and dataset_file, which only they use), which the
+    pure modules never call."""
+    seen, todo = set(), [module]
+    while todo:
+        name = todo.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        tree = ast.parse((EVOLVER / "loop" / f"{name}.py").read_text())
+        imported, loop = _loop_imports(tree)
+        todo += sorted(loop - {"dataset_file"} if name == "leak" else loop)
+        if name == "leak":
+            for fn in (n for n in tree.body if isinstance(n, ast.FunctionDef)):
+                names = {x.id for x in ast.walk(fn) if isinstance(x, ast.Name)}
+                assert not names & {"os", "dataset_file", "open"} or fn.name in CORPUS_LOADERS, fn.name
+            continue
+        for node in ast.walk(tree):
+            assert not (isinstance(node, ast.Call) and getattr(node.func, "id", None) == "open"), name
+            used = {x.attr for x in ast.walk(node) if isinstance(x, ast.Attribute)
+                    and isinstance(x.value, ast.Name) and x.value.id == "leak"}
+            assert not used & CORPUS_LOADERS, (name, used)
+        assert not imported & FORBIDDEN, (name, imported & FORBIDDEN)
+    assert seen <= {"gates", "select", "leak"}, seen
