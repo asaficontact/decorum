@@ -23,6 +23,9 @@ EVOLVER = REPO_ROOT / "decorum" / "evolver"
 CONTRACTS = EVOLVER / "contracts"
 FIXTURES = CONTRACTS / "fixtures"
 LOOP_FIXTURES = Path(__file__).resolve().parent / "fixtures"
+PHASE1_JOBS = Path(os.environ.get("DECORUM_PHASE1_JOBS", "/Users/tawab/Projects/decorum-phase1-jobs"))
+PHASE1_SUMMARY = Path(os.environ.get("DECORUM_PHASE1_SUMMARY",
+                                     "/Users/tawab/Projects/decorum-phase1-notes/base1-hard20-results.md"))
 
 # The import root of the loop package (`from loop import archive`); see loop/__init__.py. Never loop/ itself.
 import sys  # noqa: E402
@@ -48,6 +51,7 @@ def pytest_configure(config: pytest.Config) -> None:
         ("needs_m6a", "needs tag phase1-m6a; deselected by test_all.sh until the tag is an ancestor of HEAD"),
         ("sim_full", "the full simulation and MDE; run by hand (07-test-plan.md section 2)"),
         ("needs_prime", "needs phase 1 Prime launcher support (notice P1-N1); deselected unless DECORUM_PRIME_SUPPORT=1"),
+        ("needs_phase1_jobs", "reads phase 1's base-1 job folders (loop/replay.py defaults); deselected when absent"),
     ):
         config.addinivalue_line("markers", f"{name}: {text}")
 
@@ -59,12 +63,21 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     `contracts/cli.md` section 7 arrive after one evolution run works locally, not at `phase1-m3`. Set
     DECORUM_PRIME_SUPPORT=1 once that support is merged; test_all.sh needs no change.
     """
+    if not (PHASE1_JOBS.is_dir() and PHASE1_SUMMARY.is_file()):  # try-proposer.sh's input data, on the owner's host
+        _deselect(config, items, "needs_phase1_jobs")
     if os.environ.get("DECORUM_PRIME_SUPPORT") == "1":
         return
     held = [item for item in items if item.get_closest_marker("needs_prime")]
     if held:
         config.hook.pytest_deselected(items=held)
         items[:] = [item for item in items if not item.get_closest_marker("needs_prime")]
+
+
+def _deselect(config: pytest.Config, items: list[pytest.Item], marker: str) -> None:
+    held = [item for item in items if item.get_closest_marker(marker)]
+    if held:
+        config.hook.pytest_deselected(items=held)
+        items[:] = [item for item in items if not item.get_closest_marker(marker)]
 
 
 @pytest.fixture(autouse=True)
