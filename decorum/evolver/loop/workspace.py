@@ -322,18 +322,38 @@ def remove_path(path: Path) -> None:
 
 def _open_dir(name: str | Path, dir_fd: int | None) -> int:
     """A descriptor of folder `name` (never through a link), with the owner's read, write and search bits set on
-    it. A folder that cannot be opened for lack of a read bit gets it first, without following a link."""
+    it. A folder that cannot be opened for lack of a read bit gets it first, never through a link: by a no-follow
+    chmod where the system has one, else (Linux) through an `O_PATH` descriptor; with neither, WorkspaceError and
+    the tree is left for removal by hand."""
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     try:
         fd = os.open(name, flags, dir_fd=dir_fd)
     except PermissionError:
-        try:
-            os.chmod(name, stat.S_IRWXU, dir_fd=dir_fd, follow_symlinks=False)
-        except NotImplementedError:  # no lchmod on Linux: `name` was just seen as a folder by lstat, not a link
-            os.chmod(name, stat.S_IRWXU, dir_fd=dir_fd)
+        _chmod_no_follow(name, dir_fd)
         fd = os.open(name, flags, dir_fd=dir_fd)
     os.fchmod(fd, stat.S_IRWXU)
     return fd
+
+
+def _chmod_no_follow(name: str | Path, dir_fd: int | None) -> None:
+    try:
+        os.chmod(name, stat.S_IRWXU, dir_fd=dir_fd, follow_symlinks=False)
+        return
+    except NotImplementedError:  # Linux has no no-follow chmod
+        pass
+    o_path = getattr(os, "O_PATH", None)
+    if o_path is None or not os.path.isdir("/proc/self/fd"):
+        raise WorkspaceError(f"a locked folder {name!r} cannot be opened without following a link; the tree is "
+                             "left for removal by hand")
+    try:
+        pfd = os.open(name, o_path | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+    except OSError:
+        raise WorkspaceError(f"{name!r} is no longer a folder (a link was put in its place); the tree is left for "
+                             "removal by hand") from None
+    try:
+        os.chmod(f"/proc/self/fd/{pfd}", stat.S_IRWXU)  # the descriptor names the folder itself, never a link
+    finally:
+        os.close(pfd)
 
 
 def _identity(fd: int) -> tuple[int, int]:

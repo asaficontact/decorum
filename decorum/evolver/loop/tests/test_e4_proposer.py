@@ -14,6 +14,7 @@ import pytest
 
 from conftest import LOOP_FIXTURES
 from fixtures.e4 import support
+from fixtures.e4.guard import REAL_PROCESS_TABLE, no_real_process_table  # noqa: F401
 from loop import proposer, workspace
 
 E4 = LOOP_FIXTURES / "e4"
@@ -22,23 +23,6 @@ KEY = "sk-proposer-test-value"
 PRICES = {"claude-test-1": {"input": 3.0, "output": 15.0, "cache_read": 0.3, "cache_write": 3.75}}
 ALLOW_LIST = {"PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR", "DECORUM_NODE_MODULES", "ANTHROPIC_API_KEY",
               "CLAUDE_CONFIG_DIR"}  # 02 EA-32 a, spelled out here independently of proposer.ALLOW_LIST
-
-
-REAL_PROCESS_TABLE = proposer._process_table
-
-
-def _unstubbed(*_args, **_kwargs):
-    raise AssertionError("a test reached the host's real process table (ps, lsof or /proc)")
-
-
-@pytest.fixture(autouse=True)
-def _no_real_process_table(monkeypatch):
-    """No test reads or acts on the host's real process table (round 3 review): the readers raise, and the table
-    every session sees is empty, so nothing is tracked or found by search; a test that wants a table supplies a
-    synthetic one. The only real kill left is the host's `killpg` of the process group it launched itself."""
-    monkeypatch.setattr(proposer, "_read_processes", _unstubbed)
-    monkeypatch.setattr(proposer, "_read_cwds", _unstubbed)
-    monkeypatch.setattr(proposer, "_process_table", lambda: {})
 
 
 @pytest.fixture(scope="module")
@@ -263,9 +247,9 @@ def test_q_e4_5_no_line_can_drop_the_token_signal(tmp_path, forged):
         assert usd >= 15.0 and source == "tokens"
 
 
-def test_q_e4_5_an_unknown_model_in_a_sample_log_is_priced_not_dropped():
-    usd, source = cost("tokens_unknown_model.jsonl")  # the same usage as tokens_known_model, model not in the table
-    assert source == "tokens" and usd == pytest.approx(cost("tokens_known_model.jsonl")[0])
+def test_q_e4_5_an_unknown_model_makes_the_fallback_a_floor():
+    # priced at the table's highest prices, about $0.02, and a model missing from the table: EA-23, 07 Q-E4-5
+    assert cost("tokens_unknown_model.jsonl") == (10.0, "estimate")
 
 
 def test_q_e4_5_an_unknown_model_is_priced_at_the_highest_price(tmp_path):
@@ -329,7 +313,7 @@ def test_q_e4_5_a_zero_fallback_is_refused():
 
 def test_q_e4_6_repair_resumes_the_same_session_once(ws, tmp_path, key, monkeypatch):
     use_cli(monkeypatch, "record")
-    cfg = support.config()
+    cfg = support.config(prices={"stand-in-model": PRICES["claude-test-1"]})  # the stand-in's model is priced
     run_dir = tmp_path / "run"
     first = proposer.run(ws, cfg, launch(tmp_path, 1))
     assert "this does not compile" in (ws.child_dir / "rules" / "task.verify.ts").read_text()
@@ -387,29 +371,33 @@ def test_q_e4_4_the_real_process_table_is_never_reached():
     assert proposer._process_table() == {}
 
 
-def _wait_for(path: Path, within: float = 5.0) -> None:
-    deadline = time.monotonic() + within
-    while not path.exists() and time.monotonic() < deadline:
-        time.sleep(0.05)
-
-
 def test_q_e4_4_a_process_found_by_search_is_reported_never_killed(ws, tmp_path, key, monkeypatch):
-    use_cli(monkeypatch, "linger")
-    found = []
-
-    def strays(_ws, _since):
-        _wait_for(ws.out / "daemon.pid")
-        found.append(int((ws.out / "daemon.pid").read_text()))
-        return set(found)
-
-    monkeypatch.setattr(proposer, "_strays", strays)
-    result = proposer.run(ws, support.config(), launch(tmp_path))
+    use_cli(monkeypatch, "record")
+    # a process left in the workspace that the host did not launch (the test keeps its handle)
+    stray = subprocess.Popen(["sleep", "30"], cwd=ws.out, start_new_session=True)
     try:
+        monkeypatch.setattr(proposer, "_strays", lambda _ws, _since: {stray.pid})
+        result = proposer.run(ws, support.config(), launch(tmp_path))
         assert result.launch_failed  # void:proposer_failed, the closest code (03 section 7)
-        assert f"were not killed (they were not launched by the host): {found}" in result.log.read_text()
-        os.kill(found[0], 0)  # still alive: the host never kills what it only found by search
+        assert f"were not killed (they were not launched by the host): [{stray.pid}]" in result.log.read_text()
+        assert stray.poll() is None  # still alive: the host never kills what it only found by search
     finally:
-        os.kill(found[0], 9)  # the test ends the daemon its own stand-in started
+        stray.kill()
+        stray.wait()
+
+
+def test_q_e4_4_a_leader_reaped_before_the_host_looked_is_never_group_killed(ws, tmp_path, key, monkeypatch):
+    use_cli(monkeypatch, "record")
+
+    def reaped(*_args):
+        raise ChildProcessError
+
+    signalled = []
+    monkeypatch.setattr(proposer.os, "waitid", reaped)
+    monkeypatch.setattr(proposer.os, "killpg", lambda pgid, sig: signalled.append(pgid))
+    result = proposer.run(ws, support.config(), launch(tmp_path))
+    assert signalled == []  # its group id may have been reused
+    assert result.launch_failed and result.exit_code is None and "its exit is unknown" in result.log.read_text()
 
 
 def test_q_e4_4_a_tracked_descendant_that_cannot_be_killed_voids_the_round(ws, tmp_path, key, monkeypatch):

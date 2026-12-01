@@ -9,6 +9,7 @@ import re
 import pytest
 
 from fixtures.e4 import support
+from fixtures.e4.guard import no_real_process_table  # noqa: F401
 from loop import proposer, workspace
 
 PREFIXES = ("repo/", "evidence/", "out/", "tmp/")

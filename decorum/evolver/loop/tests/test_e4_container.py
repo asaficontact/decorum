@@ -12,6 +12,7 @@ import pytest
 
 from conftest import LOOP_FIXTURES
 from fixtures.e4 import support
+from fixtures.e4.guard import no_real_process_table  # noqa: F401
 from loop import proposer, workspace
 
 SID = "6f0e0000-0000-4000-8000-000000000001"

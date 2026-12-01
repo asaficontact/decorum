@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from fixtures.e4 import edits, support
+from fixtures.e4.guard import no_real_process_table  # noqa: F401
 from loop import hashes, proposer, workspace
 
 ABSENT = {"loop", "evaluate.sh", "collect.py", "lock_kernel.sh", "generate.sh", "hook-requests",
@@ -595,3 +596,37 @@ def test_q_e4_3_removal_stops_when_the_tree_moves_under_it(tmp_path, monkeypatch
     monkeypatch.setattr(workspace, "_identity", moved)
     with pytest.raises(workspace.WorkspaceError, match="changed while it was being removed"):
         workspace.remove_path(tmp_path / "t")
+
+
+def test_q_e4_3_removal_never_chmods_through_a_link_swapped_in(tmp_path, monkeypatch):
+    """Linux has no no-follow chmod: a survivor that swaps a locked folder for a link between the failed open and
+    the chmod must not get an outside file chmod-ed (round 4 review)."""
+    victim = tmp_path / "operator.txt"
+    victim.write_text("x")
+    os.chmod(victim, 0o644)
+    tree = tmp_path / "ws"
+    (tree / "locked").mkdir(parents=True)
+    os.chmod(tree / "locked", 0)
+    real_open, real_chmod = os.open, os.chmod
+
+    def racing_open(name, flags, *args, dir_fd=None, **kwargs):
+        try:
+            return real_open(name, flags, *args, dir_fd=dir_fd, **kwargs)
+        except PermissionError:
+            if name == "locked":  # the survivor swaps the folder for a link right now
+                real_chmod(tree / "locked", 0o700)
+                os.rmdir(tree / "locked")
+                os.symlink(victim, tree / "locked")
+            raise
+
+    def linux_chmod(path, mode, *, dir_fd=None, follow_symlinks=True):
+        if not follow_symlinks:
+            raise NotImplementedError("chmod: follow_symlinks unavailable on this platform")
+        return real_chmod(path, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(workspace.os, "open", racing_open)
+    monkeypatch.setattr(workspace.os, "chmod", linux_chmod)
+    with pytest.raises(workspace.WorkspaceError, match="left for removal by hand"):
+        workspace.remove_path(tree)
+    monkeypatch.undo()
+    assert stat.S_IMODE(victim.stat().st_mode) == 0o644

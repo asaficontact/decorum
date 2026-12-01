@@ -88,6 +88,7 @@ POLL_SEC = 0.5  # the supervisor's step: descendants noted, log size checked
 WATCH_SEC = 10  # the workspace watchdog's step
 MAX_LOG_BYTES = 50_000_000  # the session log; past it the session is stopped and the round voids
 MAX_WRITABLE_BYTES = 2_000_000_000  # allocated bytes under the four writable folders (workspace.writable_usage)
+REAPED = -1000  # `_exited`: the leader was reaped before the host looked; its exit is unknown
 COST_CEILING_FACTOR = 100  # no figure of a session log is charged above 100 times proposer.fallback_cost_usd
 FORWARDER_LIMITS = ("--pids-limit", "64", "--memory", "128m", "--memory-swap", "128m")
 
@@ -442,6 +443,8 @@ def _supervise(argv: list[str], env: dict, cwd: Path | None, out, timeout: float
         while True:
             if (code := _exited(proc.pid)) is not None:
                 outcome.exit_code = code
+                if code == REAPED:
+                    outcome.void = "the session's process was reaped before the host saw it end; its exit is unknown"
                 break
             if host_user:
                 _track(tracked, proc.pid)
@@ -458,12 +461,14 @@ def _supervise(argv: list[str], env: dict, cwd: Path | None, out, timeout: float
                 break
             time.sleep(POLL_SEC)
     finally:  # also after a normal exit: nothing the command started may outlive it
-        if _exited(proc.pid) is None and kill is not None:
+        state = _exited(proc.pid)
+        if state is None and kill is not None:
             kill()
-        try:  # the leader is not reaped yet, so the group id is still this session's
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
+        if state != REAPED:  # the leader is not reaped yet, so the group id is still this session's
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
         try:
             proc.wait(timeout=KILL_GRACE_SEC)
         except subprocess.TimeoutExpired:
@@ -486,11 +491,12 @@ def _supervise(argv: list[str], env: dict, cwd: Path | None, out, timeout: float
 
 def _exited(pid: int) -> int | None:
     """The exit code of the host's child `pid` if it has ended, without reaping it (so its process group id stays
-    reserved); a negative signal number when it was killed. None while it runs."""
+    reserved); a negative signal number when it was killed; `REAPED` when it was already reaped (its group id may
+    have been reused, so it is never signalled then). None while it runs."""
     try:
         info = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)
     except ChildProcessError:
-        return -1  # already reaped
+        return REAPED
     if info is None:
         return None
     return info.si_status if info.si_code == os.CLD_EXITED else -info.si_status
@@ -664,7 +670,8 @@ class _Seen:
     events: int = 0
     cli: float = 0.0  # the largest `total_cost_usd` of any `result` event
     tokens: float = 0.0  # every message id at its largest priced usage
-    capped: bool = False  # a figure was absurd and was capped at `_ceiling`
+    capped: bool = False  # a figure was absurd and was capped at the ceiling
+    unknown_model: bool = False  # a message of a model missing from the price table
     last_line_is_result: bool = False  # the last non-empty line of the log is a `result` event
 
 
@@ -676,7 +683,8 @@ def parse_cost(log_path: Path, cfg: dict, *, finished: bool = False,
     the table's highest prices (never dropped). Every figure is read defensively (no NaN, infinity, negative or
     unreadable number counts) and capped at `COST_CEILING_FACTOR` times the fallback, logged when capped. When the
     session did not finish with exit 0 and its own final `result` as the last line (`finished` false: a timeout,
-    a kill, a crash, a void), `proposer.fallback_cost_usd` is a floor (`estimate` when it is the largest). With no
+    a kill, a crash, a void), or a model missing from the table appears (02 EA-23), `proposer.fallback_cost_usd`
+    is a floor (`estimate` when it is the largest). With no
     signal at all, the fallback. For a launch failure (EA-32 h) with no cost in its log: None, and the loop writes
     no spend entry (orchestrator decision; EA-25 forbids recording 0, not recording nothing)."""
     return _charge(_log_costs(log_path, cfg), cfg, log_path, finished=finished, launch_failed=launch_failed)
@@ -691,7 +699,7 @@ def _charge(seen: _Seen, cfg: dict, log_path: Path, *, finished: bool, launch_fa
     best = max([(seen.cli, "cli"), (seen.tokens, "tokens")], key=lambda s: s[0])
     if launch_failed:
         return best if best[0] > 0 else None
-    if best[0] > 0 and (finished or best[0] >= fallback):
+    if best[0] > 0 and ((finished and not seen.unknown_model) or best[0] >= fallback):
         return best
     log.warning("proposer cost of %s is the estimate %.2f USD", log_path, fallback)
     return float(fallback), "estimate"
@@ -714,7 +722,9 @@ def _log_costs(log_path: Path, cfg: dict) -> _Seen:
         msg = e.get("message") if e.get("type") == "assistant" else None
         if isinstance(msg, dict) and isinstance(msg.get("usage"), dict):
             model = msg.get("model")
-            price = prices.get(model) if isinstance(model, str) and model in prices else highest
+            known = isinstance(model, str) and model in prices
+            seen.unknown_model = seen.unknown_model or not known
+            price = prices[model] if known else highest
             key = msg.get("id") if isinstance(msg.get("id"), str) else f"#{seen.events}"
             by_message[key] = max(by_message.get(key, 0.0), _capped(_usage_cost(msg["usage"], price), ceiling, seen))
     seen.tokens = _capped(sum(by_message.values()), ceiling, seen)
