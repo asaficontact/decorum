@@ -119,7 +119,8 @@ def test_q_e3_2_attempt_writing_copies_the_fixed_list_and_is_idempotent(tmp_path
     assert records[3]["cost_source"] == "estimate" and records[3]["cost_usd"] == 1.5  # EA-24
     assert records[0]["cost_source"] == "results" and records[0]["cost_usd"] == 0.05296
     for task in (TASK_A, TASK_B):
-        assert (run_dir / "candidates/c000/tasks" / task / "task.md").read_text().startswith(f"# {task}\n\nrepository: ")
+        task_md = (run_dir / "candidates/c000/tasks" / task / "task.md").read_text()
+        assert task_md.startswith(f"# {task}\n\nrepository: ")
 
     before = snapshot(run_dir)
     assert collect(run_dir, "c000", RESULTS, trials, ds, "host/c000/eval/noise-1", "noise") == []
@@ -257,8 +258,8 @@ def test_q_e3_3_trial_md_of_the_fixtures(name):
     parts = sections(text)
     assert len(parts["## Signals"]) == 3 and parts["## Signals"][2] == ""
     assert re.fullmatch(r"stalls \d+ · reopens \d+ · refusals \d+ · deferrals \d+ · requests \d+ \(.*\) · "
-                        r"notifications \d+ \(dropped \d+\) · unclosed tasks \d+ · rule errors \d+ · manager wakes \d+ · "
-                        r"peak live members \d+", parts["## Signals"][1])
+                        r"notifications \d+ \(dropped \d+\) · unclosed tasks \d+ · rule errors \d+ · "
+                        r"manager wakes \d+ · peak live members \d+", parts["## Signals"][1])
     pointed = check_pointers(text, forum, sessions)
     events = [json.loads(line) for line in forum.splitlines()]
     timeline = parts["## Timeline"]
@@ -267,7 +268,8 @@ def test_q_e3_3_trial_md_of_the_fixtures(name):
             (line,) = [t for t in timeline if t.startswith(f"`L{n}` ")]
             for part in (f"{e['rule']}={e['value']} @ {e['hook']}", f"member {e['member']}"):
                 assert part in line
-            assert {"refuse": "**REFUSE**", "defer": "**DEFER**", "notify": "NOTIFY", "route": "ROUTE"}[e["effect"]] in line
+            effect = {"refuse": "**REFUSE**", "defer": "**DEFER**", "notify": "NOTIFY", "route": "ROUTE"}[e["effect"]]
+            assert effect in line
             if e["reason"]:
                 assert json.dumps(e["reason"]) in line
         if e["kind"] == "rule_error":
@@ -362,8 +364,8 @@ def test_q_e3_3_clip_budget_and_middle_drop(monkeypatch):
         assert line in pointed
         e = json.loads(lines[line - 1])
         assert json.dumps(e.get("reason") or e.get("message")) in text  # never clipped
-    markers = [t for t in sections(text)["## Timeline"]
-               if re.fullmatch(r"\[\d+ entries omitted, forum\.jsonl L\d+-L\d+: \d+ decisions, 0 rule errors, \d+ posts\]", t)]
+    marker = r"\[\d+ entries omitted, forum\.jsonl L\d+-L\d+: \d+ decisions, 0 rule errors, \d+ posts\]"
+    markers = [t for t in sections(text)["## Timeline"] if re.fullmatch(marker, t)]
     assert len(markers) == len(middle_refusals) + len(middle_errors) + 1
     shown = len(pointed)
     omitted = sum(int(m.split()[0][1:]) for m in markers)
@@ -559,7 +561,8 @@ def test_q_e3_4_history(synthetic_run):
     RULE_ERROR, INFRA; cost with two decimals."""
     rebuild(synthetic_run)
     lines = (synthetic_run / "history.md").read_text().splitlines()
-    assert lines[0] == "| candidate | version | parent | task | attempt | stage | result | cost_usd | sec | end_reason |"
+    assert lines[0] == ("| candidate | version | parent | task | attempt | stage | result | cost_usd | sec"
+                        " | end_reason |")
     rows = [[c.strip() for c in line.strip("|").split("|")] for line in lines[2:]]
     folders = sorted(synthetic_run.glob("candidates/*/tasks/*/attempt-*"))
     assert len(rows) == len(folders) == 100 + 3 + 20 + 5
@@ -569,7 +572,8 @@ def test_q_e3_4_history(synthetic_run):
     infra = [r for r in rows if r[6] == "INFRA"]
     assert infra and all(r[7] == "1.50" and r[9] == "infra" and r[8] == "70" for r in infra)
     for r in rows:
-        a = json.loads((synthetic_run / "candidates" / r[0] / "tasks" / r[3] / f"attempt-{r[4]}" / "attempt.json").read_text())
+        folder = synthetic_run / "candidates" / r[0] / "tasks" / r[3] / f"attempt-{r[4]}"
+        a = json.loads((folder / "attempt.json").read_text())
         assert (a["stage"], digest.result_label(a)) == (r[5], r[6])
 
 
@@ -579,7 +583,8 @@ def test_q_e3_4_index(synthetic_run):
     rebuild(synthetic_run)
     tasks = sorted(json.loads((synthetic_run / "state.json").read_text())["dataset"]["tasks"])
     c000 = (synthetic_run / "candidates/c000/tasks/index.md").read_text().splitlines()
-    assert c000[0] == "always 11 · never 2 · flaky 7 · unknown 0 · score 13.80"  # the sentinels passed two never tasks
+    # the sentinels for c001 passed two of c000's noise-run never tasks
+    assert c000[0] == "always 11 · never 2 · flaky 7 · unknown 0 · score 13.80"
     assert c000[2] == "| task | class | parent_class | attempts | passed | results | cost_usd | end_reasons | role |"
     rows = c000[4:]
     assert len(rows) == 20 and [r.split(" | ")[0][3:].split("]")[0] for r in rows] == tasks
@@ -708,8 +713,8 @@ def test_q_e3_7_rule_activity_table(synthetic_run):
     text = dest.read_text()
     rows = table_rows(text, "one column per `evaluate.sh` call.")
     header = text.split("call.\n\n", 1)[1].splitlines()[0]
-    assert header == ("| rule | hook | effect | host/c000/eval/noise-1 | host/c000/eval/noise-2 | host/c000/eval/noise-3"
-                      " | host/c000/eval/noise-4 | host/c000/eval/noise-5 | total |")
+    passes = " | ".join(f"host/c000/eval/noise-{p}" for p in range(1, 6))
+    assert header == f"| rule | hook | effect | {passes} | total |"
     expected: Counter = Counter()
     per_pass: dict[str, Counter] = {}
     for a in digest.read_attempts(synthetic_run / "candidates/c000"):
@@ -767,5 +772,6 @@ def test_q_e3_1_layout_checker(synthetic_run):
         f"candidates/c001/tasks/{tasks[3]}/attempt-1/link.json: not part of an attempt folder",
         f"candidates/c001/tasks/{tasks[0]}/attempt-9/attempt.json: names c000/{tasks[0]}/attempt-6, not its own folder",
         f"{held_out}: not an EVOLVE task",
-        *(f"{held_out}/attempt-{n}/attempt.json: names c001/{tasks[0]}/attempt-{n}, not its own folder" for n in (1, 2)),
+        *(f"{held_out}/attempt-{n}/attempt.json: names c001/{tasks[0]}/attempt-{n}, not its own folder"
+          for n in (1, 2)),
     ])

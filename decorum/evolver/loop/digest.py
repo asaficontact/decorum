@@ -139,7 +139,10 @@ def end_label(attempt: Mapping) -> str:
 # --------------------------------------------------------------------------------------------------------------------
 # The EVOLVE dataset and task text (contracts/layouts.md sections 6 and 7; EP-13)
 
-_TASK_ROOTS = {"swebenchpro": ("SWEPRO_DIR", ".swebench-pro", "v2/tasks"), "deepswe": ("DEEPSWE_DIR", ".deep-swe", "tasks")}
+_TASK_ROOTS = {  # benchmark -> (variable, default folder of the checkout's base_forum/, task root inside it)
+    "swebenchpro": ("SWEPRO_DIR", ".swebench-pro", "v2/tasks"),
+    "deepswe": ("DEEPSWE_DIR", ".deep-swe", "tasks"),
+}
 _CANARY = re.compile(r"^(<!--.*canary.*-->|#.*canary.*)$", re.IGNORECASE)
 
 
@@ -309,8 +312,8 @@ def _read_trace(trial_dir: Path, prefixes: Mapping[str, str]) -> tuple[str | Non
         files = [f for f in _listdir(folder) if f.endswith(".jsonl")] if _real_dir(folder) else []
         text = _read_trace_file(folder / files[0], prefixes) if len(files) == 1 else None
         if not AGENT_NAME.fullmatch(agent) or text is None:
-            log.warning("contract breach (TR-6, EP-15): sessions/%s/ does not hold exactly one .jsonl file; "
-                        "the attempt is written without that session: %s", agent, trial_dir)
+            log.warning("contract breach (TR-6, EP-15): sessions/%s/ is not an agent folder with exactly one .jsonl "
+                        "file; the attempt is written without that session: %s", agent, trial_dir)
             continue
         sessions[agent] = text
     return summary, forum, sessions
@@ -372,14 +375,15 @@ def _heading(attempt: Mapping) -> str:
 
 
 def _status_line(attempt: Mapping) -> str:
-    return (f"stage {attempt['stage']} · **{result_label(attempt)}** · {attempt['validity']} · end {end_label(attempt)}"
-            f" · ${_half_up(attempt['cost_usd'], 2)} · {_mmss(attempt['duration_sec'])}")
+    return (f"stage {attempt['stage']} · **{result_label(attempt)}** · {attempt['validity']}"
+            f" · end {end_label(attempt)} · ${_half_up(attempt['cost_usd'], 2)} · {_mmss(attempt['duration_sec'])}")
 
 
 def render_untraced(attempt: Mapping) -> str:
     """The three-line `trial.md` of an attempt with no kernel output (EP-12; 04 decision 9)."""
     reason = attempt["infra_reason"] or "none"
-    return f"{_heading(attempt)}\n{_status_line(attempt)}\nNo kernel output (summary.json and forum.jsonl): infra_reason {reason}.\n"
+    return (f"{_heading(attempt)}\n{_status_line(attempt)}\n"
+            f"No kernel output (summary.json and forum.jsonl): infra_reason {reason}.\n")
 
 
 def _effect_totals(summary: Mapping) -> Counter:
@@ -510,7 +514,8 @@ def _describe(e: Mapping, requests: dict[str, Mapping], session_lines: Mapping[s
     if kind == "task_stalled":
         return [f"TASK {e['task']} stalled ({e['member']}) · last text: {_quote(e['last_text'], CLIP_LONG)}"]
     if kind in ("task_reopened", "task_cancelled"):
-        return [f"TASK {e['task']} {kind.removeprefix('task_')} ({e['by']}) · reason: {_quote(e['reason'], CLIP_LONG)}"]
+        transition = kind.removeprefix("task_")
+        return [f"TASK {e['task']} {transition} ({e['by']}) · reason: {_quote(e['reason'], CLIP_LONG)}"]
     if kind == "thread_opened":
         t = e["thread"]
         return [f"THREAD {t['id']} ({t['type']}) opened · {_quote(t['title'], CLIP_SHORT)}"]
@@ -618,7 +623,8 @@ def render_trial(attempt: Mapping, forum_jsonl: str, summary: Mapping, sessions:
     plain = [e for _, e in events]
     status = (f"{_status_line(attempt)} · rules {summary['rule_mode']} · {summary['version']['name']}")
     files = " · ".join([f"forum.jsonl ({len(raw_lines)} lines)", "summary.json",
-                        *(f"sessions/{a}.jsonl ({len(sessions[a].splitlines())} lines)" for a in _session_order(sessions))])
+                        *(f"sessions/{a}.jsonl ({len(sessions[a].splitlines())} lines)"
+                          for a in _session_order(sessions))])
     folder = f"evidence/candidates/{attempt['candidate']}/tasks/{attempt['task']}/attempt-{attempt['attempt']}"
     open_tasks = ", ".join(f"{t['id']} ({t['state']})" for t in _unclosed(summary)) or "none"
     end_json = json.dumps({k: attempt[k] for k in ("end_reason", "validity", "rule_errors", "cost_usd",
@@ -876,7 +882,7 @@ def write_rule_activity(run_dir: Path, cid: str, dest: Path, stage: str | None =
     hand-over of the noise run uses `stage="noise"`). A double refusal counts once for each rule (TR-5)."""
     cdir = run_dir / "candidates" / cid
     meta = _read_json(cdir / "meta.json")
-    attempts = [a for a in read_attempts(cdir) if a.traced and stage in (None, a.data["stage"])]
+    attempts = [a for a in read_attempts(cdir) if a.traced and (stage is None or a.data["stage"] == stage)]
     passes = [(out, _decisions(a.summary() for a in group)) for out, group in _passes(attempts)]
     total = sum((counts for _, counts in passes), Counter())
     order = {e: i for i, e in enumerate(EFFECTS)}

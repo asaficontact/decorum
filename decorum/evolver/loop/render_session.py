@@ -108,7 +108,7 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as e:
         print(f"render_session.py: cannot read {args.session}: {e.strerror}", file=sys.stderr)
         return 2
-    text = render(lines, args.start, args.end or len(lines), args.grep, args.max_chars)
+    text = render(lines, args.start, len(lines) if args.end is None else args.end, args.grep, args.max_chars)
     if out is None:
         sys.stdout.write(text)
     else:
