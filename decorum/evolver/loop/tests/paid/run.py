@@ -176,7 +176,7 @@ def q_e4_10(args, report: dict) -> dict[str, bool]:
 
 def q_e4_10_gate(args, report: dict) -> dict[str, bool]:
     """The proposer's own gate run (02 EA-54) works in the container (`--cap-drop ALL`, read-only workspace, TMPDIR a
-    uid-owned tmpfs), twice in a row, rule tests included: the real tree, `v000-base` as parent, no model, no network."""
+    uid-owned tmpfs), twice in a row, rule tests included: the real tree, `v000-base` as parent, no model or network."""
     tree = EVOLVER.parents[1]
     lock = json.loads((EVOLVER / "kernel.lock").read_text())
     head = subprocess.run(["git", "-C", str(tree), "rev-parse", "HEAD"], capture_output=True,
