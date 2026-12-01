@@ -184,6 +184,12 @@ improvements bundled together, and never a rewrite of the rulebook.
   and prose reaches agents through `describe` sentences, thread type descriptions, refusal reasons and notices
   (role cards, playbook and prompts are frozen). A refusal at close costs a round: it must leave enough time and
   budget to act on what it finds, judged against the end costs and times in the index.
+- Prefer enforced over advisory at the exact action. An agent that believes it already complies ignores a
+  reminder; a one-time refusal at that action (for example at `plan.submit`), whose reason asks for a concrete,
+  checkable output, changes behaviour. Remember that members see only what the manager puts in briefs.
+- Check timing: your mechanism must reach the target agent before the decision it targets. Trace order is not
+  delivery order: a notice waits in the inbox until the agent next reads it (a `trial.start` notice can arrive
+  after the plan is submitted). Confirm with the hook reference, guide 01 and a scripted trial.
 - Prefer the simplest lever that addresses the mechanism: an existing rule's value (each key's values are in
   `repo/decorum/evolver/reference/`), then a change to an existing rule, then a new rule.
 - A new rule needs: one file `rules/<key>.ts`, a test `rules/<key>.test.ts` that covers every value, its key in
@@ -225,8 +231,9 @@ improvements bundled together, and never a rewrite of the rulebook.
 Use exactly these six headings:
 
 1. `## Evidence` — the parent's results over all attempts; a table with one row per failed attempt (task,
-   requirement or event concerned, first link where it diverged, cause class, how sure you are); then the attempts and `forum.jsonl` lines
-   that show the mechanism, with its counts in failed and passed attempts, including the counterexample.
+   requirement or event concerned, first link where it diverged, cause class, how sure you are); then the
+   attempts and `forum.jsonl` lines that show the mechanism, with its counts in failed and passed attempts,
+   including the counterexample.
 2. `## Diagnosis` — observed facts, then your causal hypothesis, and why this is about how the team is governed
    and not about one issue.
 3. `## Change` — the one change, the files and keys touched, and why it is the smallest coherent treatment.
@@ -251,7 +258,9 @@ parent passes then no longer counts as never passed.
   rather than in the team's grasp of the code). Choose by mechanism, not by which task looks easiest. Any other
   task is refused.
 - `expected`: the rule decision that will show your change on those tasks. Pick one that will fire in nearly
-  every run of those tasks, because a fix counts only when the task passes and the decision shows, twice.
+  every run of those tasks, because a fix counts only when the task passes and the decision shows, twice. It
+  must also be falsifiable: a decision that fires on every trial whatever the agents do (such as an
+  unconditional notice) proves nothing; pick one that appears only when the mechanism finds something to act on.
   `rule` is a rule you changed (its file differs from the parent's, or its value does); `hook` is a hook that
   rule handles, written as a quoted string in the rule file. It has one of two forms:
   - **Appearance.** Your change makes a decision occur that did not occur before. `effect` is `refuse`,
