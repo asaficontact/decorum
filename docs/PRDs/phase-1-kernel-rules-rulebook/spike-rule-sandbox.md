@@ -899,3 +899,12 @@ console.log("fresh context globals:", vm.runInContext("Object.getOwnPropertyName
 ```
 
 </details>
+
+## Decision (phase 1 lead, 2026-12-01)
+
+`sandbox.ts` is built on `node:vm`, as R-16b to R-16d specify; the worker-thread fallback of R-16e is not taken,
+because `vm` meets every stated requirement on Node 24 and Node 22. The memory gap (section 5) is accepted and
+documented: no requirement caps a rule's memory, and a rule that exhausts memory crashes its trial, which then
+counts as an invalid trial. A rule must pass `check.sh` (its corpus and smoke steps run every handler) before it is
+ever used in an evaluated trial. If memory exhaustion is seen in practice, the worker fallback prototyped in the
+appendix is the remedy, and the rule file contract does not change.
