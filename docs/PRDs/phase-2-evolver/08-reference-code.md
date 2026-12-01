@@ -129,7 +129,7 @@ fresh.
 |---|---|---|---|---|
 | `$HW2/hw2/loop.py`, `$HW2/report.md` | `best`; result tables | 96-99 | INSPIRATION | The paired bootstrap (written in E2, `06` WE2.11) and the best-of-N bound are new work |
 | `$HW1/oe_support.py` | `MockLLM` | 133-153 | INSPIRATION | A seeded offline proposer, for `fake/proposer.py` |
-| `$HW2/proposer_prompt.md` | whole prompt | 1-122 | ADAPT | Paragraph-by-paragraph table and the finished draft are in `04` section 11 |
+| `$HW2/proposer_prompt.md` | whole prompt | 1-122 | ADAPT | Adapted into `loop/proposer_prompt.md`, the normative text (`04` section 11 summarises it) |
 
 The simulation runs `fake/backend.py` in memory (a mode of that one class), not a second class. The paired bootstrap
 of `finalists.py` is written in E2 (`06` WE2.11), because the minimum-detectable-effect computation needs it.
