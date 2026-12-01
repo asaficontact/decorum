@@ -77,7 +77,7 @@ class FakePrime:
 
     async def list(self, labels=None, **kw):
         boxes = [NS(id=i, labels=self.labels.get(i, []), docker_image="prime/test/base:v1")
-                 for i in list(self.labels) + self.stray if i not in self.deleted]
+                 for i in dict.fromkeys(list(self.labels) + self.stray) if i not in self.deleted]
         if labels:
             boxes = [b for b in boxes if set(labels) <= set(b.labels)]
         return NS(total=self.active, sandboxes=boxes)
@@ -156,8 +156,24 @@ class FakePrime:
         self.events.append(("delete", sandbox, None))
 
 
-def run(job, env, client):
-    asyncio.run(rp.Coordinator(job, client, None, env, poll=0).run())
+def run(job, env, client, patience=0.05):
+    c = rp.Coordinator(job, client, None, env, poll=0)
+    c.monitor_patience = patience
+    c.stop_settle = 0
+    return asyncio.run(c.run())
+
+
+def queued(job):
+    """The trial folders not started yet: out of view under <job>/.queued/ until their trial starts."""
+    return sorted((job / rp.QUEUED_DIR).glob("instance_*"))
+
+
+def start(job):
+    """Move every queued trial folder into place, as a coordinator does when it starts them (a test that simulates
+    an earlier coordinator's state)."""
+    for t in queued(job):
+        t.rename(job / t.name)
+    return sorted(job.glob("instance_*"))
 
 
 def test_complete_cloud_lifecycle_isolates_verifier_and_preserves_attempt(tmp_path):
@@ -313,7 +329,7 @@ def test_incremental_trace_collection_does_not_duplicate_bytes(tmp_path):
 
 def test_resume_reattaches_existing_agent_without_launching_it_again(tmp_path):
     job, env = plan(tmp_path)
-    trial = next(job.glob("instance_*"))
+    trial = start(job)[0]
     client = FakePrime()
     client.files["sb-1"] = {}
     client.active = 1
@@ -343,14 +359,14 @@ def test_invalid_plan_is_rejected_without_creating_a_run(tmp_path, changes):
     assert not job.exists()
 
 
-def test_monitoring_connection_loss_preserves_running_attempt_for_resume(tmp_path):
-    job, env = plan(tmp_path, n=3, concurrency=1)
+def test_monitoring_connection_loss_preserves_running_attempt_for_resume_when_asked(tmp_path):
+    job, env = plan(tmp_path, n=3, concurrency=1, PRIME_KEEP_ON_INTERRUPT="1")
     client = FakePrime()
     original = client.get_background_job
     async def disconnected(*args):
         raise ConnectionError("gateway temporarily unreachable")
     client.get_background_job = disconnected
-    run(job, env, client)
+    assert run(job, env, client) == rp.FAIL_EXIT
     trial = sorted(job.glob("instance_*"))[0]
     assert not (trial / "result.json").exists()
     assert rp.read_json(trial / "prime.json")["phase"] == "monitoring interrupted"
@@ -405,7 +421,7 @@ def test_image_quota_evicts_unused_cache_but_pins_pending_verifier(tmp_path,monk
     import hashlib
     from prime_sandboxes import APIError
     job,env=plan(tmp_path)
-    trial=next(job.glob("instance_*"))
+    trial=start(job)[0]
     busy="prime/account/decorum-"+"a"*24+":v1"
     unused="prime/account/decorum-"+"b"*24+":v1"
     state=rp.read_json(trial/"prime.json");state.update(image=busy,phase="verifying",sandboxes={"agent":{"image":busy,"deleted":True}});rp.save(trial/"prime.json",state)
@@ -434,21 +450,24 @@ def test_image_quota_evicts_unused_cache_but_pins_pending_verifier(tmp_path,monk
 
 
 def test_explicit_image_quota_recovery_preserves_original_error_and_starts_only_one_agent(tmp_path):
-    job,env=plan(tmp_path);trial=next(job.glob("instance_*"))
+    job,env=plan(tmp_path);trial=start(job)[0]
     original={"verifier_result":None,"exception_info":{"exception_type":"APIError","exception_message":"HTTP 429: Image limit exceeded. Maximum of 10"}}
     rp.save(trial/"result.json",original)
     state=rp.read_json(trial/"prime.json");state['phase']='failed';rp.save(trial/"prime.json",state)
     assert rp.recover_unstarted_image_quota(job)==[trial.name]
+    assert not trial.exists() and queued(job)==[job/rp.QUEUED_DIR/trial.name], "requeued out of view"
+    trial=queued(job)[0]
     assert not (trial/"result.json").exists()
     archived=rp.read_json(next((trial/"infrastructure-errors").glob('*.json')))
     assert archived['result']==original and rp.read_json(trial/"prime.json")['phase']=='queued'
     client=FakePrime();run(job,env,client)
+    trial=job/trial.name
     assert len(client.background)==2 and rp.read_json(trial/"result.json")['verifier_result']['rewards']['reward']==1
 
 
 @pytest.mark.parametrize("started,graded",[(True,False),(False,True)])
 def test_image_recovery_never_retries_a_started_or_graded_solution(tmp_path,started,graded):
-    job,_=plan(tmp_path);trial=next(job.glob("instance_*"))
+    job,_=plan(tmp_path);trial=start(job)[0]
     result={"verifier_result":{"rewards":{"reward":0}} if graded else None,"exception_info":{"exception_message":"Image limit exceeded"}}
     rp.save(trial/"result.json",result)
     if started:
@@ -574,7 +593,7 @@ def test_patch_export_replays_new_binary_and_deleted_files_without_touching_inde
     (repo / "new.txt").write_text("solution")
     before = git("diff", "--cached")
     job, env = plan(tmp_path)
-    trial = next(job.glob("instance_*"))
+    trial = queued(job)[0]
     state = rp.read_json(trial / "prime.json"); state["base_sha"] = base
     class GitClient:
         async def execute_command(self, sandbox, command, **kw):
@@ -599,7 +618,7 @@ def test_no_management_key_is_injected_into_agent_or_verifier(tmp_path):
     cfg = rp.read_json(job / "config.json")
     cfg["agents"][0]["kwargs"].pop("faux")
     rp.save(job / "config.json", cfg)
-    trial = next(job.glob("instance_*"))
+    trial = queued(job)[0]
     tc = rp.read_json(trial / "config.json")
     tc["agent"]["kwargs"].pop("faux"); rp.save(trial / "config.json", tc)
     client = FakePrime()
@@ -774,7 +793,7 @@ def test_dataset_file_and_task_ids_pick_tasks_in_the_order_given(tmp_path):
     for name, sep in (("pick-comma", ","), ("pick-space", " ")):
         job = rp.create_plan({**env, "JOB_NAME": name, "TASK_IDS": sep.join([ids[2], ids[0]])})
         assert rp.read_json(job / "config.json")["decorum"]["tasks"] == [ids[2], ids[0]]
-        assert sorted(rp.read_json(t / "config.json")["task"]["path"].rsplit("/", 1)[1] for t in job.glob("instance_*")) == sorted([ids[0], ids[2]])
+        assert sorted(rp.read_json(t / "config.json")["task"]["path"].rsplit("/", 1)[1] for t in queued(job)) == sorted([ids[0], ids[2]])
 
 
 @pytest.mark.parametrize("changes,message", [
@@ -899,14 +918,15 @@ def test_sigterm_deletes_every_started_sandbox_and_exits_non_zero(tmp_path, monk
     monkeypatch.setattr(rp, "prime_clients", fake_clients(client))
     assert asyncio.run(rp.main_async(job, env, poll=0)) == rp.ABORT_EXIT
     assert sorted(client.deleted) == ["sb-1", "sb-stray"] and "other-job" not in client.deleted
-    first, second = sorted(job.glob("instance_*"))
+    (first,) = sorted(job.glob("instance_*"))
+    (second,) = queued(job)  # never started: still out of view
     state = rp.read_json(first / "prime.json")
     assert state["phase"] == "aborted" and state["aborted"]["signal"] == "SIGTERM"
     assert state["sandboxes"]["agent"]["deleted"] and state["sandboxes"]["agent"]["deleted_by"] == "abort"
     assert rp.read_json(first / "result.json")["exception_info"]["exception_type"] == "CancelledError"
     assert not (second / "result.json").exists() and rp.read_json(second / "prime.json")["phase"] == "queued"
     abort = rp.read_json(job / "result.json")["aborts"][0]
-    assert abort["signal"] == "SIGTERM" and abort["sandboxes"] == {"sb-1": True} and abort["errors"] == []
+    assert abort["signal"] == "SIGTERM" and abort["sandboxes"] == {"sb-1": True, "sb-stray": True} and abort["errors"] == []
     assert "sb-stray" in abort["deleted"]
     assert len(client.background) == 1, "no verifier and no next trial after the signal"
     assert rp.read_json(job / "coordinator.json")["aborted"] == "SIGTERM"
@@ -1037,7 +1057,7 @@ def test_evaluate_backend_prime_launch_produces_the_job_the_collector_reads(tmp_
 def test_dry_run_of_a_resume_runs_nothing(tmp_path, monkeypatch, capsys):
     """evaluate.sh --dry-run --resume runs `run_prime.py --resume <job>` with DRY_RUN=1 (collect.py dry_run)."""
     job, env = plan(tmp_path, n=2)
-    done = sorted(job.glob("instance_*"))[0]
+    done = start(job)[0]
     rp.save(done / "result.json", {"verifier_result": {"rewards": {"reward": 1}}, "exception_info": None})
     def forbidden(*a, **k):
         raise AssertionError("a dry run started the coordinator")
@@ -1046,3 +1066,273 @@ def test_dry_run_of_a_resume_runs_nothing(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out.splitlines()
     assert out[0] == f"job: {job.resolve()}"
     assert json.loads(out[1].removeprefix("plan: "))["tasks"] == ["instance_task1"]
+
+
+# ---------------------------------------------------------------------------------------------------- review fixes
+
+
+def visible_trials(job):
+    """The trial folders a reader sees (collect.py trial_folders: direct, not hidden, config.json with task.path)."""
+    return sorted(p for p in job.iterdir() if p.is_dir() and not p.name.startswith(".") and (p / "config.json").exists())
+
+
+def test_queued_trials_stay_out_of_view_until_they_start(tmp_path):
+    """The Evolver's cost cap waits for the trial folders it can see, then ends the job: a queued task must have no
+    trial folder, or the cap would wait for the whole queue (cli.md 7.5)."""
+    job, env = plan(tmp_path, n=3, concurrency=1)
+    assert visible_trials(job) == [] and len(queued(job)) == 3
+    client = FakePrime()
+    seen = []
+    original = client.get_background_job
+    async def watch(sandbox, bg):
+        seen.append((len(visible_trials(job)), len(queued(job))))
+        return await original(sandbox, bg)
+    client.get_background_job = watch
+    assert run(job, env, client) == 0
+    assert seen[0] == (1, 2) and seen[2] == (2, 1) and seen[4] == (3, 0)
+    assert len(visible_trials(job)) == 3 and not queued(job)
+
+
+def test_an_api_outage_past_patience_deletes_the_sandboxes_records_the_trial_and_exits_2(tmp_path):
+    job, env = plan(tmp_path, n=2, concurrency=1)
+    client = FakePrime()
+    async def down(*args):
+        raise ConnectionError("gateway unreachable")
+    client.get_background_job = down
+    assert run(job, env, client) == rp.FAIL_EXIT
+    (trial,) = visible_trials(job)
+    result = rp.read_json(trial / "result.json")
+    assert result["exception_info"]["exception_type"] == "MonitoringInterrupted" and result["verifier_result"] is None
+    assert client.deleted == ["sb-1"] and rp.read_json(trial / "prime.json")["sandboxes"]["agent"]["deleted"]
+    assert len(queued(job)) == 1, "no further trial starts during an outage"
+
+
+def test_a_short_outage_is_retried_and_the_trial_finishes(tmp_path):
+    job, env = plan(tmp_path)
+    client = FakePrime()
+    original, failures = client.get_background_job, []
+    async def flaky(sandbox, bg):
+        if len(failures) < 4:
+            failures.append(1)
+            raise ConnectionError("blip")
+        return await original(sandbox, bg)
+    client.get_background_job = flaky
+    assert run(job, env, client, patience=60) == 0
+    assert rp.read_json(visible_trials(job)[0] / "result.json")["verifier_result"]["rewards"]["reward"] == 1
+
+
+def test_an_auth_failure_while_polling_is_not_retried(tmp_path):
+    from prime_sandboxes import UnauthorizedError
+    job, env = plan(tmp_path)
+    client = FakePrime()
+    calls = []
+    async def unauthorized(*args):
+        calls.append(1)
+        raise UnauthorizedError("API key unauthorized. Check PRIME_API_KEY.")
+    client.get_background_job = unauthorized
+    run(job, env, client, patience=60)
+    assert len(calls) == 1
+    assert rp.read_json(visible_trials(job)[0] / "result.json")["exception_info"]["exception_type"] == "UnauthorizedError"
+
+
+def test_a_transient_delete_failure_is_retried(tmp_path):
+    job, env = plan(tmp_path)
+    client = FakePrime()
+    original, failures = client.delete, []
+    async def flaky_delete(sandbox):
+        if not failures:
+            failures.append(sandbox)
+            raise ConnectionError("blip")
+        return await original(sandbox)
+    client.delete = flaky_delete
+    run(job, env, client)
+    state = rp.read_json(visible_trials(job)[0] / "prime.json")
+    assert client.deleted == ["sb-1", "sb-2"] and "cleanup_errors" not in state
+
+
+def abort_job(tmp_path, monkeypatch, client, n=1):
+    job, env = plan(tmp_path, n=n, concurrency=1)
+    monkeypatch.setattr(rp, "prime_clients", fake_clients(client))
+    return job, env
+
+
+def test_abort_cleanup_keeps_one_deadline_under_the_callers_sigkill(tmp_path, monkeypatch):
+    import signal
+    import time as clock
+    monkeypatch.setattr(rp, "ABORT_DEADLINE_SEC", 0.6)
+    client = FakePrime()
+    async def running(sandbox, bg):
+        os.kill(os.getpid(), signal.SIGTERM)
+        await asyncio.sleep(0)
+        return BackgroundJobStatus(job_id=bg.job_id, completed=False)
+    async def hanging_delete(sandbox):
+        await asyncio.sleep(30)
+    real_list = client.list
+    async def slow_list(**kw):
+        if kw.get("labels") and kw["labels"][0].startswith("decorum-job-"):
+            await asyncio.sleep(30)
+        return await real_list(**kw)
+    client.get_background_job, client.delete, client.list = running, hanging_delete, slow_list
+    job, env = abort_job(tmp_path, monkeypatch, client)
+    began = clock.monotonic()
+    assert asyncio.run(rp.main_async(job, env, poll=0)) == rp.ABORT_EXIT
+    assert clock.monotonic() - began < 0.6 + 1.0, "every abort step shares one deadline, the label listing alongside"
+    abort = rp.read_json(job / "result.json")["aborts"][0]
+    assert abort["sandboxes"] == {"sb-1": False} and abort["errors"]
+    usage = rp.read_json(job / "result.json")["sandbox_usage"]["agent"]
+    assert usage["undeleted"] == 1 and usage["seconds"] >= 0, "a sandbox whose delete failed still counts"
+
+
+def test_a_sandbox_created_during_the_abort_is_recorded_and_deleted(tmp_path, monkeypatch):
+    import signal
+    client = FakePrime()
+    real_create = client.create
+    async def slow_create(request):
+        os.kill(os.getpid(), signal.SIGTERM)  # the signal lands while the create is in flight
+        await asyncio.sleep(0.05)
+        return await real_create(request)
+    client.create = slow_create
+    job, env = abort_job(tmp_path, monkeypatch, client)
+    assert asyncio.run(rp.main_async(job, env, poll=0)) == rp.ABORT_EXIT
+    (trial,) = visible_trials(job)
+    box = rp.read_json(trial / "prime.json")["sandboxes"]["agent"]
+    assert box["id"] == "sb-1" and box["deleted"] and box["deleted_by"] == "abort"
+    assert client.deleted == ["sb-1"]
+    assert rp.read_json(job / "result.json")["aborts"][0]["sandboxes"] == {"sb-1": True}
+
+
+def test_an_abort_during_failure_handling_is_an_abort(tmp_path, monkeypatch):
+    import signal
+    client = FakePrime()
+    original_status, original_exec = client.get_background_job, client.execute_command
+    async def failed(sandbox, bg):
+        status = await original_status(sandbox, bg)
+        return BackgroundJobStatus(job_id=status.job_id, completed=True, exit_code=1)
+    async def exec_(sandbox, command, **kw):
+        if "kill -TERM" in command:
+            client.commands.append(command)
+            os.kill(os.getpid(), signal.SIGTERM)  # the abort lands while the failed kernel is being stopped
+            await asyncio.sleep(0.05)
+        return await original_exec(sandbox, command, **kw)
+    client.get_background_job, client.execute_command = failed, exec_
+    job, env = abort_job(tmp_path, monkeypatch, client)
+    assert asyncio.run(rp.main_async(job, env, poll=0)) == rp.ABORT_EXIT
+    (trial,) = visible_trials(job)
+    info = rp.read_json(trial / "result.json")["exception_info"]
+    assert info["exception_type"] == "CancelledError" and "Decorum exited 1" in info["cause"]["exception_message"]
+    assert rp.read_json(trial / "prime.json")["sandboxes"]["agent"]["deleted_by"] == "abort"
+    # the failed kernel gets up to 30 s to write its summary before the last sync
+    kill = next(c for c in client.commands if "kill -TERM" in c)
+    assert "seq 1 30" in kill and f"{rp.OUT}/summary.json" in kill and "sleep 2" not in kill
+
+
+def http_404():
+    from prime_sandboxes import APIError
+    return APIError("HTTP 404: Sandbox not found")
+
+
+def test_resume_treats_an_already_deleted_sandbox_as_deleted(tmp_path):
+    job, env = plan(tmp_path)
+    client = FakePrime()
+    run(job, env, client)
+    trial = visible_trials(job)[0]
+    state = rp.read_json(trial / "prime.json")
+    state["sandboxes"]["verifier"]["deleted"] = False  # its delete reply was lost
+    rp.save(trial / "prime.json", state)
+    async def missing(sandbox):
+        raise http_404()
+    client.delete = missing
+    assert run(job, env, client) == 0
+    box = rp.read_json(trial / "prime.json")["sandboxes"]["verifier"]
+    assert box["deleted"] and box["already_gone"]
+
+
+def test_an_abort_counts_a_404_delete_as_deleted(tmp_path, monkeypatch):
+    import signal
+    client = FakePrime()
+    async def running(sandbox, bg):
+        os.kill(os.getpid(), signal.SIGTERM)
+        await asyncio.sleep(0)
+        return BackgroundJobStatus(job_id=bg.job_id, completed=False)
+    async def missing(sandbox):
+        raise http_404()
+    client.get_background_job, client.delete = running, missing
+    job, env = abort_job(tmp_path, monkeypatch, client)
+    assert asyncio.run(rp.main_async(job, env, poll=0)) == rp.ABORT_EXIT
+    abort = rp.read_json(job / "result.json")["aborts"][0]
+    assert abort["sandboxes"] == {"sb-1": True} and abort["errors"] == []
+
+
+def test_the_staged_tree_is_hashed_again_just_before_the_upload(tmp_path, monkeypatch):
+    from decorum_pier import agent
+    job, env = plan(tmp_path)
+    real = agent.stage_tree
+    def tampered(stage, *a, **k):
+        files = real(stage, *a, **k)
+        (Path(stage) / "kernel/src/injected.ts").write_text("// not in the snapshot\n")
+        return files
+    monkeypatch.setattr(agent, "stage_tree", tampered)
+    client = FakePrime()
+    run(job, env, client)
+    result = rp.read_json(visible_trials(job)[0] / "result.json")
+    assert "Staged runtime differs" in result["exception_info"]["exception_message"]
+    assert not any(remote.startswith(rp.REMOTE + "/kernel") for _, remote in client.uploads)
+    assert client.deleted == ["sb-1"]
+
+
+def test_the_copied_snapshot_must_hash_as_the_recorded_hashes(tmp_path, monkeypatch):
+    from decorum_pier import agent
+    real, calls = agent.host_hashes, []
+    def drifting(version_dir, decorum_dir=agent.DECORUM_DIR):
+        calls.append(decorum_dir)
+        out = real(version_dir, decorum_dir)
+        return {**out, "kernel_sha256": "0" * 64} if len(calls) > 1 else out
+    monkeypatch.setattr(agent, "host_hashes", drifting)
+    with pytest.raises(RuntimeError, match="does not hash as the tree it was copied from"):
+        plan(tmp_path)
+    assert calls[1] == tmp_path / "jobs/prime-test/.runtime" and not (tmp_path / "jobs/prime-test").exists()
+
+
+def test_a_stray_sandbox_counts_in_the_usage(tmp_path, monkeypatch):
+    import signal
+    client = FakePrime()
+    async def running(sandbox, bg):
+        os.kill(os.getpid(), signal.SIGTERM)
+        await asyncio.sleep(0)
+        return BackgroundJobStatus(job_id=bg.job_id, completed=False)
+    client.get_background_job = running
+    job, env = abort_job(tmp_path, monkeypatch, client)
+    label = rp.read_json(job / "config.json")["prime"]["job_label"]
+    client.stray.append("sb-stray")
+    client.labels["sb-stray"] = ["decorum", label]
+    asyncio.run(rp.main_async(job, env, poll=0))
+    r = rp.read_json(job / "result.json")
+    assert r["sandbox_usage"]["stray"]["sandboxes"] == 1 and r["sandbox_usage"]["agent"]["sandboxes"] == 1
+
+
+def test_a_bad_prime_key_exits_before_any_job_folder(tmp_path, monkeypatch):
+    from prime_sandboxes import UnauthorizedError
+    client = FakePrime()
+    async def refused(**kw):
+        raise UnauthorizedError("API key unauthorized. Check PRIME_API_KEY.")
+    client.list = refused
+    monkeypatch.setattr(rp, "prime_clients", fake_clients(client))
+    root = make_tasks(tmp_path, 1)
+    env = {"PRIME_API_KEY": "bad", "SWEPRO_DIR": str(root.parents[1]), "DATASET": str(write_dataset(tmp_path, ["instance_task0"])),
+           "FAUX": "smoke", "JOBS_DIR": str(tmp_path / "jobs"), "JOB_NAME": "never"}
+    with pytest.raises(ValueError, match="check PRIME_API_KEY"):
+        run_main(monkeypatch, env)
+    assert not (tmp_path / "jobs").exists() and not client.requests
+
+
+def test_the_preflight_is_one_read_only_listing(tmp_path, monkeypatch):
+    client = FakePrime()
+    calls = []
+    real = client.list
+    async def listing(**kw):
+        calls.append(kw)
+        return await real(**kw)
+    client.list = listing
+    monkeypatch.setattr(rp, "prime_clients", fake_clients(client))
+    asyncio.run(rp.preflight({"PRIME_API_KEY": "k"}))
+    assert calls == [{"team_id": None, "per_page": 1}] and not client.requests

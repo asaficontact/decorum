@@ -16,6 +16,7 @@ works properly end to end locally. So the Prime work was deferred, not dropped. 
 | Cost record | Each trial's `prime.json`: per sandbox `create_requested_at`, `created_at`, `ready_at`, `deleted_at`, `seconds` and `resources` (CPU, memory, disk from `task.toml`); the job `result.json`: `wall_clock` (one entry per coordinator run) and `sandbox_usage` | Done |
 | Evolver request R-E-2 | `run_prime.py` honours `<job>/STOP` (cli.md 7.5): no start after it (a start after the first `CONCURRENCY` waits 10 s after the last trial end, then checks), running trials finish, the tasks not started move to `<job>/.not-started/`, the `stopped:` line, exit 3 | Done |
 | Evolver request R-E-3 | SIGTERM / SIGINT cancels every trial, deletes every sandbox the coordinator started (and any live sandbox with the job's own label, for a create whose reply was lost), records it in each `prime.json` (`deleted_by: abort`) and the job `result.json` `aborts`, writes the trial's `result.json` with `exception_type: CancelledError` (the collector's cut-short trial), exits 2 | Done |
+| Review fixes | Queued trial folders wait in `<job>/.queued/` and move into the job when they start (the Evolver's cost cap sees only started trials; cli.md 7.5 holds during the run); a Prime API outage is retried with backoff for 10 minutes, then the trial is recorded as `MonitoringInterrupted`, its sandboxes are deleted (unless `PRIME_KEEP_ON_INTERRUPT=1`) and the run exits 2; deletes retry transient failures and take a 404 as deleted; the abort has one 8 s deadline, with the label listing alongside the deletes and sandbox creates shielded so their ids are always recorded; an abort during failure handling is an abort; the staged tree is hashed again before upload and the copied snapshot is re-hashed against the recorded hashes; failed deletes and strays count in `sandbox_usage`; a failed kernel gets up to 30 s to write its summary; a read-only preflight call refuses a bad `PRIME_API_KEY` before any job folder | Done |
 | W7.2 | The Prime half of the real smoke | Remains: paid, run after review |
 
 Tests: `base_forum/scripts/tests/test_prime.py` (mocked SDK), including a launch driven as `evaluate.sh --backend
@@ -26,8 +27,9 @@ prime` drives it, read back with the collector's own functions (`collect.trial_f
 - The paid Prime smoke (W7.2), then the 20-task pass.
 - Evolver side (not edited here; the Evolver team owns `decorum/evolver/collect.py`): its cost cap still ends a Prime
   job by SIGTERM once the trials running at the cap have finished (`Evaluation.watch` creates the stop file only for
-  `backend == "local"`). Now that `run_prime.py` honours `STOP`, the cap could use `CostStop` for Prime too. The
-  SIGTERM path is safe meanwhile: it deletes every sandbox.
+  `backend == "local"`). That now works for Prime: queued trials have no folder, so the cap's wait ends with the
+  trials running at the cap, and the SIGTERM deletes every sandbox. Now that `run_prime.py` honours `STOP`, the cap
+  could use `CostStop` for Prime too, which would let those trials finish their verifier instead.
 - The adapter still accepts the legacy kwarg `rulebook` and has `_resolve_rulebook` (only the old Prime runner used
   them); they can be deleted with the adapter tests that cover them.
 - `cli.md` 7.4 says `run_prime.py` exits 0 or 2; it now also exits 3 after the stop file, as 7.5 asks. The contract

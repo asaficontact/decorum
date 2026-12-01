@@ -458,11 +458,15 @@ base_forum/.venv-prime/bin/python base_forum/scripts/run_prime.py --resume base_
 ```
 
 The task folders are read from `SWEPRO_DIR` (default `base_forum/.swebench-pro`; a git worktree can point it at the
-main checkout's clone). `BACKEND=prime base_forum/scripts/run_baseline.sh` starts the same runner. While the job folder
-holds a file `STOP`, no further task starts; running trials finish, the tasks not started move to
-`<job>/.not-started/`, and the runner exits 3. SIGTERM or SIGINT (Ctrl-C) deletes every sandbox the coordinator
-started (also one whose create reply was lost, found by the job's own label), records it in the job's `result.json`
-`aborts`, and exits 2. Each trial's `prime.json` records each sandbox's create, ready and delete times and its CPU,
+main checkout's clone). `BACKEND=prime base_forum/scripts/run_baseline.sh` starts the same runner. Before it makes
+the job folder, a real launch makes one read-only Prime call, so a bad `PRIME_API_KEY` exits 2 with no folder. A task
+not started yet has no trial folder: it waits in `<job>/.queued/` and moves into the job when its trial starts. While
+the job folder holds a file `STOP`, no further task starts; running trials finish, the tasks not started move to
+`<job>/.not-started/`, and the runner exits 3. SIGTERM or SIGINT (Ctrl-C) deletes, within 8 seconds, every sandbox
+the coordinator started (also one being created, and one whose create reply was lost, found by the job's own label),
+records it in the job's `result.json` `aborts`, and exits 2. If the Prime API stays unreachable for 10 minutes while
+a trial is watched, that trial is recorded as failed (`MonitoringInterrupted`), its sandboxes are deleted, no further
+trial starts and the runner exits 2 (`PRIME_KEEP_ON_INTERRUPT=1` keeps them instead, for `--resume`). Each trial's `prime.json` records each sandbox's create, ready and delete times and its CPU,
 memory and disk, and the job's `result.json` its wall-clock runs (`wall_clock`) and sandbox totals
 (`sandbox_usage`), for the Prime cost estimate. A cloud run never reruns a failed solution, including on resume.
 The coordinator host must keep running for the run to progress. Prime compute and image storage are billed apart

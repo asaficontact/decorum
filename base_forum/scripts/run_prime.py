@@ -22,10 +22,16 @@ Settings (environment variables, the names of run_baseline.sh; decorum/evolver/c
   JOBS_DIR [base_forum/jobs], JOB_NAME [prime-<UTC time>]   the job folder, which must not exist yet
   DRY_RUN               check everything, print the job and plan lines, exit 0; no job folder, no Prime call
   SWEPRO_DIR [base_forum/.swebench-pro]   the SWE-bench Pro task folders (v2/tasks)
-  PRIME_API_KEY, PRIME_TEAM_ID, PRIME_REGION   from the environment or ENV_FILE [base_forum/.env]
+  PRIME_API_KEY, PRIME_TEAM_ID, PRIME_REGION   from the environment or ENV_FILE [base_forum/.env]; a real launch
+                        checks the key with one read-only call before it makes the job folder
+  PRIME_KEEP_ON_INTERRUPT=1   when the Prime API stays unreachable past MONITOR_PATIENCE_SEC, keep that trial's
+                        sandboxes and write no result (for --resume) instead of deleting them
 
-Exit codes: 0 the coordinator finished; 2 an error, or a SIGTERM / SIGINT (every sandbox this coordinator started is
-deleted first); 3 the stop file <job>/STOP kept at least one task from starting (cli.md 7.5).
+Layout: a task's trial folder appears in the job when its trial starts; until then it waits in <job>/.queued/.
+
+Exit codes: 0 the coordinator finished; 2 an error, a trial given up on a Prime API outage, or a SIGTERM / SIGINT
+(every sandbox this coordinator started is deleted first, within ABORT_DEADLINE_SEC); 3 the stop file <job>/STOP kept
+at least one task from starting (cli.md 7.5).
 """
 from __future__ import annotations
 
@@ -71,9 +77,18 @@ AGENT_CLASSES = {"forum": "DecorumForum", "single": "DecorumSingle", "vote": "De
 STOP_FILE = "STOP"
 STOP_SETTLE_SEC = 10.0
 STOP_EXIT = 3
-# A SIGTERM or SIGINT deletes every sandbox this coordinator started; the Evolver's caller sends SIGKILL 10 s later.
+# A SIGTERM or SIGINT deletes every sandbox this coordinator started; the Evolver's caller sends SIGKILL 10 s later
+# (collect.py STOP_GRACE_SEC), so the whole cleanup has one deadline under that.
 ABORT_EXIT = 2
-ABORT_DELETE_SEC = 7.0
+ABORT_DEADLINE_SEC = 8.0
+# Exit 2 also when the Prime API stayed unreachable past MONITOR_PATIENCE_SEC of retries (cli.md 7.4: 2 on any error).
+FAIL_EXIT = 2
+MONITOR_PATIENCE_SEC = 600.0
+MONITOR_BACKOFF_MAX_SEC = 30.0
+DELETE_ATTEMPTS = 6
+# Trial folders not started yet live here, out of a reader's view (cli.md 7.5: a task not started has no trial
+# folder); each moves to <job>/<trial> when it starts, as Pier creates a trial folder when it starts the trial.
+QUEUED_DIR = ".queued"
 TASK_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 # Binary chunks avoid corrupting UTF-8 when a stream splits a code point. Pull
@@ -356,6 +371,11 @@ def create_plan(e):
     try:
         runtime = job / ".runtime"
         snapshot(runtime, p["version_dir"])
+        # The copy must be what was hashed: the snapshot's own main.ts hashes its kernel, prompts and version.
+        copied = agent.host_hashes(runtime / "version", runtime)
+        if copied != hashes:
+            raise RuntimeError(f"the snapshot in {runtime} does not hash as the tree it was copied from "
+                               f"({copied} != {hashes}): the kernel or the version changed during the copy")
         # The trials run the snapshot's version folder, never the live one (B-4).
         ag["kwargs"]["version"] = str((runtime / "version").resolve())
         cfg = {"backend": "prime", "job_name": p["name"], "n_concurrent_trials": p["concurrency"],
@@ -376,8 +396,8 @@ def create_plan(e):
         save(job / "result.json", {"started_at": now(), "finished_at": None, "n_total_trials": len(tasks),
                                   "stats": {"n_pending_trials": len(tasks)}})
         for task in tasks:
-            trial = job / (task.name[:55] + "__" + uuid.uuid4().hex[:8])
-            trial.mkdir()
+            trial = job / QUEUED_DIR / (task.name[:55] + "__" + uuid.uuid4().hex[:8])
+            trial.mkdir(parents=True)
             # Snapshot the task package, so a later source refresh cannot change a running evaluation.
             snap = job / ".tasks" / task.name
             shutil.copytree(task, snap, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
@@ -409,8 +429,9 @@ def dry_run_resume(job):
     job = Path(job).resolve()
     cfg = read_json(job / "config.json")
     record = cfg.get("decorum") or {}
+    folders = [p.parent for p in job.glob("*/config.json")] + [p.parent for p in (job / QUEUED_DIR).glob("*/config.json")]
     waiting = sorted(Path(((read_json(t / "config.json") or {}).get("task") or {}).get("path", t.name)).name
-                     for t in sorted(p.parent for p in job.glob("*/config.json")) if not (t / "result.json").exists())
+                     for t in folders if not (t / "result.json").exists())
     print(f"job: {job}", flush=True)
     print("plan: " + json.dumps({"resume": True, "version": record.get("version", cfg.get("version")),
                                  "dataset": record.get("dataset"), "tasks": waiting,
@@ -428,6 +449,37 @@ def kernel_wrapper(command, out=OUT, pid_file=PID_FILE):
     return (f"set -o pipefail; mkdir -p {q(out)}; bash -c {q(inner)} 2>&1 "
             f"| tee {q(out + '/stdout.txt')} >/dev/null; rc=$?; "
             f"printf '{{\"exit_code\": %d}}\\n' \"$rc\" > {q(out + '/kernel_exit.json')}; exit \"$rc\"")
+
+
+def transient(exc):
+    """A Prime API failure worth retrying: a connection or timeout error, a 5xx, 408, 409, 425 or 429; never an auth,
+    payment or other 4xx error."""
+    from prime_sandboxes import APIError, PaymentRequiredError, UnauthorizedError
+    if isinstance(exc, (UnauthorizedError, PaymentRequiredError)):
+        return False
+    status = getattr(exc, "status_code", None)
+    m = re.match(r"HTTP (\d{3})\b", str(exc))
+    status = status if status is not None else (int(m[1]) if m else None)
+    if status is not None and 400 <= status < 500 and status not in (408, 409, 425, 429):
+        return False
+    return isinstance(exc, (APIError, ConnectionError, TimeoutError, OSError))
+
+
+def gone(exc):
+    """The sandbox no longer exists (HTTP 404): a delete of it has nothing left to do."""
+    return getattr(exc, "status_code", None) == 404 or bool(re.match(r"HTTP 404\b", str(exc)))
+
+
+async def preflight(e):
+    """One cheap read-only authenticated call (a one-item sandbox listing) before any job folder exists, so a bad
+    PRIME_API_KEY exits 2 at once instead of failing every trial."""
+    try:
+        async with prime_clients(e) as (client, _):
+            await client.list(team_id=e.get("PRIME_TEAM_ID") or None, per_page=1)
+    except Exception as exc:
+        from prime_sandboxes import UnauthorizedError
+        hint = "; check PRIME_API_KEY" if isinstance(exc, UnauthorizedError) or "401" in str(exc) else ""
+        raise ValueError(f"the Prime API check failed ({type(exc).__name__}: {exc}){hint}; no job folder was created") from None
 
 
 def seconds(start, end):
@@ -495,7 +547,14 @@ class Coordinator:
         self.image_limit = None
         # A SIGTERM / SIGINT: its name once received (abort), and the worker tasks it cancels.
         self.aborted = None
+        self.abort_deadline = None
+        self.abort_listing = None
         self.worker_tasks = []
+        self.pending_creates = set()  # sandbox creates in flight (shielded: their id is always recorded)
+        # How long the Prime API may stay unreachable while a trial is polled, before the trial is given up.
+        self.monitor_patience = MONITOR_PATIENCE_SEC
+        # PRIME_KEEP_ON_INTERRUPT=1: a trial given up that way keeps its sandboxes and no result.json, for --resume.
+        self.keep_on_interrupt = str(e.get("PRIME_KEEP_ON_INTERRUPT", "")).strip() in ("1", "true", "yes")
         # The stop file (cli.md 7.5): the wait after a trial ends before a later start checks it, and the tasks it kept.
         self.stop_settle = STOP_SETTLE_SEC
         self.last_finished = None
@@ -659,6 +718,18 @@ class Coordinator:
     def job_label(self):
         return (self.cfg.get("prime") or {}).get("job_label")
 
+    def record_created(self, trial, state, role, sandbox_id, image, requested, spec, resources):
+        """Record a created sandbox in prime.json once (idempotent: the create's done callback and the awaiting
+        trial both call it)."""
+        if role in state["sandboxes"]:
+            return
+        state["sandboxes"][role] = {"id": sandbox_id, "deleted": False, "image": image,
+                                    "create_requested_at": requested, "created_at": now(),
+                                    "resources": {**spec, "cpus": resources.get("cpus"),
+                                                  "memory_mb": resources.get("memory_mb"),
+                                                  "storage_mb": resources.get("storage_mb")}}
+        save(trial / "prime.json", state)
+
     async def sandbox(self, trial, state, role, image, resources, secrets=None):
         from prime_sandboxes import CreateSandboxRequest
         if role not in state["sandboxes"]:
@@ -677,32 +748,56 @@ class Coordinator:
                     if fleet.total < MAX_CONCURRENCY:
                         # The billing window for the owner's cost estimate: create request to confirmed delete.
                         requested = now()
-                        sb = await self.client.create(request)
-                        state["sandboxes"][role] = {"id": sb.id, "deleted": False, "image": image,
-                                                    "create_requested_at": requested, "created_at": now(),
-                                                    "resources": {**spec, "cpus": resources.get("cpus"),
-                                                                  "memory_mb": resources.get("memory_mb"),
-                                                                  "storage_mb": resources.get("storage_mb")}}
-                        save(trial / "prime.json", state)
+                        # Shielded: an abort cancelling this trial never loses the id of a sandbox being created;
+                        # the done callback records it, and the abort cleanup waits for it.
+                        create = asyncio.ensure_future(self.client.create(request))
+                        self.pending_creates.add(create)
+                        def created(task, trial=trial, state=state, role=role, requested=requested, spec=spec):
+                            self.pending_creates.discard(task)
+                            if not task.cancelled() and task.exception() is None:
+                                self.record_created(trial, state, role, task.result().id, image, requested, spec, resources)
+                        create.add_done_callback(created)
+                        sb = await asyncio.shield(create)
+                        self.record_created(trial, state, role, sb.id, image, requested, spec, resources)
                         break
                 await asyncio.sleep(self.poll)
         item = state["sandboxes"][role]
         await self.client.wait_for_creation(item["id"])
         if not item.get("ready_at"):
             item["ready_at"] = now()
-            save(trial / "prime.json", state)
+        item["last_seen_at"] = now()
+        save(trial / "prime.json", state)
         return item["id"]
 
     async def delete(self, trial, state, role, reason=None):
         item = state["sandboxes"].get(role)
         if item and not item.get("deleted"):
-            await self.client.delete(item["id"])
+            try:
+                await self.client.delete(item["id"])
+            except Exception as exc:
+                if not gone(exc):
+                    raise
+                item["already_gone"] = True  # deleted elsewhere, or by an earlier delete whose reply was lost
             item["deleted"] = True
             item["deleted_at"] = now()
             item["seconds"] = seconds(item.get("create_requested_at"), item["deleted_at"])
             if reason:
                 item["deleted_by"] = reason
             save(trial / "prime.json", state)
+
+    async def delete_retrying(self, trial, state, role):
+        """delete(), retried with backoff on a transient API failure, so a short outage does not leak a sandbox."""
+        for attempt in range(DELETE_ATTEMPTS):
+            try:
+                return await self.delete(trial, state, role)
+            except Exception as exc:
+                if not transient(exc) or attempt == DELETE_ATTEMPTS - 1:
+                    raise
+                await asyncio.sleep(min(MONITOR_BACKOFF_MAX_SEC, 2 ** attempt) if self.poll else 0)
+
+    def left(self):
+        """Seconds left of the abort's one deadline."""
+        return max(0.05, (self.abort_deadline or time.monotonic() + ABORT_DEADLINE_SEC) - time.monotonic())
 
     async def capture_patch(self, trial, state, sandbox):
         base = state["base_sha"]
@@ -734,7 +829,8 @@ class Coordinator:
             self.check_cancel()
             if time.time() > record["deadline"]:
                 raise TimeoutError(f"{role} exceeded its original phase deadline")
-            for attempt in range(3):
+            outage, attempt = None, 0
+            while True:
                 try:
                     status = await self.client.get_background_job(sandbox, bg)
                     await self.sync(sandbox, remote, local)
@@ -749,13 +845,20 @@ class Coordinator:
                         # connection loss. Preserve its partial work and let the
                         # other queued tasks proceed; never retry its solution here.
                         raise BackgroundExitStatusMissing(str(exc)) from exc
-                    if not isinstance(exc, (APIError, ConnectionError, TimeoutError, OSError)) or getattr(exc, "status_code", None) in (400, 401, 402, 403, 404):
+                    if not transient(exc):
                         raise
-                    if attempt == 2:
-                        raise MonitoringInterrupted("Cloud monitoring interrupted; resume this coordinator to reattach to the same task") from exc
+                    # A transient outage: retry with backoff for up to monitor_patience, then give the trial up.
+                    outage = outage or time.monotonic()
+                    if time.monotonic() - outage >= self.monitor_patience:
+                        raise MonitoringInterrupted(f"Prime API unreachable for {time.monotonic() - outage:.0f} s while "
+                                                    f"monitoring the {role}: {self.redact(str(exc))}") from exc
                     self.check_cancel()
-                    await asyncio.sleep(2 ** attempt if self.poll else 0)
+                    await asyncio.sleep(min(MONITOR_BACKOFF_MAX_SEC, 2 ** attempt) if self.poll else 0)
+                    attempt += 1
             state["heartbeat"] = now()
+            for item in state["sandboxes"].values():
+                if item.get("id") == sandbox:
+                    item["last_seen_at"] = state["heartbeat"]  # for the cost of a sandbox whose delete fails
             save(trial / "prime.json", state)
             if status.completed:
                 # Drain files larger than one polling chunk before collecting grades.
@@ -811,7 +914,7 @@ class Coordinator:
         if (trial / "result.json").exists():
             state = read_json(trial / "prime.json")
             for role in ["agent", "verifier"]:
-                await self.delete(trial, state, role)
+                await self.delete_retrying(trial, state, role)
             state.pop("cleanup_errors", None)
             save(trial / "prime.json", state)
             return  # graded and failed attempts are immutable, including on resume.
@@ -829,6 +932,14 @@ class Coordinator:
         def phase(name):
             state["phase"] = name
             save(trial / "prime.json", state)
+        def mark_aborted(cause=None):
+            # The exception type a reader takes for a trial a stop signal cut short (it runs again elsewhere).
+            result["exception_info"] = {"exception_type": "CancelledError",
+                                        "exception_message": f"run_prime.py received {self.aborted or 'a cancellation'}; "
+                                                             "the trial was cut short and its sandboxes deleted",
+                                        **({"cause": cause} if cause else {})}
+            state["aborted"] = {"signal": self.aborted, "at": now()}
+            phase("aborted")
         try:
             self.check_cancel()
             self.check_snapshot(runtime_dir)
@@ -870,6 +981,9 @@ class Coordinator:
                     with tempfile.TemporaryDirectory() as tmp:
                         stage = Path(tmp)
                         stage_tree(stage, runtime_dir)
+                        # What is uploaded is what was recorded, checked again just before the upload.
+                        if package_hash(stage) != self.cfg["runtime_sha256"]:
+                            raise RuntimeError("Staged runtime differs from the job's snapshot; refusing to upload it")
                         (stage / "instruction.md").write_text((task / "instruction.md").read_text())
                         await self.upload_tree(sandbox, stage, REMOTE)
                     # The adapter's setup check: main.ts rulebook check --version-dir (B-2).
@@ -891,7 +1005,7 @@ class Coordinator:
                     raise RuntimeError(f"Decorum exited {rc}; see agent/decorum/stdout.txt")
                 phase("capturing patch")
                 await self.capture_patch(trial, state, sandbox)
-            await self.delete(trial, state, "agent")
+            await self.delete_retrying(trial, state, "agent")
             async with self.grades:
                 self.check_cancel()
                 phase("verifying")
@@ -913,59 +1027,79 @@ class Coordinator:
                 result["verifier_result"] = {"rewards": {"reward": reward}}
                 save(trial / "verifier/reward.json", {"reward": reward, "graded_by": "prime", **counts})
                 phase("finished")
-        except MonitoringInterrupted:
-            interrupted = True
+        except MonitoringInterrupted as exc:
             self.monitoring_interrupted = True
-            phase("monitoring interrupted")
+            if self.keep_on_interrupt:
+                # PRIME_KEEP_ON_INTERRUPT=1: keep the sandboxes and write no result, so --resume reattaches.
+                interrupted = True
+                phase("monitoring interrupted")
+            else:
+                # Given up: an infrastructure failure of this trial. Its sandboxes are deleted below (retried), so
+                # an outage never leaves a paid sandbox behind, and the job exits 2.
+                result["exception_info"] = {"exception_type": "MonitoringInterrupted", "exception_message": self.redact(str(exc))}
+                phase("failed")
         except asyncio.CancelledError:
-            # A SIGTERM / SIGINT (abort): no patch capture, no verifier; the sandboxes go below, at once. The
-            # exception type is the one a reader takes for a trial a stop signal cut short (it runs again elsewhere).
+            # A SIGTERM / SIGINT (abort): no patch capture, no verifier; the sandboxes go below, at once.
             aborted = True
-            result["exception_info"] = {"exception_type": "CancelledError",
-                                        "exception_message": f"run_prime.py received {self.aborted or 'a cancellation'}; "
-                                                             "the trial was cut short and its sandboxes deleted"}
-            state["aborted"] = {"signal": self.aborted, "at": now()}
-            phase("aborted")
+            mark_aborted()
             raise
         except Exception as exc:
             # No task-level retry, and no conversion of missing output into a failed assertion.
             result["exception_info"] = {"exception_type": type(exc).__name__, "exception_message": self.redact(str(exc))}
             agent = state["sandboxes"].get("agent", {})
-            if state.get("base_sha") and not state.get("patch_saved") and agent and not agent.get("deleted"):
-                try:
-                    await self.checked(agent["id"], f'if [ -f {PID_FILE} ]; then kill -TERM "$(cat {PID_FILE})" 2>/dev/null || true; sleep 2; fi')
-                    await self.sync(agent["id"], OUT, trial / "agent/decorum")
-                    if adapter is not None:
-                        await self.record_final_diff(trial, state, agent["id"], adapter,
-                                                     "cancelled" if isinstance(exc, (Cancelled, TimeoutError)) else "failed")
-                    await self.capture_patch(trial, state, agent["id"])
-                except Exception as capture_error:
-                    state["capture_error"] = self.redact(str(capture_error))
-            phase("cancelled" if isinstance(exc, Cancelled) else "failed")
+            try:
+                if state.get("base_sha") and not state.get("patch_saved") and agent and not agent.get("deleted"):
+                    try:
+                        # Stop the kernel and give it up to 30 s to write its summary before the last sync.
+                        await self.checked(agent["id"], f'if [ -f {PID_FILE} ]; then pid="$(cat {PID_FILE})"; '
+                            f'kill -TERM "$pid" 2>/dev/null || true; for i in $(seq 1 30); do '
+                            f'[ -f {OUT}/summary.json ] && break; kill -0 "$pid" 2>/dev/null || {{ sleep 1; break; }}; '
+                            f'sleep 1; done; fi', timeout=60)
+                        await self.sync(agent["id"], OUT, trial / "agent/decorum")
+                        if adapter is not None:
+                            await self.record_final_diff(trial, state, agent["id"], adapter,
+                                                         "cancelled" if isinstance(exc, (Cancelled, TimeoutError)) else "failed")
+                        await self.capture_patch(trial, state, agent["id"])
+                    except Exception as capture_error:
+                        state["capture_error"] = self.redact(str(capture_error))
+                phase("cancelled" if isinstance(exc, Cancelled) else "failed")
+            except asyncio.CancelledError:
+                # An abort during the failure handling is an abort: bounded deletes below, CancelledError recorded.
+                aborted = True
+                mark_aborted(cause=result["exception_info"])
+                raise
         finally:
+            late = None
             if not interrupted:
-                if aborted:
-                    # Both roles at once, each bounded: the caller's SIGKILL follows the SIGTERM within seconds.
-                    outcomes = await asyncio.gather(*(asyncio.wait_for(self.delete(trial, state, role, reason="abort"),
-                                                                       ABORT_DELETE_SEC)
-                                                      for role in ["agent", "verifier"]), return_exceptions=True)
-                    for outcome in outcomes:
-                        if isinstance(outcome, BaseException):
-                            state.setdefault("cleanup_errors", []).append(self.redact(repr(outcome)))
-                            save(trial / "prime.json", state)
-                else:
-                    for role in ["agent", "verifier"]:
-                        try:
-                            await self.delete(trial, state, role)
-                        except Exception as exc:
-                            state.setdefault("cleanup_errors", []).append(self.redact(str(exc)))
-                            save(trial / "prime.json", state)
+                try:
+                    if aborted or self.aborted:
+                        # Both roles at once, within the abort's one deadline (SIGKILL follows SIGTERM in seconds).
+                        outcomes = await asyncio.gather(*(asyncio.wait_for(self.delete(trial, state, role, reason="abort"),
+                                                                           self.left())
+                                                          for role in ["agent", "verifier"]), return_exceptions=True)
+                        for outcome in outcomes:
+                            if isinstance(outcome, BaseException):
+                                state.setdefault("cleanup_errors", []).append(self.redact(repr(outcome)))
+                                save(trial / "prime.json", state)
+                    else:
+                        for role in ["agent", "verifier"]:
+                            try:
+                                await self.delete_retrying(trial, state, role)
+                            except Exception as exc:
+                                state.setdefault("cleanup_errors", []).append(self.redact(str(exc)))
+                                save(trial / "prime.json", state)
+                except asyncio.CancelledError as cancel:
+                    # The abort landed during cleanup: the result is still written; the abort cleanup deletes what
+                    # is left.
+                    late = cancel
                 for role, field in [("agent", "agent_execution"), ("verifier", "verifier")]:
                     timing = state["jobs"].get(role, {})
                     if timing.get("finished_at"):
                         result[field] = {k: timing[k] for k in ["started_at", "finished_at"]}
                 result["finished_at"] = now()
                 save(trial / "result.json", result)
+            if late is not None:
+                raise late
 
     def redact(self, text, *, limit=3000):
         for key, value in self.env.items():
@@ -975,48 +1109,67 @@ class Coordinator:
 
     def abort(self, reason="SIGTERM"):
         """A SIGTERM / SIGINT: cancel every running trial; run() then deletes every sandbox this coordinator started.
-        A second signal changes nothing (the cleanup is already under way)."""
+        The whole cleanup has one deadline (ABORT_DEADLINE_SEC); the listing of the job's labelled sandboxes starts at
+        once, alongside the trials' own deletes. A second signal changes nothing (the cleanup is under way)."""
         if self.aborted:
             return
         self.aborted = reason
+        self.abort_deadline = time.monotonic() + ABORT_DEADLINE_SEC
         self.cancelled = True
+        if self.job_label():
+            self.abort_listing = asyncio.ensure_future(self.client.list(
+                team_id=self.cfg["prime"].get("team_id"), labels=[self.job_label()], exclude_terminated=True, per_page=100))
         for task in self.worker_tasks:
             task.cancel()
 
+    def started_sandboxes(self):
+        """(trial folder, prime.json state) of every started trial."""
+        return [(p.parent, read_json(p) or {}) for p in sorted(self.job.glob("*/prime.json"))]
+
     async def abort_cleanup(self):
-        """After an abort: delete every sandbox the trials' prime.json still lists as live (a cleanup a cancellation
-        cut short), then every live sandbox carrying this job's own label (a create whose reply never came). Returns
-        the job's abort record."""
-        record = {"signal": self.aborted, "at": now(), "deleted": [], "errors": []}
-        live = []
-        for path in sorted(self.job.glob("*/prime.json")):
-            state = read_json(path) or {}
-            for role, item in state.get("sandboxes", {}).items():
-                if item.get("id") and not item.get("deleted"):
-                    live.append((path.parent, state, role))
-        known = {item.get("id") for p in self.job.glob("*/prime.json")
-                 for item in ((read_json(p) or {}).get("sandboxes") or {}).values()}
-        async def known_delete(trial, state, role):
-            await asyncio.wait_for(self.delete(trial, state, role, reason="abort"), ABORT_DELETE_SEC)
-            record["deleted"].append(state["sandboxes"][role]["id"])
-        async def stray_delete(sandbox_id):
-            await asyncio.wait_for(self.client.delete(sandbox_id), ABORT_DELETE_SEC)
-            record["deleted"].append(sandbox_id)
-        outcomes = list(await asyncio.gather(*(known_delete(*x) for x in live), return_exceptions=True))
-        label = self.job_label()
-        if label:
-            try:
-                fleet = await asyncio.wait_for(self.client.list(team_id=self.cfg["prime"].get("team_id"), labels=[label],
-                                                                exclude_terminated=True, per_page=100), ABORT_DELETE_SEC)
-                stray = [sb.id for sb in getattr(fleet, "sandboxes", []) or []
-                         if label in (getattr(sb, "labels", None) or []) and sb.id not in known]
-                outcomes += await asyncio.gather(*(stray_delete(i) for i in stray), return_exceptions=True)
-            except Exception as exc:
-                outcomes.append(exc)
-        record["errors"] = [self.redact(repr(o)) for o in outcomes if isinstance(o, BaseException)]
+        """After an abort, within its deadline: wait for creates in flight (their ids get recorded), then delete every
+        sandbox a prime.json still lists as live (a cleanup the cancellation cut short); alongside, delete every live
+        sandbox carrying this job's own label that no prime.json knows. Returns the job's abort record."""
+        record = {"signal": self.aborted, "at": now(), "deleted": [], "strays": [], "errors": []}
+        async def recorded():
+            pending = [t for t in self.pending_creates if not t.done()]
+            if pending:
+                await asyncio.wait(pending, timeout=self.left())
+            async def one(trial, state, role):
+                await asyncio.wait_for(self.delete(trial, state, role, reason="abort"), self.left())
+                record["deleted"].append(state["sandboxes"][role]["id"])
+            live = [(t, st, role) for t, st in self.started_sandboxes()
+                    for role, item in (st.get("sandboxes") or {}).items() if item.get("id") and not item.get("deleted")]
+            return await asyncio.gather(*(one(*x) for x in live), return_exceptions=True)
+        async def strays():
+            if self.abort_listing is None:
+                return []
+            fleet = await asyncio.wait_for(asyncio.shield(self.abort_listing), self.left())
+            label = self.job_label()
+            pending = [t for t in self.pending_creates if not t.done()]
+            if pending:  # a create in flight may be the sandbox listed: let it record itself first
+                await asyncio.wait(pending, timeout=self.left())
+            known = {item.get("id") for _, st in self.started_sandboxes() for item in (st.get("sandboxes") or {}).values()}
+            ids = [sb.id for sb in getattr(fleet, "sandboxes", []) or []
+                   if label in (getattr(sb, "labels", None) or []) and sb.id not in known]
+            async def one(sandbox_id):
+                try:
+                    await asyncio.wait_for(self.client.delete(sandbox_id), self.left())
+                except Exception as exc:
+                    if not gone(exc):
+                        raise
+                record["deleted"].append(sandbox_id)
+                record["strays"].append({"id": sandbox_id, "seen_at": record["at"], "deleted_at": now()})
+            return await asyncio.gather(*(one(i) for i in ids), return_exceptions=True)
+        outcomes = await asyncio.gather(recorded(), strays(), return_exceptions=True)
+        flat = []
+        for o in outcomes:
+            flat += o if isinstance(o, list) else [o]
+        record["errors"] = [self.redact(repr(o)) for o in flat if isinstance(o, BaseException)]
         # Every sandbox this job ever started, and whether it is gone.
-        record["sandboxes"] = {item["id"]: bool(item.get("deleted")) for p in sorted(self.job.glob("*/prime.json"))
-                               for item in ((read_json(p) or {}).get("sandboxes") or {}).values() if item.get("id")}
+        record["sandboxes"] = {item["id"]: bool(item.get("deleted")) for _, st in self.started_sandboxes()
+                               for item in (st.get("sandboxes") or {}).values() if item.get("id")}
+        record["sandboxes"].update({x["id"]: True for x in record["strays"]})
         return record
 
     def stop_requested(self):
@@ -1047,25 +1200,34 @@ class Coordinator:
             names.append(task)
         return names
 
-    def usage(self):
-        """Sandbox time per role, for the owner's Prime cost estimate (each trial's prime.json has the details)."""
+    def usage(self, aborts=()):
+        """Sandbox time per role, for the owner's Prime cost estimate (each trial's prime.json has the details). A
+        sandbox whose delete failed counts until it was last known alive; strays an abort found count by number."""
         totals = {}
-        for p in self.job.glob("*/prime.json"):
-            for role, item in ((read_json(p) or {}).get("sandboxes") or {}).items():
-                row = totals.setdefault(role, {"sandboxes": 0, "seconds": 0.0, "cpu_core_seconds": 0.0,
+        for _, st in self.started_sandboxes():
+            for role, item in (st.get("sandboxes") or {}).items():
+                row = totals.setdefault(role, {"sandboxes": 0, "undeleted": 0, "seconds": 0.0, "cpu_core_seconds": 0.0,
                                                "memory_gb_seconds": 0.0, "disk_gb_seconds": 0.0})
-                sec = item.get("seconds") or 0
+                if item.get("deleted"):
+                    sec = item.get("seconds") or 0
+                else:
+                    row["undeleted"] += 1
+                    sec = seconds(item.get("create_requested_at"),
+                                  item.get("last_seen_at") or item.get("ready_at") or item.get("created_at")) or 0
                 res = item.get("resources") or {}
                 row["sandboxes"] += 1
                 row["seconds"] += sec
                 row["cpu_core_seconds"] += sec * (res.get("cpu_cores") or 0)
                 row["memory_gb_seconds"] += sec * (res.get("memory_gb") or 0)
                 row["disk_gb_seconds"] += sec * (res.get("disk_size_gb") or 0)
+        strays = [x for a in aborts for x in a.get("strays", [])]
+        if strays:
+            totals["stray"] = {"sandboxes": len(strays), "seconds": None}
         return {role: {k: round(v, 3) if isinstance(v, float) else v for k, v in row.items()} for role, row in totals.items()}
 
     async def run(self):
         """Run the job's trials. Returns the exit code: 0 finished, STOP_EXIT when the stop file kept a task from
-        starting, ABORT_EXIT after a SIGTERM / SIGINT."""
+        starting, ABORT_EXIT after a SIGTERM / SIGINT, FAIL_EXIT when a trial was given up on an API outage."""
         # A process lock prevents two coordinators resuming the same run concurrently.
         with (self.job / "coordinator.lock").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1084,7 +1246,9 @@ class Coordinator:
             abort_record = None
             try:
                 pending = asyncio.Queue()
+                # Started trials first (a resume continues them in place), then the queued ones in order.
                 trials = sorted(p.parent for p in self.job.glob("*/config.json"))
+                trials += sorted(p.parent for p in (self.job / QUEUED_DIR).glob("*/config.json"))
                 for t in trials:
                     pending.put_nowait(t)
                 concurrency = self.cfg["n_concurrent_trials"]
@@ -1103,6 +1267,11 @@ class Coordinator:
                         fresh = not (t / "result.json").exists()
                         if fresh:
                             starts += 1
+                        if t.parent.name == QUEUED_DIR:
+                            # The trial folder appears in the job when its trial starts (cli.md 7.5).
+                            placed = self.job / t.name
+                            t.rename(placed)
+                            t = placed
                         await self.trial(t)
                         if fresh:
                             self.last_finished = time.monotonic()
@@ -1122,12 +1291,16 @@ class Coordinator:
                         self.not_started = self.stopped_tasks(pending)
                         if self.not_started:
                             code = STOP_EXIT
+                    if self.monitoring_interrupted:
+                        code = FAIL_EXIT
+                        print("run_prime: the Prime API stayed unreachable; the trials it cut short are recorded "
+                              "(MonitoringInterrupted) and no further trial was started", file=sys.stderr, flush=True)
                 trials = sorted(p.parent for p in self.job.glob("*/config.json"))
                 r = read_json(self.job / "result.json")
+                queued = len(list((self.job / QUEUED_DIR).glob("*/config.json")))
                 unfinished = sum(not (t / "result.json").exists() for t in trials)
-                r["finished_at"] = None if unfinished else now()
-                queued = sum((read_json(t / "prime.json") or {}).get("phase") == "queued" for t in trials)
-                r["stats"] = {"n_pending_trials": queued, "n_running_trials": unfinished - queued,
+                r["finished_at"] = None if unfinished or queued else now()
+                r["stats"] = {"n_pending_trials": queued, "n_running_trials": unfinished,
                               "n_cancelled_trials": sum((read_json(t / "prime.json") or {}).get("phase") in ("cancelled", "aborted") for t in trials),
                               "n_not_started_trials": len(self.not_started)}
                 if self.not_started:
@@ -1135,13 +1308,13 @@ class Coordinator:
                 if abort_record:
                     r.setdefault("aborts", []).append(abort_record)
                 r.setdefault("wall_clock", []).append({"started_at": run_started, "finished_at": now(), "exit_code": code})
-                r["sandbox_usage"] = self.usage()
+                r["sandbox_usage"] = self.usage(r.get("aborts", []))
                 save(self.job / "result.json", r)
                 if self.not_started:
                     print(f"stopped: {len(self.not_started)} task(s) not started: {','.join(self.not_started)}", flush=True)
                 if abort_record:
-                    gone = sum(abort_record["sandboxes"].values())
-                    print(f"aborted by {self.aborted}: {gone} of {len(abort_record['sandboxes'])} sandbox(es) of this job "
+                    n_gone = sum(abort_record["sandboxes"].values())
+                    print(f"aborted by {self.aborted}: {n_gone} of {len(abort_record['sandboxes'])} sandbox(es) of this job "
                           f"deleted" + (f"; errors: {abort_record['errors']}" if abort_record["errors"] else ""),
                           file=sys.stderr, flush=True)
                 return code
@@ -1176,6 +1349,8 @@ def recover_unstarted_image_quota(job):
             state.update(phase="queued", started_at=None)
             save(trial / "prime.json", state)
             result_path.unlink()
+            (job / QUEUED_DIR).mkdir(exist_ok=True)
+            trial.rename(job / QUEUED_DIR / trial.name)  # back out of view until it starts again
             recovered.append(trial.name)
     return recovered
 
@@ -1240,9 +1415,10 @@ def main(argv=None):
         raise ValueError("PRIME_API_KEY is not configured")
     if args.resume:
         check_resumable(args.resume)
-        job = args.resume.resolve()
     else:
-        job = create_plan(e)
+        prepare(e)  # every local check before the network
+    asyncio.run(preflight(e))
+    job = args.resume.resolve() if args.resume else create_plan(e)
     print(f"job: {job}", flush=True)
     if args.recover_unstarted_images:
         print("Recovered pre-agent image admission failures: " + json.dumps(recover_unstarted_image_quota(job)), flush=True)
