@@ -108,9 +108,13 @@ def add_rule(ws: Workspace, key: str, lines: int = 3) -> None:
     ws.edit(f"rules/{key}.test.ts", lambda _: "// test\n")
 
 
+FORUM_EDITS = [("team.min: 3", "team.min: 4"), ("team.max: 6", "team.max: 7"),
+               ("team.max_live: 4", "team.max_live: 5"), ("task.start: any", "task.start: deps_done"),
+               ("task.close: self", "task.close: evidence"), ("task.files: none", "task.files: owned")]
+
+
 def forum_keys(ws: Workspace, n: int) -> None:
-    for old, new in [("team.min: 3", "team.min: 4"), ("team.max: 6", "team.max: 7"),
-                     ("team.max_live: 4", "team.max_live: 5"), ("task.start: any", "task.start: deps_done")][:n]:
+    for old, new in FORUM_EDITS[:n]:
         ws.edit("rulebook.yaml", lambda t, old=old, new=new: t.replace(old, new))
 
 
@@ -123,9 +127,10 @@ CASES = {
     "playbook changed": (lambda ws: ws.edit("playbook/manager.md", lambda t: t + "more\n"), ["forbidden_file"]),
     "team changed": (lambda ws: ws.edit("team/tester.md", lambda t: t + "more\n"), ["forbidden_file"]),
     "notes.md in the child": (lambda ws: ws.edit("notes.md", lambda _: "x\n"), ["forbidden_file"]),
-    "three rule files": (lambda ws: (add_rule(ws, "aa.one"), add_rule(ws, "aa.two")), ["too_many_rule_files"]),
-    "four rulebook keys": (lambda ws: forum_keys(ws, 3), ["too_many_rulebook_keys"]),
-    "151 changed lines": (lambda ws: add_rule(ws, "aa.one", 124), ["too_many_lines"]),  # 27 + 124
+    "four rule files": (lambda ws: (add_rule(ws, "aa.one"), add_rule(ws, "aa.two"), add_rule(ws, "aa.three")),
+                        ["too_many_rule_files"]),
+    "six rulebook keys": (lambda ws: forum_keys(ws, 5), ["too_many_rulebook_keys"]),
+    "401 changed lines": (lambda ws: add_rule(ws, "aa.one", 374), ["too_many_lines"]),  # 27 + 374
     "check.sh exits 1": (lambda ws: setattr(ws, "gate", FAILED_GATE), ["gate_failed"]),
     "check.sh times out": (lambda ws: setattr(ws, "gate", gates.GateRun(None, True, [])), ["gate_timeout"]),
     "leak": (lambda ws: ws.edit("rules/task.verify.ts", lambda t: t + f"// {fixture_task('alpha', 1)}\n"),
@@ -183,6 +188,7 @@ def test_q_e2_4_three_faults_all_reported_first_in_g0_order(ws):
     ws.edit("rules/task.verify.ts", lambda t: t + f"// {fixture_task('alpha', 1)}\n")
     add_rule(ws, "aa.one")
     add_rule(ws, "aa.two")
+    add_rule(ws, "aa.three")
     ws.edit("playbook/member.md", lambda t: t + "more\n")
     r = ws.run(2)
     assert codes(r) == ["forbidden_file", "too_many_rule_files", "leak_task_id"]
@@ -198,7 +204,7 @@ def test_q_e2_4_three_faults_all_reported_first_in_g0_order(ws):
 
 def test_q_e2_4_fail_then_repair(ws):
     """Q-E2-4 / EP-36: the first try fails (oversize), the repair turn fixes it, the second try passes."""
-    add_rule(ws, "aa.one", 140)
+    add_rule(ws, "aa.one", 390)
     assert codes(ws.run(1)) == ["too_many_lines"]
     (ws.child / "rules" / "aa.one.ts").unlink()
     (ws.child / "rules" / "aa.one.test.ts").unlink()
@@ -227,28 +233,27 @@ def test_q_e2_5_example():
     assert gates.size_findings(size(child), gates.Limits()) == []
 
 
-@pytest.mark.parametrize("n, code", [(150, None), (151, "too_many_lines")])
+@pytest.mark.parametrize("n, code", [(400, None), (401, "too_many_lines")])
 def test_q_e2_5_line_boundary(n, code):
-    """Q-E2-5: 150 changed lines pass, 151 fail."""
+    """Q-E2-5: 400 changed lines pass, 401 fail."""
     s = size({**PARENT, "rules/aa.new.ts": lines(n)})
     assert s["changed_lines"] == n
     assert [f.code for f in gates.size_findings(s, gates.Limits())] == ([code] if code else [])
 
 
-@pytest.mark.parametrize("n, code", [(2, None), (3, "too_many_rule_files")])
+@pytest.mark.parametrize("n, code", [(3, None), (4, "too_many_rule_files")])
 def test_q_e2_5_rule_file_boundary(n, code):
-    """Q-E2-5: 2 rule files pass, 3 fail."""
+    """Q-E2-5: 3 rule files pass, 4 fail."""
     s = size({**PARENT, **{f"rules/aa.n{i}.ts": lines(1) for i in range(n)}})
     assert [f.code for f in gates.size_findings(s, gates.Limits())] == ([code] if code else [])
 
 
-@pytest.mark.parametrize("n, code", [(3, None), (4, "too_many_rulebook_keys")])
+@pytest.mark.parametrize("n, code", [(5, None), (6, "too_many_rulebook_keys")])
 def test_q_e2_5_rulebook_key_boundary(n, code):
-    """Q-E2-5: 3 rulebook keys pass, 4 fail."""
+    """Q-E2-5: 5 rulebook keys pass, 6 fail."""
     rb = PARENT["rulebook.yaml"]
-    for old, new in [(b"team.min: 3", b"team.min: 4"), (b"team.max: 6", b"team.max: 7"),
-                     (b"team.max_live: 4", b"team.max_live: 5"), (b"task.start: any", b"task.start: deps_done")][:n]:
-        rb = rb.replace(old, new)
+    for old, new in FORUM_EDITS[:n]:
+        rb = rb.replace(old.encode(), new.encode())
     s = size({**PARENT, "rulebook.yaml": rb})
     assert s["rulebook_keys"] == n
     assert [f.code for f in gates.size_findings(s, gates.Limits())] == ([code] if code else [])

@@ -23,7 +23,7 @@ proposer: { kind: claude_code,
             isolation_level: container,         # (b2) must record isolation_level: container (05 section 5)
             isolation_accepted: false,
             container_image: <image>, api_host: <model API host> }
-limits: { rule_files: 2, rulebook_keys: 3, changed_lines: 150 }
+limits: { rule_files: 3, rulebook_keys: 5, changed_lines: 400 }
 gates: { sentinels_treatment: 2, sentinels_always: 3,
          drift_flips: 2, drift_rate_min: 0.80, drift_rate_trials: 9,
          stall_children: 2, stall_window_tasks: 1.0, min_attempts_for_class: 2,

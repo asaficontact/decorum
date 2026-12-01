@@ -248,7 +248,7 @@ restore the file, or move it to `out/` or `tmp/`. Do not change `evidence/`: the
 entry a version folder does not hold (anything beside its five entries, a `node_modules`), or a file name with a
 line break or control character. Fix: restore it, or move your own file to `out/`.
 
-**G0.5, size.** The limits are in `TASK.md`: by default 2 rule files, 3 rulebook keys and 150 lines.
+**G0.5, size.** The limits are in `TASK.md`: by default 3 rule files, 5 rulebook keys and 400 lines.
 
 - **Rule files**: each `rules/<name>.ts` that is not a `.test.ts`, added, deleted, or with different bytes from
   the parent's. Tests never count.

@@ -147,12 +147,12 @@ candidate. The reject reason is the code of the first finding in the order below
 **G0.5 size limits.** Compare the parent and child folders.
 
 ```
-rule_files     = number of paths rules/<key>.ts (not *.test.ts) added, deleted or with different bytes       # <= 2
-rulebook_keys  = number of changed entries, where an entry is                                                # <= 3
+rule_files     = number of paths rules/<key>.ts (not *.test.ts) added, deleted or with different bytes       # <= 3
+rulebook_keys  = number of changed entries, where an entry is                                                # <= 5
                    forum.<key>                      (added, removed or value differs)
                    thread_types.<type>              (the whole type added or removed: counts 1)
                    thread_types.<type>.<key>        (inside a type present in both; description counts)
-changed_lines  = sum over rulebook.yaml and every rules/<key>.ts (not tests, not manifest.json) of           # <= 150
+changed_lines  = sum over rulebook.yaml and every rules/<key>.ts (not tests, not manifest.json) of           # <= 400
                    deleted lines + inserted lines, from difflib.SequenceMatcher(autojunk=False) opcodes
                    on the files' lines (a new or deleted file counts all its lines)
 ```

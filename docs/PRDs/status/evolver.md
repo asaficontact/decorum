@@ -123,6 +123,13 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
   call no longer counts as an exhausted retry) and `phase1-m6a.2` (per-call idle timeout 600 s and cap 900 s → the
   trial ends infra_invalid/model_api). Final kernel_sha256 e577c38e86310e88bb9798026f6c395c730f0e5d69705d6ba9e01791c195a090
   (lock commit 92159d5); version hashes unchanged. Signature 1 cites it.
+- 2026-12-01: owner decision: the proposer's G0.5 change-size limits rise from 2 rule files / 3 rulebook keys /
+  150 changed lines to **3 rule files / 5 rulebook keys / 400 changed lines** (tests and `manifest.json` still
+  excluded; counting rules unchanged). Rationale: the pilot has few rounds, so each round needs room for a
+  substantial change, while the line cap still guards against rulebook bloat (agents re-read the rulebook every
+  wake). Configs, `gates.Limits` defaults, docs (01 EV-15/D-E3, 02 §5.1, 03 G0.5, 04, 07, 08, guide 04), the
+  fake proposer's `oversize` patch (now 4 rule files, >400 lines) and `many_keys`/`long_rule` knobs, and the
+  Q-E2-5 boundaries follow.
 
 ## Decisions made where the docs are silent
 
