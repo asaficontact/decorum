@@ -72,7 +72,7 @@ def test_q_e1_3_skeleton_rounds(tmp_path, monkeypatch):
     assert [e["candidate"] for e in env.log() if e["event"] == "decision"] == ["c001", "c002", "c003"]
     assert {c: env.meta(c)["status"] for c in paths} == {"c001": "flagged", "c002": "rejected", "c003": "void"}
     assert env.state()["flagged"] == ["c000", "c001"] and env.state()["current"] is None
-    assert list((tmp_path / "workspaces" / "r1").iterdir()) == []
+    assert [p.name for p in (tmp_path / "workspaces" / "r1").iterdir()] == [".owner"]  # workspaces gone, marker kept
 
 
 @pytest.fixture(scope="module")
