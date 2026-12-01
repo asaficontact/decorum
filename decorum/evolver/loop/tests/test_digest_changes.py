@@ -169,11 +169,14 @@ def test_final_diff_is_preferred_when_present(trial, run_dir):
     entry, call = trial
     agent = Path(entry["trial_dir"]).parent
     (agent / "final.diff").write_text(git_diff("lib/real.py", "a", "b") + git_diff("lib/two.py", "c", "d"))
-    (agent / "final_diff.json").write_text(json.dumps({"schema_version": 1, "truncated": True}))
+    (agent / "final_diff.json").write_text(json.dumps({"schema_version": 1, "truncated": True, "max_bytes": 5000000,
+                                                        "gitlinks": ["vendor/sub"], "kernel": "cancelled"}))
     folder = digest.write_attempt(entry, run_dir / "candidates" / "c000", "noise", 1, call=call).folder
     changes = (folder / "changes.md").read_text()
     assert "Source: final.diff (truncated" in changes and "## lib/real.py" in changes and "## a.py" not in changes
-    assert "(source: final.diff (truncated" in (folder / "trial.md").read_text()
+    trial_md = (folder / "trial.md").read_text()
+    assert "(source: final.diff (truncated by the adapter at 5000000 bytes; nested repositories or submodules not " \
+           "in the diff: vendor/sub; kernel cancelled: the agent timed out" in trial_md
 
 
 @pytest.mark.needs_phase1_jobs

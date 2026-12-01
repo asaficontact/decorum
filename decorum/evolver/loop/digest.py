@@ -462,7 +462,7 @@ def _trial_md(record: Mapping, trace: _Trace, trial_dir: Path, warnings: list[st
 # before it have none): its absence is normal.
 
 FINAL_DIFF = "../final.diff"  # the hook, relative to trial_dir (`<trial>/agent/decorum/`): preferred when present
-FINAL_DIFF_META = "../final_diff.json"  # { schema_version 1, base_sha, head_sha, bytes, max_bytes, truncated, files }
+FINAL_DIFF_META = "../final_diff.json"  # written last; truncated, gitlinks and kernel (ok/failed/cancelled) are caveats
 CHANGES_BUDGET = 40_000  # bytes of changes.md
 CHANGES_FILE_CLIP = 12_000  # bytes of one file's diff before the budget squeezes it further
 CHANGES_MIN_CLIP = 1_500
@@ -941,8 +941,19 @@ def _final_diff(trial_dir: Path, prefixes: Mapping[str, str], warnings: list[str
         meta = _read_json_if(trial_dir / FINAL_DIFF_META) if not (trial_dir / FINAL_DIFF_META).is_symlink() else None
     except ValueError:
         meta = None
-    truncated = isinstance(meta, dict) and meta.get("truncated") is True
-    return "final.diff" + (" (truncated by the adapter at its size cap)" if truncated else ""), text
+    caveats = []
+    if not isinstance(meta, dict):
+        caveats.append("final_diff.json missing, so the diff may be incomplete")
+    else:
+        if meta.get("truncated") is True:
+            caveats.append(f"truncated by the adapter at {meta.get('max_bytes', 'its')} bytes")
+        if isinstance(meta.get("gitlinks"), list) and meta["gitlinks"]:
+            names = ", ".join(str(g) for g in meta["gitlinks"][:10])
+            caveats.append(f"nested repositories or submodules not in the diff: {clip(names, CLIP_SHORT)}")
+        if meta.get("kernel") in ("cancelled", "failed"):
+            timed_out = ": the agent timed out, the tree may be mid-edit" if meta["kernel"] == "cancelled" else ""
+            caveats.append(f"kernel {meta['kernel']}{timed_out}")
+    return "final.diff" + (f" ({'; '.join(caveats)})" if caveats else ""), text
 
 
 def _trial_start(forum: str | None) -> datetime | None:

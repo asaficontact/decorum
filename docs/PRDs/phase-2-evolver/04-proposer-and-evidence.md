@@ -323,8 +323,8 @@ The code the team changed, so the proposer can compare it with `task.md`. Phase 
 (commit policy `leave`; `summary.json` base_sha equals final_sha), so:
 
 - **EP-44** Source, per attempt: the adapter's `<trial>/agent/final.diff` (`git diff --binary <base_sha>` at kernel
-  end, before the verifier; optional, best effort; `final_diff.json` `truncated` is noted) when present: "source:
-  final.diff". Otherwise "source: reconstructed from sessions", from the copied session files only: per file, the
+  end, before the verifier; optional, best effort; `final_diff.json` `truncated`, `gitlinks`, `kernel` failed or
+  cancelled, or a missing `final_diff.json` are shown as caveats) when present: "source: final.diff". Otherwise "source: reconstructed from sessions", from the copied session files only: per file, the
   last `git diff` output an agent printed that covers it, if newer than the file's last `edit`/`write` call (hunk
   line counts checked; a section cut by `| head` or the like is flagged); else the calls replayed on a full `read`
   of the file made before the first edit; else the edit regions composed without the original text (counts marked
