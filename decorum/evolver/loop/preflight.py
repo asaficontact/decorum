@@ -102,6 +102,7 @@ def preflight(run_dir: Path, tree: Path) -> list[dict]:
     if not any(c["check"] == "05 XP-41 before noise" for c in checks):
         checks.append(_check("05 XP-41 before noise: part (a) passed, tag phase1-m6a, signature 1", True))
     checks += _documents(tree, st)
+    checks += preregistration_items(tree, cfg)
     checks.append(_check("Q-E5-1 and Q-E5-4 at the lock commit", None,
                          "manual: at the lock commit run pytest loop/tests/test_e5_evaluate.py "
                          "loop/tests/test_e5_splits.py"))
@@ -176,6 +177,72 @@ def _documents(tree: Path, st: dict) -> list[dict]:
     checks.append(_check("preregistration.md holds the split seed string and guides_commit",
                          prereg.is_file() and not missing, "missing file" if not prereg.is_file() else
                          ", ".join(missing)))
+    return checks
+
+
+SIM_REPORT = Path(__file__).resolve().parent / "tests" / "sim" / "reports" / "acceptance.json"
+_COMMIT = re.compile(r"\b[0-9a-f]{7,40}\b")
+_FIGURE = r"\d+(?:\.\d+)?\s*%?"
+
+
+def _line(text: str, marker: str) -> str | None:
+    """The first line of `text` holding `marker`, or None."""
+    return next((line for line in text.splitlines() if marker in line), None)
+
+
+def _filled_after(line: str | None, marker: str) -> str:
+    """What follows `marker` on `line`, without blanks, underscores and backticks."""
+    if line is None:
+        return ""
+    return line.split(marker, 1)[1].replace("_", "").replace("`", "").strip()
+
+
+def preregistration_items(tree: Path, cfg: dict, sim_report: Path = SIM_REPORT) -> list[dict]:
+    """Q-E8-1's lines of `preregistration.md` (template `preregistration-template.md`): what the file shows is
+    checked; who wrote or signed it is listed as manual."""
+    path = tree / order_gate.PREREGISTRATION
+    if not path.is_file():
+        return [_check("preregistration.md holds the items of Q-E8-1", False, f"{order_gate.PREREGISTRATION} is missing")]
+    text = path.read_text(encoding="utf-8", errors="replace")
+    checks = []
+    commit = _filled_after(_line(text, "Analysis-code commit"), ":")
+    checks.append(_check("preregistration.md: the analysis-code commit (finalists.py) is filled",
+                         bool(_COMMIT.fullmatch(commit.split()[0])) if commit else False, commit or "empty"))
+    for what, needles in (("the XP-13 remedy", ("XP-13", "fewer than 2 never-passed tasks", "no rounds")),
+                          ("the XP-19 branch", ("XP-19", "no evolved version goes to TEST")),
+                          ("the one rule for unscored trials (XP-26)", ("XP-26", "no scored attempt"))):
+        missing = [n for n in needles if n not in text]
+        checks.append(_check(f"preregistration.md states {what}", not missing, f"missing {missing}" if missing else ""))
+    level = re.search(r"shown by the setup check.*?\):\s*`?(container_open_net|container|host_user)\b", text)
+    checks.append(_check("preregistration.md records the isolation_level shown by the setup check", bool(level),
+                         level.group(1) if level else "not filled"))
+    figures = re.search(rf"Null false accept per scenario:\s*({_FIGURE})\s*/\s*({_FIGURE})\s*/\s*({_FIGURE})", text)
+    checks.append(_check("preregistration.md records the E2 null false accept of the three scenarios",
+                         bool(figures), " / ".join(figures.groups()) if figures else "not filled"))
+    exceeded = None
+    if sim_report.is_file():
+        exceeded = (json.loads(sim_report.read_text(encoding="utf-8")).get("sim5") or {}).get("exceeded")
+    if exceeded is None:
+        checks.append(_check("the owner's decision if null false accept exceeded 15% (SIM-5)", None,
+                             f"manual: no simulation report at {sim_report.name}; read it and, above 15%, record the "
+                             "owner's decision"))
+    else:
+        decision = _filled_after(_line(text, "the owner's written decision:"), "the owner's written decision:")
+        checks.append(_check("the owner's decision if null false accept exceeded 15% (SIM-5)",
+                             not exceeded or bool(decision),
+                             f"exceeded in {exceeded}: decision {decision or 'missing'}" if exceeded else
+                             "not needed: no scenario above 15% in the E2 report"))
+    tier = cfg["run"]["tier"]
+    chosen = re.search(r"Tier:\s*\*\*(full|pilot)\*\*", text)
+    checks.append(_check("preregistration.md records the owner's choice of tier, the run's own",
+                         bool(chosen) and chosen.group(1) == tier,
+                         f"file {chosen.group(1) if chosen else 'none'}, config {tier}"))
+    if tier == "pilot":
+        signed = re.search(r"Signed \(owner\):\s*([^_\s][^\n]*?)\s+Date:\s*(\d{4}-\d{2}-\d{2})", text)
+        checks.append(_check("the pilot deviation (05 XP-43) is signed and dated", bool(signed),
+                             f"{signed.group(1).strip()}, {signed.group(2)}" if signed else "not signed"))
+    checks.append(_check("the signatures and the deviation are the owner's own", None,
+                         "manual: the owner confirms signature 1, signature 2 and, for the pilot, the deviation"))
     return checks
 
 
