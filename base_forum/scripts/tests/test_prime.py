@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import json
+import os
 import shlex
 import sys
 from pathlib import Path
@@ -15,7 +16,7 @@ pytest.importorskip("prime_sandboxes", reason="install decorum-pier[prime] to ru
 from prime_sandboxes import BackgroundJob, BackgroundJobStatus, CommandResponse, ReadFileResponse
 
 
-def plan(tmp_path, n=1, concurrency=3):
+def make_tasks(tmp_path, n=1):
     root = tmp_path / "source/v2/tasks"
     for i in range(n):
         task = root / f"instance_task{i}"
@@ -33,11 +34,17 @@ storage_mb=10240
         (task / "instruction.md").write_text("Do the task")
         (task / "tests/config.json").write_text(json.dumps({"fail_to_pass": ["target"], "pass_to_pass": ["regression"]}))
         (task / "tests/test.sh").write_text("echo verifier")
+    return root
+
+
+def plan(tmp_path, n=1, concurrency=3, **extra):
+    root = make_tasks(tmp_path, n)
     listing = tmp_path / "tasks.tsv"
     listing.write_text("task\n" + "\n".join(p.name for p in sorted(root.iterdir())))
     env = {"PRIME_API_KEY": "secret-prime-key", "SWEPRO_DIR": str(root.parents[1]),
            "TASKS": str(listing), "JOBS_DIR": str(tmp_path / "jobs"), "FAUX": "smoke",
-           "JOB_NAME": "prime-test", "CONCURRENCY": str(concurrency), "MIN_WORKERS": "4", "MAX_WORKERS": "4"}
+           "JOB_NAME": "prime-test", "CONCURRENCY": str(concurrency), "MIN_WORKERS": "4", "MAX_WORKERS": "4", **extra}
+    env = {k: v for k, v in env.items() if v is not None}
     return rp.create_plan(env), env
 
 
@@ -50,26 +57,37 @@ class FakePrime:
         self.networks = []
         self.commands = []
         self.uploads = []
+        self.events = []  # (kind, sandbox, detail) in call order
+        self.labels = {}
+        self.stray = []  # sandboxes the API knows but whose create reply never arrived
         self.reward, self.empty = reward, empty
         self.active, self.peak = 0, 0
         self.fail_delete_once = False
+        self.agent_summary = None
 
     async def create(self, request):
         self.requests.append(request)
         name = f"sb-{len(self.requests)}"
         self.files[name] = {}
+        self.labels[name] = list(request.labels)
         self.active += 1
         self.peak = max(self.peak, self.active)
+        self.events.append(("create", name, None))
         return NS(id=name)
 
-    async def list(self, **kw):
-        return NS(total=self.active)
+    async def list(self, labels=None, **kw):
+        boxes = [NS(id=i, labels=self.labels.get(i, []), docker_image="prime/test/base:v1")
+                 for i in dict.fromkeys(list(self.labels) + self.stray) if i not in self.deleted]
+        if labels:
+            boxes = [b for b in boxes if set(labels) <= set(b.labels)]
+        return NS(total=self.active, sandboxes=boxes)
 
     async def wait_for_creation(self, sandbox):
         await asyncio.sleep(0.001)
 
     async def execute_command(self, sandbox, command, **kw):
         self.commands.append(command)
+        self.events.append(("exec", sandbox, command))
         if rp.TAIL_SCRIPT in command or command.startswith("python3 -c "):
             args = shlex.split(command)
             root, offsets = args[-2], json.loads(args[-1])
@@ -78,6 +96,10 @@ class FakePrime:
                               for p, raw in self.files[sandbox].items() if p.startswith(root + "/")])
         elif "git rev-parse HEAD" in command:
             out = "a" * 40 + "\n"
+        elif "final_diff.json" in command:
+            self.files[sandbox]["/logs/agent/final.diff"] = b"original solution patch\n"
+            self.files[sandbox]["/logs/agent/final_diff.json"] = b'{"schema_version": 1, "bytes": 24}\n'
+            out = ""
         elif "git diff --cached --binary" in command:
             self.files[sandbox]["/tmp/decorum-model.patch"] = b"original solution patch\n"
             out = ""
@@ -88,6 +110,7 @@ class FakePrime:
     async def upload_file(self, sandbox, remote, local):
         self.files[sandbox][remote] = Path(local).read_bytes()
         self.uploads.append((sandbox, remote))
+        self.events.append(("upload", sandbox, remote))
 
     async def download_file(self, sandbox, remote, local):
         Path(local).parent.mkdir(parents=True, exist_ok=True)
@@ -104,6 +127,7 @@ class FakePrime:
 
     async def start_background_job(self, sandbox, command, **kw):
         self.background.append((sandbox, command, kw))
+        self.events.append(("background", sandbox, command))
         return BackgroundJob(job_id=str(len(self.background)), sandbox_id=sandbox,
             stdout_log_file="/tmp/out", stderr_log_file="/tmp/err", exit_file="/tmp/exit")
 
@@ -114,8 +138,10 @@ class FakePrime:
             self.files[sandbox]["/logs/verifier/output.json"] = json.dumps({"tests": tests}).encode()
             self.files[sandbox]["/logs/verifier/reward.txt"] = str(self.reward).encode()
         else:
-            self.files[sandbox][rp.OUT + "/summary.json"] = json.dumps({"mode": "forum", "cost_usd": 0,
+            self.files[sandbox][rp.OUT + "/summary.json"] = json.dumps(self.agent_summary or {"mode": "forum", "cost_usd": 0,
                 "models": {}, "rulebook": {}, "end_reason": "authority_done", "agents": []}).encode()
+            # what the kernel wrapper writes when the kernel exits (layouts.md 8.5)
+            self.files[sandbox][rp.OUT + "/kernel_exit.json"] = b'{"exit_code": 0}\n'
             self.files[sandbox][rp.OUT + "/forum.jsonl"] = b'{"seq":1,"kind":"note","agent":"authority","text":"working"}\n'
         return BackgroundJobStatus(job_id=bg.job_id, completed=True, exit_code=0)
 
@@ -125,11 +151,29 @@ class FakePrime:
             raise RuntimeError("temporary cleanup failure")
         if sandbox not in self.deleted:
             self.deleted.append(sandbox)
-            self.active -= 1
+            if sandbox not in self.stray:
+                self.active -= 1
+        self.events.append(("delete", sandbox, None))
 
 
-def run(job, env, client):
-    asyncio.run(rp.Coordinator(job, client, None, env, poll=0).run())
+def run(job, env, client, patience=0.05):
+    c = rp.Coordinator(job, client, None, env, poll=0)
+    c.monitor_patience = patience
+    c.stop_settle = 0
+    return asyncio.run(c.run())
+
+
+def queued(job):
+    """The trial folders not started yet: out of view under <job>/.queued/ until their trial starts."""
+    return sorted((job / rp.QUEUED_DIR).glob("instance_*"))
+
+
+def start(job):
+    """Move every queued trial folder into place, as a coordinator does when it starts them (a test that simulates
+    an earlier coordinator's state)."""
+    for t in queued(job):
+        t.rename(job / t.name)
+    return sorted(job.glob("instance_*"))
 
 
 def test_complete_cloud_lifecycle_isolates_verifier_and_preserves_attempt(tmp_path):
@@ -285,7 +329,7 @@ def test_incremental_trace_collection_does_not_duplicate_bytes(tmp_path):
 
 def test_resume_reattaches_existing_agent_without_launching_it_again(tmp_path):
     job, env = plan(tmp_path)
-    trial = next(job.glob("instance_*"))
+    trial = start(job)[0]
     client = FakePrime()
     client.files["sb-1"] = {}
     client.active = 1
@@ -315,14 +359,14 @@ def test_invalid_plan_is_rejected_without_creating_a_run(tmp_path, changes):
     assert not job.exists()
 
 
-def test_monitoring_connection_loss_preserves_running_attempt_for_resume(tmp_path):
-    job, env = plan(tmp_path, n=3, concurrency=1)
+def test_monitoring_connection_loss_preserves_running_attempt_for_resume_when_asked(tmp_path):
+    job, env = plan(tmp_path, n=3, concurrency=1, PRIME_KEEP_ON_INTERRUPT="1")
     client = FakePrime()
     original = client.get_background_job
     async def disconnected(*args):
         raise ConnectionError("gateway temporarily unreachable")
     client.get_background_job = disconnected
-    run(job, env, client)
+    assert run(job, env, client) == rp.FAIL_EXIT
     trial = sorted(job.glob("instance_*"))[0]
     assert not (trial / "result.json").exists()
     assert rp.read_json(trial / "prime.json")["phase"] == "monitoring interrupted"
@@ -377,7 +421,7 @@ def test_image_quota_evicts_unused_cache_but_pins_pending_verifier(tmp_path,monk
     import hashlib
     from prime_sandboxes import APIError
     job,env=plan(tmp_path)
-    trial=next(job.glob("instance_*"))
+    trial=start(job)[0]
     busy="prime/account/decorum-"+"a"*24+":v1"
     unused="prime/account/decorum-"+"b"*24+":v1"
     state=rp.read_json(trial/"prime.json");state.update(image=busy,phase="verifying",sandboxes={"agent":{"image":busy,"deleted":True}});rp.save(trial/"prime.json",state)
@@ -406,21 +450,24 @@ def test_image_quota_evicts_unused_cache_but_pins_pending_verifier(tmp_path,monk
 
 
 def test_explicit_image_quota_recovery_preserves_original_error_and_starts_only_one_agent(tmp_path):
-    job,env=plan(tmp_path);trial=next(job.glob("instance_*"))
+    job,env=plan(tmp_path);trial=start(job)[0]
     original={"verifier_result":None,"exception_info":{"exception_type":"APIError","exception_message":"HTTP 429: Image limit exceeded. Maximum of 10"}}
     rp.save(trial/"result.json",original)
     state=rp.read_json(trial/"prime.json");state['phase']='failed';rp.save(trial/"prime.json",state)
     assert rp.recover_unstarted_image_quota(job)==[trial.name]
+    assert not trial.exists() and queued(job)==[job/rp.QUEUED_DIR/trial.name], "requeued out of view"
+    trial=queued(job)[0]
     assert not (trial/"result.json").exists()
     archived=rp.read_json(next((trial/"infrastructure-errors").glob('*.json')))
     assert archived['result']==original and rp.read_json(trial/"prime.json")['phase']=='queued'
     client=FakePrime();run(job,env,client)
+    trial=job/trial.name
     assert len(client.background)==2 and rp.read_json(trial/"result.json")['verifier_result']['rewards']['reward']==1
 
 
 @pytest.mark.parametrize("started,graded",[(True,False),(False,True)])
 def test_image_recovery_never_retries_a_started_or_graded_solution(tmp_path,started,graded):
-    job,_=plan(tmp_path);trial=next(job.glob("instance_*"))
+    job,_=plan(tmp_path);trial=start(job)[0]
     result={"verifier_result":{"rewards":{"reward":0}} if graded else None,"exception_info":{"exception_message":"Image limit exceeded"}}
     rp.save(trial/"result.json",result)
     if started:
@@ -546,7 +593,7 @@ def test_patch_export_replays_new_binary_and_deleted_files_without_touching_inde
     (repo / "new.txt").write_text("solution")
     before = git("diff", "--cached")
     job, env = plan(tmp_path)
-    trial = next(job.glob("instance_*"))
+    trial = queued(job)[0]
     state = rp.read_json(trial / "prime.json"); state["base_sha"] = base
     class GitClient:
         async def execute_command(self, sandbox, command, **kw):
@@ -571,7 +618,7 @@ def test_no_management_key_is_injected_into_agent_or_verifier(tmp_path):
     cfg = rp.read_json(job / "config.json")
     cfg["agents"][0]["kwargs"].pop("faux")
     rp.save(job / "config.json", cfg)
-    trial = next(job.glob("instance_*"))
+    trial = queued(job)[0]
     tc = rp.read_json(trial / "config.json")
     tc["agent"]["kwargs"].pop("faux"); rp.save(trial / "config.json", tc)
     client = FakePrime()
@@ -582,50 +629,76 @@ def test_no_management_key_is_injected_into_agent_or_verifier(tmp_path):
     assert all("model-key" not in str(kw) for _, _, kw in client.background)
 
 
-def fake_decorum(root):
-    """A decorum/ folder with M1's subfolders, a non-TypeScript file, and things that must not be snapshotted."""
-    from decorum_pier.agent import RUNTIME_DIR
-    files = {"kernel/src/main.ts": "// main\n", "kernel/src/rulebook.ts": "// rulebook\n",
-             "kernel/src/tools/shared.ts": "// nested\n", "kernel/src/modes/evomas.ts": "// nested\n",
-             "kernel/src/templates/manager.njk": "{{ not typescript }}\n",
-             "kernel/package.json": (RUNTIME_DIR / "package.json").read_text(),
-             "kernel/package-lock.json": (RUNTIME_DIR / "package-lock.json").read_text(),
-             "kernel/test/runtime.test.ts": "// not snapshotted\n", "kernel/node_modules/pkg/index.js": "no",
-             # the real base-1 rulebook: the adapter accepts the legacy kwarg only with the default version's bytes
-             "versions/v000-base/rulebook.yaml": (RUNTIME_DIR.parent / "versions" / "v000-base" / "rulebook.yaml").read_text(),
-             "versions/v000-base/rules/thread.post.ts": "// rule\n"}
-    for rel, text in files.items():
-        (root / rel).parent.mkdir(parents=True, exist_ok=True)
-        (root / rel).write_text(text)
-    return root
+# ---------------------------------------------------------------------------------------------------- phase 1 (B-4)
+
+ROOT = Path(__file__).resolve().parents[3]
+LUNA = "openai/gpt-6-luna"
 
 
-def test_prime_snapshot_and_upload_cover_the_tree_the_pier_adapter_stages(tmp_path, monkeypatch):
-    # B-4 / Q-M1-9: the snapshot mirrors decorum/ as decorum_pier.agent.stage_tree stages it (from M3 the B-2 layout:
-    # kernel/, prompts/, version/), and the coordinator uploads it.
+def fake_clients(client):
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def clients(e):
+        yield client, None
+    return clients
+
+
+def run_main(monkeypatch, env, argv=()):
+    """run_prime.main() as a launcher is started: the settings in the environment, no env file."""
+    launcher = {"VERSION", "DATASET", "TASK_IDS", "TASKS", "N_TASKS", "CONCURRENCY", "RULE_MODE", "MODE", "DRY_RUN",
+                "JOBS_DIR", "JOB_NAME", "RULEBOOK", "FAUX", "BENCHMARK", "RETRIES", "SWEPRO_DIR", "AUTHORITY_MODEL",
+                "WORKER_MODEL", "AUTHORITY_THINKING", "WORKER_THINKING", "MIN_WORKERS", "MAX_WORKERS",
+                "MAX_LIVE_WORKERS", "BUDGET_USD", "WORKERS", "AGGREGATOR_RESERVE", "PRIME_TEAM_ID", "PRIME_REGION"}
+    for key in list(os.environ):
+        if key in launcher or key.endswith("_API_KEY"):
+            monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("ENV_FILE", "/nonexistent/decorum.env")
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    return rp.main(list(argv))
+
+
+def test_snapshot_holds_kernel_prompts_and_version_and_the_setup_check_is_the_adapters(tmp_path):
     from decorum_pier import agent
-    decorum = fake_decorum(tmp_path / "decorum")
-    monkeypatch.setattr(agent, "RUNTIME_DIR", decorum / "kernel")
-    staged = agent.stage_tree(tmp_path / "pier-stage", decorum)
-    assert {"kernel/src/tools/shared.ts", "kernel/src/modes/evomas.ts", "kernel/src/templates/manager.njk",
-            "version/rules/thread.post.ts"} <= set(staged)
     job, env = plan(tmp_path)
+    cfg = rp.read_json(job / "config.json")
+    version = agent.VERSIONS_DIR / "v000-base"
+    staged = agent.stage_tree(tmp_path / "pier-stage", agent.DECORUM_DIR, version)
     snapshot = sorted(p.relative_to(job / ".runtime").as_posix() for p in (job / ".runtime").rglob("*") if p.is_file())
-    assert "kernel/package-lock.json" in staged  # staged since M3, so `hash kernel` in a sandbox covers it (V-3)
-    assert snapshot == sorted(staged + ["rulebook.yaml"])
+    assert snapshot == sorted(staged)
+    assert {"kernel/package-lock.json", "version/rulebook.yaml", "version/manifest.json"} <= set(snapshot)
+    assert any(p.startswith("prompts/") for p in snapshot) == (agent.DECORUM_DIR / "prompts").is_dir()
+    assert not (job / ".runtime/rulebook.yaml").exists()
+    # the two hashes (V-3) beside the snapshot hash, and the B-6 record
+    assert {k: cfg[k] for k in ("kernel_sha256", "version_sha256")} == agent.host_hashes(version)
+    assert cfg["decorum"]["kernel_sha256"] == cfg["kernel_sha256"] and cfg["decorum"]["backend"] == "prime"
+    assert cfg["rulebook_name"] == cfg["version"] == agent.version_name(version)
+    kwargs = cfg["agents"][0]["kwargs"]
+    assert "rulebook" not in kwargs and kwargs["version"] == str((job / ".runtime/version").resolve())
     client = FakePrime()
     run(job, env, client)
-    uploaded = sorted(remote[len(rp.REMOTE) + 1:] for sb, remote in client.uploads if sb == "sb-1")
-    assert uploaded == sorted(staged + ["instruction.md", "rulebook.yaml"])
-    link = next(c for c in client.commands if "ln -sfn" in c)
-    assert f"{rp.REMOTE}/kernel/node_modules" in link and f"{rp.REMOTE}/kernel/src/rulebook.ts" in link
-    assert f"{rp.REMOTE}/kernel/src/main.ts run" in client.background[0][1]
-    # W3.1: the kernel runs the uploaded version folder (the Prime runner's own layout work, W3.4, is deferred)
+    uploaded = sorted(remote[len(rp.REMOTE) + 1:] for sb, remote in client.uploads if sb == "sb-1" and remote.startswith(rp.REMOTE))
+    assert uploaded == sorted(staged + ["instruction.md"])
+    adapter = agent.DecorumForum(logs_dir=tmp_path / "a", model_name="moonshotai/kimi-k3", faux="smoke",
+                                 version=str(job / ".runtime/version"))
+    check = next(c for c in client.commands if "ln -sfn" in c)
+    assert check.endswith(adapter._check_command()) and "rulebook check --version-dir /installed-agent/decorum/version" in check
+    assert not any("loadRulebook" in c or "rulebook.ts" in c for c in client.commands)
     assert f"--version-dir {rp.REMOTE}/version " in client.background[0][1] and "--rulebook" not in client.background[0][1]
     assert rp.read_json(next(job.glob("*/result.json")))["exception_info"] is None
 
 
-def test_prime_snapshot_of_the_repository_holds_every_kernel_source_file(tmp_path):
+def test_snapshot_mutation_of_the_version_folder_is_refused_before_any_sandbox(tmp_path):
+    job, env = plan(tmp_path)
+    (job / ".runtime/version/rulebook.yaml").write_text("changed: true\n")
+    client = FakePrime()
+    run(job, env, client)
+    assert not client.requests
+    assert "Runtime snapshot changed" in rp.read_json(next(job.glob("*/result.json")))["exception_info"]["exception_message"]
+
+
+def test_snapshot_of_the_repository_holds_every_kernel_source_file(tmp_path):
     from decorum_pier.agent import RUNTIME_DIR
     job, _ = plan(tmp_path)
     src = RUNTIME_DIR / "src"
@@ -633,6 +706,644 @@ def test_prime_snapshot_of_the_repository_holds_every_kernel_source_file(tmp_pat
     assert sorted(p.relative_to(job / ".runtime/kernel/src").as_posix() for p in (job / ".runtime/kernel/src").rglob("*") if p.is_file()) == expected
     for name in ("package.json", "package-lock.json"):
         assert (job / ".runtime/kernel" / name).read_bytes() == (RUNTIME_DIR / name).read_bytes()
-    assert (job / ".runtime/version").is_dir() == (RUNTIME_DIR.parent / "versions/v000-base").is_dir()
-    # the snapshot's rulebook is the version's own, so the adapter accepts the legacy kwarg (W4.14)
-    assert (job / ".runtime/rulebook.yaml").read_bytes() == (RUNTIME_DIR.parent / "versions/v000-base/rulebook.yaml").read_bytes()
+    assert (job / ".runtime/version/rulebook.yaml").read_bytes() == (RUNTIME_DIR.parent / "versions/v000-base/rulebook.yaml").read_bytes()
+
+
+def test_a_version_path_and_an_unknown_version(tmp_path):
+    import shutil
+    from decorum_pier import agent
+    folder = tmp_path / "my-version"
+    shutil.copytree(agent.VERSIONS_DIR / "v000-base", folder)
+    job, env = plan(tmp_path, VERSION=str(folder))
+    assert rp.read_json(job / "config.json")["decorum"]["version_dir"] == str(folder.resolve())
+    with pytest.raises(ValueError, match="No version"):
+        rp.create_plan({**env, "VERSION": "v999-nothing", "JOB_NAME": "other"})
+    with pytest.raises(ValueError, match="RULEBOOK"):
+        rp.create_plan({**env, "RULEBOOK": "base-0", "JOB_NAME": "other"})
+    assert not (tmp_path / "jobs/other").exists()
+
+
+def test_luna_models_file_is_uploaded_before_the_kernel_starts(tmp_path):
+    from decorum_pier import agent
+    job, env = plan(tmp_path, FAUX=None, AUTHORITY_MODEL=LUNA, WORKER_MODEL=LUNA, OPENAI_API_KEY="sk-test-openai")
+    client = FakePrime()
+    run(job, env, client)
+    assert rp.read_json(next(job.glob("*/result.json")))["exception_info"] is None
+    kinds = [(k, d) for k, sb, d in client.events if sb == "sb-1"]
+    upload = kinds.index(("upload", agent.PI_MODELS_FILE))
+    start = next(i for i, (k, _) in enumerate(kinds) if k == "background")
+    mkdir = next(i for i, (k, d) in enumerate(kinds) if k == "exec" and d == f"mkdir -p {agent.WORK_DIR} && chmod 1777 {agent.WORK_DIR}")
+    chmod = kinds.index(("exec", f"chmod a+r {agent.PI_MODELS_FILE}"))
+    assert mkdir < upload < chmod < start
+    assert json.loads(client.files["sb-1"][agent.PI_MODELS_FILE]) == json.loads(agent.pi_models_json([LUNA]))
+    assert client.requests[0].secrets == {"OPENAI_API_KEY": "sk-test-openai"} and client.requests[1].secrets == {}
+    assert ("sb-1", {"allow": ["api.openai.com"]}) in client.networks
+    assert f"--authority-model {LUNA}" in client.background[0][1] and f"--worker-model {LUNA}" in client.background[0][1]
+    assert not any("sk-test-openai" in p.read_text(errors="replace") for p in job.rglob("*") if p.is_file())
+
+
+def test_no_models_file_for_a_model_pi_already_knows(tmp_path):
+    from decorum_pier import agent
+    job, env = plan(tmp_path, FAUX=None, MOONSHOT_API_KEY="model-key")
+    client = FakePrime()
+    run(job, env, client)
+    assert all(remote != agent.PI_MODELS_FILE for _, remote in client.uploads)
+
+
+def test_kernel_wrapper_records_the_kernel_exit_and_its_pid(tmp_path):
+    import subprocess
+    out, pid = tmp_path / "out", tmp_path / "pid"
+    wrapper = rp.kernel_wrapper("sh -c 'echo working; exit 7'", out=str(out), pid_file=str(pid))
+    r = subprocess.run(["bash", "-c", wrapper], capture_output=True, text=True)
+    assert r.returncode == 7
+    assert json.loads((out / "kernel_exit.json").read_text()) == {"exit_code": 7}
+    assert (out / "stdout.txt").read_text() == "working\n" and int(pid.read_text())
+    r = subprocess.run(["bash", "-c", rp.kernel_wrapper("true", out=str(out), pid_file=str(pid))])
+    assert r.returncode == 0 and json.loads((out / "kernel_exit.json").read_text()) == {"exit_code": 0}
+
+
+def test_kernel_exit_is_synced_into_the_trial(tmp_path):
+    job, env = plan(tmp_path)
+    client = FakePrime()
+    run(job, env, client)
+    trial = next(job.glob("instance_*"))
+    assert rp.read_json(trial / "agent/decorum/kernel_exit.json") == {"exit_code": 0}
+    command = client.background[0][1]
+    assert "kernel_exit.json" in command and rp.PID_FILE in command and "exec /opt/decorum/node/bin/node" in command
+
+
+def write_dataset(tmp_path, ids, slug="cloud-trio"):
+    path = tmp_path / f"{slug}.json"
+    path.write_text(json.dumps({"schema_version": 1, "name": "Cloud trio", "benchmark": "swebenchpro", "tasks": ids}))
+    return path
+
+
+def test_dataset_file_and_task_ids_pick_tasks_in_the_order_given(tmp_path):
+    import datasets
+    root = make_tasks(tmp_path, 3)
+    ids = sorted(p.name for p in root.iterdir())
+    ds = write_dataset(tmp_path, ids)
+    env = {"PRIME_API_KEY": "k", "SWEPRO_DIR": str(root.parents[1]), "JOBS_DIR": str(tmp_path / "jobs"),
+           "FAUX": "smoke", "DATASET": str(ds)}
+    job = rp.create_plan({**env, "JOB_NAME": "whole"})
+    cfg = rp.read_json(job / "config.json")
+    ref = datasets.ref_of(datasets.load_dataset_file(ds))
+    assert cfg["datasets"][0]["task_names"] == ids and cfg["decorum"]["dataset"] == ref
+    assert cfg["agents"][0]["kwargs"]["dataset"] == ref
+    for name, sep in (("pick-comma", ","), ("pick-space", " ")):
+        job = rp.create_plan({**env, "JOB_NAME": name, "TASK_IDS": sep.join([ids[2], ids[0]])})
+        assert rp.read_json(job / "config.json")["decorum"]["tasks"] == [ids[2], ids[0]]
+        assert sorted(rp.read_json(t / "config.json")["task"]["path"].rsplit("/", 1)[1] for t in queued(job)) == sorted([ids[0], ids[2]])
+
+
+@pytest.mark.parametrize("changes,message", [
+    ({"TASK_IDS": "instance_nothing"}, "not in the dataset"),
+    ({"TASK_IDS": "instance_task0,instance_task0"}, "twice"),
+    ({"TASK_IDS": "instance_task0", "DATASET": None}, "needs DATASET"),
+    ({"TASK_IDS": "instance_task0", "N_TASKS": "1"}, "N_TASKS"),
+    ({"TASK_IDS": "bad/id"}, "not a task id"),
+    ({"JOB_NAME": "existing"}, "already exists"),
+    ({"JOB_NAME": "bad name"}, "JOB_NAME"),
+    ({"CONCURRENCY": "31"}, "1 to 30"),
+])
+def test_task_selection_and_job_folder_refusals(tmp_path, changes, message):
+    root = make_tasks(tmp_path, 2)
+    ds = write_dataset(tmp_path, sorted(p.name for p in root.iterdir()))
+    (tmp_path / "jobs/existing").mkdir(parents=True)
+    env = {"PRIME_API_KEY": "k", "SWEPRO_DIR": str(root.parents[1]), "JOBS_DIR": str(tmp_path / "jobs"),
+           "FAUX": "smoke", "DATASET": str(ds), "JOB_NAME": "new", **changes}
+    with pytest.raises(ValueError, match=message):
+        rp.create_plan({k: v for k, v in env.items() if v is not None})
+    assert sorted(p.name for p in (tmp_path / "jobs").iterdir()) == ["existing"]
+
+
+def test_rule_mode_is_passed_to_the_adapter_and_recorded(tmp_path):
+    from decorum_pier import agent
+    key = agent.version_rule_keys(agent.VERSIONS_DIR / "v000-base")[0]
+    job, env = plan(tmp_path, RULE_MODE=f"{key}=describe_only")
+    cfg = rp.read_json(job / "config.json")
+    assert cfg["agents"][0]["kwargs"]["rule_mode"] == f"{key}=describe_only"
+    assert cfg["decorum"]["rule_mode"] == "per_rule" and cfg["decorum"]["rule_modes"] == {key: "describe_only"}
+    client = FakePrime()
+    run(job, env, client)
+    assert f"--rule-mode {key}=describe_only" in client.background[0][1]
+
+
+@pytest.mark.parametrize("changes", [{"RULE_MODE": "all=sometimes"}, {"RULE_MODE": "no.such_rule=describe_only"},
+                                     {"RULE_MODE": "all=enforce all=describe_only"},
+                                     {"RULE_MODE": "all=describe_only", "MODE": "single"}])
+def test_rule_mode_refusals(tmp_path, changes):
+    with pytest.raises(ValueError, match="rule_mode"):
+        plan(tmp_path, **changes)
+    assert not (tmp_path / "jobs/prime-test").exists()
+
+
+def test_dry_run_checks_and_plans_without_any_prime_call_or_job_folder(tmp_path, monkeypatch, capsys):
+    import prime_sandboxes
+    def forbidden(*a, **k):
+        raise AssertionError("a dry run made a Prime SDK call")
+    for name in ("AsyncSandboxClient", "AsyncImageClient", "AsyncAPIClient"):
+        monkeypatch.setattr(prime_sandboxes, name, forbidden)
+    monkeypatch.setattr(rp, "prime_clients", forbidden)
+    root = make_tasks(tmp_path, 2)
+    ids = sorted(p.name for p in root.iterdir())
+    ds = write_dataset(tmp_path, ids)
+    env = {"DRY_RUN": "1", "VERSION": "v000-base", "DATASET": str(ds), "SWEPRO_DIR": str(root.parents[1]),
+           "AUTHORITY_MODEL": LUNA, "WORKER_MODEL": LUNA, "CONCURRENCY": "20", "JOBS_DIR": str(tmp_path / "jobs"),
+           "JOB_NAME": "dry"}
+    assert run_main(monkeypatch, env) == 0
+    out, err = capsys.readouterr()
+    lines = out.splitlines()
+    assert lines[0] == f"job: {tmp_path / 'jobs/dry'}"
+    plan_line = json.loads(lines[1].removeprefix("plan: "))
+    assert {"version", "dataset", "tasks", "concurrency", "rule_mode", "job"} <= set(plan_line)
+    assert plan_line["tasks"] == ids and plan_line["concurrency"] == 20 and plan_line["version"] == "v000-base"
+    assert plan_line["credentials"] == {"PRIME_API_KEY": False, "OPENAI_API_KEY": False}
+    assert plan_line["pi_models_file"] is True and len(plan_line["kernel_sha256"]) == 64
+    assert "OPENAI_API_KEY is not set" in err
+    assert not (tmp_path / "jobs").exists()
+    # a dry run still refuses a bad setting (exit 2 from __main__)
+    with pytest.raises(ValueError, match="not in the dataset"):
+        run_main(monkeypatch, {**env, "TASK_IDS": "instance_nothing"})
+
+
+def test_stop_file_starts_no_new_trial_and_exits_3(tmp_path, capsys):
+    job, env = plan(tmp_path, n=3, concurrency=1)
+    client = FakePrime()
+    original = client.get_background_job
+    async def stop_after_first(sandbox, bg):
+        (job / rp.STOP_FILE).touch()  # the caller creates STOP while the first trial runs
+        return await original(sandbox, bg)
+    client.get_background_job = stop_after_first
+    c = rp.Coordinator(job, client, None, env, poll=0)
+    c.stop_settle = 0
+    assert asyncio.run(c.run()) == rp.STOP_EXIT
+    trials = [p for p in job.iterdir() if p.is_dir() and not p.name.startswith(".")]
+    assert len(trials) == 1 and rp.read_json(trials[0] / "result.json")["verifier_result"]["rewards"]["reward"] == 1
+    assert len(client.background) == 2 and client.deleted == ["sb-1", "sb-2"]
+    assert len(list((job / ".not-started").iterdir())) == 2
+    r = rp.read_json(job / "result.json")
+    assert r["n_total_trials"] == 3 and r["not_started"] == ["instance_task1", "instance_task2"]
+    assert "stopped: 2 task(s) not started: instance_task1,instance_task2" in capsys.readouterr().out
+
+
+def test_stop_file_after_every_start_changes_nothing(tmp_path):
+    job, env = plan(tmp_path, n=2, concurrency=2)
+    client = FakePrime()
+    original = client.get_background_job
+    async def late_stop(sandbox, bg):
+        if len(client.background) >= 2:
+            (job / rp.STOP_FILE).touch()
+        return await original(sandbox, bg)
+    client.get_background_job = late_stop
+    c = rp.Coordinator(job, client, None, env, poll=0)
+    c.stop_settle = 0
+    assert asyncio.run(c.run()) == 0
+    assert len(list(job.glob("*/result.json"))) == 2
+
+
+def test_sigterm_deletes_every_started_sandbox_and_exits_non_zero(tmp_path, monkeypatch):
+    import signal
+    job, env = plan(tmp_path, n=2, concurrency=1)
+    label = rp.read_json(job / "config.json")["prime"]["job_label"]
+    client = FakePrime()
+    client.stray.append("sb-stray")  # created by the API, its reply lost
+    client.labels["sb-stray"] = ["decorum", label]
+    client.labels["other-job"] = ["decorum", "decorum-job-someoneelse"]
+    async def running(sandbox, bg):
+        os.kill(os.getpid(), signal.SIGTERM)
+        await asyncio.sleep(0)
+        return BackgroundJobStatus(job_id=bg.job_id, completed=False)
+    client.get_background_job = running
+    monkeypatch.setattr(rp, "prime_clients", fake_clients(client))
+    assert asyncio.run(rp.main_async(job, env, poll=0)) == rp.ABORT_EXIT
+    assert sorted(client.deleted) == ["sb-1", "sb-stray"] and "other-job" not in client.deleted
+    (first,) = sorted(job.glob("instance_*"))
+    (second,) = queued(job)  # never started: still out of view
+    state = rp.read_json(first / "prime.json")
+    assert state["phase"] == "aborted" and state["aborted"]["signal"] == "SIGTERM"
+    assert state["sandboxes"]["agent"]["deleted"] and state["sandboxes"]["agent"]["deleted_by"] == "abort"
+    assert rp.read_json(first / "result.json")["exception_info"]["exception_type"] == "CancelledError"
+    assert not (second / "result.json").exists() and rp.read_json(second / "prime.json")["phase"] == "queued"
+    abort = rp.read_json(job / "result.json")["aborts"][0]
+    assert abort["signal"] == "SIGTERM" and abort["sandboxes"] == {"sb-1": True, "sb-stray": True} and abort["errors"] == []
+    assert "sb-stray" in abort["deleted"]
+    assert len(client.background) == 1, "no verifier and no next trial after the signal"
+    assert rp.read_json(job / "coordinator.json")["aborted"] == "SIGTERM"
+
+
+def test_prime_json_records_sandbox_times_and_resources_for_the_cost_estimate(tmp_path):
+    job, env = plan(tmp_path)
+    run(job, env, FakePrime())
+    state = rp.read_json(next(job.glob("instance_*")) / "prime.json")
+    for role in ("agent", "verifier"):
+        box = state["sandboxes"][role]
+        assert box["create_requested_at"] <= box["created_at"] <= box["ready_at"] <= box["deleted_at"]
+        assert box["seconds"] is not None and box["seconds"] >= 0
+        assert box["resources"] == {"cpu_cores": 1, "memory_gb": 4.0, "disk_size_gb": 10.0,
+                                    "cpus": 1, "memory_mb": 4096, "storage_mb": 10240}
+    r = rp.read_json(job / "result.json")
+    assert r["wall_clock"][0]["started_at"] <= r["wall_clock"][0]["finished_at"] and r["wall_clock"][0]["exit_code"] == 0
+    assert r["sandbox_usage"]["agent"]["sandboxes"] == 1 and r["sandbox_usage"]["verifier"]["sandboxes"] == 1
+
+
+def test_final_diff_uses_the_adapters_command_and_lands_beside_the_trace(tmp_path):
+    from decorum_pier import agent
+    job, env = plan(tmp_path)
+    client = FakePrime()
+    run(job, env, client)
+    trial = next(job.glob("instance_*"))
+    adapter = agent.DecorumForum(logs_dir=tmp_path / "a", model_name="moonshotai/kimi-k3", faux="smoke",
+                                 version=str(job / ".runtime/version"))
+    assert adapter._final_diff_command("a" * 40, "ok", 100) in client.commands
+    assert (trial / "agent/final.diff").read_bytes() == b"original solution patch\n"
+    assert rp.read_json(trial / "agent/final_diff.json")["schema_version"] == 1
+    # taken before the patch export and before the agent sandbox goes
+    order = [d for _, sb, d in client.events if sb == "sb-1"]
+    diff = order.index(adapter._final_diff_command("a" * 40, "ok", 100))
+    assert diff < next(i for i, d in enumerate(order) if d and "git diff --cached --binary {}".format("a" * 40) in d and "decorum-patch-index" in d)
+
+
+def test_final_diff_command_matches_the_patch_on_a_real_repository(tmp_path):
+    import subprocess
+    from decorum_pier import agent
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(repo), *args]).decode().strip()
+    git("init", "-q"); git("config", "user.email", "t@example.test"); git("config", "user.name", "t")
+    (repo / "old.txt").write_text("old")
+    git("add", "-A"); git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    (repo / "new.txt").write_text("solution\n")
+    adapter = agent.DecorumForum(logs_dir=tmp_path / "a", model_name="moonshotai/kimi-k3", faux="smoke", repo=str(repo))
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    command = adapter._final_diff_command(base, "ok", 100).replace(agent.AGENT_LOGS + "/", str(logs) + "/")
+    subprocess.run(["bash", "-c", command], check=True)
+    meta = json.loads((logs / "final_diff.json").read_text())
+    assert meta["base_sha"] == base and meta["files"] == 1 and meta["kernel"] == "ok" and not meta["truncated"]
+    clean = tmp_path / "clean"
+    subprocess.run(["git", "clone", "-q", str(repo), str(clean)], check=True)
+    subprocess.run(["git", "-C", str(clean), "apply", "--binary", str(logs / "final.diff")], check=True)
+    assert (clean / "new.txt").read_text() == "solution\n"
+
+
+def test_resume_refuses_a_pre_phase_1_job(tmp_path):
+    job, _ = plan(tmp_path)
+    cfg = rp.read_json(job / "config.json")
+    cfg.pop("decorum")
+    kw = cfg["agents"][0]["kwargs"]
+    kw.pop("version")
+    kw["rulebook"] = "/old/rulebook.yaml"
+    rp.save(job / "config.json", cfg)
+    with pytest.raises(ValueError, match="pre-phase-1"):
+        rp.check_resumable(job)
+
+
+def test_evaluate_backend_prime_launch_produces_the_job_the_collector_reads(tmp_path, monkeypatch, capsys):
+    """Drive run_prime.py as `evaluate.sh --backend prime` does (collect.py launcher_settings, cli.md 7.2 and 7.4) with
+    the SDK mocked, then read the job with the collector's own functions (layouts.md 8 and 9)."""
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(ROOT / "decorum/evolver"))
+    import collect
+    from loop import hashes
+    from decorum_pier import agent
+    root = make_tasks(tmp_path, 3)
+    ids = sorted(p.name for p in root.iterdir())
+    ds = write_dataset(tmp_path, ids)
+    out = tmp_path / "evaluate-out"
+    version_dir = (agent.VERSIONS_DIR / "v000-base").resolve()
+    picked = [ids[2], ids[0]]
+    settings = {"VERSION": str(version_dir), "DATASET": str(ds), "TASK_IDS": ",".join(picked), "CONCURRENCY": "2",
+                "RULE_MODE": "all=enforce", "JOBS_DIR": str(out / "jobs"), "JOB_NAME": "attempt-1", "MODE": "forum"}
+    assert list(settings) == list(collect.LAUNCHER_SETTINGS[:3]) + ["CONCURRENCY", "RULE_MODE", "JOBS_DIR", "JOB_NAME", "MODE"]
+    client = FakePrime()
+    client.agent_summary = {"schema_version": 2, "mode": "forum", "rule_errors": 0, "validity": "valid",
+                            "end_reason": "manager_done", "cost_usd": 0.25, "duration_sec": 60,
+                            "rule_mode": "enforce", "rule_modes": {},
+                            "version": {"name": "v000-base", "sha256": hashes.hash_version(version_dir)},
+                            "kernel": {"sha256": hashes.hash_kernel(ROOT / "decorum")},
+                            "models": {"manager": LUNA, "member": LUNA, "manager_thinking": "max", "member_thinking": "high"}}
+    monkeypatch.setattr(rp, "prime_clients", fake_clients(client))
+    monkeypatch.setattr(rp, "POLL", 0)
+    real_main_async = rp.main_async
+    monkeypatch.setattr(rp, "main_async", lambda job, e: real_main_async(job, e, poll=0))
+    env = {**settings, "PRIME_API_KEY": "k", "OPENAI_API_KEY": "sk-test", "SWEPRO_DIR": str(root.parents[1]),
+           "AUTHORITY_MODEL": LUNA, "WORKER_MODEL": LUNA}
+    assert run_main(monkeypatch, env) == 0
+    job = out / "jobs/attempt-1"
+    assert f"job: {job}" in capsys.readouterr().out.splitlines()
+    # the job config's decorum member names the call (collect.py check_job_config)
+    decorum = rp.read_json(job / "config.json")["decorum"]
+    call = {"version_sha256": hashes.hash_version(version_dir), "kernel_sha256": hashes.hash_kernel(ROOT / "decorum"),
+            "mode": "forum", "rule_mode": "enforce", "rule_modes": {}, "dataset": f"{ds.stem}@{json.loads(ds.read_text()).get('hash') or decorum['dataset'].split('@')[1]}"}
+    assert {k: decorum[k] for k in call} == call
+    assert decorum["tasks"] == picked and decorum["models"] == {"manager": LUNA, "member": LUNA}
+    assert set(decorum) >= {"schema_version", "version", "version_dir", "overrides", "backend", "concurrency", "thinking",
+                            "host_arch", "pi_version", "task_images", "created_at"}
+    # every task has one trial folder, scored valid with its reward, as a local trial is
+    folders = collect.trial_folders(job)
+    assert sorted(t for t, _ in folders) == sorted(picked)
+    log = []
+    for task, trial in collect.finished_trials(job, job_ended=True):
+        assert not collect.cut_short(trial)
+        run = collect.score_run(trial, task, "forum", log.append)
+        assert (run.validity, run.reward, run.grade_source, run.cost_usd) == ("valid", 1, "verifier", 0.25), log
+        assert rp.read_json(trial / "agent/decorum/kernel_exit.json") == {"exit_code": 0}
+        assert (trial / "agent/final.diff").exists()
+
+
+def test_dry_run_of_a_resume_runs_nothing(tmp_path, monkeypatch, capsys):
+    """evaluate.sh --dry-run --resume runs `run_prime.py --resume <job>` with DRY_RUN=1 (collect.py dry_run)."""
+    job, env = plan(tmp_path, n=2)
+    done = start(job)[0]
+    rp.save(done / "result.json", {"verifier_result": {"rewards": {"reward": 1}}, "exception_info": None})
+    def forbidden(*a, **k):
+        raise AssertionError("a dry run started the coordinator")
+    monkeypatch.setattr(rp, "main_async", forbidden)
+    assert run_main(monkeypatch, {"DRY_RUN": "1", "PRIME_API_KEY": "k"}, ["--resume", str(job)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == f"job: {job.resolve()}"
+    assert json.loads(out[1].removeprefix("plan: "))["tasks"] == ["instance_task1"]
+
+
+# ---------------------------------------------------------------------------------------------------- review fixes
+
+
+def visible_trials(job):
+    """The trial folders a reader sees (collect.py trial_folders: direct, not hidden, config.json with task.path)."""
+    return sorted(p for p in job.iterdir() if p.is_dir() and not p.name.startswith(".") and (p / "config.json").exists())
+
+
+def test_queued_trials_stay_out_of_view_until_they_start(tmp_path):
+    """The Evolver's cost cap waits for the trial folders it can see, then ends the job: a queued task must have no
+    trial folder, or the cap would wait for the whole queue (cli.md 7.5)."""
+    job, env = plan(tmp_path, n=3, concurrency=1)
+    assert visible_trials(job) == [] and len(queued(job)) == 3
+    client = FakePrime()
+    seen = []
+    original = client.get_background_job
+    async def watch(sandbox, bg):
+        seen.append((len(visible_trials(job)), len(queued(job))))
+        return await original(sandbox, bg)
+    client.get_background_job = watch
+    assert run(job, env, client) == 0
+    assert seen[0] == (1, 2) and seen[2] == (2, 1) and seen[4] == (3, 0)
+    assert len(visible_trials(job)) == 3 and not queued(job)
+
+
+def test_an_api_outage_past_patience_deletes_the_sandboxes_records_the_trial_and_exits_2(tmp_path):
+    job, env = plan(tmp_path, n=2, concurrency=1)
+    client = FakePrime()
+    async def down(*args):
+        raise ConnectionError("gateway unreachable")
+    client.get_background_job = down
+    assert run(job, env, client) == rp.FAIL_EXIT
+    (trial,) = visible_trials(job)
+    result = rp.read_json(trial / "result.json")
+    assert result["exception_info"]["exception_type"] == "MonitoringInterrupted" and result["verifier_result"] is None
+    assert client.deleted == ["sb-1"] and rp.read_json(trial / "prime.json")["sandboxes"]["agent"]["deleted"]
+    assert len(queued(job)) == 1, "no further trial starts during an outage"
+
+
+def test_a_short_outage_is_retried_and_the_trial_finishes(tmp_path):
+    job, env = plan(tmp_path)
+    client = FakePrime()
+    original, failures = client.get_background_job, []
+    async def flaky(sandbox, bg):
+        if len(failures) < 4:
+            failures.append(1)
+            raise ConnectionError("blip")
+        return await original(sandbox, bg)
+    client.get_background_job = flaky
+    assert run(job, env, client, patience=60) == 0
+    assert rp.read_json(visible_trials(job)[0] / "result.json")["verifier_result"]["rewards"]["reward"] == 1
+
+
+def test_an_auth_failure_while_polling_is_not_retried(tmp_path):
+    from prime_sandboxes import UnauthorizedError
+    job, env = plan(tmp_path)
+    client = FakePrime()
+    calls = []
+    async def unauthorized(*args):
+        calls.append(1)
+        raise UnauthorizedError("API key unauthorized. Check PRIME_API_KEY.")
+    client.get_background_job = unauthorized
+    run(job, env, client, patience=60)
+    assert len(calls) == 1
+    assert rp.read_json(visible_trials(job)[0] / "result.json")["exception_info"]["exception_type"] == "UnauthorizedError"
+
+
+def test_a_transient_delete_failure_is_retried(tmp_path):
+    job, env = plan(tmp_path)
+    client = FakePrime()
+    original, failures = client.delete, []
+    async def flaky_delete(sandbox):
+        if not failures:
+            failures.append(sandbox)
+            raise ConnectionError("blip")
+        return await original(sandbox)
+    client.delete = flaky_delete
+    run(job, env, client)
+    state = rp.read_json(visible_trials(job)[0] / "prime.json")
+    assert client.deleted == ["sb-1", "sb-2"] and "cleanup_errors" not in state
+
+
+def abort_job(tmp_path, monkeypatch, client, n=1):
+    job, env = plan(tmp_path, n=n, concurrency=1)
+    monkeypatch.setattr(rp, "prime_clients", fake_clients(client))
+    return job, env
+
+
+def test_abort_cleanup_keeps_one_deadline_under_the_callers_sigkill(tmp_path, monkeypatch):
+    import signal
+    import time as clock
+    monkeypatch.setattr(rp, "ABORT_DEADLINE_SEC", 0.6)
+    client = FakePrime()
+    async def running(sandbox, bg):
+        os.kill(os.getpid(), signal.SIGTERM)
+        await asyncio.sleep(0)
+        return BackgroundJobStatus(job_id=bg.job_id, completed=False)
+    async def hanging_delete(sandbox):
+        await asyncio.sleep(30)
+    real_list = client.list
+    async def slow_list(**kw):
+        if kw.get("labels") and kw["labels"][0].startswith("decorum-job-"):
+            await asyncio.sleep(30)
+        return await real_list(**kw)
+    client.get_background_job, client.delete, client.list = running, hanging_delete, slow_list
+    job, env = abort_job(tmp_path, monkeypatch, client)
+    began = clock.monotonic()
+    assert asyncio.run(rp.main_async(job, env, poll=0)) == rp.ABORT_EXIT
+    assert clock.monotonic() - began < 0.6 + 1.0, "every abort step shares one deadline, the label listing alongside"
+    abort = rp.read_json(job / "result.json")["aborts"][0]
+    assert abort["sandboxes"] == {"sb-1": False} and abort["errors"]
+    usage = rp.read_json(job / "result.json")["sandbox_usage"]["agent"]
+    assert usage["undeleted"] == 1 and usage["seconds"] >= 0, "a sandbox whose delete failed still counts"
+
+
+def test_a_sandbox_created_during_the_abort_is_recorded_and_deleted(tmp_path, monkeypatch):
+    import signal
+    client = FakePrime()
+    real_create = client.create
+    async def slow_create(request):
+        os.kill(os.getpid(), signal.SIGTERM)  # the signal lands while the create is in flight
+        await asyncio.sleep(0.05)
+        return await real_create(request)
+    client.create = slow_create
+    job, env = abort_job(tmp_path, monkeypatch, client)
+    assert asyncio.run(rp.main_async(job, env, poll=0)) == rp.ABORT_EXIT
+    (trial,) = visible_trials(job)
+    box = rp.read_json(trial / "prime.json")["sandboxes"]["agent"]
+    assert box["id"] == "sb-1" and box["deleted"] and box["deleted_by"] == "abort"
+    assert client.deleted == ["sb-1"]
+    assert rp.read_json(job / "result.json")["aborts"][0]["sandboxes"] == {"sb-1": True}
+
+
+def test_an_abort_during_failure_handling_is_an_abort(tmp_path, monkeypatch):
+    import signal
+    client = FakePrime()
+    original_status, original_exec = client.get_background_job, client.execute_command
+    async def failed(sandbox, bg):
+        status = await original_status(sandbox, bg)
+        return BackgroundJobStatus(job_id=status.job_id, completed=True, exit_code=1)
+    async def exec_(sandbox, command, **kw):
+        if "kill -TERM" in command:
+            client.commands.append(command)
+            os.kill(os.getpid(), signal.SIGTERM)  # the abort lands while the failed kernel is being stopped
+            await asyncio.sleep(0.05)
+        return await original_exec(sandbox, command, **kw)
+    client.get_background_job, client.execute_command = failed, exec_
+    job, env = abort_job(tmp_path, monkeypatch, client)
+    assert asyncio.run(rp.main_async(job, env, poll=0)) == rp.ABORT_EXIT
+    (trial,) = visible_trials(job)
+    info = rp.read_json(trial / "result.json")["exception_info"]
+    assert info["exception_type"] == "CancelledError" and "Decorum exited 1" in info["cause"]["exception_message"]
+    assert rp.read_json(trial / "prime.json")["sandboxes"]["agent"]["deleted_by"] == "abort"
+    # the failed kernel gets up to 30 s to write its summary before the last sync
+    kill = next(c for c in client.commands if "kill -TERM" in c)
+    assert "seq 1 30" in kill and f"{rp.OUT}/summary.json" in kill and "sleep 2" not in kill
+
+
+def http_404():
+    from prime_sandboxes import APIError
+    return APIError("HTTP 404: Sandbox not found")
+
+
+def test_resume_treats_an_already_deleted_sandbox_as_deleted(tmp_path):
+    job, env = plan(tmp_path)
+    client = FakePrime()
+    run(job, env, client)
+    trial = visible_trials(job)[0]
+    state = rp.read_json(trial / "prime.json")
+    state["sandboxes"]["verifier"]["deleted"] = False  # its delete reply was lost
+    rp.save(trial / "prime.json", state)
+    async def missing(sandbox):
+        raise http_404()
+    client.delete = missing
+    assert run(job, env, client) == 0
+    box = rp.read_json(trial / "prime.json")["sandboxes"]["verifier"]
+    assert box["deleted"] and box["already_gone"]
+
+
+def test_an_abort_counts_a_404_delete_as_deleted(tmp_path, monkeypatch):
+    import signal
+    client = FakePrime()
+    async def running(sandbox, bg):
+        os.kill(os.getpid(), signal.SIGTERM)
+        await asyncio.sleep(0)
+        return BackgroundJobStatus(job_id=bg.job_id, completed=False)
+    async def missing(sandbox):
+        raise http_404()
+    client.get_background_job, client.delete = running, missing
+    job, env = abort_job(tmp_path, monkeypatch, client)
+    assert asyncio.run(rp.main_async(job, env, poll=0)) == rp.ABORT_EXIT
+    abort = rp.read_json(job / "result.json")["aborts"][0]
+    assert abort["sandboxes"] == {"sb-1": True} and abort["errors"] == []
+
+
+def test_the_staged_tree_is_hashed_again_just_before_the_upload(tmp_path, monkeypatch):
+    from decorum_pier import agent
+    job, env = plan(tmp_path)
+    real = agent.stage_tree
+    def tampered(stage, *a, **k):
+        files = real(stage, *a, **k)
+        (Path(stage) / "kernel/src/injected.ts").write_text("// not in the snapshot\n")
+        return files
+    monkeypatch.setattr(agent, "stage_tree", tampered)
+    client = FakePrime()
+    run(job, env, client)
+    result = rp.read_json(visible_trials(job)[0] / "result.json")
+    assert "Staged runtime differs" in result["exception_info"]["exception_message"]
+    assert not any(remote.startswith(rp.REMOTE + "/kernel") for _, remote in client.uploads)
+    assert client.deleted == ["sb-1"]
+
+
+def test_the_copied_snapshot_must_hash_as_the_recorded_hashes(tmp_path, monkeypatch):
+    from decorum_pier import agent
+    real, calls = agent.host_hashes, []
+    def drifting(version_dir, decorum_dir=agent.DECORUM_DIR):
+        calls.append(decorum_dir)
+        out = real(version_dir, decorum_dir)
+        return {**out, "kernel_sha256": "0" * 64} if len(calls) > 1 else out
+    monkeypatch.setattr(agent, "host_hashes", drifting)
+    with pytest.raises(RuntimeError, match="does not hash as the tree it was copied from"):
+        plan(tmp_path)
+    assert calls[1] == tmp_path / "jobs/prime-test/.runtime" and not (tmp_path / "jobs/prime-test").exists()
+
+
+def test_a_stray_sandbox_counts_in_the_usage(tmp_path, monkeypatch):
+    import signal
+    client = FakePrime()
+    async def running(sandbox, bg):
+        os.kill(os.getpid(), signal.SIGTERM)
+        await asyncio.sleep(0)
+        return BackgroundJobStatus(job_id=bg.job_id, completed=False)
+    client.get_background_job = running
+    job, env = abort_job(tmp_path, monkeypatch, client)
+    label = rp.read_json(job / "config.json")["prime"]["job_label"]
+    client.stray.append("sb-stray")
+    client.labels["sb-stray"] = ["decorum", label]
+    asyncio.run(rp.main_async(job, env, poll=0))
+    r = rp.read_json(job / "result.json")
+    assert r["sandbox_usage"]["stray"]["sandboxes"] == 1 and r["sandbox_usage"]["agent"]["sandboxes"] == 1
+
+
+def test_a_bad_prime_key_exits_before_any_job_folder(tmp_path, monkeypatch):
+    from prime_sandboxes import UnauthorizedError
+    client = FakePrime()
+    async def refused(**kw):
+        raise UnauthorizedError("API key unauthorized. Check PRIME_API_KEY.")
+    client.list = refused
+    monkeypatch.setattr(rp, "prime_clients", fake_clients(client))
+    root = make_tasks(tmp_path, 1)
+    env = {"PRIME_API_KEY": "bad", "SWEPRO_DIR": str(root.parents[1]), "DATASET": str(write_dataset(tmp_path, ["instance_task0"])),
+           "FAUX": "smoke", "JOBS_DIR": str(tmp_path / "jobs"), "JOB_NAME": "never"}
+    with pytest.raises(ValueError, match="check PRIME_API_KEY"):
+        run_main(monkeypatch, env)
+    assert not (tmp_path / "jobs").exists() and not client.requests
+
+
+def test_the_preflight_is_one_read_only_listing(tmp_path, monkeypatch):
+    client = FakePrime()
+    calls = []
+    real = client.list
+    async def listing(**kw):
+        calls.append(kw)
+        return await real(**kw)
+    client.list = listing
+    monkeypatch.setattr(rp, "prime_clients", fake_clients(client))
+    asyncio.run(rp.preflight({"PRIME_API_KEY": "k"}))
+    assert calls == [{"team_id": None, "per_page": 1}] and not client.requests
+
+
+def test_the_preflight_error_never_echoes_a_key(tmp_path, monkeypatch):
+    client = FakePrime()
+    async def refused(**kw):
+        raise RuntimeError("401 for key sk-secret-123 and token tok-9")
+    client.list = refused
+    monkeypatch.setattr(rp, "prime_clients", fake_clients(client))
+    with pytest.raises(ValueError) as err:
+        asyncio.run(rp.preflight({"PRIME_API_KEY": "sk-secret-123", "HF_TOKEN": "tok-9"}))
+    assert "sk-secret-123" not in str(err.value) and "tok-9" not in str(err.value) and "[redacted]" in str(err.value)

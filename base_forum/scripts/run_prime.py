@@ -1,10 +1,37 @@
 #!/usr/bin/env python3
 """Prime execution for the Forum. One solution attempt, then clean-image verification.
 
-Uses the same installer, command, rulebook and Pi retry policy as the local adapter.
-State and incremental traces use the existing jobs layout. --resume reattaches to
-recorded background jobs; it never starts another solution for a completed trial.
-Run this coordinator on an always-on host for unattended cloud batches.
+    base_forum/.venv-prime/bin/python base_forum/scripts/run_prime.py            # a new job (settings below)
+    base_forum/.venv-prime/bin/python base_forum/scripts/run_prime.py --resume <job folder>
+
+Uses the same installer, version folder, setup check, kernel command, pi models file and final-diff record as the
+local Pier adapter (base_forum/pier_adapter/decorum_pier/agent.py). State and incremental traces use the existing
+jobs layout. --resume reattaches to recorded background jobs; it never starts another solution for a completed
+trial. Run this coordinator on an always-on host for unattended cloud batches.
+
+Settings (environment variables, the names of run_baseline.sh; decorum/evolver/contracts/cli.md section 7):
+  VERSION [v000-base]   a name under decorum/versions/ or the path of a version folder; snapshotted into
+                        <job>/.runtime/version with the kernel and prompts (B-4). RULEBOOK is refused.
+  DATASET, TASK_IDS     a dataset name or dataset file, and optionally some of its task ids (comma or space separated)
+  TASKS, N_TASKS        a TSV task list (first column) and its first N tasks, instead of DATASET
+  CONCURRENCY [2]       trials at once, 1 to 30
+  RULE_MODE             space-separated all=enforce | all=describe_only | <rule-key>=describe_only
+  MODE [forum]          forum | single | vote | peer-review
+  AUTHORITY_MODEL, WORKER_MODEL, AUTHORITY_THINKING, WORKER_THINKING   the manager's and the members' models
+  MIN_WORKERS, MAX_WORKERS, MAX_LIVE_WORKERS, BUDGET_USD, WORKERS, AGGREGATOR_RESERVE   as run_baseline.sh
+  JOBS_DIR [base_forum/jobs], JOB_NAME [prime-<UTC time>]   the job folder, which must not exist yet
+  DRY_RUN               check everything, print the job and plan lines, exit 0; no job folder, no Prime call
+  SWEPRO_DIR [base_forum/.swebench-pro]   the SWE-bench Pro task folders (v2/tasks)
+  PRIME_API_KEY, PRIME_TEAM_ID, PRIME_REGION   from the environment or ENV_FILE [base_forum/.env]; a real launch
+                        checks the key with one read-only call before it makes the job folder
+  PRIME_KEEP_ON_INTERRUPT=1   when the Prime API stays unreachable past MONITOR_PATIENCE_SEC, keep that trial's
+                        sandboxes and write no result (for --resume) instead of deleting them
+
+Layout: a task's trial folder appears in the job when its trial starts; until then it waits in <job>/.queued/.
+
+Exit codes: 0 the coordinator finished; 2 an error, a trial given up on a Prime API outage, or a SIGTERM / SIGINT
+(every sandbox this coordinator started is deleted first, within ABORT_DEADLINE_SEC); 3 the stop file <job>/STOP kept
+at least one task from starting (cli.md 7.5).
 """
 from __future__ import annotations
 
@@ -18,6 +45,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import sys
 import tempfile
@@ -33,12 +61,35 @@ from pathlib import Path, PurePosixPath
 from retry_failed import read_env_file, read_json
 
 BASE = Path(__file__).resolve().parents[1]
+# This checkout's adapter, whatever an editable install in the Prime venv points at: the kernel, the version folders and
+# the adapter code must come from the same tree as this runner.
+sys.path.insert(0, str(BASE / "pier_adapter"))
 REMOTE = "/installed-agent/decorum"
 OUT = "/logs/agent/decorum"
+# The kernel's process id in the agent sandbox, so a failed or cancelled trial can stop it before the patch is taken.
+PID_FILE = "/tmp/decorum-agent.pid"
 POLL = 3
 CHUNK = 512 * 1024
 MAX_CONCURRENCY = 30
+DEFAULT_VERSION = "v000-base"
 AGENT_CLASSES = {"forum": "DecorumForum", "single": "DecorumSingle", "vote": "DecorumVote", "peer-review": "DecorumPeerReview"}
+# The stop file (cli.md 7.5) and the wait after a trial ends before a later start checks it.
+STOP_FILE = "STOP"
+STOP_SETTLE_SEC = 10.0
+STOP_EXIT = 3
+# A SIGTERM or SIGINT deletes every sandbox this coordinator started; the Evolver's caller sends SIGKILL 10 s later
+# (collect.py STOP_GRACE_SEC), so the whole cleanup has one deadline under that.
+ABORT_EXIT = 2
+ABORT_DEADLINE_SEC = 8.0
+# Exit 2 also when the Prime API stayed unreachable past MONITOR_PATIENCE_SEC of retries (cli.md 7.4: 2 on any error).
+FAIL_EXIT = 2
+MONITOR_PATIENCE_SEC = 600.0
+MONITOR_BACKOFF_MAX_SEC = 30.0
+DELETE_ATTEMPTS = 6
+# Trial folders not started yet live here, out of a reader's view (cli.md 7.5: a task not started has no trial
+# folder); each moves to <job>/<trial> when it starts, as Pier creates a trial folder when it starts the trial.
+QUEUED_DIR = ".queued"
+TASK_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 # Binary chunks avoid corrupting UTF-8 when a stream splits a code point. Pull
 # through the control plane, so log collection does not broaden agent egress.
@@ -97,19 +148,50 @@ def connection_status(env=None):
 
 
 def selected_dataset(e):
+    """DATASET: a dataset name (base_forum/tasks/datasets) or the path of a dataset file, as run_baseline.sh takes it."""
     if not e.get("DATASET"):
         return None
     if e.get("TASKS") or e.get("N_TASKS"):
         raise ValueError("Give DATASET or TASKS/N_TASKS, not both; save a subset as its own dataset")
     import datasets
-    dataset = datasets.load_dataset(e["DATASET"])
+    arg = e["DATASET"]
+    try:
+        dataset = datasets.load_dataset_file(Path(arg)) if datasets.is_path(arg) else datasets.load_dataset(arg)
+    except datasets.DatasetError as exc:
+        raise ValueError(f"DATASET: {exc}") from None
     if e.get("BENCHMARK") and e["BENCHMARK"] != dataset["benchmark"]:
         raise ValueError("Dataset benchmark disagrees with BENCHMARK")
     return dataset
 
 
-def task_paths(e):
-    dataset = selected_dataset(e)
+def picked_task_ids(e, ids):
+    """TASK_IDS (cli.md 7.2): only these tasks of the dataset, in the order given. Commas or spaces separate them."""
+    raw = (e.get("TASK_IDS") or "").strip()
+    if not raw:
+        return ids
+    want = [w for w in re.split(r"[,\s]+", raw) if w]
+    for w in want:
+        if not TASK_ID_RE.fullmatch(w):
+            raise ValueError(f"TASK_IDS: {w!r} is not a task id")
+    seen = set()
+    for w in want:
+        if w in seen:
+            raise ValueError(f"TASK_IDS names task {w} twice")
+        seen.add(w)
+        if w not in ids:
+            raise ValueError(f"TASK_IDS: task {w} is not in the dataset")
+    return want
+
+
+def task_paths(e, dataset=None):
+    if e.get("TASK_IDS"):
+        if not e.get("DATASET"):
+            raise ValueError("TASK_IDS needs DATASET: it names tasks of a dataset")
+        if e.get("TASKS"):
+            raise ValueError("Give TASK_IDS or TASKS, not both")
+        if e.get("N_TASKS"):
+            raise ValueError("Give TASK_IDS or N_TASKS, not both")
+    dataset = dataset if dataset is not None else selected_dataset(e)
     if (dataset["benchmark"] if dataset else e.get("BENCHMARK", "swebenchpro")) != "swebenchpro":
         raise ValueError("Prime currently supports SWE-bench Pro V2; use Local for DeepSWE")
     root = Path(e.get("SWEPRO_DIR", BASE / ".swebench-pro")) / "v2/tasks"
@@ -122,13 +204,14 @@ def task_paths(e):
     ids = list(dict.fromkeys(ids))
     if e.get("N_TASKS"):
         ids = ids[:int(e["N_TASKS"])]
+    ids = picked_task_ids(e, ids)
     if not ids:
         raise ValueError("No tasks selected")
     paths = []
     for name in ids:
         p = root / name
         if p.resolve().parent != root.resolve() or not (p / "task.toml").is_file():
-            raise ValueError(f"Task unavailable: {name}; prepare the benchmark source tasks first")
+            raise ValueError(f"Task unavailable: {name} (not in {root}); prepare the benchmark source tasks first")
         cfg = tomllib.loads((p / "task.toml").read_text())
         if not cfg.get("environment", {}).get("docker_image"):
             raise ValueError(f"Prime requires a prebuilt image: {name}")
@@ -136,80 +219,278 @@ def task_paths(e):
     return paths
 
 
-def agent_config(e):
-    kw = {"rulebook": e.get("RULEBOOK", "v000-base"),  # replaced by the snapshot's rulebook.yaml in plan()
+def agent_config(e, version, rule_entries):
+    """The agent config: the adapter class and kwargs, as run_baseline.sh passes them to Pier (--ak)."""
+    mode = e.get("MODE", "forum")
+    if mode not in AGENT_CLASSES:
+        raise ValueError("MODE must be forum, single, vote or peer-review")
+    kw = {"version": str(version),
           "worker_model": e.get("WORKER_MODEL", "moonshotai/kimi-k2.7-code"),
           "authority_thinking": e.get("AUTHORITY_THINKING", "max"),
           "worker_thinking": e.get("WORKER_THINKING", "high"), "commit": False}
-    for key in ["MIN_WORKERS", "MAX_WORKERS", "MAX_LIVE_WORKERS", "BUDGET_USD", "WORKERS", "AGGREGATOR_RESERVE"]:
+    # The same settings in the same modes as run_baseline.sh.
+    keys = ["BUDGET_USD"]
+    if mode == "forum":
+        keys += ["MIN_WORKERS", "MAX_WORKERS"]
+    if mode != "single":
+        keys += ["MAX_LIVE_WORKERS"]
+    if mode in ("vote", "peer-review"):
+        keys += ["WORKERS", "AGGREGATOR_RESERVE"]
+    for key in keys:
         if e.get(key):
             kw[key.lower()] = e[key]
+    if rule_entries:
+        kw["rule_mode"] = " ".join(rule_entries)
     if e.get("FAUX"):
         kw["faux"] = e["FAUX"]
     if e.get("DATASET_REF"):
         kw["dataset"] = e["DATASET_REF"]
-    mode = e.get("MODE", "forum")
-    if mode not in AGENT_CLASSES:
-        raise ValueError("MODE must be forum, single, vote or peer-review")
     return {"import_path": "decorum_pier:" + AGENT_CLASSES[mode],
             "model_name": e.get("AUTHORITY_MODEL", "moonshotai/kimi-k3"), "kwargs": kw}
 
 
-def create_plan(e):
-    if not e.get("PRIME_API_KEY"):
-        raise ValueError("PRIME_API_KEY is not configured in base_forum/.env or the environment")
-    concurrency = int(e.get("CONCURRENCY", 2))
+def overrides_of(kwargs):
+    """The --set overrides the trials receive, under their rulebook keys (B-6), as run_baseline.sh records them."""
+    import job_record
+    names = {"min_workers": "forum.team.min", "max_workers": "forum.team.max",
+             "max_live_workers": "forum.team.max_live", "budget_usd": "limits.usd_per_trial"}
+    return {key: job_record.override_value(str(kwargs[k])) for k, key in names.items() if kwargs.get(k) not in (None, "")}
+
+
+def prepare(e):
+    """Every check of a launch, with no side effect (no job folder, no network): the plan a launch or a dry run uses.
+
+    Raises ValueError (exit 2) on a bad setting: RULEBOOK, VERSION, RULE_MODE, MODE, the models and thinking levels
+    (checked by constructing the adapter), CONCURRENCY, RETRIES, DATASET / TASK_IDS / TASKS / N_TASKS, a missing
+    task, JOB_NAME, an existing job folder."""
+    from decorum_pier import agent
+    if e.get("RULEBOOK"):
+        raise ValueError(f"RULEBOOK is no longer read: set VERSION to a version name under decorum/versions/ or the "
+                         f"path of a version folder (RULEBOOK {e['RULEBOOK']!r})")
+    try:
+        concurrency = int(e.get("CONCURRENCY", 2))
+    except ValueError:
+        raise ValueError(f"CONCURRENCY must be a whole number, got {e.get('CONCURRENCY')!r}") from None
     if not 1 <= concurrency <= MAX_CONCURRENCY:
-        raise ValueError("Prime concurrency must be from 1 to 30")
-    if int(e.get("RETRIES", 0)):
+        raise ValueError(f"Prime concurrency must be from 1 to {MAX_CONCURRENCY}")
+    if int(e.get("RETRIES", 0) or 0):
         raise ValueError("Prime does not rerun solution attempts; set crash retries to 0")
+    version_dir = agent.resolve_version(e.get("VERSION") or DEFAULT_VERSION, agent.VERSIONS_DIR)
+    version_name = agent.version_name(version_dir)
+    mode = e.get("MODE", "forum")
+    if mode not in AGENT_CLASSES:
+        raise ValueError("MODE must be forum, single, vote or peer-review")
+    rule_entries = agent.parse_rule_mode(e.get("RULE_MODE") or "", mode, version_dir)
     dataset = selected_dataset(e)
+    dataset_ref = None
     if dataset:
         import datasets
-        e = {**e, "DATASET_REF": datasets.ref_of(dataset)}
-    tasks = task_paths(e)
-    agent = agent_config(e)
-    name = e.get("JOB_NAME", "prime-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
+        dataset_ref = datasets.ref_of(dataset)
+        e = {**e, "DATASET_REF": dataset_ref}
+    tasks = task_paths(e, dataset)
+    ag = agent_config(e, version_dir, rule_entries)
+    # The adapter checks the models, providers, thinking levels, worker numbers and rule mode as a trial would.
+    import decorum_pier
+    with tempfile.TemporaryDirectory() as tmp:
+        adapter = getattr(decorum_pier, ag["import_path"].split(":")[1])(
+            logs_dir=Path(tmp), model_name=ag["model_name"], **ag["kwargs"])
+        models = adapter._models()
+    keys = [] if e.get("FAUX") else list(dict.fromkeys(k for m in models for k in agent.PROVIDERS[m.split("/")[0]][1]))
+    name = e.get("JOB_NAME") or "prime-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,120}", name):
-        raise ValueError("Invalid job name")
-    job = Path(e.get("JOBS_DIR", BASE / "jobs")) / name
+        raise ValueError(f"JOB_NAME must match [A-Za-z0-9][A-Za-z0-9_-]{{0,120}}, got {name!r}")
+    jobs_dir = Path(e.get("JOBS_DIR") or BASE / "jobs").expanduser()
+    job = (jobs_dir if jobs_dir.is_absolute() else Path.cwd() / jobs_dir) / name
+    if job.exists() or job.is_symlink():
+        raise ValueError(f"the job folder {job} already exists: give another JOB_NAME (or --resume it)")
+    single = mode == "single"
+    return {"e": e, "job": job, "name": name, "concurrency": concurrency, "mode": mode, "version_dir": version_dir,
+            "version_name": version_name, "rule_entries": rule_entries,
+            "rule_record": agent.rule_modes_record(rule_entries, version_dir),
+            "dataset": dataset, "dataset_ref": dataset_ref, "tasks": tasks, "agent": ag, "credentials": keys,
+            "models": {"manager": ag["model_name"], "member": None if single else ag["kwargs"]["worker_model"]},
+            "thinking": {"manager": ag["kwargs"]["authority_thinking"],
+                         "member": None if single else ag["kwargs"]["worker_thinking"]}}
+
+
+def decorum_record(p, hashes):
+    """The job config's `decorum` member (B-6, contracts/layouts.md 9.3), in run_baseline.sh's shape, backend prime."""
+    import job_record
+    from decorum_pier import agent
+    return {"schema_version": 1, "version": p["version_name"], "version_dir": str(p["version_dir"]),
+            "version_sha256": hashes["version_sha256"], "kernel_sha256": hashes["kernel_sha256"], "mode": p["mode"],
+            **p["rule_record"], "overrides": overrides_of(p["agent"]["kwargs"]), "dataset": p["dataset_ref"],
+            "tasks": [t.name for t in p["tasks"]], "backend": "prime", "concurrency": p["concurrency"],
+            "models": p["models"], "thinking": p["thinking"], "host_arch": os.uname().machine,
+            "pi_version": job_record.pi_version(agent.DECORUM_DIR),
+            # Prime pins each GHCR image to its digest when it imports it, during the run.
+            "task_images": {t.name: None for t in p["tasks"]},
+            "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
+def snapshot(stage, version_dir):
+    """The B-4 snapshot: decorum/kernel (src, package files), decorum/prompts and the version folder, staged by the
+    adapter's own stage_tree, so the Prime upload and the Pier upload cannot differ. Returns the staged files."""
+    from decorum_pier import agent
+    return agent.stage_tree(stage, agent.DECORUM_DIR, version_dir)
+
+
+def dry_run(e):
+    """DRY_RUN=1 (cli.md 7.2): every check, the snapshot built and hashed in a temporary folder, then the job and plan
+    lines. No job folder, no Prime call, no PRIME_API_KEY needed; credentials are reported by name only."""
+    from decorum_pier import agent
+    p = prepare(e)
+    hashes = agent.host_hashes(p["version_dir"], agent.DECORUM_DIR)
+    with tempfile.TemporaryDirectory() as tmp:
+        files = snapshot(Path(tmp) / "runtime", p["version_dir"])
+    credentials = {k: bool(e.get(k)) for k in ["PRIME_API_KEY", *p["credentials"]]}
+    for key, present in credentials.items():
+        if not present:
+            print(f"run_prime: warning: {key} is not set (environment or ENV_FILE); a real launch needs it", file=sys.stderr)
+    print(f"job: {p['job']}", flush=True)
+    plan = {"version": p["version_name"], "version_dir": str(p["version_dir"]), "dataset": p["dataset_ref"],
+            "tasks": [t.name for t in p["tasks"]], "concurrency": p["concurrency"],
+            "rule_mode": p["rule_record"]["rule_mode"], "rule_modes": p["rule_record"]["rule_modes"],
+            "job": str(p["job"]), "mode": p["mode"], "models": p["models"], "thinking": p["thinking"],
+            "credentials": credentials, **hashes, "snapshot_files": len(files),
+            "pi_models_file": bool(agent.pi_models_json([m for m in p["models"].values() if m]))}
+    print("plan: " + json.dumps(plan), flush=True)
+    return 0
+
+
+def create_plan(e):
+    p = prepare(e)
+    if not e.get("PRIME_API_KEY"):
+        raise ValueError("PRIME_API_KEY is not configured in base_forum/.env or the environment")
+    from decorum_pier import agent
+    # Hash first: a failed hash leaves no job folder.
+    hashes = agent.host_hashes(p["version_dir"], agent.DECORUM_DIR)
+    record = decorum_record(p, hashes)
+    job, tasks, ag = p["job"], p["tasks"], p["agent"]
     job.mkdir(parents=True, exist_ok=False)
-    import shutil
-    from decorum_pier.agent import DEFAULT_VERSION, RUNTIME_DIR, _resolve_rulebook, stage_tree
-    # The snapshot mirrors decorum/ as the Pier upload stages it (kernel/src/**, kernel/package.json, the version
-    # folder), plus the lockfile the install reads and the rulebook.
-    runtime = job / ".runtime"
-    runtime.mkdir()
-    # Prime runs the default version (v000-base from M4, after v000-base0 was deleted, W4.14) and passes the legacy
-    # kwarg `rulebook` with a copy of that version's rulebook.yaml; its VERSION / rule-mode work (W4.24) is deferred.
-    version = RUNTIME_DIR.parent / "versions" / DEFAULT_VERSION
-    stage_tree(runtime, RUNTIME_DIR.parent, version if version.is_dir() else None)
-    shutil.copy(RUNTIME_DIR / "package-lock.json", runtime / "kernel" / "package-lock.json")
-    shutil.copy(_resolve_rulebook(e["RULEBOOK"]) if e.get("RULEBOOK") else version / "rulebook.yaml", runtime / "rulebook.yaml")
-    agent["kwargs"]["rulebook"] = str((runtime / "rulebook.yaml").resolve())
-    cfg = {"backend": "prime", "job_name": name, "n_concurrent_trials": concurrency,
-           "rulebook_name": e.get("RULEBOOK", DEFAULT_VERSION),
-           "agents": [agent], "datasets": [{"path": str(tasks[0].parent), "task_names": [p.name for p in tasks]}],
-           "prime": {"team_id": e.get("PRIME_TEAM_ID") or None, "region": e.get("PRIME_REGION") or None},
-           "retry": {"max_retries": 0}, "n_attempts": 1}
-    cfg["runtime_sha256"] = package_hash(runtime)
-    cfg["runner_sha256"] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-    cfg["prime_sdk_version"] = "0.5.1"
-    save(job / "config.json", cfg)
-    if dataset:
-        save(job / "dataset.json", dataset)
-    save(job / "result.json", {"started_at": now(), "finished_at": None, "n_total_trials": len(tasks),
-                              "stats": {"n_pending_trials": len(tasks)}})
-    for task in tasks:
-        trial = job / (task.name[:55] + "__" + uuid.uuid4().hex[:8])
-        trial.mkdir()
-        # Snapshot the task package, so a later source refresh cannot change a running evaluation.
-        snapshot = job / ".tasks" / task.name
-        shutil.copytree(task, snapshot, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-        save(trial / "config.json", {"task": {"path": str(snapshot.resolve())}, "agent": agent, "backend": "prime"})
-        save(trial / "prime.json", {"phase": "queued", "created_at": now(), "started_at": None,
-                                   "task_sha256": package_hash(snapshot), "sandboxes": {}, "jobs": {}})
+    try:
+        runtime = job / ".runtime"
+        snapshot(runtime, p["version_dir"])
+        # The copy must be what was hashed: the snapshot's own main.ts hashes its kernel, prompts and version.
+        copied = agent.host_hashes(runtime / "version", runtime)
+        if copied != hashes:
+            raise RuntimeError(f"the snapshot in {runtime} does not hash as the tree it was copied from "
+                               f"({copied} != {hashes}): the kernel or the version changed during the copy")
+        # The trials run the snapshot's version folder, never the live one (B-4).
+        ag["kwargs"]["version"] = str((runtime / "version").resolve())
+        cfg = {"backend": "prime", "job_name": p["name"], "n_concurrent_trials": p["concurrency"],
+               "rulebook_name": p["version_name"], "version": p["version_name"],
+               "agents": [ag], "datasets": [{"path": str(tasks[0].parent), "task_names": [t.name for t in tasks]}],
+               "prime": {"team_id": e.get("PRIME_TEAM_ID") or None, "region": e.get("PRIME_REGION") or None,
+                         # labels this job's sandboxes, so an abort can find one whose create reply never came
+                         "job_label": "decorum-job-" + uuid.uuid4().hex[:16]},
+               "retry": {"max_retries": 0}, "n_attempts": 1}
+        cfg["runtime_sha256"] = package_hash(runtime)
+        cfg["kernel_sha256"], cfg["version_sha256"] = hashes["kernel_sha256"], hashes["version_sha256"]
+        cfg["runner_sha256"] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+        cfg["prime_sdk_version"] = "0.5.1"
+        cfg["decorum"] = record
+        save(job / "config.json", cfg)
+        if p["dataset"]:
+            save(job / "dataset.json", p["dataset"])
+        save(job / "result.json", {"started_at": now(), "finished_at": None, "n_total_trials": len(tasks),
+                                  "stats": {"n_pending_trials": len(tasks)}})
+        for task in tasks:
+            trial = job / QUEUED_DIR / (task.name[:55] + "__" + uuid.uuid4().hex[:8])
+            trial.mkdir(parents=True)
+            # Snapshot the task package, so a later source refresh cannot change a running evaluation.
+            snap = job / ".tasks" / task.name
+            shutil.copytree(task, snap, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+            save(trial / "config.json", {"task": {"path": str(snap.resolve())}, "agent": ag, "backend": "prime"})
+            save(trial / "prime.json", {"phase": "queued", "created_at": now(), "started_at": None,
+                                       "task_sha256": package_hash(snap), "sandboxes": {}, "jobs": {}})
+    except BaseException:
+        shutil.rmtree(job, ignore_errors=True)
+        raise
     return job
+
+
+def check_resumable(job):
+    """--resume: a job folder this runner made, from phase 1 on (B-7: no `decorum` member and a `rulebook` kwarg
+    without `version` is a pre-phase-1 job, which the current kernel cannot run)."""
+    cfg = read_json(Path(job) / "config.json")
+    if cfg is None or cfg.get("backend") != "prime":
+        raise ValueError(f"{job} is not a Prime job folder (no config.json with backend prime)")
+    kwargs = ((cfg.get("agents") or [{}])[0] or {}).get("kwargs") or {}
+    if "decorum" not in cfg and "rulebook" in kwargs and "version" not in kwargs:
+        raise ValueError(f"{job} is a pre-phase-1 Prime job (kwarg rulebook, no version folder); it cannot be resumed "
+                         "on the current kernel: launch a new job")
+
+
+def dry_run_resume(job):
+    """DRY_RUN=1 with --resume (evaluate.sh --dry-run --resume of a Prime attempt): the job and plan lines of the
+    resume, the trials it would continue; nothing runs."""
+    check_resumable(job)
+    job = Path(job).resolve()
+    cfg = read_json(job / "config.json")
+    record = cfg.get("decorum") or {}
+    folders = [p.parent for p in job.glob("*/config.json")] + [p.parent for p in (job / QUEUED_DIR).glob("*/config.json")]
+    waiting = sorted(Path(((read_json(t / "config.json") or {}).get("task") or {}).get("path", t.name)).name
+                     for t in folders if not (t / "result.json").exists())
+    print(f"job: {job}", flush=True)
+    print("plan: " + json.dumps({"resume": True, "version": record.get("version", cfg.get("version")),
+                                 "dataset": record.get("dataset"), "tasks": waiting,
+                                 "concurrency": cfg.get("n_concurrent_trials"), "rule_mode": record.get("rule_mode"),
+                                 "job": str(job)}), flush=True)
+    return 0
+
+
+def kernel_wrapper(command, out=OUT, pid_file=PID_FILE):
+    """The kernel command as the agent sandbox runs it: its process id in `pid_file` (an inner bash writes its own pid, then execs the kernel),
+    its output in <out>/stdout.txt, and its exit code in <out>/kernel_exit.json as soon as it exits (layouts.md 8.5),
+    as the adapter's _run_command writes it."""
+    q = shlex.quote
+    inner = f"echo $$ > {q(pid_file)}; exec {command}"  # $$ of this bash is the kernel's pid after exec
+    return (f"set -o pipefail; mkdir -p {q(out)}; bash -c {q(inner)} 2>&1 "
+            f"| tee {q(out + '/stdout.txt')} >/dev/null; rc=$?; "
+            f"printf '{{\"exit_code\": %d}}\\n' \"$rc\" > {q(out + '/kernel_exit.json')}; exit \"$rc\"")
+
+
+def transient(exc):
+    """A Prime API failure worth retrying: a connection or timeout error, a 5xx, 408, 409, 425 or 429; never an auth,
+    payment or other 4xx error."""
+    from prime_sandboxes import APIError, PaymentRequiredError, UnauthorizedError
+    if isinstance(exc, (UnauthorizedError, PaymentRequiredError)):
+        return False
+    status = getattr(exc, "status_code", None)
+    m = re.match(r"HTTP (\d{3})\b", str(exc))
+    status = status if status is not None else (int(m[1]) if m else None)
+    if status is not None and 400 <= status < 500 and status not in (408, 409, 425, 429):
+        return False
+    return isinstance(exc, (APIError, ConnectionError, TimeoutError, OSError))
+
+
+def gone(exc):
+    """The sandbox no longer exists (HTTP 404): a delete of it has nothing left to do."""
+    return getattr(exc, "status_code", None) == 404 or bool(re.match(r"HTTP 404\b", str(exc)))
+
+
+async def preflight(e):
+    """One cheap read-only authenticated call (a one-item sandbox listing) before any job folder exists, so a bad
+    PRIME_API_KEY exits 2 at once instead of failing every trial."""
+    try:
+        async with prime_clients(e) as (client, _):
+            await client.list(team_id=e.get("PRIME_TEAM_ID") or None, per_page=1)
+    except Exception as exc:
+        from prime_sandboxes import UnauthorizedError
+        hint = "; check PRIME_API_KEY" if isinstance(exc, UnauthorizedError) or "401" in str(exc) else ""
+        msg = str(exc)
+        for key, value in e.items():  # as Coordinator.redact: never echo a key or token back
+            if value and (key.endswith("_KEY") or key.endswith("_TOKEN")):
+                msg = msg.replace(value, "[redacted]")
+        raise ValueError(f"the Prime API check failed ({type(exc).__name__}: {msg[:500]}){hint}; no job folder was created") from None
+
+
+def seconds(start, end):
+    try:
+        return round((datetime.fromisoformat(end) - datetime.fromisoformat(start)).total_seconds(), 3)
+    except (TypeError, ValueError):
+        return None
 
 
 def package_hash(path):
@@ -262,11 +543,26 @@ class Coordinator:
         self.cfg = read_json(self.job / "config.json")
         self.build_lock = asyncio.Lock()
         self.builds = asyncio.Semaphore(3)
-        self.grades = asyncio.Semaphore(5)
+        # Verifications at once: never fewer than the trials, so a finished batch does not queue for grading.
+        self.grades = asyncio.Semaphore(max(5, int(self.cfg.get("n_concurrent_trials") or 1)))
         self.image_cache = self.job.parent / ".prime-images.json"
         self.cancelled = False
         self.monitoring_interrupted = False
         self.image_limit = None
+        # A SIGTERM / SIGINT: its name once received (abort), and the worker tasks it cancels.
+        self.aborted = None
+        self.abort_deadline = None
+        self.abort_listing = None
+        self.worker_tasks = []
+        self.pending_creates = set()  # sandbox creates in flight (shielded: their id is always recorded)
+        # How long the Prime API may stay unreachable while a trial is polled, before the trial is given up.
+        self.monitor_patience = MONITOR_PATIENCE_SEC
+        # PRIME_KEEP_ON_INTERRUPT=1: a trial given up that way keeps its sandboxes and no result.json, for --resume.
+        self.keep_on_interrupt = str(e.get("PRIME_KEEP_ON_INTERRUPT", "")).strip() in ("1", "true", "yes")
+        # The stop file (cli.md 7.5): the wait after a trial ends before a later start checks it, and the tasks it kept.
+        self.stop_settle = STOP_SETTLE_SEC
+        self.last_finished = None
+        self.not_started = []
 
     def check_cancel(self):
         if self.cancelled or (self.job / "cancel.request").exists():
@@ -423,14 +719,30 @@ class Coordinator:
                 f.truncate()
                 f.write(base64.b64decode(chunk["data"], validate=True))
 
+    def job_label(self):
+        return (self.cfg.get("prime") or {}).get("job_label")
+
+    def record_created(self, trial, state, role, sandbox_id, image, requested, spec, resources):
+        """Record a created sandbox in prime.json once (idempotent: the create's done callback and the awaiting
+        trial both call it)."""
+        if role in state["sandboxes"]:
+            return
+        state["sandboxes"][role] = {"id": sandbox_id, "deleted": False, "image": image,
+                                    "create_requested_at": requested, "created_at": now(),
+                                    "resources": {**spec, "cpus": resources.get("cpus"),
+                                                  "memory_mb": resources.get("memory_mb"),
+                                                  "storage_mb": resources.get("storage_mb")}}
+        save(trial / "prime.json", state)
+
     async def sandbox(self, trial, state, role, image, resources, secrets=None):
         from prime_sandboxes import CreateSandboxRequest
         if role not in state["sandboxes"]:
+            spec = {"cpu_cores": resources.get("cpus", 1), "memory_gb": resources.get("memory_mb", 4096) / 1024,
+                    "disk_size_gb": resources.get("storage_mb", 10240) / 1024}
+            labels = ["decorum", self.job.name, trial.name, role] + ([self.job_label()] if self.job_label() else [])
             request = CreateSandboxRequest(name=f"decorum-{self.job.name[-20:]}-{trial.name[-8:]}-{role}",
-                docker_image=image, arch="amd64", cpu_cores=resources.get("cpus", 1),
-                memory_gb=resources.get("memory_mb", 4096) / 1024,
-                disk_size_gb=resources.get("storage_mb", 10240) / 1024,
-                timeout_minutes=120, secrets=secrets or {}, labels=["decorum", self.job.name, trial.name, role],
+                docker_image=image, arch="amd64", **spec,
+                timeout_minutes=120, secrets=secrets or {}, labels=labels,
                 team_id=self.cfg["prime"].get("team_id"), region=self.cfg["prime"].get("region"),
                 idempotency_key=hashlib.sha256(f"{self.job.resolve()}:{trial.name}:{role}".encode()).hexdigest())
             while True:
@@ -438,21 +750,58 @@ class Coordinator:
                     fleet = await self.client.list(team_id=self.cfg["prime"].get("team_id"),
                                                    labels=["decorum"], exclude_terminated=True, per_page=100)
                     if fleet.total < MAX_CONCURRENCY:
-                        sb = await self.client.create(request)
-                        state["sandboxes"][role] = {"id": sb.id, "deleted": False, "image": image}
-                        save(trial / "prime.json", state)
+                        # The billing window for the owner's cost estimate: create request to confirmed delete.
+                        requested = now()
+                        # Shielded: an abort cancelling this trial never loses the id of a sandbox being created;
+                        # the done callback records it, and the abort cleanup waits for it.
+                        create = asyncio.ensure_future(self.client.create(request))
+                        self.pending_creates.add(create)
+                        def created(task, trial=trial, state=state, role=role, requested=requested, spec=spec):
+                            self.pending_creates.discard(task)
+                            if not task.cancelled() and task.exception() is None:
+                                self.record_created(trial, state, role, task.result().id, image, requested, spec, resources)
+                        create.add_done_callback(created)
+                        sb = await asyncio.shield(create)
+                        self.record_created(trial, state, role, sb.id, image, requested, spec, resources)
                         break
                 await asyncio.sleep(self.poll)
-        sandbox = state["sandboxes"][role]["id"]
-        await self.client.wait_for_creation(sandbox)
-        return sandbox
+        item = state["sandboxes"][role]
+        await self.client.wait_for_creation(item["id"])
+        if not item.get("ready_at"):
+            item["ready_at"] = now()
+        item["last_seen_at"] = now()
+        save(trial / "prime.json", state)
+        return item["id"]
 
-    async def delete(self, trial, state, role):
+    async def delete(self, trial, state, role, reason=None):
         item = state["sandboxes"].get(role)
         if item and not item.get("deleted"):
-            await self.client.delete(item["id"])
+            try:
+                await self.client.delete(item["id"])
+            except Exception as exc:
+                if not gone(exc):
+                    raise
+                item["already_gone"] = True  # deleted elsewhere, or by an earlier delete whose reply was lost
             item["deleted"] = True
+            item["deleted_at"] = now()
+            item["seconds"] = seconds(item.get("create_requested_at"), item["deleted_at"])
+            if reason:
+                item["deleted_by"] = reason
             save(trial / "prime.json", state)
+
+    async def delete_retrying(self, trial, state, role):
+        """delete(), retried with backoff on a transient API failure, so a short outage does not leak a sandbox."""
+        for attempt in range(DELETE_ATTEMPTS):
+            try:
+                return await self.delete(trial, state, role)
+            except Exception as exc:
+                if not transient(exc) or attempt == DELETE_ATTEMPTS - 1:
+                    raise
+                await asyncio.sleep(min(MONITOR_BACKOFF_MAX_SEC, 2 ** attempt) if self.poll else 0)
+
+    def left(self):
+        """Seconds left of the abort's one deadline."""
+        return max(0.05, (self.abort_deadline or time.monotonic() + ABORT_DEADLINE_SEC) - time.monotonic())
 
     async def capture_patch(self, trial, state, sandbox):
         base = state["base_sha"]
@@ -484,7 +833,8 @@ class Coordinator:
             self.check_cancel()
             if time.time() > record["deadline"]:
                 raise TimeoutError(f"{role} exceeded its original phase deadline")
-            for attempt in range(3):
+            outage, attempt = None, 0
+            while True:
                 try:
                     status = await self.client.get_background_job(sandbox, bg)
                     await self.sync(sandbox, remote, local)
@@ -499,13 +849,20 @@ class Coordinator:
                         # connection loss. Preserve its partial work and let the
                         # other queued tasks proceed; never retry its solution here.
                         raise BackgroundExitStatusMissing(str(exc)) from exc
-                    if not isinstance(exc, (APIError, ConnectionError, TimeoutError, OSError)) or getattr(exc, "status_code", None) in (400, 401, 402, 403, 404):
+                    if not transient(exc):
                         raise
-                    if attempt == 2:
-                        raise MonitoringInterrupted("Cloud monitoring interrupted; resume this coordinator to reattach to the same task") from exc
+                    # A transient outage: retry with backoff for up to monitor_patience, then give the trial up.
+                    outage = outage or time.monotonic()
+                    if time.monotonic() - outage >= self.monitor_patience:
+                        raise MonitoringInterrupted(f"Prime API unreachable for {time.monotonic() - outage:.0f} s while "
+                                                    f"monitoring the {role}: {self.redact(str(exc))}") from exc
                     self.check_cancel()
-                    await asyncio.sleep(2 ** attempt if self.poll else 0)
+                    await asyncio.sleep(min(MONITOR_BACKOFF_MAX_SEC, 2 ** attempt) if self.poll else 0)
+                    attempt += 1
             state["heartbeat"] = now()
+            for item in state["sandboxes"].values():
+                if item.get("id") == sandbox:
+                    item["last_seen_at"] = state["heartbeat"]  # for the cost of a sandbox whose delete fails
             save(trial / "prime.json", state)
             if status.completed:
                 # Drain files larger than one polling chunk before collecting grades.
@@ -520,16 +877,53 @@ class Coordinator:
                 return status.exit_code
             await asyncio.sleep(self.poll)
 
+    async def upload_pi_models(self, sandbox, adapter):
+        """The adapter's pi models file (models newer than the kernel's pinned pi, e.g. openai/gpt-6-luna), written to
+        <work-dir>/pi-models.json, readable by every user, before the kernel starts; nothing when none is needed."""
+        from decorum_pier.agent import PI_MODELS_FILE, WORK_DIR
+        text = adapter.pi_models_json()
+        if text is None:
+            return False
+        with tempfile.TemporaryDirectory() as tmp:
+            local = Path(tmp) / "pi-models.json"
+            local.write_text(text)
+            await self.checked(sandbox, f"mkdir -p {WORK_DIR} && chmod 1777 {WORK_DIR}")
+            await self.client.upload_file(sandbox, PI_MODELS_FILE, str(local))
+            await self.checked(sandbox, f"chmod a+r {PI_MODELS_FILE}")
+        return True
+
+    async def record_final_diff(self, trial, state, sandbox, adapter, kernel):
+        """agent/final.diff and agent/final_diff.json, written in the sandbox by the adapter's own command (so the
+        format is the local one) and downloaded. Best effort: a failure is recorded in prime.json, never raised."""
+        from decorum_pier.agent import FINAL_DIFF, FINAL_DIFF_META
+        base = state.get("base_sha") or ""
+        if not re.fullmatch(r"[0-9a-f]{40}([0-9a-f]{24})?", base) or state.get("final_diff_saved"):
+            return
+        limit = 30 if kernel == "cancelled" else 100
+        try:
+            await self.checked(sandbox, adapter._final_diff_command(base, kernel, limit), timeout=limit + 20)
+            # the meta last, so a meta always has its diff
+            for remote, name in ((FINAL_DIFF, "final.diff"), (FINAL_DIFF_META, "final_diff.json")):
+                await self.client.download_file(sandbox, remote, str(trial / "agent" / name))
+            state["final_diff_saved"] = True
+        except Exception as exc:
+            state["final_diff_error"] = self.redact(str(exc))
+        save(trial / "prime.json", state)
+
+    def check_snapshot(self, runtime_dir):
+        if package_hash(runtime_dir) != self.cfg["runtime_sha256"]:
+            raise RuntimeError("Runtime snapshot changed; refusing to run different code")
+
     async def trial(self, trial):
         if (trial / "result.json").exists():
             state = read_json(trial / "prime.json")
             for role in ["agent", "verifier"]:
-                await self.delete(trial, state, role)
+                await self.delete_retrying(trial, state, role)
             state.pop("cleanup_errors", None)
             save(trial / "prime.json", state)
             return  # graded and failed attempts are immutable, including on resume.
         import decorum_pier
-        from decorum_pier.agent import KERNEL, OPT, stage_tree
+        from decorum_pier.agent import KERNEL, OPT, PROVIDERS, stage_tree
         runtime_dir = self.job / ".runtime"
         state = read_json(trial / "prime.json")
         cfg = read_json(trial / "config.json")
@@ -537,20 +931,30 @@ class Coordinator:
         result = {"task_name": task.name, "config": cfg, "backend": "prime", "started_at": state.get("started_at") or now(),
                   "verifier_result": None, "exception_info": None}
         state["started_at"] = result["started_at"]
-        interrupted = False
+        interrupted = aborted = False
+        adapter = None
         def phase(name):
             state["phase"] = name
             save(trial / "prime.json", state)
+        def mark_aborted(cause=None):
+            # The exception type a reader takes for a trial a stop signal cut short (it runs again elsewhere).
+            result["exception_info"] = {"exception_type": "CancelledError",
+                                        "exception_message": f"run_prime.py received {self.aborted or 'a cancellation'}; "
+                                                             "the trial was cut short and its sandboxes deleted",
+                                        **({"cause": cause} if cause else {})}
+            state["aborted"] = {"signal": self.aborted, "at": now()}
+            phase("aborted")
         try:
             self.check_cancel()
-            if package_hash(runtime_dir) != self.cfg["runtime_sha256"]:
-                raise RuntimeError("Runtime snapshot changed; refusing to run different code")
+            self.check_snapshot(runtime_dir)
             if package_hash(task) != state["task_sha256"]:
                 raise RuntimeError("Task snapshot changed; refusing to evaluate different inputs")
             tc = tomllib.loads((task / "task.toml").read_text())
             resources = tc["environment"]
             ag = cfg["agent"]
             kw = dict(ag["kwargs"])
+            if "rulebook" in kw:
+                raise ValueError("Pre-phase-1 trial config (kwarg rulebook): the current kernel runs version folders")
             kw["wall_clock_sec"] = tc["agent"]["timeout_sec"] - 120
             class_name = ag["import_path"].split(":")[-1]
             if class_name not in AGENT_CLASSES.values():
@@ -559,7 +963,6 @@ class Coordinator:
             adapter = cls(logs_dir=trial / "agent", model_name=ag["model_name"], **kw)
             adapter.runtime_dir = runtime_dir / "kernel"
             model_env = {}
-            from decorum_pier.agent import PROVIDERS
             if not kw.get("faux"):
                 for model in adapter._models():
                     for key in PROVIDERS[model.split("/")[0]][1]:
@@ -577,31 +980,36 @@ class Coordinator:
                     for index, step in enumerate(adapter.install_spec().steps):
                         await self.checked(sandbox, "bash -c " + shlex.quote(step.run), timeout=900,
                                            log=trial / "setup" / f"install-{index}.txt")
+                    # The tree the adapter's setup uploads (kernel/, prompts/, version/), from the job's snapshot,
+                    # plus the task's instruction (the adapter's run uploads it).
                     with tempfile.TemporaryDirectory() as tmp:
-                        import shutil
                         stage = Path(tmp)
                         stage_tree(stage, runtime_dir)
-                        shutil.copy(adapter.rulebook_path, stage / "rulebook.yaml")
+                        # What is uploaded is what was recorded, checked again just before the upload.
+                        if package_hash(stage) != self.cfg["runtime_sha256"]:
+                            raise RuntimeError("Staged runtime differs from the job's snapshot; refusing to upload it")
                         (stage / "instruction.md").write_text((task / "instruction.md").read_text())
                         await self.upload_tree(sandbox, stage, REMOTE)
-                    await self.checked(sandbox, f"ln -sfn {OPT}/deps/node_modules {KERNEL}/node_modules && mkdir -p {OUT} && "
-                        f"{OPT}/node/bin/node -e " + shlex.quote(f"import('{KERNEL}/src/rulebook.ts').then(m => m.loadRulebook('{REMOTE}/rulebook.yaml'))"))
+                    # The adapter's setup check: main.ts rulebook check --version-dir (B-2).
+                    await self.checked(sandbox, f"ln -sfn {OPT}/deps/node_modules {KERNEL}/node_modules && "
+                        f"chmod -R a+rX {REMOTE} && mkdir -p {OUT} && " + adapter._check_command(),
+                        log=trial / "setup" / "check.txt")
+                    await self.upload_pi_models(sandbox, adapter)
                     state["base_sha"] = (await self.checked(sandbox, "cd /app && git rev-parse HEAD")).strip()
                     await self.network(sandbox, adapter.network_allowlist().domains)
                 phase("running")
-                # Prime wraps the supplied command in a POSIX subshell, where $$
-                # can still refer to its parent. An explicit bash process gives
-                # us the actual PID that exec replaces with the Node runtime.
-                command = shlex.join(["bash", "-c", "echo $$ > /tmp/decorum-agent.pid; exec " + adapter._command()])
-                rc = await self.run_background(trial, state, "agent", sandbox,
-                    command + f" > {OUT}/stdout.txt 2>&1", tc["agent"]["timeout_sec"], OUT, trial / "agent/decorum",
-                    env={"PI_OFFLINE": "1", "PI_TELEMETRY": "0"})
+                # Prime wraps the supplied command in a POSIX subshell; an explicit bash runs the wrapper, whose
+                # subshell writes its own pid and execs the kernel, so PID_FILE names the kernel process.
+                command = shlex.join(["bash", "-c", kernel_wrapper(adapter._command())])
+                rc = await self.run_background(trial, state, "agent", sandbox, command, tc["agent"]["timeout_sec"],
+                    OUT, trial / "agent/decorum", env={"PI_OFFLINE": "1", "PI_TELEMETRY": "0"})
                 result["agent_execution"] = {k: state["jobs"]["agent"][k] for k in ["started_at", "finished_at"]}
+                await self.record_final_diff(trial, state, sandbox, adapter, "ok" if rc == 0 else "failed")
                 if rc:
                     raise RuntimeError(f"Decorum exited {rc}; see agent/decorum/stdout.txt")
                 phase("capturing patch")
                 await self.capture_patch(trial, state, sandbox)
-            await self.delete(trial, state, "agent")
+            await self.delete_retrying(trial, state, "agent")
             async with self.grades:
                 self.check_cancel()
                 phase("verifying")
@@ -623,36 +1031,79 @@ class Coordinator:
                 result["verifier_result"] = {"rewards": {"reward": reward}}
                 save(trial / "verifier/reward.json", {"reward": reward, "graded_by": "prime", **counts})
                 phase("finished")
-        except MonitoringInterrupted:
-            interrupted = True
+        except MonitoringInterrupted as exc:
             self.monitoring_interrupted = True
-            phase("monitoring interrupted")
+            if self.keep_on_interrupt:
+                # PRIME_KEEP_ON_INTERRUPT=1: keep the sandboxes and write no result, so --resume reattaches.
+                interrupted = True
+                phase("monitoring interrupted")
+            else:
+                # Given up: an infrastructure failure of this trial. Its sandboxes are deleted below (retried), so
+                # an outage never leaves a paid sandbox behind, and the job exits 2.
+                result["exception_info"] = {"exception_type": "MonitoringInterrupted", "exception_message": self.redact(str(exc))}
+                phase("failed")
+        except asyncio.CancelledError:
+            # A SIGTERM / SIGINT (abort): no patch capture, no verifier; the sandboxes go below, at once.
+            aborted = True
+            mark_aborted()
+            raise
         except Exception as exc:
             # No task-level retry, and no conversion of missing output into a failed assertion.
             result["exception_info"] = {"exception_type": type(exc).__name__, "exception_message": self.redact(str(exc))}
             agent = state["sandboxes"].get("agent", {})
-            if state.get("base_sha") and not state.get("patch_saved") and agent and not agent.get("deleted"):
-                try:
-                    await self.checked(agent["id"], 'if [ -f /tmp/decorum-agent.pid ]; then kill -TERM "$(cat /tmp/decorum-agent.pid)" 2>/dev/null || true; sleep 2; fi')
-                    await self.sync(agent["id"], OUT, trial / "agent/decorum")
-                    await self.capture_patch(trial, state, agent["id"])
-                except Exception as capture_error:
-                    state["capture_error"] = self.redact(str(capture_error))
-            phase("cancelled" if isinstance(exc, Cancelled) else "failed")
-        finally:
-            if not interrupted:
-                for role in ["agent", "verifier"]:
+            try:
+                if state.get("base_sha") and not state.get("patch_saved") and agent and not agent.get("deleted"):
                     try:
-                        await self.delete(trial, state, role)
-                    except Exception as exc:
-                        state.setdefault("cleanup_errors", []).append(self.redact(str(exc)))
-                        save(trial / "prime.json", state)
+                        # Stop the kernel and give it up to 30 s to write its summary before the last sync.
+                        await self.checked(agent["id"], f'if [ -f {PID_FILE} ]; then pid="$(cat {PID_FILE})"; '
+                            f'kill -TERM "$pid" 2>/dev/null || true; for i in $(seq 1 30); do '
+                            f'[ -f {OUT}/summary.json ] && break; kill -0 "$pid" 2>/dev/null || {{ sleep 1; break; }}; '
+                            f'sleep 1; done; fi', timeout=60)
+                        await self.sync(agent["id"], OUT, trial / "agent/decorum")
+                        if adapter is not None:
+                            await self.record_final_diff(trial, state, agent["id"], adapter,
+                                                         "cancelled" if isinstance(exc, (Cancelled, TimeoutError)) else "failed")
+                        await self.capture_patch(trial, state, agent["id"])
+                    except Exception as capture_error:
+                        state["capture_error"] = self.redact(str(capture_error))
+                phase("cancelled" if isinstance(exc, Cancelled) else "failed")
+            except asyncio.CancelledError:
+                # An abort during the failure handling is an abort: bounded deletes below, CancelledError recorded.
+                aborted = True
+                mark_aborted(cause=result["exception_info"])
+                raise
+        finally:
+            late = None
+            if not interrupted:
+                try:
+                    if aborted or self.aborted:
+                        # Both roles at once, within the abort's one deadline (SIGKILL follows SIGTERM in seconds).
+                        outcomes = await asyncio.gather(*(asyncio.wait_for(self.delete(trial, state, role, reason="abort"),
+                                                                           self.left())
+                                                          for role in ["agent", "verifier"]), return_exceptions=True)
+                        for outcome in outcomes:
+                            if isinstance(outcome, BaseException):
+                                state.setdefault("cleanup_errors", []).append(self.redact(repr(outcome)))
+                                save(trial / "prime.json", state)
+                    else:
+                        for role in ["agent", "verifier"]:
+                            try:
+                                await self.delete_retrying(trial, state, role)
+                            except Exception as exc:
+                                state.setdefault("cleanup_errors", []).append(self.redact(str(exc)))
+                                save(trial / "prime.json", state)
+                except asyncio.CancelledError as cancel:
+                    # The abort landed during cleanup: the result is still written; the abort cleanup deletes what
+                    # is left.
+                    late = cancel
                 for role, field in [("agent", "agent_execution"), ("verifier", "verifier")]:
                     timing = state["jobs"].get(role, {})
                     if timing.get("finished_at"):
                         result[field] = {k: timing[k] for k in ["started_at", "finished_at"]}
                 result["finished_at"] = now()
                 save(trial / "result.json", result)
+            if late is not None:
+                raise late
 
     def redact(self, text, *, limit=3000):
         for key, value in self.env.items():
@@ -660,39 +1111,217 @@ class Coordinator:
                 text = text.replace(value, "[redacted]")
         return text if limit is None else text[:limit]
 
+    def abort(self, reason="SIGTERM"):
+        """A SIGTERM / SIGINT: cancel every running trial; run() then deletes every sandbox this coordinator started.
+        The whole cleanup has one deadline (ABORT_DEADLINE_SEC); the listing of the job's labelled sandboxes starts at
+        once, alongside the trials' own deletes. A second signal changes nothing (the cleanup is under way)."""
+        if self.aborted:
+            return
+        self.aborted = reason
+        self.abort_deadline = time.monotonic() + ABORT_DEADLINE_SEC
+        self.cancelled = True
+        if self.job_label():
+            self.abort_listing = asyncio.ensure_future(self.client.list(
+                team_id=self.cfg["prime"].get("team_id"), labels=[self.job_label()], exclude_terminated=True, per_page=100))
+        for task in self.worker_tasks:
+            task.cancel()
+
+    def started_sandboxes(self):
+        """(trial folder, prime.json state) of every started trial."""
+        return [(p.parent, read_json(p) or {}) for p in sorted(self.job.glob("*/prime.json"))]
+
+    async def abort_cleanup(self):
+        """After an abort, within its deadline: wait for creates in flight (their ids get recorded), then delete every
+        sandbox a prime.json still lists as live (a cleanup the cancellation cut short); alongside, delete every live
+        sandbox carrying this job's own label that no prime.json knows. Returns the job's abort record."""
+        record = {"signal": self.aborted, "at": now(), "deleted": [], "strays": [], "errors": []}
+        async def recorded():
+            pending = [t for t in self.pending_creates if not t.done()]
+            if pending:
+                await asyncio.wait(pending, timeout=self.left())
+            async def one(trial, state, role):
+                await asyncio.wait_for(self.delete(trial, state, role, reason="abort"), self.left())
+                record["deleted"].append(state["sandboxes"][role]["id"])
+            live = [(t, st, role) for t, st in self.started_sandboxes()
+                    for role, item in (st.get("sandboxes") or {}).items() if item.get("id") and not item.get("deleted")]
+            return await asyncio.gather(*(one(*x) for x in live), return_exceptions=True)
+        async def strays():
+            if self.abort_listing is None:
+                return []
+            fleet = await asyncio.wait_for(asyncio.shield(self.abort_listing), self.left())
+            label = self.job_label()
+            pending = [t for t in self.pending_creates if not t.done()]
+            if pending:  # a create in flight may be the sandbox listed: let it record itself first
+                await asyncio.wait(pending, timeout=self.left())
+            known = {item.get("id") for _, st in self.started_sandboxes() for item in (st.get("sandboxes") or {}).values()}
+            ids = [sb.id for sb in getattr(fleet, "sandboxes", []) or []
+                   if label in (getattr(sb, "labels", None) or []) and sb.id not in known]
+            async def one(sandbox_id):
+                try:
+                    await asyncio.wait_for(self.client.delete(sandbox_id), self.left())
+                except Exception as exc:
+                    if not gone(exc):
+                        raise
+                record["deleted"].append(sandbox_id)
+                record["strays"].append({"id": sandbox_id, "seen_at": record["at"], "deleted_at": now()})
+            return await asyncio.gather(*(one(i) for i in ids), return_exceptions=True)
+        outcomes = await asyncio.gather(recorded(), strays(), return_exceptions=True)
+        flat = []
+        for o in outcomes:
+            flat += o if isinstance(o, list) else [o]
+        record["errors"] = [self.redact(repr(o)) for o in flat if isinstance(o, BaseException)]
+        # Every sandbox this job ever started, and whether it is gone.
+        record["sandboxes"] = {item["id"]: bool(item.get("deleted")) for _, st in self.started_sandboxes()
+                               for item in (st.get("sandboxes") or {}).values() if item.get("id")}
+        record["sandboxes"].update({x["id"]: True for x in record["strays"]})
+        return record
+
+    def stop_requested(self):
+        return (self.job / STOP_FILE).is_file()
+
+    async def settle(self):
+        """cli.md 7.5: a start after the first CONCURRENCY ones waits until STOP_SETTLE_SEC have passed since the last
+        trial of the job finished, so a caller polling the job folder can stop the next start."""
+        while self.last_finished is not None:
+            left = self.stop_settle - (time.monotonic() - self.last_finished)
+            if left <= 0:
+                return
+            await asyncio.sleep(min(left, 1))
+
+    def stopped_tasks(self, pending):
+        """The stop file kept these trials from starting: their folders (only config.json and prime.json, nothing
+        started) leave the job's trial folders for <job>/.not-started/, so a reader finds no trial folder for them."""
+        names = []
+        while not pending.empty():
+            t = pending.get_nowait()
+            state = read_json(t / "prime.json") or {}
+            if (t / "result.json").exists() or state.get("sandboxes") or state.get("jobs") or state.get("phase") != "queued":
+                continue
+            task = Path(((read_json(t / "config.json") or {}).get("task") or {}).get("path", t.name)).name
+            target = self.job / ".not-started" / t.name
+            target.parent.mkdir(exist_ok=True)
+            t.rename(target)
+            names.append(task)
+        return names
+
+    def usage(self, aborts=()):
+        """Sandbox time per role, for the owner's Prime cost estimate (each trial's prime.json has the details). A
+        sandbox whose delete failed counts until it was last known alive; strays an abort found count by number."""
+        totals = {}
+        for _, st in self.started_sandboxes():
+            for role, item in (st.get("sandboxes") or {}).items():
+                row = totals.setdefault(role, {"sandboxes": 0, "undeleted": 0, "seconds": 0.0, "cpu_core_seconds": 0.0,
+                                               "memory_gb_seconds": 0.0, "disk_gb_seconds": 0.0})
+                if item.get("deleted"):
+                    sec = item.get("seconds") or 0
+                else:
+                    row["undeleted"] += 1
+                    sec = seconds(item.get("create_requested_at"),
+                                  item.get("last_seen_at") or item.get("ready_at") or item.get("created_at")) or 0
+                res = item.get("resources") or {}
+                row["sandboxes"] += 1
+                row["seconds"] += sec
+                row["cpu_core_seconds"] += sec * (res.get("cpu_cores") or 0)
+                row["memory_gb_seconds"] += sec * (res.get("memory_gb") or 0)
+                row["disk_gb_seconds"] += sec * (res.get("disk_size_gb") or 0)
+        strays = [x for a in aborts for x in a.get("strays", [])]
+        if strays:
+            totals["stray"] = {"sandboxes": len(strays), "seconds": None}
+        return {role: {k: round(v, 3) if isinstance(v, float) else v for k, v in row.items()} for role, row in totals.items()}
+
     async def run(self):
+        """Run the job's trials. Returns the exit code: 0 finished, STOP_EXIT when the stop file kept a task from
+        starting, ABORT_EXIT after a SIGTERM / SIGINT, FAIL_EXIT when a trial was given up on an API outage."""
         # A process lock prevents two coordinators resuming the same run concurrently.
         with (self.job / "coordinator.lock").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             heartbeat_path = self.job / "coordinator.json"
+            run_started = now()
             def heartbeat(exited=False):
-                save(heartbeat_path, {"pid": os.getpid(), "heartbeat": now(), "exited_at": now() if exited else None})
+                save(heartbeat_path, {"pid": os.getpid(), "heartbeat": now(), "started_at": run_started,
+                                      "exited_at": now() if exited else None, "aborted": self.aborted})
             async def keep_alive():
                 while True:
                     await asyncio.sleep(max(self.poll, 0.1))
                     heartbeat()
             heartbeat()
             monitor = asyncio.create_task(keep_alive())
+            code = 0
+            abort_record = None
             try:
                 pending = asyncio.Queue()
+                # Started trials first (a resume continues them in place), then the queued ones in order.
                 trials = sorted(p.parent for p in self.job.glob("*/config.json"))
+                trials += sorted(p.parent for p in (self.job / QUEUED_DIR).glob("*/config.json"))
                 for t in trials:
                     pending.put_nowait(t)
+                concurrency = self.cfg["n_concurrent_trials"]
+                starts = 0
                 async def worker():
-                    while not pending.empty() and not self.monitoring_interrupted:
+                    nonlocal starts
+                    while not pending.empty() and not self.monitoring_interrupted and not self.aborted:
+                        if starts >= concurrency:
+                            await self.settle()
+                        if self.stop_requested():
+                            break
                         try:
                             t = pending.get_nowait()
                         except asyncio.QueueEmpty:
                             break
+                        fresh = not (t / "result.json").exists()
+                        if fresh:
+                            starts += 1
+                        if t.parent.name == QUEUED_DIR:
+                            # The trial folder appears in the job when its trial starts (cli.md 7.5).
+                            placed = self.job / t.name
+                            t.rename(placed)
+                            t = placed
                         await self.trial(t)
-                await asyncio.gather(*(worker() for _ in range(min(self.cfg["n_concurrent_trials"], len(trials)))))
+                        if fresh:
+                            self.last_finished = time.monotonic()
+                self.worker_tasks = [asyncio.create_task(worker()) for _ in range(min(concurrency, len(trials)))]
+                if self.aborted:  # a signal before the workers existed
+                    for task in self.worker_tasks:
+                        task.cancel()
+                outcomes = await asyncio.gather(*self.worker_tasks, return_exceptions=True)
+                if self.aborted:
+                    abort_record = await self.abort_cleanup()
+                    code = ABORT_EXIT
+                else:
+                    failure = next((o for o in outcomes if isinstance(o, BaseException)), None)
+                    if failure is not None:
+                        raise failure
+                    if self.stop_requested() and not pending.empty():
+                        self.not_started = self.stopped_tasks(pending)
+                        if self.not_started:
+                            code = STOP_EXIT
+                    if self.monitoring_interrupted:
+                        code = FAIL_EXIT
+                        print("run_prime: the Prime API stayed unreachable; the trials it cut short are recorded "
+                              "(MonitoringInterrupted) and no further trial was started", file=sys.stderr, flush=True)
+                trials = sorted(p.parent for p in self.job.glob("*/config.json"))
                 r = read_json(self.job / "result.json")
+                queued = len(list((self.job / QUEUED_DIR).glob("*/config.json")))
                 unfinished = sum(not (t / "result.json").exists() for t in trials)
-                r["finished_at"] = None if unfinished else now()
-                queued = sum((read_json(t / "prime.json") or {}).get("phase") == "queued" for t in trials)
-                r["stats"] = {"n_pending_trials": queued, "n_running_trials": unfinished - queued,
-                              "n_cancelled_trials": sum((read_json(t / "prime.json") or {}).get("phase") == "cancelled" for t in trials)}
+                r["finished_at"] = None if unfinished or queued else now()
+                r["stats"] = {"n_pending_trials": queued, "n_running_trials": unfinished,
+                              "n_cancelled_trials": sum((read_json(t / "prime.json") or {}).get("phase") in ("cancelled", "aborted") for t in trials),
+                              "n_not_started_trials": len(self.not_started)}
+                if self.not_started:
+                    r["not_started"] = self.not_started
+                if abort_record:
+                    r.setdefault("aborts", []).append(abort_record)
+                r.setdefault("wall_clock", []).append({"started_at": run_started, "finished_at": now(), "exit_code": code})
+                r["sandbox_usage"] = self.usage(r.get("aborts", []))
                 save(self.job / "result.json", r)
+                if self.not_started:
+                    print(f"stopped: {len(self.not_started)} task(s) not started: {','.join(self.not_started)}", flush=True)
+                if abort_record:
+                    n_gone = sum(abort_record["sandboxes"].values())
+                    print(f"aborted by {self.aborted}: {n_gone} of {len(abort_record['sandboxes'])} sandbox(es) of this job "
+                          f"deleted" + (f"; errors: {abort_record['errors']}" if abort_record["errors"] else ""),
+                          file=sys.stderr, flush=True)
+                return code
             finally:
                 monitor.cancel()
                 await asyncio.gather(monitor, return_exceptions=True)
@@ -724,6 +1353,8 @@ def recover_unstarted_image_quota(job):
             state.update(phase="queued", started_at=None)
             save(trial / "prime.json", state)
             result_path.unlink()
+            (job / QUEUED_DIR).mkdir(exist_ok=True)
+            trial.rename(job / QUEUED_DIR / trial.name)  # back out of view until it starts again
             recovered.append(trial.name)
     return recovered
 
@@ -749,40 +1380,59 @@ def verified_reward(task, verifier):
                     "p2p_total": len(groups["pass_to_pass"]), "p2p_passed": len(groups["pass_to_pass"] & passed)}
 
 
-async def main_async(job, e):
+@asynccontextmanager
+async def prime_clients(e):
+    """The Prime SDK clients (sandboxes, images). Tests replace this; nothing else in this file talks to Prime."""
     from prime_sandboxes import AsyncSandboxClient, AsyncImageClient, AsyncAPIClient
     api = AsyncAPIClient(api_key=e["PRIME_API_KEY"])
-    async with AsyncSandboxClient(api_key=e["PRIME_API_KEY"]) as client:
-        coordinator = Coordinator(job, client, AsyncImageClient(api), e)
+    try:
+        async with AsyncSandboxClient(api_key=e["PRIME_API_KEY"]) as client:
+            yield client, AsyncImageClient(api)
+    finally:
+        await api.aclose()
+
+
+async def main_async(job, e, *, poll=POLL):
+    async with prime_clients(e) as (client, images):
+        coordinator = Coordinator(job, client, images, e, poll=poll)
         loop = asyncio.get_running_loop()
         for sig in [signal.SIGINT, signal.SIGTERM]:
-            loop.add_signal_handler(sig, setattr, coordinator, "cancelled", True)
+            loop.add_signal_handler(sig, coordinator.abort, sig.name)
         try:
-            await coordinator.run()
+            return await coordinator.run()
         finally:
-            await api.aclose()
+            for sig in [signal.SIGINT, signal.SIGTERM]:
+                loop.remove_signal_handler(sig)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--resume", type=Path)
     parser.add_argument("--recover-unstarted-images", action="store_true", help="Explicitly requeue only image-quota failures that never started an agent; requires --resume")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.recover_unstarted_images and not args.resume:
         parser.error("--recover-unstarted-images requires --resume")
     e = settings()
+    if e.get("DRY_RUN"):
+        return dry_run_resume(args.resume) if args.resume else dry_run(e)
     if not e.get("PRIME_API_KEY"):
         raise ValueError("PRIME_API_KEY is not configured")
-    job = args.resume or create_plan(e)
+    if args.resume:
+        check_resumable(args.resume)
+    else:
+        prepare(e)  # every local check before the network
+    asyncio.run(preflight(e))
+    job = args.resume.resolve() if args.resume else create_plan(e)
+    print(f"job: {job}", flush=True)
     if args.recover_unstarted_images:
         print("Recovered pre-agent image admission failures: " + json.dumps(recover_unstarted_image_quota(job)), flush=True)
     print(f"Prime run: {job}; resume with {sys.executable} {__file__} --resume {job}", flush=True)
-    asyncio.run(main_async(job, e))
+    return asyncio.run(main_async(job, e))
 
 
 if __name__ == "__main__":
     try:
-        main()
+        sys.exit(main())
     except Exception as exc:
         print(f"Prime runner: {type(exc).__name__}: {exc}", file=sys.stderr)
         sys.exit(2)

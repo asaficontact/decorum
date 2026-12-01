@@ -425,21 +425,50 @@ Pier retry infrastructure failures (not timeouts) during the run; it deletes the
 
 ## Prime Intellect (cloud)
 
-`BACKEND=prime` runs SWE-bench Pro V2 tasks on Prime Intellect through `scripts/run_prime.py` (1 to 30 tasks at once,
-no Docker on the coordinator). Its phase 1 changes (version folders, the two hashes, `RULE_MODE`, the stop file,
-`DRY_RUN`) are deferred until one evolution run works end to end locally
-(`docs/PRDs/phase-1-kernel-rules-rulebook/future-work/prime-support.md`): until then a Prime run uses the layout
-from before phase 1 and must not be used for Evolver runs. Setup, once (Python 3.13), with `PRIME_API_KEY` (and
-optionally `PRIME_TEAM_ID`, `PRIME_REGION`) in `base_forum/.env` beside the model key:
+`scripts/run_prime.py` runs SWE-bench Pro V2 tasks on Prime Intellect sandboxes (1 to 30 tasks at once, no Docker on
+the coordinator): per task one agent sandbox, then a fresh verifier sandbox. It takes the settings of
+`run_baseline.sh` (`VERSION`, `DATASET`, `TASK_IDS`, `CONCURRENCY`, `RULE_MODE`, `MODE`, `JOBS_DIR`, `JOB_NAME`,
+`DRY_RUN`, the models and thinking levels, the worker and budget settings) and runs the same kernel command as the
+Pier adapter: the job snapshots `decorum/kernel`, `decorum/prompts` and the version folder into `<job>/.runtime`
+(B-4), records `kernel_sha256` and `version_sha256` in the job's `config.json` with its `decorum` member, checks the
+version in each sandbox with `main.ts rulebook check --version-dir`, uploads the pi models file for models newer
+than the kernel's pi (`openai/gpt-6-luna`), and writes `agent/decorum/kernel_exit.json`, `agent/final.diff` and
+`agent/final_diff.json` as a local trial has them. Setup, once (Python 3.13), with `PRIME_API_KEY` (and optionally
+`PRIME_TEAM_ID`, `PRIME_REGION`) in `base_forum/.env` beside the model key:
 
 ```text
 uv venv --python 3.13 base_forum/.venv-prime
 uv pip install --python base_forum/.venv-prime/bin/python -e './base_forum/pier_adapter[prime]'
-BACKEND=prime BENCHMARK=swebenchpro CONCURRENCY=30 RETRIES=0 base_forum/scripts/run_baseline.sh
+```
+
+### How to launch on Prime
+
+From the repository root (node on `PATH`: the job's hashes come from `main.ts hash`). First a dry run, which checks
+everything, builds the snapshot in a temporary folder, prints the `job:` and `plan:` lines and reports the keys by
+name only, with no Prime call; then the same command without `DRY_RUN=1`:
+
+```text
+VERSION=v000-base AUTHORITY_MODEL=openai/gpt-6-luna WORKER_MODEL=openai/gpt-6-luna \
+  DATASET=base_forum/tasks/datasets/swe-pro-hard-mix-20-14vh-4h-2m.json CONCURRENCY=20 DRY_RUN=1 \
+  base_forum/.venv-prime/bin/python base_forum/scripts/run_prime.py
+VERSION=v000-base AUTHORITY_MODEL=openai/gpt-6-luna WORKER_MODEL=openai/gpt-6-luna \
+  DATASET=base_forum/tasks/datasets/swe-pro-hard-mix-20-14vh-4h-2m.json CONCURRENCY=20 \
+  base_forum/.venv-prime/bin/python base_forum/scripts/run_prime.py
 base_forum/.venv-prime/bin/python base_forum/scripts/run_prime.py --resume base_forum/jobs/<job>
 ```
 
-A cloud run never reruns a failed solution, including on Resume; Stop cancels pending work and deletes the run's VMs.
+The task folders are read from `SWEPRO_DIR` (default `base_forum/.swebench-pro`; a git worktree can point it at the
+main checkout's clone). `BACKEND=prime base_forum/scripts/run_baseline.sh` starts the same runner. Before it makes
+the job folder, a real launch makes one read-only Prime call, so a bad `PRIME_API_KEY` exits 2 with no folder. A task
+not started yet has no trial folder: it waits in `<job>/.queued/` and moves into the job when its trial starts. While
+the job folder holds a file `STOP`, no further task starts; running trials finish, the tasks not started move to
+`<job>/.not-started/`, and the runner exits 3. SIGTERM or SIGINT (Ctrl-C) deletes, within 8 seconds, every sandbox
+the coordinator started (also one being created, and one whose create reply was lost, found by the job's own label),
+records it in the job's `result.json` `aborts`, and exits 2. If the Prime API stays unreachable for 10 minutes while
+a trial is watched, that trial is recorded as failed (`MonitoringInterrupted`), its sandboxes are deleted, no further
+trial starts and the runner exits 2 (`PRIME_KEEP_ON_INTERRUPT=1` keeps them instead, for `--resume`). Each trial's `prime.json` records each sandbox's create, ready and delete times and its CPU,
+memory and disk, and the job's `result.json` its wall-clock runs (`wall_clock`) and sandbox totals
+(`sandbox_usage`), for the Prime cost estimate. A cloud run never reruns a failed solution, including on resume.
 The coordinator host must keep running for the run to progress. Prime compute and image storage are billed apart
 from the model's spend cap.
 
