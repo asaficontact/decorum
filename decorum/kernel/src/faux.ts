@@ -59,6 +59,8 @@ export interface FauxTurn {
 	readonly lastResults: readonly { readonly tool: string; readonly text: string; readonly isError: boolean }[];
 	/** Every tool call this agent has made so far in its session, in order. */
 	readonly made: readonly FauxCall[];
+	/** The agent's system prompt (the built-in scripts read the commit policy from it; not in testing.ts ScriptTurn). */
+	readonly system?: string;
 }
 export type FauxScript = (turn: FauxTurn) => FauxAction;
 export interface FauxScripts {
@@ -128,7 +130,7 @@ export function turnOf(ctx: Context, agent: string, role: "manager" | "member"):
 		.slice(lastAssistant + 1)
 		.filter((m) => m.role === "toolResult")
 		.map((m) => ({ tool: (m as { toolName: string }).toolName, text: textOf(m), isError: (m as { isError: boolean }).isError }));
-	return { agent, role, step, seen: transcript(ctx), lastResults, made: madeSoFar };
+	return { agent, role, step, seen: transcript(ctx), lastResults, made: madeSoFar, system: String(ctx.systemPrompt ?? "") };
 }
 
 /** A script action as a faux assistant message. */
@@ -298,7 +300,7 @@ function workThreads(seen: string): string[] {
 }
 
 /** The commit policy, from the manager's prompt (manager.md.j2 says "Nobody commits" under `leave`). */
-const leavePolicy = (t: FauxTurn): boolean => t.seen.includes("Nobody commits");
+const leavePolicy = (t: FauxTurn): boolean => (t.system ?? "").includes("Nobody commits") || t.seen.includes("Nobody commits");
 
 /** The manager's end of a trial: commit (unless leave), close the given threads, end. */
 function wrapUp(t: FauxTurn, threads: readonly string[]): FauxAction {
