@@ -412,6 +412,89 @@ test("B-2 (M4 review): a failed model call that pi retries successfully leaves t
 	assert.deepEqual(s.model_call_retries, { total: 1, exhausted: 0 });
 });
 
+/** pi's wording when a provider SDK throws on the kernel's abort: recorded as `stopReason: "error"`, not "aborted". */
+const ABORTED_AS_ERROR = "This operation was aborted";
+
+/** Resolves once the trial's AbortSignal fires (limits.ts stop): a scripted model call held until the kernel aborts it. */
+const abortedBy = (rt: ForumRuntime) =>
+	new Promise<void>((resolve) => (rt.abort.signal.aborted ? resolve() : rt.abort.signal.addEventListener("abort", () => resolve(), { once: true })));
+
+test("B-2 follow-up: a dollar limit that trips while the manager's model call is in flight, aborted and recorded by pi as an error, leaves the trial valid", async () => {
+	let runtime!: ForumRuntime;
+	let held!: () => void;
+	const managerHeld = new Promise<void>((resolve) => (held = resolve));
+	const { summary, outDir } = await runTrial(
+		{
+			manager: async ({ step }) => {
+				if (step === 0) return call("submit_plan", plan([planTask("m1")], ["m1"]));
+				// the call is in flight until the kernel aborts it; the provider SDK then throws its abort error
+				held();
+				await abortedBy(runtime);
+				throw new Error(ABORTED_AS_ERROR);
+			},
+			// m1's answer (10,000 output tokens at $1,000 per million) spends the $1 while the manager's call is held
+			m1: async () => {
+				await managerHeld;
+				return say("x".repeat(40_000));
+			},
+		},
+		{ set: { "forum.team.min": 0, "limits.usd_per_trial": 1 }, cost: { input: 0, output: 1000, cacheRead: 0, cacheWrite: 0 }, onRuntime: (r) => (runtime = r) },
+	);
+	const s = s2(summary);
+	assert.ok(runtime.agents.get("manager")!.errors.includes(ABORTED_AS_ERROR), "pi recorded the aborted call as an error");
+	assert.deepEqual(events(outDir).filter((e) => e.kind === "limit_stop").map((e) => e.limit), ["limits.usd_per_trial"]);
+	assert.deepEqual([s.end_reason, s.valid, s.validity, s.infra_reason], ["limits.usd_per_trial", true, "valid", null]);
+	assert.deepEqual(s.model_call_retries, { total: 0, exhausted: 0 });
+});
+
+test("B-2 follow-up: the wall clock running out while the manager's model call is in flight, aborted and recorded by pi as an error, leaves the trial valid", async () => {
+	const scheduler = new ManualScheduler();
+	let runtime!: ForumRuntime;
+	let asked = false;
+	const run = runTrial(
+		{
+			manager: async () => {
+				asked = true;
+				await abortedBy(runtime);
+				throw new Error(ABORTED_AS_ERROR);
+			},
+		},
+		{ set: { "forum.team.min": 0, "limits.wall_clock_sec": 60 }, extra: { scheduler }, onRuntime: (r) => (runtime = r) },
+	);
+	while (!asked) await new Promise((resolve) => setImmediate(resolve));
+	await scheduler.advance(60_000);
+	const { summary, outDir } = await run;
+	const s = s2(summary);
+	assert.ok(runtime.agents.get("manager")!.errors.includes(ABORTED_AS_ERROR), "pi recorded the aborted call as an error");
+	assert.deepEqual(events(outDir).filter((e) => e.kind === "limit_stop").map((e) => e.limit), ["limits.wall_clock_sec"]);
+	assert.deepEqual([s.end_reason, s.valid, s.validity, s.infra_reason], ["limits.wall_clock_sec", true, "valid", null]);
+	assert.deepEqual(s.model_call_retries, { total: 0, exhausted: 0 });
+});
+
+test("B-2 follow-up: a retry of a failed model call that the wall clock aborts in flight is not an exhausted retry", async () => {
+	const scheduler = new ManualScheduler();
+	let runtime!: ForumRuntime;
+	let n = 0;
+	const run = runTrial(
+		{
+			manager: async () => {
+				if (n++ === 0) return fauxAssistantMessage("", { stopReason: "error", errorMessage: "503 service unavailable" });
+				// pi's retry (auto_retry_start) is in flight when the clock runs out
+				await abortedBy(runtime);
+				throw new Error(ABORTED_AS_ERROR);
+			},
+		},
+		{ set: { "forum.team.min": 0, "limits.wall_clock_sec": 60 }, extra: { scheduler }, onRuntime: (r) => (runtime = r) },
+	);
+	while (n < 2) await new Promise((resolve) => setTimeout(resolve, 10));
+	await scheduler.advance(60_000);
+	const { summary } = await run;
+	const s = s2(summary);
+	assert.ok(runtime.agents.get("manager")!.errors.includes(ABORTED_AS_ERROR), "pi recorded the aborted retry as an error");
+	assert.deepEqual([s.end_reason, s.valid, s.validity, s.infra_reason], ["limits.wall_clock_sec", true, "valid", null]);
+	assert.deepEqual(s.model_call_retries, { total: 1, exhausted: 0 });
+});
+
 test("S-2 (M4 review): a member whose session cannot be created is stopped and its task stalled; the trial does not wait on it until the wall clock", async () => {
 	let runtime!: ForumRuntime;
 	const { summary, outDir } = await runTrial(

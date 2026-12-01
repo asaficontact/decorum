@@ -1,6 +1,6 @@
 # Phase 1 status
 
-Updated 2026-12-01 (evening). Tags pushed: `phase1-m0`, `phase1-m1`, `phase1-m3` (all merged to `main`). M4 tagged `phase1-m4` (Evolver E6 can start). `phase1-m6a` tagged: kernel locked (E7 and the noise run may start under 05 section 0's conditions).
+Updated 2026-12-01 (evening). Tags pushed: `phase1-m0`, `phase1-m1`, `phase1-m3` (all merged to `main`). M4 tagged `phase1-m4` (Evolver E6 can start). Kernel RELOCKED at `phase1-m6a.1` (kernel_sha256 c468dc28…, lock commit 3bc4524; owner-approved, Evolver lead agreed, before any noise run): fix for limit-ended trials wrongly marked infra_invalid. Version hashes unchanged.
 
 ## Milestones
 | Milestone | State | Tag |
@@ -27,6 +27,8 @@ Updated 2026-12-01 (evening). Tags pushed: `phase1-m0`, `phase1-m1`, `phase1-m3`
 
 ## Benchmarks (owner-approved, cap $50)
 - 2026-12-01: paid ansible-smoke reward 1 ($0.94). base-1 on the Oct hard-20 set: stopped by the Moonshot balance; 9 valid trials, 8 passed; 4 infra_invalid (model_api), 7 not started; $17.43 spent. Resume plan in the orchestrator notes; waits for the owner to recharge.
+
+- 2026-12-01: pier-launch now loads the adapter of its own tree (PR #34); fixed the Evolver's Q-E6-3 old-runtime trap.
 
 ## Requests to the Evolver team
 - **P1-N1 (notice, 2026-12-01): Prime deferred.** By owner decision the `run_prime.py` launcher obligations of

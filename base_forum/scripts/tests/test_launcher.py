@@ -643,3 +643,22 @@ def test_the_installed_pier_is_the_pinned_one_with_the_hooks_and_the_gap_default
     p = subprocess.run([str(PIER_LAUNCH), "--check"], capture_output=True, text=True,
                        env={**os.environ, "DECORUM_PIER_PYTHON": sys.executable})
     assert p.returncode == 0, p.stderr
+
+
+def test_pier_launch_loads_the_adapter_of_its_own_tree(tmp_path: Path) -> None:
+    """Pier's tool environment may hold an editable install of ANOTHER checkout's adapter (`uv tool install ...
+    --with-editable`): pier-launch must still import decorum_pier from the tree it lives in, so the kernel that tree
+    stages (found from the package's own path) is the one that runs in the trial."""
+    other = tmp_path / "other" / "decorum_pier"
+    other.mkdir(parents=True)
+    (other / "__init__.py").write_text("WHERE = 'other checkout'\n")
+    (other / "launch.py").write_text("raise SystemExit('wrong launch.py')\n")
+    py = tmp_path / "py"
+    # a stand-in for Pier's python whose site has the OTHER checkout on its path (as an editable .pth would)
+    py.write_text(f"#!/bin/bash\nexport PYTHONPATH=\"${{PYTHONPATH:+$PYTHONPATH:}}{other.parent}\"\n"
+                  f"exec {sys.executable} -c 'import sys, decorum_pier; print(decorum_pier.__file__)'\n")
+    py.chmod(0o755)
+    r = subprocess.run([str(PIER_LAUNCH), "--check"], capture_output=True, text=True,
+                       env={**os.environ, "DECORUM_PIER_PYTHON": str(py), "PYTHONPATH": ""})
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == str(PIER_LAUNCH.parent / "decorum_pier" / "__init__.py"), r.stdout

@@ -25,6 +25,13 @@ and it honours the stop file `<job>/STOP` of cli.md 7.5:
     STUB_IGNORE_STOP any value: never look at the stop file and start a trial as soon as a slot is free (a launcher
                      before phase1-m3)
     STUB_HANG        any value: after the last trial do not exit (a launcher that never ends by itself)
+    STUB_CANCEL      any value: on SIGTERM, SIGINT or SIGHUP write the result.json of every running trial as Pier
+                     does when a signal ends it (`exception_info.exception_type` CancelledError, a traceback ending
+                     in KeyboardInterrupt, no verifier result), then exit
+    STUB_CANCEL_COST the `agent_result.cost_usd` of such a result.json (default null)
+    STUB_RETRY_SEC   seconds a trial runs in a retry job (`-retry-` in the job name), overriding the others
+    STUB_KERNEL_OUTPUT any value: a trial writes `agent/decorum/stdout.txt` at its start, as the adapter does once
+                     the kernel runs (so a trial cut short shows it was running)
     STUB_EVENTS      a file: one line per event, `start <task>`, `end <task>`, `stopped <ids>`, `exit <code>`,
                      `signal <name>` (a signal the stub received: it then exits as before)
 """
@@ -104,6 +111,9 @@ def start_trial(job: Path, task: str) -> Path:
     config = json.loads((FIXTURES / "trial-decisions" / "config.json").read_text())
     config["task"]["path"] = f"/stub/tasks/{task}"
     (trial / "config.json").write_text(json.dumps(config))
+    if os.environ.get("STUB_KERNEL_OUTPUT"):
+        (trial / "agent" / "decorum").mkdir(parents=True)
+        (trial / "agent" / "decorum" / "stdout.txt").write_text("kernel started\n")
     event(f"start {task}")
     return trial
 
@@ -113,7 +123,10 @@ def end_trial(job: Path, trial: Path, task: str, version_dir: str, rule_mode: st
     whole = build_trial(job, task, version_dir, rule_mode)
     for p in whole.iterdir():
         if p.name not in ("config.json", "result.json"):
-            p.rename(trial / p.name)
+            if (trial / p.name).is_dir():  # agent/ made at the start (STUB_KERNEL_OUTPUT)
+                shutil.copytree(p, trial / p.name, dirs_exist_ok=True)
+            else:
+                p.rename(trial / p.name)
     (whole / "result.json").rename(trial / ".result.json.tmp")
     shutil.rmtree(whole)
     (trial / ".result.json.tmp").rename(trial / "result.json")
@@ -126,13 +139,15 @@ def run_like_pier(job: Path, todo: list[str], version_dir: str, rule_mode: str, 
     seconds = {k: float(v) for k, v in (x.rsplit(":", 1) for x in env_list("STUB_TASK_SEC"))}
     wait = float(os.environ.get("STUB_STOP_WAIT", "10"))
     honour = not os.environ.get("STUB_IGNORE_STOP")
-    queue, running, started = list(todo), {}, 0
+    queue, running, started = list(todo), RUNNING, 0
+    if "-retry-" in job.name and os.environ.get("STUB_RETRY_SEC"):
+        default, seconds = float(os.environ["STUB_RETRY_SEC"]), {}
     last_end, stopped = time.monotonic(), False
     while running or (queue and not stopped):
         for task, (end, trial) in list(running.items()):
             if time.monotonic() >= end:
+                del running[task]  # a signal from here on leaves it without result.json, not cancelled
                 end_trial(job, trial, task, version_dir, rule_mode)
-                del running[task]
                 last_end = time.monotonic()
         while queue and not stopped and len(running) < concurrency:
             if started >= concurrency and honour:
@@ -206,13 +221,44 @@ def main(argv: list[str]) -> int:
     return 0
 
 
+RUNNING: dict[str, tuple[float, Path]] = {}  # task -> (end time, trial folder) of the trials running now
+CANCELLED_TRACEBACK = """Traceback (most recent call last):
+  File "pier/cli/jobs.py", line 1, in _handle_sigterm
+    raise KeyboardInterrupt
+KeyboardInterrupt
+
+During handling of the above exception, another exception occurred:
+
+asyncio.exceptions.CancelledError
+"""
+
+
+def cancel_running() -> None:
+    """Pier on a stop signal: every running trial gets a result.json with a CancelledError, then the job ends."""
+    cost = os.environ.get("STUB_CANCEL_COST")
+    for task, (_end, trial) in list(RUNNING.items()):
+        config = json.loads((trial / "config.json").read_text())
+        result = {"task_name": task, "trial_name": trial.name, "config": config,
+                  "agent_result": {"cost_usd": float(cost) if cost else None}, "verifier_result": None,
+                  "exception_info": {"exception_type": "CancelledError", "exception_message": "",
+                                     "exception_traceback": CANCELLED_TRACEBACK,
+                                     "occurred_at": time.strftime("%Y-%m-%dT%H:%M:%S")},
+                  "started_at": "2026-12-01T00:00:00Z", "finished_at": "2026-12-01T00:00:01Z"}
+        (trial / ".result.json.tmp").write_text(json.dumps(result))
+        (trial / ".result.json.tmp").rename(trial / "result.json")
+        event(f"cancelled {task}")
+    RUNNING.clear()
+
+
 def on_signal(signum, _frame):
+    if os.environ.get("STUB_CANCEL"):
+        cancel_running()
     event(f"signal {signal.Signals(signum).name}")
     sys.exit(128 + signum)
 
 
 if __name__ == "__main__":
-    if os.environ.get("STUB_EVENTS"):
+    if os.environ.get("STUB_EVENTS") or os.environ.get("STUB_CANCEL"):
         for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(sig, on_signal)
     code = main(sys.argv[1:])

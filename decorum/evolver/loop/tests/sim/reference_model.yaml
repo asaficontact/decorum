@@ -75,4 +75,8 @@ mde:
   effects_pp: [0, 30, 1]    # true effects scanned, percentage points: from, to (inclusive), step
   reps: 2000                # simulated experiments per effect and design (sim_full)
   seed: 20261201            # run.seed of config.yaml
-  null_two_sided_max: 0.06  # 07 Q-E2-22: with no effect, at most this share of intervals may exclude zero
+  # 07 Q-E2-22 (owner decision O-3, 2026-12-01): the pre-registered percentile bootstrap is kept; with no effect the
+  # measured share of intervals excluding zero is 7.6% two-sided and 3.4% above zero (pooled over 4,000 runs); the bounds
+  # are the 99% one-sided Clopper-Pearson upper limits rounded up to a whole percent.
+  null_two_sided_max: 0.09
+  null_above_zero_max: 0.05

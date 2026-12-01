@@ -59,7 +59,7 @@ def test_sparse_fixes_reach_at_most_their_headroom():
     model = reference_model.load()
     assert mde.fix_headroom(model, 0.9) == pytest.approx((4 * 0.87 + 6 * 0.4) / 20)
     assert model.mde["sparse_effect"] == {"model": "sparse_fix", "p_fixed": 0.9, "effects_pp": [0, 29, 1]}
-    assert model.mde["null_two_sided_max"] == 0.06
+    assert model.mde["null_two_sided_max"] == 0.09 and model.mde["null_above_zero_max"] == 0.05
     with pytest.raises(ValueError):
         mde.simulate(effect_model="sparse_fix", reps=1, resamples=10, effects_pp=[30])
 
@@ -90,8 +90,10 @@ def test_full_mde_simulation_twice_and_report():
     assert first == second  # same seed, same figures
     mde.REPORT.parent.mkdir(parents=True, exist_ok=True)
     mde.REPORT.write_text(json.dumps(first, indent=2) + "\n", encoding="utf-8")
-    bound = reference_model.load().mde["null_two_sided_max"]
+    bounds = reference_model.load().mde
+    bound, above = bounds["null_two_sided_max"], bounds["null_above_zero_max"]
     for name, m in first["models"].items():
         for design, d in m["designs"].items():
             assert d["mde_pp"] is not None, (name, design)
             assert d["null_excludes_zero"] <= bound, (name, design, d["null_excludes_zero"])  # Q-E2-22
+            assert d["null_above_zero"] <= above, (name, design, d["null_above_zero"])
