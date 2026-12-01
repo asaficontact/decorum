@@ -10,8 +10,8 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
 | Updated | 2026-12-01 |
 | Branch base | `phase1-contracts` (`1fa23a9`) |
 | Last tag | `evolver-e1` |
-| In progress | E2 wiring + E3 end-to-end (`evolver/e2-wiring`); acceptance simulation (`evolver/e2-sim`); E4 round-2 fixes; E9 review fixes; E7/E8 free preparation (`evolver/e8-prep`: run configs, pre-registration template, runbook) |
-| Next | Tags `evolver-e2`, `-e3`; then E5 part 2 (loop over `evaluate.sh`/faux) and E4 integration; tags `-e4`, `-e5`; PR `evolver/main` -> `main` |
+| In progress | Final integration (`evolver/integrate`: E4 and E5 part 2 into the loop); E7/E8 free commands (`evolver/e7-commands`); stop-file follow-up (`evolver/e5-stopfile`); milestone reviews of E2 (coverage + adversarial) and E3 |
+| Next | Merge the three branches; final review of the whole branch; tags `evolver-e2` to `evolver-e5`; PR `evolver/main` -> `main` |
 | Phase 1 tags seen | `phase1-contracts`, `phase1-m0` |
 
 ## Milestones
@@ -19,13 +19,13 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
 | Milestone | State | Tag | Runnable | Evaluator verdict |
 |---|---|---|---|---|
 | E1 archive, fake backend, loop skeleton | merged (PR #14) | `evolver-e1` | `init`, `run`, `noise`, `status`, `raise-cap`, `release-hold` on fakes; kill anywhere and resume | GO round 2 (32-run kill fuzz clean) |
-| E2 selection, gates, acceptance, simulation | pure code merged (PR #15); wiring and simulation building | | | pure code: GO (coverage + adversarial) |
-| E3 evidence | standalone part merged (PR #16); end-to-end tests with the E2 wiring | | | GO (round 3) |
-| E4 workspace, real proposer | round-2 fixes (`evolver/e4-workspace`): cost forgery, PATH_MAX trees, host disk/memory limits; paid Q-E4-8 written, not run | | | GO coverage + adversarial x2 (no P0) |
+| E2 selection, gates, acceptance, simulation | merged: pure code (#15), loop wiring with promote/readjudicate (#24), acceptance simulation (#25: null false accept 2.2% / 5.9% pilot / 0.3%, SIM-5 not triggered); MDE (#23) | | whole rounds with real gates on fakes; promote; readjudicate; simulation; MDE | pure code GO; milestone review running |
+| E3 evidence | merged (#16) and end to end on `six_rounds` (#24) | | full evidence folder from fake trials | standalone GO; milestone review running |
+| E4 workspace, real proposer | merged (#26); loop integration running; Q-E4-10 to rerun when Docker is up; paid Q-E4-8 awaits the owner | | real exported workspace, container command, isolation gate | GO after 4 review rounds (kill safety, cost, Linux chmod) |
 | E5 `evaluate.sh`, collector, splits | standalone part merged (PR #20); loop over faux (WE5.7) next | | `evaluate.sh --backend faux`, dry runs | GO (round 2) |
 | E6 real trials | waits for `phase1-m4` | | | |
 | E7 real gate, setup check | waits for `phase1-m6a` | | | |
-| E8, E9 | E9 code: review fixes (`evolver/e9-finalists`); E8 free preparation (`evolver/e8-prep`); paid steps only on the owner's go-ahead | | | E9: NO-GO round 1 (base-won wording, model_changed hold, Q-E2-22 criterion) |
+| E8, E9 | E9 code merged (#23); E8 configs, pre-registration template, runbook merged (#22); E7/E8 free commands building; paid steps only on the owner's go-ahead | | `finalists`, `test`, `report` on fakes | E9 GO (round 2) |
 
 ## Work log
 

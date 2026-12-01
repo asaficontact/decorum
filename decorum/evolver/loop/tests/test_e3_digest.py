@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import shutil
 from collections import Counter
@@ -18,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from conftest import FIXTURES, LOOP_FIXTURES
-from loop import digest
+from loop import dataset_file, digest
 from loop.render_session import split_lines
 
 RESULTS = json.loads((FIXTURES / "results-complete.json").read_text())
@@ -35,8 +36,8 @@ def _task_text(monkeypatch):
     monkeypatch.setenv("SWEPRO_DIR", str(LOOP_FIXTURES / "swebench-pro"))
 
 
-def dataset(name: str) -> digest.Dataset:
-    return digest.load_dataset(LOOP_FIXTURES / "datasets" / f"{name}.json")
+def dataset(name: str) -> dataset_file.Dataset:
+    return dataset_file.load(LOOP_FIXTURES / "datasets" / f"{name}.json")
 
 
 def copy_trials(dest: Path) -> Path:
@@ -46,7 +47,7 @@ def copy_trials(dest: Path) -> Path:
     return dest
 
 
-def collect(run_dir: Path, cid: str, results: dict, trials_root: Path, ds: digest.Dataset, out: str, stage: str,
+def collect(run_dir: Path, cid: str, results: dict, trials_root: Path, ds: dataset_file.Dataset, out: str, stage: str,
             hosts=(), for_candidate=None, sentinel_kinds=None) -> list[Path]:
     """Stand-in for `archive.add_attempts`: EA-19 order, the EA-14 idempotency key, numbering per task."""
     cdir = run_dir / "candidates" / cid
@@ -55,14 +56,15 @@ def collect(run_dir: Path, cid: str, results: dict, trials_root: Path, ds: diges
     for entry in sorted(results["attempts"], key=lambda e: e["attempt"]):
         call = digest.Call(out=out, attempt_index=entry["attempt"], job=entry["job"],
                            version_sha256=results["version_sha256"], kernel_sha256=results["kernel_sha256"],
-                           dataset=ds, host_paths=tuple(hosts), fallback_cost_usd=1.5, for_candidate=for_candidate)
+                           dataset=ds, host_paths=tuple(hosts), backend=results["backend"], fallback_cost_usd=1.5,
+                           for_candidate=for_candidate)
         for trial in sorted(entry["trials"], key=lambda t: t["task"]):
             if (out, entry["attempt"], trial["task"]) in known:
                 continue
             n = 1 + sum(1 for a in digest.read_attempts(cdir) if a.data["task"] == trial["task"])
             absolute = {**trial, "trial_dir": str(trials_root / trial["trial_dir"])}
             kind = (sentinel_kinds or {}).get(trial["task"])
-            written.append(digest.write_attempt(absolute, cdir, stage, n, call=call, sentinel_kind=kind))
+            written.append(digest.write_attempt(absolute, cdir, stage, n, call=call, sentinel_kind=kind).folder)
     return written
 
 
@@ -129,7 +131,7 @@ def test_q_e3_2_attempt_writing_copies_the_fixed_list_and_is_idempotent(tmp_path
         f.write('{"seq":30,"at":"2026-12-02T10:09:40.000Z","kind":"quiescent","waiting":[]}\n')
     assert collect(run_dir, "c000", RESULTS, trials, ds, "host/c000/eval/noise-1", "noise") == []
     assert snapshot(run_dir) == before
-    call = digest.Call("host/c000/eval/noise-1", 1, "attempt-1", "0" * 64, "0" * 64, ds, (), 1.5)
+    call = digest.Call("host/c000/eval/noise-1", 1, "attempt-1", "0" * 64, "0" * 64, ds, (), "local", 1.5)
     trial = {**RESULTS["attempts"][0]["trials"][0], "trial_dir": str(trials / "trial-decisions/agent/decorum")}
     with pytest.raises(FileExistsError):
         digest.write_attempt(trial, run_dir / "candidates/c000", "noise", 1, call=call)
@@ -141,7 +143,7 @@ def test_q_e3_2_only_evolve_tasks_and_contract_breaches(tmp_path, run_dir, caplo
     is a contract breach: the attempt is written without that session and a warning is logged."""
     trials = copy_trials(tmp_path / "jobs")
     ds = dataset("fixture-2")
-    call = digest.Call("host/c001/eval/full-1", 1, "attempt-1", "0" * 64, "0" * 64, ds, (), None)
+    call = digest.Call("host/c001/eval/full-1", 1, "attempt-1", "0" * 64, "0" * 64, ds, (), "faux", 1.5)
     trial = {**RESULTS["attempts"][0]["trials"][0], "trial_dir": str(trials / "trial-decisions/agent/decorum")}
     with pytest.raises(ValueError, match="not a task of the EVOLVE dataset"):
         digest.write_attempt({**trial, "task": "instance_fixture__held-out"}, run_dir / "candidates/c001", "full", 1,
@@ -150,7 +152,7 @@ def test_q_e3_2_only_evolve_tasks_and_contract_breaches(tmp_path, run_dir, caplo
         digest.write_attempt({**trial, "trial_dir": "trial-decisions/agent/decorum"}, run_dir / "candidates/c001",
                              "full", 1, call=call)
     (trials / "trial-decisions/agent/decorum/sessions/m1/extra.jsonl").write_text("{}\n")
-    folder = digest.write_attempt(trial, run_dir / "candidates/c001", "full", 1, call=call)
+    folder = digest.write_attempt(trial, run_dir / "candidates/c001", "full", 1, call=call).folder
     assert sorted(p.name for p in (folder / "sessions").iterdir()) == ["m2.jsonl", "manager.jsonl"]
     assert "sessions/m1/" in caplog.text and "EP-15" in caplog.text
     assert not list(run_dir.rglob("*held-out*"))
@@ -161,12 +163,13 @@ def test_q_e3_2_only_evolve_tasks_and_contract_breaches(tmp_path, run_dir, caplo
 
 
 def test_q_e3_7_host_paths_are_scrubbed(tmp_path, monkeypatch):
-    """Q-E3-7 (EP-43): absolute paths of the trial folder become <trial>/..., the home folder and the run folder
-    <host>/...; nothing else changes and no line is added or removed; candidates/ names neither path."""
+    """Q-E3-7 (EP-43): absolute paths of the trial folder become <trial>/..., its job folder (here outside every
+    other host path, so only the job-folder rule can catch it), the home folder and the run folder <host>/...;
+    nothing else changes and no line is added or removed; candidates/ names none of them."""
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
     run_dir = home / "decorum/evolver/runs/r1"
-    job = run_dir / "host/c000/eval/noise-1/jobs/attempt-1"
+    job = tmp_path / "elsewhere/jobs/attempt-1"
     trials = copy_trials(job)
     trial_folder = trials / "trial-decisions"
     decorum_dir = trial_folder / "agent/decorum"
@@ -174,7 +177,8 @@ def test_q_e3_7_host_paths_are_scrubbed(tmp_path, monkeypatch):
     injected = {
         decorum_dir / "forum.jsonl": ("[placeholder note to m1]",
                                       f"see {trial_folder}/agent/decorum/stdout.txt and {home}/notes.txt"),
-        session: ("[placeholder: file content]", f"{trial_folder}/verifier/x {job}/config.json {home}2/kept /app"),
+        session: ("[placeholder: file content]",
+                  f"{trial_folder}/verifier/x {job}/config.json {job}/trial-failed/result.json {home}2/kept /app"),
     }
     originals = {}
     for path, (old, new) in injected.items():
@@ -183,7 +187,7 @@ def test_q_e3_7_host_paths_are_scrubbed(tmp_path, monkeypatch):
         path.write_text(originals[path].replace(old, new))
     ds = dataset("fixture-2")
     hosts = digest.host_paths(run_dir, tmp_path / "work")
-    assert digest.CHECKOUT in hosts and home in hosts
+    assert dataset_file.TREE in hosts and home in hosts
     (folder, *_) = collect(run_dir, "c000", RESULTS, trials, ds, "host/c000/eval/noise-1", "noise", hosts)
 
     forum = (folder / "forum.jsonl").read_text()
@@ -191,7 +195,7 @@ def test_q_e3_7_host_paths_are_scrubbed(tmp_path, monkeypatch):
         "[placeholder note to m1]", "see <trial>/agent/decorum/stdout.txt and <host>/notes.txt")
     m1 = (folder / "sessions/m1.jsonl").read_text()
     assert m1 == originals[session].replace(
-        "[placeholder: file content]", f"<trial>/verifier/x <host>/host/c000/eval/noise-1/jobs/attempt-1/config.json"
+        "[placeholder: file content]", f"<trial>/verifier/x <host>/config.json <host>/trial-failed/result.json"
                                        f" {home}2/kept /app")
     assert len(m1.splitlines()) == len(originals[session].splitlines())
     leaks = [p for p in (run_dir / "candidates").rglob("*") if p.is_file()
@@ -206,7 +210,8 @@ def test_q_e3_7_host_paths_are_scrubbed(tmp_path, monkeypatch):
 
 def fixture_attempt(name: str, n: int = 1, stage: str = "noise") -> dict:
     trial = next(t for a in RESULTS["attempts"] for t in a["trials"] if t["trial_dir"].startswith(name + "/"))
-    call = digest.Call("host/c000/eval/noise-1", 1, "attempt-1", "0" * 64, "0" * 64, dataset("fixture-2"), (), 1.5)
+    call = digest.Call("host/c000/eval/noise-1", 1, "attempt-1", "0" * 64, "0" * 64, dataset("fixture-2"), (),
+                       "local", 1.5)
     return digest.attempt_record(trial, "c000", stage, n, call)
 
 
@@ -553,12 +558,55 @@ def rebuild(run_dir: Path) -> dict[str, bytes]:
     return texts
 
 
-def test_q_e3_4_rebuild_is_independent_of_file_system_order(synthetic_run, monkeypatch):
+class _Listing:
+    """What `os.scandir` returns: an iterator of entries that is also a context manager."""
+
+    def __init__(self, entries: list):
+        self._entries = iter(entries)
+
+    def __iter__(self):
+        return self._entries
+
+    def __next__(self):
+        return next(self._entries)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc) -> bool:
+        return False
+
+    def close(self) -> None:
+        pass
+
+
+def shuffle_listings(monkeypatch, seed: int) -> None:
+    """`os.listdir` and `os.scandir` (which `os.walk`, `Path.glob` and `Path.iterdir` use) list every folder in a
+    random order: no rebuilt file may depend on the file system's order."""
+    rng = random.Random(seed)
+    real_listdir, real_scandir = os.listdir, os.scandir
+
+    def listdir(path="."):
+        names = real_listdir(path)
+        rng.shuffle(names)
+        return names
+
+    def scandir(path="."):
+        with real_scandir(path) as it:
+            entries = list(it)
+        rng.shuffle(entries)
+        return _Listing(entries)
+
+    monkeypatch.setattr(os, "listdir", listdir)
+    monkeypatch.setattr(os, "scandir", scandir)
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_q_e3_4_rebuild_is_independent_of_file_system_order(synthetic_run, monkeypatch, seed):
     """Q-E3-4: index.md, history.md, task_classes.json (and the digest, the candidates table and the rule-activity
-    table) rebuilt from disk give the same bytes when the file system lists entries in another order."""
+    table) rebuilt from disk give the same bytes when the file system lists entries in a random order."""
     first = rebuild(synthetic_run)
-    real_listdir = os.listdir
-    monkeypatch.setattr(os, "listdir", lambda p=".": list(reversed(real_listdir(p))))
+    shuffle_listings(monkeypatch, seed)
     assert rebuild(synthetic_run) == first
 
 
@@ -846,20 +894,20 @@ def test_q_e3_2_a_trace_that_does_not_render_still_gets_its_folder(tmp_path, run
     an error and leaves nothing behind."""
     trials = copy_trials(tmp_path / "jobs")
     ds = dataset("fixture-2")
-    call = digest.Call("host/c000/eval/noise-1", 1, "attempt-1", "0" * 64, "0" * 64, ds, (), 1.5)
+    call = digest.Call("host/c000/eval/noise-1", 1, "attempt-1", "0" * 64, "0" * 64, ds, (), "local", 1.5)
     trial = {**RESULTS["attempts"][0]["trials"][0], "trial_dir": str(trials / "trial-decisions/agent/decorum")}
     forum = trials / "trial-decisions/agent/decorum/forum.jsonl"
     whole = forum.read_text()
     forum.write_text(whole[:-40])
     cdir = run_dir / "candidates/c000"
-    folder = digest.write_attempt(trial, cdir, "noise", 1, call=call)
+    folder = digest.write_attempt(trial, cdir, "noise", 1, call=call).folder
     assert (folder / "trial.md").read_text().splitlines()[2] == (
         "The trace does not render (see summary.json and forum.jsonl); infra_reason none.")
     assert "does not render" in caplog.text and not list(cdir.rglob("*.tmp"))
     assert len(digest.read_attempts(cdir)[0].events()) == 28
 
     forum.unlink()
-    folder = digest.write_attempt(trial, cdir, "noise", 2, call=call)
+    folder = digest.write_attempt(trial, cdir, "noise", 2, call=call).folder
     assert (folder / "trial.md").read_text().splitlines()[2] == (
         "No usable kernel output: forum.jsonl missing; infra_reason none.")
     write_json(run_dir / "state.json", {"dataset": {"name": "fixture-2", "hash": ds.hash, "tasks": list(ds.tasks)}})
@@ -877,7 +925,8 @@ def test_q_e3_2_task_text_keeps_its_line_endings(tmp_path, monkeypatch, run_dir)
     (tmp_path / "v2/tasks" / task).mkdir(parents=True)
     (tmp_path / "v2/tasks" / task / "instruction.md").write_bytes(b"Fix it.\r\nThen test.\r\n")
     monkeypatch.setenv("SWEPRO_DIR", str(tmp_path))
-    ds = digest.Dataset("crlf", "swebenchpro", (task,), "0" * 12, {task: {"repo": "o/r"}})
+    ds = dataset_file.Dataset(tmp_path / "crlf.json", "crlf", "crlf", "swebenchpro", (task,), "0" * 12,
+                              {task: {"repo": "o/r"}})
     path = digest.write_task_md(task, run_dir / "t", ds)
     assert path.read_bytes() == f"# {task}\n\nrepository: o/r\n\nFix it.\r\nThen test.\r\n".encode()
 
@@ -925,12 +974,17 @@ def test_q_e3_1_layout_checker_reports_bad_files_instead_of_raising(synthetic_ru
 
 
 def test_q_e3_2_fallback_cost_must_be_positive():
-    """Q-E3-2 (EA-24, EA-25): an estimate is never 0."""
+    """Q-E3-2 (EA-24, EA-25): the one cost rule: an estimate is never 0; faux keeps its recorded cost."""
     trial = {"cost_usd": None}
-    assert digest.trial_cost(trial, 1.5) == (1.5, "estimate") and digest.trial_cost(trial, None) == (0.0, "results")
+    assert digest.trial_cost(trial, "local", 1.5) == (1.5, "estimate")
+    assert digest.trial_cost({"cost_usd": 0}, "prime", 1.5) == (1.5, "estimate")
+    assert digest.trial_cost(trial, "faux", 1.5) == (0.0, "results")
+    assert digest.trial_cost({"cost_usd": 0.25}, "local", 1.5) == (0.25, "results")
+    from loop import archive
+    assert archive.trial_cost is digest.trial_cost  # one rule, imported where evolve.py and finalists.py look
     for bad in (0, 0.0, -1.0):
         with pytest.raises(ValueError, match="positive"):
-            digest.trial_cost(trial, bad)
+            digest.trial_cost(trial, "local", bad)
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -976,7 +1030,7 @@ def test_q_e3_2_schema_1_summary_and_empty_forum(tmp_path, run_dir):
     trials = copy_trials(tmp_path / "jobs")
     decorum_dir = trials / "trial-decisions/agent/decorum"
     ds = dataset("fixture-2")
-    call = digest.Call("host/c000/eval/noise-1", 1, "attempt-1", "0" * 64, "0" * 64, ds, (), 1.5)
+    call = digest.Call("host/c000/eval/noise-1", 1, "attempt-1", "0" * 64, "0" * 64, ds, (), "local", 1.5)
     trial = {**RESULTS["attempts"][0]["trials"][0], "trial_dir": str(decorum_dir)}
     cdir = run_dir / "candidates/c000"
     good = (decorum_dir / "summary.json").read_text()
@@ -986,7 +1040,7 @@ def test_q_e3_2_schema_1_summary_and_empty_forum(tmp_path, run_dir):
     assert not cdir.exists()  # neither the attempt nor task.md
     (decorum_dir / "summary.json").write_text(good)
     (decorum_dir / "forum.jsonl").write_text("")
-    folder = digest.write_attempt(trial, cdir, "noise", 1, call=call)
+    folder = digest.write_attempt(trial, cdir, "noise", 1, call=call).folder
     assert (folder / "trial.md").read_text().splitlines()[2].startswith("The trace does not render")
 
 
@@ -1079,13 +1133,14 @@ def test_q_e3_2_a_missing_schema_is_untraced_another_schema_raises(change, raise
     forum, summary = change((decorum_dir / "forum.jsonl").read_text(), (decorum_dir / "summary.json").read_text())
     (decorum_dir / "forum.jsonl").write_text(forum)
     (decorum_dir / "summary.json").write_text(summary)
-    call = digest.Call("host/c000/eval/noise-1", 1, "attempt-1", "0" * 64, "0" * 64, dataset("fixture-2"), (), 1.5)
+    call = digest.Call("host/c000/eval/noise-1", 1, "attempt-1", "0" * 64, "0" * 64, dataset("fixture-2"), (),
+                       "local", 1.5)
     trial = {**RESULTS["attempts"][0]["trials"][0], "trial_dir": str(decorum_dir)}
     if raises:
         with pytest.raises(digest.TraceSchemaError):
             digest.write_attempt(trial, run_dir / "candidates/c000", "noise", 1, call=call)
         return
-    folder = digest.write_attempt(trial, run_dir / "candidates/c000", "noise", 1, call=call)
+    folder = digest.write_attempt(trial, run_dir / "candidates/c000", "noise", 1, call=call).folder
     assert len((folder / "trial.md").read_text().splitlines()) == 3
 
 
@@ -1102,3 +1157,62 @@ def test_q_e3_2_integer_valued_floats_count_as_integers(tmp_path, run_dir):
     assert "| task.verify | test_run | task.close | 3 | 2 | 1 | 0 | 0 | 0 | 0 |" in (folder / "trial.md").read_text()
     table = digest.write_rule_activity(run_dir, "c000", run_dir / "host/rule-activity.md").read_text()
     assert "| task.verify | task.close | refuse | 2 | 2 |" in table  # with trial-failed
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# E3 milestone review
+
+
+def test_q_e3_6_digest_and_table_stay_within_12_kb(synthetic_run, monkeypatch):
+    """Q-E3-6 (EP-33; review F5): with 35 finished candidates whose fixes and lost name 20 long task ids each, the
+    candidates table turns those lists into counts, then drops its oldest rows, and says both; the failure digest
+    gives up its smallest rule-decision rows first; together they stay under 12 KB, rebuilt to the same bytes."""
+    tasks = sorted(json.loads((synthetic_run / "state.json").read_text())["dataset"]["tasks"])
+    for i in range(3, 38):
+        cid = f"c{i:03d}"
+        write_json(synthetic_run / f"candidates/{cid}/meta.json",
+                   meta(cid, f"v{i:03d}-r{i}", "c001", "rejected", "rejected:below_parent_mean_with_a_long_code"))
+        write_json(synthetic_run / f"candidates/{cid}/decision.json", {"fixes": tasks, "lost": tasks[::-1]})
+    scores = {"c000": noise_score(synthetic_run)}
+    table = digest.candidates_table(synthetic_run, "c001", scores)
+    assert len(table.encode()) <= digest.CANDIDATES_TABLE_BYTES
+    assert "(fixes and lost as counts: size budget; the task ids are in each decision.json)" in table
+    assert "| 20 tasks | 20 tasks |" in table and tasks[0] not in table
+    rows = table_rows("T\n\n" + table, "T")
+    left = re.search(r"\((\d+) older candidates not shown\)", table)
+    assert left and int(left.group(1)) + len(rows) == 37 and rows[-1][0] == "c037"
+    assert digest.candidates_table(synthetic_run, "c001", scores) == table
+    classes = run_classes(synthetic_run)["c000"]
+    text = digest.failure_digest(synthetic_run, "c000", classes)
+    assert len((table + text).encode()) < 12_000
+
+    full = text
+    monkeypatch.setattr(digest, "FAILURE_DIGEST_BYTES", len(full.encode()) - 1)
+    cut = digest.failure_digest(synthetic_run, "c000", classes)
+    assert len(cut.encode()) <= len(full.encode()) - 1
+    assert re.search(r"\(\d+ rule decisions with the smallest totals not shown: size budget\)", cut)
+    assert table_rows(cut, "A. Per task") == table_rows(full, "A. Per task")
+    assert table_rows(cut, "B. Rule decisions") == table_rows(full, "B. Rule decisions")[:len(
+        table_rows(cut, "B. Rule decisions"))]
+
+
+def test_ea_10_attempt_files_and_folders_are_flushed_before_the_rename(tmp_path, run_dir, monkeypatch):
+    """EA-10 (review F3): every file of `attempt-N.tmp/`, its `sessions/` and the folder itself are flushed to disk
+    before the rename, and the task folder after it."""
+    events: list[tuple[str, str]] = []
+    real_replace = digest.os.replace
+    monkeypatch.setattr(digest, "fsync_file", lambda f: events.append(("file", Path(f.name).name)))
+    monkeypatch.setattr(digest, "fsync_dir", lambda p: events.append(("dir", Path(p).name)))
+
+    def replace(src, dst):
+        events.append(("rename", Path(dst).name))
+        real_replace(src, dst)
+
+    monkeypatch.setattr(digest.os, "replace", replace)
+    trials = copy_trials(tmp_path / "jobs")
+    (folder, *_) = collect(run_dir, "c000", RESULTS, trials, dataset("fixture-2"), "host/c000/eval/noise-1", "noise")
+    first = events[:events.index(("rename", "attempt-1")) + 2]
+    files = {p.name for p in folder.rglob("*") if p.is_file()}
+    assert {name for kind, name in first if kind == "file"} == files
+    assert ("dir", "sessions") in first and first[-3:] == [("dir", "attempt-1.tmp"), ("rename", "attempt-1"),
+                                                           ("dir", folder.parent.name)]

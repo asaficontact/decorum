@@ -117,10 +117,16 @@ decorum/evolver/runs/<run-id>/
                                  hook-requests/ (copied from the workspace's out/hook-requests/)
                                  result-1.json  result-2.json  (each written last, EA-45)
     <cNNN>/stage0/try-1/ try-2/  the host's own copy of the version as tried (<version_name>/, with the
-                                 parent's folder beside it) and the raw output of the full check.sh (EA-54)
-    <cNNN>/eval/<stage>-<n>/     the --out folder of one evaluate.sh call (results.json, stdout.log)
+                                 parent's folder beside it), the raw output of the full check.sh (EA-54) and
+                                 tmp/, the gate's TMPDIR (kept as the gate leaves it)
+    <cNNN>/eval/<stage>-<n>/     the --out folder of one evaluate.sh call (results.json, stdout.log) and its
+                                 job folders jobs/<job>/ with the raw trial folders (EA-5)
     <cNNN>/decision-inputs.json  how many attempts of each lineage member and task `decide` read (EA-8)
     rule-activity.md             the noise run's rule-activity table (06 WE3.6), for the hand-over to phase 1
+    <cNNN>/proposer/workspace-baseline.json   the stand-in for E4's baseline commit (EA-47 step 5): a hash of
+                                 every file under the workspace's repo/ before the session; written until the
+                                 E4 workspace is integrated
+  .lock                          the run lock (EA-30), held while a command runs
   finalists/                     exists only after the last round (05; section 6.6)
     plan.json  validation.json   the frozen plan and the validation scores (sections 5.14, 5.15)
     validation/<cNNN>/           the --out folder of one finalist's validation call
@@ -130,10 +136,14 @@ decorum/evolver/runs/<run-id>/
 
 - **EA-4** `c000` is the base version: `candidates/c000/version/` is a copy of `decorum/versions/v000-base/` and
   its attempts are the noise-run passes. It has no `proposal.md`, `check_plan.json` or `stage0/`.
-- **EA-5** Raw trial folders stay in the job folders that `evaluate.sh` reports as `trial_dir`. They hold verifier
-  output and are never copied or linked into `runs/`. `digest.py` copies only `summary.json`, `forum.jsonl` and
-  the one `.jsonl` of each `sessions/<agent>/` folder (TR-6) into an attempt folder, and scrubs absolute host
-  paths from them as it copies (`04` EP-43).
+- **EA-5** Raw trial folders stay in the job folders of the call that ran them, `<out>/jobs/<job>/` as `cli.md`
+  fixes it, so for a call of the loop under `host/<cNNN>/eval/<stage>-<n>/jobs/`; `evaluate.sh` reports each as
+  `trial_dir`. They hold verifier output and rewards, and none of that is ever copied or linked into what the
+  proposer or the evidence reader sees: `candidates/`, `history.md`, `tasks/index.md`, `task_classes.json` or any
+  workspace. `host/` is never copied into a workspace (section 2.2, EA-47). `digest.py` copies only
+  `summary.json`, `forum.jsonl` and the one `.jsonl` of each `sessions/<agent>/` folder (TR-6) into an attempt
+  folder, and scrubs absolute host paths from them as it copies (`04` EP-43); `archive.add_attempts` reads a trial
+  only when its `trial_dir` lies inside the call's `<out>/jobs/`.
 - **EA-6** Sentinel trials (on treatment tasks and on always-passed tasks alike) and a drift re-run are attempts
   of the parent. They are stored in the parent's `tasks/` folder; their `--out` folder is under the child's
   `host/` folder.
