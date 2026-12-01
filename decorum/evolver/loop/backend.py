@@ -356,8 +356,7 @@ class Backend:
                 "started_at": result.started_at, "ended_at": result.ended_at,
                 "models_requested": results.get("models"), "thinking_levels": results.get("thinking"),
                 "models_returned": returned,
-                "model_changed": bool(req.models_baseline) and bool(returned)
-                and returned != sorted(req.models_baseline),
+                "model_changed": models_changed(returned, req.models_baseline, results.get("models"), req.mode),
                 "harness_commit": self.harness_commit, "kernel_sha256": self.kernel_sha256}
 
     def models_returned(self, result: EvalResult) -> set[str]:
@@ -396,6 +395,22 @@ class Backend:
     def fault_point(self, name: str) -> None:
         """A named point of the host's work; the fake backend kills the host here when its scenario says so
         (`kill_host_at`, 02 section 6.5). Real backends do nothing."""
+
+
+def models_changed(returned, baseline, requested: dict | None = None, mode: str = "forum") -> bool:
+    """EA-46, 05 section 14: whether the model ids a call (or one pass of it) returned differ from what it should
+    return. They must be a subset of `state.models_baseline`, and equal to the ids the call requested (its
+    `results.json` `models`; under `--mode single` only the manager's) when those are in the baseline's form;
+    otherwise, in forum mode, equal to the baseline. Nothing returned, or no baseline yet, is no change."""
+    returned, baseline = set(returned or ()), set(baseline or ())
+    if not returned or not baseline:
+        return False
+    if not returned <= baseline:
+        return True
+    wanted = {m for m in (requested or {}).values() if m}
+    if wanted and wanted <= baseline:
+        return returned != wanted
+    return mode == "forum" and returned != baseline
 
 
 def trial_models(trial_dir: str | Path) -> set[str]:

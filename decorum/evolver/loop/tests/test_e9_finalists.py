@@ -516,6 +516,63 @@ def test_a_model_change_during_the_test_holds_without_stopping_the_window(tmp_pa
     assert [d[1] for d in changed] == ["arm winner, pass 2"] and "other/x" in changed[0][2]
 
 
+def test_model_change_rule_judges_each_mode_by_what_it_requested(tmp_path):
+    """EA-46, 05 section 14: returned ids must lie within the baseline and equal what the call requested; a
+    `single` arm returns only the manager's model and is no change, per call and per pass alike."""
+    from types import SimpleNamespace
+    from loop.backend import models_changed
+    base = ["p/manager", "p/member"]
+    forum = {"manager": "p/manager", "member": "p/member"}
+    single = {"manager": "p/manager", "member": None}
+    assert not models_changed(["p/manager", "p/member"], base, forum, "forum")
+    assert not models_changed(["p/manager"], base, single, "single")
+    assert models_changed(["p/member"], base, single, "single")  # the single arm answered with the wrong model
+    assert models_changed(["p/manager", "p/other"], base, forum, "forum")
+    assert models_changed(["p/manager"], base, forum, "forum")  # a forum call whose member never answered
+    assert not models_changed([], base, forum, "forum") and not models_changed(["x"], [], forum, "forum")
+    assert not models_changed(["p/manager"], base, None, "single")  # requested ids in another form: subset only
+    assert models_changed(["p/manager"], base, None, "forum")
+    # per pass, from the trials' session files, by the same rule
+    run_dir = tmp_path / "run"
+    plan = {"arms": [{"name": "single", "out": "finalists/test/single", "mode": "single"}]}
+    trial = run_dir / "finalists" / "test" / "single" / "t1" / "agent" / "decorum"
+    (trial / "sessions" / "manager").mkdir(parents=True)
+    (trial / "sessions" / "manager" / "s.jsonl").write_text(json.dumps(
+        {"type": "message", "message": {"role": "assistant", "provider": "p", "model": "manager"}}) + "\n")
+    results = {"mode": "single", "models": single, "attempts": [{"attempt": 1, "trials": [{"trial_dir": str(trial)}]}]}
+    (run_dir / "finalists" / "test" / "single" / "results.json").write_text(json.dumps(results))
+    run = SimpleNamespace(run_dir=run_dir, state=lambda: {"models_baseline": base})
+    assert finalists.model_changes(run, plan) == []
+    results["models"] = {"manager": "p/member", "member": None}
+    (run_dir / "finalists" / "test" / "single" / "results.json").write_text(json.dumps(results))
+    assert finalists.model_changes(run, plan) == [("single", 1, ["p/manager"])]
+
+
+def test_run_window_refuses_only_excess_concurrency():
+    from types import SimpleNamespace
+    req = _req(concurrency=3)
+
+    def boom(requests, on_progress=None):
+        raise ValueError("not about concurrency")
+
+    backend = SimpleNamespace(concurrency_total=5, evaluate_window=boom)
+    with pytest.raises(finalists.FinalistsError) as refused:
+        finalists.run_window(backend, [req, _req(concurrency=3)])
+    assert refused.value.code == 2 and "EA-52" in refused.value.message
+    with pytest.raises(ValueError, match="not about concurrency"):  # any other error propagates as it is
+        finalists.run_window(backend, [req])
+
+
+def test_no_resume_of_a_crashed_validation_call_under_a_hold(tmp_path, monkeypatch):
+    env = stopped_run(tmp_path, monkeypatch)
+    _three_flagged(env)
+    n = len(env.fingerprints())
+    backend = backend_for(env, outcomes={"c002": {"*": "11"}}, crash_once=("c003",),
+                          models_returned=[[n + 1, ["other/x"]]])
+    assert finalists.cmd_finalists(Args(env.run_dir), backend=backend) == 4
+    assert [c["out"].rsplit("/", 1)[1] for c in backend.calls].count("c003") == 1  # not resumed under the hold
+
+
 def test_finalist_order_agrees_with_sel2_of_select_py(tmp_path, monkeypatch):
     """The finalists' order is SEL-2 (`03`): its first flagged version is the `top` of `select.select_parent` when
     the base ranks below it (kept in step with select.py, whose order is not exposed)."""

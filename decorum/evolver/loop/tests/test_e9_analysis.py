@@ -67,7 +67,7 @@ def test_b_c3_including_zero_is_not_supported_each_comparison_shown_or_not():
     assert comps["C1"].shown and comps["C2"].shown and not comps["C3"].shown
     assert comps["C3"].direction == "includes zero"
     assert verdict["verdict"] == "not supported"
-    lines = finalists.conclusions(plan(), comps, verdict, {"designs": {"full": {"mde_pp_rounded": 17}}})
+    lines = finalists.conclusions(plan(), comps, verdict, finalists._mde_figures())
     assert lines[0] == "The claim is not supported by this experiment."
     assert any(line.startswith("C1 (winner minus base), shown: The evolved rulebook passed more") for line in lines)
     assert any(line.startswith("C2 (winner minus c-hand), shown") for line in lines)
@@ -159,11 +159,24 @@ def test_report_states_the_xp36_limits_and_the_notes():
     assert "not testable for this winner" in verdict["reason"]
 
 
-def test_mde_text_leads_with_the_sparse_figure():
-    mde = {"models": {"sparse_fix": {"designs": {"full": {"mde_pp_rounded": 18}, "pilot": {"mde_pp_rounded": 21}}},
-                      "logit_shift": {"designs": {"full": {"mde_pp_rounded": 13}, "pilot": {"mde_pp_rounded": 16}}}}}
-    assert finalists.mde_text(mde, "full") == "18 (sparse fixes), or about 13 with diffuse effects"
-    assert finalists.mde_text({}, "pilot") == "<MDE from E2>"
+def test_c1_null_sentence_is_that_of_05_section_13_with_the_real_report():
+    """05 section 13: "The test could detect about 18 points if the gain is concentrated on a few tasks, or about
+    13 if it is spread over many (pilot: about 21 or 16)", formatted from `loop/tests/sim/reports/mde.json`."""
+    mde = finalists._mde_figures()
+    assert mde["schema_version"] == 2
+    sparse = {d: mde["models"]["sparse_fix"]["designs"][d]["mde_pp_rounded"] for d in ("full", "pilot")}
+    diffuse = {d: mde["models"]["logit_shift"]["designs"][d]["mde_pp_rounded"] for d in ("full", "pilot")}
+    assert (sparse, diffuse) == ({"full": 18, "pilot": 21}, {"full": 13, "pilot": 16})
+    same = {"winner": trials({}, "100"), "base": trials({}, "100"), "winner-describe": trials({}, "100"),
+            "c-hand": trials({}, "000")}
+    for tier, s, d in (("full", 18, 13), ("pilot", 21, 16)):
+        comps, verdict = analysed(same, plan(tier=tier))
+        lines = finalists.conclusions(plan(tier=tier), comps, verdict, mde)
+        expected = (f"No difference between the evolved rulebook and the base was detected. The test could detect "
+                    f"about {s} points if the gain is concentrated on a few tasks, or about {d} if it is spread over "
+                    "many; smaller effects are not excluded")
+        assert any(expected in line for line in lines), lines
+    assert finalists.mde_text({}, "pilot") == "<MDE from E2> points"
 
 
 def test_pilot_verdict_cannot_be_made():
@@ -189,7 +202,7 @@ def _run_to_test(tmp_path, monkeypatch, test_outcomes: dict, cost_usd: float = 1
     assert finalists.cmd_finalists(Args(env.run_dir), backend=backend_for(
         env, outcomes={"c001": {"*": "11"}, "c000": {"*": "10"}}, cost_usd=cost_usd)) == 0
     tb = backend_for(env, outcomes=test_outcomes, cost_usd=cost_usd,
-                     activation_on={"winner": {"rule": "task.verify", "hook": "task.close", "effect": "refuse",
+                     activation_on={"winner": {"rule": "e9.probe", "hook": "task.close", "effect": "refuse",
                                                "count": 1}})
     assert finalists.cmd_test(Args(env.run_dir), backend=tb) == 0
     return env
@@ -243,7 +256,7 @@ def test_report_data_bundle_q_e9_5(tmp_path, monkeypatch):
     assert paired["C2"]["dropped_for"] == "c-hand: 1" and paired["C1"]["shown"] == "shown"
     activity = _csv_rows(out / "rule_activity.csv")
     refusals = {(r["arm"], r["hook"]): int(r["count"]) for r in activity
-                if r["rule"] == "task.verify" and r["effect"] == "refuse"}
+                if r["rule"] == "e9.probe" and r["effect"] == "refuse"}
     assert refusals == {("winner", "task.close"): 60}  # the activation of every winner trial, and no other arm
     assert {r["arm"] for r in activity} == {"winner", "base", "winner-describe", "c-hand"}  # fixture rules too
     per_task = _csv_rows(out / "per_task.csv")
