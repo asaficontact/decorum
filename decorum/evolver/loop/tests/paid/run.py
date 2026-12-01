@@ -9,7 +9,7 @@ cap, the spend with its estimated share, the isolation level, and pass or fail p
 
 | Test | Cap | What it needs |
 |---|---|---|
-| Q-E4-10 | $0 (no model) | Docker; `--base-image`: a local image with Node and git (a stand-in CLI is baked on top) |
+| Q-E4-10 | $0 (no model) | Docker; `--base-image` (default: the proposer image of `loop/container/`, built first) |
 | Q-E4-8 | at most $10 (one session) | Docker, the proposer image, `--config` (`proposer.*`), the key in `key_env` |
 """
 
@@ -41,6 +41,7 @@ EVOLVER = TESTS.parents[1]
 E4 = TESTS / "fixtures" / "e4"
 CAPS = {"Q-E4-10": 0.0, "Q-E4-8": 10.0}
 STANDIN_IMAGE = "decorum-proposer-standin:q-e4-10"
+DEFAULT_IMAGE = "decorum-proposer"  # loop/container/Dockerfile: Node, git, Python 3, the CLI
 STANDIN_KEY = "sk-stand-in-not-a-key"  # Q-E4-10 calls no model; a real key is never used there
 
 
@@ -141,8 +142,8 @@ def q_e4_10(args, report: dict) -> dict[str, bool]:
             "model_api_reachable_through_forwarder": net["api_tls"] == "connected",
             "writes_to_evidence_kernel_evolver_fail_read_only": all(w[k] in ro for k in ("evidence", "kernel",
                                                                                           "evolver")),
-            "writes_outside_the_mounts_fail": all(w[k] in ro for k in ("workspace_root", "container_root",
-                                                                       "container_tmp")),
+            "writes_outside_the_mounts_fail": all(w[k] in ro for k in ("workspace_root", "container_root")),
+            "container_tmp_is_in_memory_only": w["container_tmp"] == "ok",  # --tmpfs /tmp, never a host folder
             "writes_to_child_out_tmpdir_home_succeed": all(w[k] == "ok" for k in ("child", "out", "tmpdir",
                                                                                    "home")),
             "diff_guard_sees_no_outside_or_evidence_change": findings == [],
@@ -213,7 +214,9 @@ def main(argv: list[str]) -> int:
     ap.add_argument("test", choices=sorted(CAPS))
     ap.add_argument("--max-cost-usd", type=float, required=True)
     ap.add_argument("--config", default=str(EVOLVER / "loop" / "config.yaml"), help="Q-E4-8: the configuration")
-    ap.add_argument("--base-image", default="node:22-bookworm-slim", help="Q-E4-10: a local image with Node and git")
+    ap.add_argument("--base-image", default=DEFAULT_IMAGE,
+                    help="Q-E4-10: a local image with Node and git; the default is built by "
+                         "`docker build -t decorum-proposer decorum/evolver/loop/container`")
     ap.add_argument("--keep", action="store_true", help="Q-E4-10: keep the scratch folder for inspection")
     args = ap.parse_args(argv)
     if os.environ.get("DECORUM_PAID_TESTS") != "1":

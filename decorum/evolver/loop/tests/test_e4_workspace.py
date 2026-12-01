@@ -337,3 +337,131 @@ def test_q_e4_3_a_child_that_cannot_be_hashed_gives_no_hash_not_a_crash(built, t
     monkeypatch.setattr(workspace.hashes, "hash_version", refuse)
     assert workspace.snapshot(ws, tmp_path / "snap") is None
     assert (tmp_path / "snap" / "rulebook.yaml").is_file()
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Review round: the host never interprets the workspace's git (P1), nested repositories, limits, resume
+
+
+def test_q_e4_3_a_planted_git_filter_never_runs_on_the_host_and_hides_nothing(built, tmp_path):
+    ws, _ = built
+    before = workspace.evidence_digest(ws)
+    marker = tmp_path / "filter-ran"
+    _unlock(ws.repo / ".git" / "config")
+    with open(ws.repo / ".git" / "config", "a") as f:
+        f.write(f'[filter "x"]\n\tclean = touch {marker}; cat\n\tsmudge = cat\n[core]\n\tfsmonitor = touch {marker}\n')
+    (ws.child_dir / ".gitattributes").write_text("* filter=x\n")
+    edits.touch_outside(ws.path, "tracked", parent=ws.parent, child=ws.child)
+    obj = ws.repo / ".git" / "objects"  # rewriting the workspace's objects changes nothing for the host
+    for d, _, files in os.walk(obj):
+        for name in files:
+            os.chmod(os.path.join(d, name), 0o644)
+            Path(d, name).write_bytes(b"rewritten")
+    files = {f["file"] for f in workspace.diff_guard(ws, before)}
+    assert "repo/decorum/kernel/src/api.ts" in files
+    assert "api.ts" in workspace.workspace_diff(ws)
+    workspace.snapshot(ws, tmp_path / "snap")
+    assert not marker.exists()
+
+
+def test_q_e4_3_nested_git_names_are_findings_never_followed_or_snapshotted(built, tmp_path):
+    ws, _ = built
+    before = workspace.evidence_digest(ws)
+    rules = ws.child_dir / "rules"
+    (rules / "x" / ".git").mkdir(parents=True)
+    (rules / "x" / ".git" / "config").write_text("[core]\n\tfsmonitor = touch /tmp/decorum-e4-nested-ran\n")
+    os.mkfifo(rules / "x" / ".git" / "HEAD")  # a host that opened it would hang
+    (rules / "x" / "evil.md").write_text("carried by the nested repository\n")
+    (rules / "y").mkdir()
+    (rules / "y" / ".git").write_text(f"gitdir: {Path.home()}\n")
+    (rules / ".GIT ").mkdir()
+    (rules / "git~1").write_text("8.3 alias\n")
+    subprocess.run(["git", "init", "-q", str(rules / "z")], check=True, capture_output=True,
+                   env={"PATH": os.environ["PATH"], "HOME": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+    findings = workspace.diff_guard(ws, before)
+    nested = {f["file"] for f in findings if "git" in f["message"]}
+    child = f"repo/decorum/versions/{ws.child}/rules"
+    assert nested == {f"{child}/x/.git", f"{child}/y/.git", f"{child}/.GIT ", f"{child}/git~1", f"{child}/z/.git"}
+    assert len([f for f in findings if "git" in f["message"]]) == 5  # one per repository, not per file in it
+    assert f"{child}/x/.git/HEAD" in {f["file"] for f in findings}  # the pipe is a special file
+    workspace.snapshot(ws, tmp_path / "snap")
+    names = {p.name for p in (tmp_path / "snap").rglob("*")}
+    assert not names & {".git", ".GIT ", "git~1"} and "evil.md" in names
+    assert not Path("/tmp/decorum-e4-nested-ran").exists()
+
+
+def test_q_e4_3_tree_attributes_do_not_obfuscate_workspace_diff(built):
+    ws, _ = built
+    (ws.child_dir / ".gitattributes").write_text("* binary\n*.ts working-tree-encoding=UTF-16\n")
+    (ws.child_dir / "rules" / "task.verify.ts").write_text("export default { visible: true };\n")
+    diff = workspace.workspace_diff(ws)
+    assert "+export default { visible: true };" in diff and "+* binary" in diff
+    assert "GIT binary patch" not in diff
+
+
+def test_q_e4_3_workspace_diff_never_raises_and_names_no_host_path(built, monkeypatch):
+    ws, _ = built
+
+    def broken(_ws):
+        raise OSError(f"cannot read {ws.path}/repo")
+
+    monkeypatch.setattr(workspace, "changed_paths", broken)
+    text = workspace.workspace_diff(ws)
+    assert text.startswith("# workspace.diff could not be made: OSError") and str(ws.path) not in text
+
+
+def test_q_e4_3_findings_never_name_a_host_path(built, tmp_path):
+    ws, _ = built
+    before = workspace.evidence_digest(ws)
+    for kind in edits.TOUCH_OUTSIDE:
+        edits.touch_outside(ws.path, kind, parent=ws.parent, child=ws.child)
+    edits.modify_evidence(ws.path, "changed")
+    (ws.out / "x.md").symlink_to(tmp_path)
+    findings = workspace.diff_guard(ws, before)
+    assert len(findings) > 5
+    text = json.dumps(findings)
+    assert str(tmp_path) not in text and str(Path.home()) not in text
+    assert workspace._scrub(f"at {ws.path}/repo", [str(ws.path)]) == "at <host>/repo"
+
+
+def test_q_e4_1_linked_evidence_keeps_the_archive_modes(tmp_path, source):
+    run = support.make_run(tmp_path)
+    original = run.finished[1] / "proposal.md"
+    mode = stat.S_IMODE(os.stat(original).st_mode)
+    ws, _, _ = support.build(tmp_path, link_evidence=True, source=source, run=run)
+    assert stat.S_IMODE(os.stat(original).st_mode) == mode and mode & 0o200
+    workspace.remove(ws)
+    assert not ws.baseline_dir.exists()
+
+
+def test_q_e4_1_a_run_without_history_md_yet(tmp_path, source):
+    run = support.make_run(tmp_path)
+    run.history.unlink()
+    ws, _, _ = support.build(tmp_path, source=source, run=run)
+    assert not (ws.evidence / "history.md").exists() and (ws.evidence / "candidates" / "c001").is_dir()
+    workspace.remove(ws)
+
+
+def test_q_e4_3_snapshot_replaces_a_partial_or_earlier_copy(built, tmp_path):
+    ws, _ = built
+    dest = tmp_path / "candidates" / "c002" / "version"
+    (dest.parent / "version.partial" / "junk").mkdir(parents=True)
+    first = workspace.snapshot(ws, dest)
+    (ws.child_dir / "rules" / "task.verify.ts").write_text("export default {};\n")
+    second = workspace.snapshot(ws, dest)  # resumed onto an existing copy
+    assert first != second == hashes.hash_version(dest)
+    assert not (dest.parent / "version.partial").exists()
+
+
+def test_q_e4_3_limits_on_what_the_host_reads_back(built, tmp_path, monkeypatch):
+    ws, _ = built
+    (ws.out / "proposal.md").write_text("x" * 101)
+    monkeypatch.setattr(workspace, "MAX_OUTPUT_BYTES", 100)
+    assert workspace.read_output(ws, "proposal.md") is None
+    (ws.out / "hook-requests").mkdir()
+    for i in range(5):
+        (ws.out / "hook-requests" / f"r{i}.md").write_text("wanted\n")
+    monkeypatch.setattr(workspace, "MAX_HOOK_REQUESTS", 3)
+    assert len(workspace.collect_hook_requests(ws, tmp_path / "hooks")) == 3
+    monkeypatch.setattr(workspace, "MAX_CHILD_FILES", 5)
+    assert workspace.snapshot(ws, tmp_path / "snap") is None  # no hash: stage 0 rejects the version

@@ -174,7 +174,10 @@ def test_q_e4_4_a_cli_that_exits_before_its_first_event_twice_stops_the_run(ws, 
     second = proposer.run(ws, support.config(), launch(tmp_path / "next", 1))
     assert second.launch_failed
     assert proposer.proposer_unavailable(proposer.PROPOSER_FAILED, second)  # two in a row: proposer_unavailable
-    assert first.cost_usd > 0 and second.cost_usd > 0
+    # no cost in the log: no spend entry at all (orchestrator decision), never the $10 fallback and never 0
+    assert (first.cost_usd, first.cost_source) == (None, None)
+    record = first.record(tmp_path / "run")
+    assert (record["cost_usd"], record["cost_source"]) == (None, None)
 
 
 def test_q_e4_4_a_missing_cli_or_docker_is_a_launch_failure(ws, tmp_path, key, monkeypatch):
@@ -264,3 +267,36 @@ def test_q_e4_6_repair_resumes_the_same_session_once(ws, tmp_path, key, monkeypa
     with pytest.raises(proposer.SessionRefused):  # never a third session
         proposer.repair(ws, cfg, second_launch, first.session_id, stage0)
     assert len((ws.out / "calls.jsonl").read_text().splitlines()) == 2
+
+
+
+def test_q_e4_5_a_launch_failure_is_charged_only_a_cost_its_log_holds():
+    cfg = support.config(prices=PRICES)
+    assert proposer.parse_cost(LOGS / "truncated_timeout.jsonl", cfg, launch_failed=True) is None
+    assert proposer.parse_cost(LOGS / "no-such-log.jsonl", cfg, launch_failed=True) is None
+    assert proposer.parse_cost(LOGS / "with_cli_cost.jsonl", cfg, launch_failed=True) == (4.1, "cli")
+
+
+def test_q_e4_5_a_tiny_cost_is_never_recorded_as_0(tmp_path):
+    r = proposer.ProposerResult(session_id="s", model="m", started_at="t", ended_at="t", duration_sec=1, exit_code=0,
+                                timed_out=False, launch_failed=False, isolation_level="container", cost_usd=0.00001,
+                                cost_source="tokens", log=tmp_path / "session-1.jsonl")
+    assert r.record(tmp_path)["cost_usd"] == 0.0001
+
+
+def test_q_e4_4_a_process_that_outlives_the_session_is_killed(ws, tmp_path, key, monkeypatch):
+    use_cli(monkeypatch, "linger")
+    result = proposer.run(ws, support.config(), launch(tmp_path))
+    assert not result.launch_failed and result.cost_source == "cli"
+    time.sleep(4)
+    assert not (ws.out / "late.md").exists()  # the setsid daemon was found by the workspace path and killed
+
+
+def test_q_e4_4_a_process_that_cannot_be_killed_voids_the_round(ws, tmp_path, key, monkeypatch):
+    use_cli(monkeypatch, "record")
+    monkeypatch.setattr(proposer, "_session_processes", lambda _ws: {1})  # pid 1 cannot be killed by the host
+    monkeypatch.setattr(proposer.time, "sleep", lambda _s: None)
+    result = proposer.run(ws, support.config(), launch(tmp_path))
+    assert result.launch_failed  # void:proposer_failed, the closest code (03 section 7)
+    assert result.cost_source == "cli"  # the session ran: what it spent is charged
+    assert "outlived" in result.log.read_text()

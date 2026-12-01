@@ -55,12 +55,14 @@ def test_q_e4_9_mounts_only_the_workspace_with_four_writable_folders(ws, tmp_pat
     assert _flag(argv, "--cap-drop") == "ALL" and "--read-only" in argv
     assert _flag(argv, "--security-opt") == "no-new-privileges"
     assert _flag(argv, "-w") == "/work" and _flag(argv, "--env-file") == str(env_file)
+    assert (_flag(argv, "--pids-limit"), _flag(argv, "--memory"), _flag(argv, "--memory-swap")) == ("512", "4g", "4g")
+    assert _flag(argv, "--tmpfs").startswith("/tmp:")  # in-memory, inside the container: never a host folder
     image_at = argv.index("decorum-proposer:test")
     assert argv[image_at + 1:image_at + 3] == ["/bin/sh", "-c"] and argv[image_at + 4:] == ["sh", *inner]
     script = argv[image_at + 3]  # exec env -i NAME="$NAME"... "$@": the allow-list, nothing of the image's ENV
     assert script.startswith("exec env -i ") and script.endswith(' "$@"')
     assert script.split()[3:-1] == [f'{n}="${n}"' for n in proposer.ALLOW_LIST]
-    values_checked = {i + 1 for i, a in enumerate(argv) if a in ("-v", "-w")}
+    values_checked = {i + 1 for i, a in enumerate(argv) if a in ("-v", "-w", "--tmpfs")}
     others = [a for i, a in enumerate(argv[:image_at]) if a.startswith("/") and i not in values_checked]
     assert others == [str(env_file)]  # read by the docker client; never mounted
     assert not any(str(tmp_path) in a or str(ws.path) in a for a in inner)
@@ -124,9 +126,10 @@ def test_q_e4_9_egress_forwarder_setup_and_teardown():
     docker = FakeDocker(probe=ALLOWED)
     proposer.probe_isolation(support.config(), "t1", docker)
     verbs = [" ".join(c[:2]) if c[0] == "network" else c[0] for c in docker.calls]
-    assert verbs == ["version", "image", "rm", "network rm", "network create", "run", "network connect", "inspect",
-                     "run", "rm", "network rm"]  # names a crashed host left are removed first
-    create, forwarder, probe = docker.calls[4], docker.calls[5], docker.calls[8]
+    assert verbs == ["version", "image", "rm", "rm", "network rm", "network create", "run", "network connect",
+                     "inspect", "run", "rm", "network rm", "rm"]  # names a crashed host left are removed first
+    assert docker.calls[2] == docker.calls[-1] == ["rm", "-f", "decorum-probe-t1"]  # the probe container too
+    create, forwarder, probe = docker.calls[5], docker.calls[6], docker.calls[9]
     assert create == ["network", "create", "--internal", "decorum-net-t1-probe"]
     assert _flag(forwarder, "--network") == "bridge" and forwarder[-1] == "api.anthropic.com"
     assert forwarder[forwarder.index("-e") + 1] == (proposer.CONTAINER_DIR / "egress_forwarder.js").read_text()
@@ -167,9 +170,9 @@ PAID, FREE = "local", ("fake", "faux")
     ("container", "container", False, "", False),
     ("container_open_net", "container", True, "isolation_level_accepted: container_open_net\n", True),
     ("container_open_net", "container_open_net", False, "", True),
-    ("container_open_net", "container_open_net", True, "", True),
     ("container_open_net", "container_open_net", True, "isolation_level_accepted: host_user\n", True),
-    ("container_open_net", "container_open_net", True, "isolation_level_accepted: container_open_net\n", False),
+    # refused even with the owner's acceptance until its CLI sandbox is shown to start in the container
+    ("container_open_net", "container_open_net", True, "isolation_level_accepted: container_open_net\n", True),
     ("host_user", "host_user", False, "isolation_level_accepted: host_user\n", True),
     ("host_user", "host_user", True, "signed_by: owner\nisolation_level_accepted: host_user\n", False),
     ("host_user", "container_open_net", True, "isolation_level_accepted: host_user\n", True),
@@ -181,3 +184,10 @@ def test_q_e4_9_a_paid_round_needs_container_or_the_owners_written_acceptance(me
     assert (reason is not None) is refused, reason
     for backend in FREE:  # fake and faux rounds are never refused
         assert proposer.isolation_refusal(measured, cfg, backend, "") is None
+
+
+def test_q_e4_9_container_open_net_refusal_says_why():
+    cfg = support.config(isolation_level="container_open_net", isolation_accepted=True)
+    reason = proposer.isolation_refusal("container_open_net", cfg, PAID, "isolation_level_accepted: container_open_net")
+    assert "sandbox" in reason and "even with the owner's acceptance" in reason
+    assert not hasattr(proposer, "NESTED_SANDBOX")

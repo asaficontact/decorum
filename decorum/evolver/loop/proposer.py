@@ -9,6 +9,7 @@ Where the loop calls this module (02 section 4):
   `TASK.md`; `workspace.create`; `run`; `parse_cost` is inside `run`, and `ProposerResult.record` is the content of
   `result-1.json`, written last (EA-45). `EnvironmentRefused` from `run` is exit 2 before any session (EA-32 b).
   A result with `launch_failed` is `void:proposer_failed`; `proposer_unavailable` tells when that stops the run.
+  A result whose `cost_usd` is None (a launch failure with no cost in its log) gets no spend entry.
 - `repair`: `repair` with `stage0/check-result.json`; `result-2.json` likewise.
 - Resuming `propose` or `repair` after a crash: `cleanup` removes the session's container by name (EA-14).
 
@@ -52,7 +53,6 @@ DISALLOWED_TOOLS = "WebFetch,WebSearch,Agent"
 # sandbox that cannot start end the session instead of running it unsandboxed.
 SANDBOX_SETTINGS = {"sandbox": {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False,
                                 "network": {"allowedDomains": []}}}
-NESTED_SANDBOX = {"enableWeakerNestedSandbox": True}  # Linux in an unprivileged container cannot mount a new /proc
 
 FIXED_SENTENCE = "Your task is below; the same text is in TASK.md in your working directory."  # 04 section 11
 REPAIR_PROMPT = """Stage 0 failed. Read out/check-result.json, fix, finish.
@@ -74,6 +74,10 @@ WORK = "/work"
 DEPS = "/deps/node_modules"
 CONTAINER_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 CONTAINER_HARDENING = ("--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only")
+# Resource limits of the session's container (decisions of E4; 02 section 5.1 has no keys for them). /tmp is an
+# in-memory folder of the container, never the host's, for a tool that ignores TMPDIR.
+SESSION_LIMITS = ("--pids-limit", "512", "--memory", "4g", "--memory-swap", "4g",
+                  "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m")
 CONTAINER_DIR = LOOP / "container"
 PROBE_OTHER_HOSTS = ("1.1.1.1", "example.com")  # must be unreachable from the session's network (EA-32 c)
 KILL_GRACE_SEC = 10
@@ -114,8 +118,8 @@ class ProposerResult:
     timed_out: bool
     launch_failed: bool
     isolation_level: str
-    cost_usd: float
-    cost_source: str  # cli | tokens | estimate
+    cost_usd: float | None  # None only for a launch failure whose log holds no cost: no spend entry is written
+    cost_source: str | None  # cli | tokens | estimate
     log: Path
 
     def record(self, run_dir: Path) -> dict:
@@ -123,7 +127,8 @@ class ProposerResult:
         return {"schema_version": 1, "session_id": self.session_id, "model": self.model,
                 "started_at": self.started_at, "ended_at": self.ended_at, "duration_sec": self.duration_sec,
                 "exit_code": self.exit_code, "timed_out": self.timed_out, "launch_failed": self.launch_failed,
-                "isolation_level": self.isolation_level, "cost_usd": round(self.cost_usd, 4),
+                "isolation_level": self.isolation_level,
+                "cost_usd": None if self.cost_usd is None else math.ceil(self.cost_usd * 1e4) / 1e4,
                 "cost_source": self.cost_source, "log": Path(self.log).relative_to(run_dir).as_posix()}
 
 
@@ -212,7 +217,8 @@ def container_command(cfg: dict, ws: Workspace, inner: list[str], *, env_file: P
     `HOSTNAME` reaches the session."""
     child = f"{WORK}/repo/decorum/versions/{ws.child}"
     argv = ["docker", "run", "--rm", "--name", container_name(ws), "--network", network,
-            "--user", f"{os.getuid()}:{os.getgid()}", *CONTAINER_HARDENING, "--env-file", str(env_file), "-w", WORK,
+            "--user", f"{os.getuid()}:{os.getgid()}", *CONTAINER_HARDENING, *SESSION_LIMITS,
+            "--env-file", str(env_file), "-w", WORK,
             "-v", f"{ws.path}:{WORK}:ro",
             "-v", f"{ws.child_dir}:{child}:rw",
             "-v", f"{ws.out}:{WORK}/out:rw", "-v", f"{ws.tmp}:{WORK}/tmp:rw", "-v", f"{ws.home}:{WORK}/home:rw",
@@ -236,10 +242,12 @@ def probe_isolation(cfg: dict, run_id: str, docker: Docker | None = None) -> str
     if docker(["version"], 30).returncode != 0 or docker(["image", "inspect", image], 30).returncode != 0:
         return "host_user"
     api = _api_host(cfg)
+    probe_name = f"decorum-probe-{run_id}"
+    docker(["rm", "-f", probe_name], 30)
     try:
         with _egress(cfg, f"{run_id}-probe", docker) as (network, ip):
             probe = (CONTAINER_DIR / "egress_probe.js").read_text(encoding="utf-8")
-            out = docker(["run", "--rm", "--name", f"decorum-probe-{run_id}", "--network", network,
+            out = docker(["run", "--rm", "--name", probe_name, "--network", network,
                           "--add-host", f"{api}:{ip}", "--user", f"{os.getuid()}:{os.getgid()}",
                           *CONTAINER_HARDENING, image, "node", "-e", probe, api, *PROBE_OTHER_HOSTS], 60)
             seen = json.loads(out.stdout)
@@ -247,6 +255,8 @@ def probe_isolation(cfg: dict, run_id: str, docker: Docker | None = None) -> str
                 return "container"
     except (EgressError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
         pass
+    finally:
+        docker(["rm", "-f", probe_name], 30)
     return "container_open_net"
 
 
@@ -254,7 +264,8 @@ def isolation_refusal(measured: str, cfg: dict, backend: str, preregistration_te
     """Why a round may not start at the measured level, or None (EA-48; 06 WE4.7; 07 Q-E4-9). The loop exits 2 on a
     reason, before the session. Rounds on `fake` and `faux` are never refused. A paid round needs `container`, or
     the owner's written acceptance of the level in use: `proposer.isolation_accepted: true` and, in
-    `preregistration.md`, a line `isolation_level_accepted: <level>`."""
+    `preregistration.md`, a line `isolation_level_accepted: <level>`. `container_open_net` is refused until its
+    sandbox is shown to start in the container."""
     if backend in FREE_BACKENDS:
         return None
     required = cfg["proposer"]["isolation_level"]
@@ -262,6 +273,10 @@ def isolation_refusal(measured: str, cfg: dict, backend: str, preregistration_te
         return f"isolation level {measured} is weaker than the required {required}"
     if measured == "container":
         return None
+    if measured == "container_open_net":
+        return ("isolation level container_open_net is refused for paid rounds, even with the owner's acceptance: "
+                "its fallback, the CLI's shell sandbox, has not been shown to start inside the hardened container "
+                "(it needs namespaces Docker's defaults deny; unverifiable without the real CLI, EA-48)")
     if cfg["proposer"].get("isolation_accepted") is not True:
         return f"isolation level {measured} needs proposer.isolation_accepted: true"
     if measured not in ACCEPTANCE_LINE.findall(preregistration_text):
@@ -320,11 +335,15 @@ def _session(ws: Workspace, cfg: dict, launch: Launch, prompt: str, session_id: 
     started = datetime.now(timezone.utc)
     t0 = time.monotonic()
     exit_code: int | None = None
-    timed_out = launched = False
+    timed_out = launched = lingered = False
     with open(launch.log, "wb") as out, _private_dir() as private:
         try:
             if launch.level == "host_user":
                 launched, timed_out, exit_code = _supervise(inner, env, ws.path, out, timeout, kill=None)
+                survivors = _end_lingering(ws)
+                if survivors:
+                    out.write(f"processes of the session outlived it and could not be killed: {survivors}\n".encode())
+                    lingered = True
             else:
                 env_file = private / "session.env"
                 fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -343,12 +362,14 @@ def _session(ws: Workspace, cfg: dict, launch: Launch, prompt: str, session_id: 
                 cleanup(ws, docker)
     ended = datetime.now(timezone.utc)
     events = read_events(launch.log)
-    cost, source = _cost(events, cfg, launch.log)
+    # A process that outlived the session voids the round like a failed launch (the closest code, 03 section 7).
+    launch_failed = not launched or (not timed_out and not events) or lingered
+    cost, source = _cost(events, cfg, launch.log, launch_failed and not lingered) or (None, None)
     return ProposerResult(
         session_id=session_id, model=cfg["proposer"]["model"], started_at=_iso(started), ended_at=_iso(ended),
         duration_sec=int(round(time.monotonic() - t0)), exit_code=None if timed_out else exit_code,
-        timed_out=timed_out, launch_failed=not launched or (not timed_out and not events),
-        isolation_level=launch.level, cost_usd=cost, cost_source=source, log=Path(launch.log))
+        timed_out=timed_out, launch_failed=launch_failed, isolation_level=launch.level, cost_usd=cost,
+        cost_source=source, log=Path(launch.log))
 
 
 def _supervise(argv: list[str], env: dict, cwd: Path | None, out, timeout: float,
@@ -371,6 +392,59 @@ def _supervise(argv: list[str], env: dict, cwd: Path | None, out, timeout: float
         _kill_group(proc)
 
 
+def _end_lingering(ws: Workspace) -> list[int]:
+    """At `host_user`, kill what the session left running outside its process group (a `setsid` child): every
+    process found by `_session_processes`. Returns those still alive afterwards. Best effort: `host_user` cannot
+    guarantee this (it already needs the owner's written acceptance, EA-48)."""
+    for _ in range(3):
+        pids = _session_processes(ws)
+        if not pids:
+            return []
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+        time.sleep(0.2)
+    return sorted(_session_processes(ws))
+
+
+def _session_processes(ws: Workspace) -> set[int]:
+    """Processes that still carry the workspace: its path in their environment (the session's HOME and TMPDIR
+    point into it) or as their working folder. A process that left both behind is not found."""
+    inside = str(ws.path) + os.sep
+    found: set[int] = set()
+    if os.path.isdir("/proc/self"):  # Linux
+        for d in Path("/proc").iterdir():
+            try:
+                if d.name.isdigit() and ((os.readlink(d / "cwd") + os.sep).startswith(inside)
+                                         or inside.encode() in (d / "environ").read_bytes()):
+                    found.add(int(d.name))
+            except OSError:
+                continue
+    else:  # macOS: environments through `ps -E`, working folders through `lsof`
+        env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C"}
+        for argv in (["ps", "-E", "-ww", "-axo", "pid=,command="], ["lsof", "-a", "-d", "cwd", "-Fpn",
+                                                                     "-u", str(os.getuid())]):
+            try:
+                text = subprocess.run(argv, capture_output=True, text=True, errors="replace", env=env,
+                                      timeout=60, stdin=subprocess.DEVNULL).stdout
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+            pid = None
+            for line in text.splitlines():
+                if argv[0] == "ps":
+                    head, _, rest = line.strip().partition(" ")
+                    if head.isdigit() and inside in rest:
+                        found.add(int(head))
+                elif line.startswith("p") and line[1:].isdigit():
+                    pid = int(line[1:])
+                elif line.startswith("n") and pid is not None and (line[1:] + os.sep).startswith(inside):
+                    found.add(pid)
+    found.discard(os.getpid())
+    return found
+
+
 def _kill_group(proc: subprocess.Popen) -> None:
     try:
         os.killpg(proc.pid, signal.SIGKILL)
@@ -386,14 +460,16 @@ def _kill_group(proc: subprocess.Popen) -> None:
 # Cost (EA-23)
 
 
-def parse_cost(log_path: Path, cfg: dict) -> tuple[float, str]:
+def parse_cost(log_path: Path, cfg: dict, *, launch_failed: bool = False) -> tuple[float, str] | None:
     """(usd, source), never 0: the CLI's `total_cost_usd` of the last `result` event when above 0 (`cli`); else
     the token usage of the assistant messages priced with `proposer.prices` (`tokens`; a model missing from the
-    table makes this step fail); else `proposer.fallback_cost_usd` (`estimate`, logged as a warning)."""
-    return _cost(read_events(log_path), cfg, log_path)
+    table makes this step fail); else `proposer.fallback_cost_usd` (`estimate`, logged as a warning). For a launch
+    failure (EA-32 h) with no cost in its log: None, and the loop writes no spend entry (orchestrator decision; EA-25
+    forbids recording 0, not recording nothing)."""
+    return _cost(read_events(log_path), cfg, log_path, launch_failed)
 
 
-def _cost(events: list[dict], cfg: dict, log_path: Path) -> tuple[float, str]:
+def _cost(events: list[dict], cfg: dict, log_path: Path, launch_failed: bool) -> tuple[float, str] | None:
     results = [e for e in events if e.get("type") == "result"]
     if results:
         c = results[-1].get("total_cost_usd")
@@ -402,6 +478,8 @@ def _cost(events: list[dict], cfg: dict, log_path: Path) -> tuple[float, str]:
     priced = _token_cost(events, cfg["proposer"].get("prices") or {})
     if priced is not None and priced > 0:
         return priced, "tokens"
+    if launch_failed:
+        return None
     fallback = cfg["proposer"]["fallback_cost_usd"]
     if not _positive(fallback):
         raise ValueError("proposer.fallback_cost_usd must be above 0 (EA-25)")
