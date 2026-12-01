@@ -1,0 +1,987 @@
+"""`loop/explore.py`: the owner's explore runs of the Evolver (`evolve-start.sh`, `evolve-continue.sh`).
+
+An explore run (`run.kind: explore`) evolves one version on one dataset file for as many rounds as the owner asks,
+outside the preregistered protocol: no order gate, no signatures, no VALIDATION or TEST split. Everything a round
+does is the Evolver's own code; this module only builds the run and drives `evolve.py`'s commands in process:
+
+    start     build the run configuration from a base yaml and the flags, create the run folder (the checks of
+              `evolve.py init`, `evolve._create_run`, the `evaluate.sh --dry-run` pre-flight), then the base:
+              either phase 1's existing trials imported as the one base pass (`--base-results`, through
+              `replay.ReplayBackend` and `evolve.run_noise`) or `noise.passes` real base passes (`evolve.py noise`);
+              then `--rounds` rounds exactly as `continue` runs them; last the reports.
+    continue  `evolve.py raise-cap` when `--budget-usd` is above the cap, the base if it was cut short, then
+              `evolve.py run --rounds N` (which first finishes a round left mid-way), then the reports.
+
+The run folder is `decorum/evolver/runs/explore-<UTC stamp>/` by default (a plain run id, so every `evolve.py`
+command, `status` included, works on it); the reports are rebuilt from the run folder each time:
+`<run>/report/round-<n>.md` (and `round-<n>.diff`) and `<run>/report/summary.md`.
+
+    python decorum/evolver/loop/explore.py start --version v000-base --dataset <name|path> [options]
+    python decorum/evolver/loop/explore.py continue --run <dir> --rounds N [--budget-usd X]
+"""
+
+if __package__ in (None, ""):  # run as a script: import as the `loop` package, not from loop/ itself
+    import sys
+    from pathlib import Path
+
+    _here = Path(__file__).resolve().parent
+    sys.path[:] = [p for p in sys.path if Path(p or ".").resolve() != _here]
+    sys.path.insert(0, str(_here.parent))
+
+import argparse
+import copy
+import dataclasses
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from fractions import Fraction
+from pathlib import Path
+
+import yaml
+
+import collect
+from loop import dataset_file, evolve, hashes, replay
+from loop import proposer as proposer_lib
+from loop import select as selection
+from loop.archive import Archive, ArchiveError, read_json, write_json_atomic, write_text_atomic
+from loop.backend import git_head, trial_models
+
+EVOLVER = Path(__file__).resolve().parents[1]
+TREE = EVOLVER.parents[1]
+DEFAULT_CONFIG = EVOLVER / "loop" / "configs" / "pilot.yaml"
+SMOKE_SCENARIO = EVOLVER / "loop" / "fake" / "scenarios" / "explore_smoke.yaml"
+SCENARIO_ENV = "DECORUM_FAKE_SCENARIO"
+# The launcher's defaults (base_forum/scripts/run_baseline.sh, collect.LAUNCHER_DEFAULTS).
+DEFAULT_TRIALS = {"manager_model": "moonshotai/kimi-k3", "worker_model": "moonshotai/kimi-k2.7-code",
+                  "manager_thinking": "max", "worker_thinking": "high"}
+# The provider -> key table of run_baseline.sh (its env-file check); proposer.PROVIDER_KEYS is preferred when it
+# knows the provider.
+LAUNCHER_KEYS = {"moonshotai": "MOONSHOT_API_KEY", "moonshotai-cn": "MOONSHOT_API_KEY",
+                 "openrouter": "OPENROUTER_API_KEY", "kimi-coding": "KIMI_API_KEY", "openai": "OPENAI_API_KEY",
+                 "anthropic": "ANTHROPIC_API_KEY", "fireworks": "FIREWORKS_API_KEY", "together": "TOGETHER_API_KEY"}
+DEFAULT_TRIAL_COST_USD = 1.65  # Kimi K3 + K2.7-code forum trials of base-1 (phase 1); unknown for other models
+DEFAULT_PROPOSER_CAP_USD = 10.0
+DEFAULT_PARALLEL = 4
+CAP_MARGIN = 1.5  # a stage cap is its planned trials x the trial cost x this margin
+CANARY_TRIALS = 3  # two treatment tasks and one preservation task (PRES-1, G1.1)
+CONFIRM_TRIALS = 3  # at most the treatment tasks again plus a retry (G3.1); an upper bound for the estimate
+BACKENDS = ("local", "prime", "fake")
+PROPOSERS = ("codex", "fake")
+RUN_PREFIX = "explore-"
+STAMP = "%Y%m%d-%H%M%S"
+EXPLORE_DIR = ("host", "explore")  # this module's own records in the run folder
+OUTCOME_WORDS = {"flagged": "accepted (flagged)", "rejected": "rejected", "void": "void"}
+SELECTION_WHY = {
+    "top": "the highest-scoring version among the base and the flagged versions (SEL-5)",
+    "top_stalled": "the top version is stalled (its last judged children were rejected), so the best other "
+                   "version within the stall window that still has never-passed tasks (SEL-3, SEL-5)",
+    "all_stalled": "every candidate within the stall window is stalled, so the top version again (SEL-5)",
+    "top_exhausted": "the top version has no never-passed task left, so the best version that has one (SEL-4)",
+    "no_never_tasks": "no version has a never-passed task left: the run stops (SEL-6)",
+}
+
+
+class ExploreError(Exception):
+    """The explore command cannot run as asked (exit 2); nothing paid has started."""
+
+
+# ------------------------------------------------------------------------------------------------ resolution
+def run_dir_of(arg: str | Path) -> Path:
+    """A run folder `<tree>/decorum/evolver/runs/<id>` (`evolve._run_dir`; exit 2 otherwise)."""
+    return evolve._run_dir(str(arg))
+
+
+def resolve_dataset(tree: Path, value: str) -> Path:
+    """`--dataset`: a dataset file path (absolute, or relative to the working directory or the tree), else a name
+    under `base_forum/tasks/datasets/` (with or without `.json`)."""
+    for candidate in (Path(value).expanduser(), tree / value):
+        if candidate.is_file():
+            return candidate.resolve()
+    named = tree / "base_forum" / "tasks" / "datasets" / (value if value.endswith(".json") else f"{value}.json")
+    if named.is_file():
+        return named.resolve()
+    raise ExploreError(f"--dataset {value}: no such dataset file, and no {named.relative_to(tree)}")
+
+
+def dataset_value(tree: Path, path: Path) -> str:
+    """`datasets.evolve` as the run records it: relative to the tree root when inside it (a path with a `/`, so
+    `dataset_file.is_path` reads it as a file), else absolute."""
+    try:
+        return str(path.resolve().relative_to(tree.resolve()))
+    except ValueError:
+        return str(path.resolve())
+
+
+def resolve_version(tree: Path, value: str) -> Path:
+    """`--version`: a version folder name under `decorum/versions/`, or the path of a version folder."""
+    candidates = [tree / "decorum" / "versions" / value] if "/" not in value else []
+    candidates += [Path(value).expanduser(), tree / value]
+    for candidate in candidates:
+        if (candidate / "manifest.json").is_file() and (candidate / "rulebook.yaml").is_file():
+            return candidate.resolve()
+    raise ExploreError(f"--version {value}: no version folder (manifest.json and rulebook.yaml) under "
+                       f"decorum/versions/ or at that path")
+
+
+def task_text_root(tree: Path) -> Path | None:
+    """The SWE-bench Pro task clone for the task text (G0.7, the evidence): `$SWEPRO_DIR`, this tree's
+    `base_forum/.swebench-pro`, else the main worktree's (the clone is untracked, so a worktree has none)."""
+    if os.environ.get("SWEPRO_DIR"):
+        return None
+    if (tree / "base_forum" / ".swebench-pro" / "v2" / "tasks").is_dir():
+        return None
+    done = subprocess.run(["git", "-C", str(tree), "worktree", "list", "--porcelain"], capture_output=True,
+                          text=True)
+    first = done.stdout.splitlines()[0] if done.returncode == 0 and done.stdout else ""
+    main = Path(first[len("worktree "):]) if first.startswith("worktree ") else None
+    clone = main / "base_forum" / ".swebench-pro" if main else None
+    return clone if clone and (clone / "v2" / "tasks").is_dir() else None
+
+
+def provider_key(model: str) -> str | None:
+    provider = model.split("/", 1)[0]
+    return getattr(proposer_lib, "PROVIDER_KEYS", {}).get(provider) or LAUNCHER_KEYS.get(provider)
+
+
+# --------------------------------------------------------------------------------------------------- money
+def sentinels(cfg: dict) -> int:
+    return int(cfg["gates"]["sentinels_treatment"]) + int(cfg["gates"]["sentinels_always"])
+
+
+def round_trials(cfg: dict, n_tasks: int) -> int:
+    """The trials one round can run up to RECORD when it goes the whole way: canary, full pass, parent sentinels,
+    confirmation and, for a flagged child, its fresh pass (a drift re-run of the parent is not counted)."""
+    return CANARY_TRIALS + n_tasks + sentinels(cfg) + CONFIRM_TRIALS + n_tasks
+
+
+def default_budget(cfg: dict, n_tasks: int, rounds: int, base_trials: int) -> float:
+    """The run cap when `--budget-usd` is not given: the base pass(es) run here, then per round its trials at the
+    trial cost plus two proposer turns (session and repair) at the proposer cap; rounded up to $10."""
+    trial = cfg["eval"]["fallback_trial_cost_usd"]
+    per_round = round_trials(cfg, n_tasks) * trial + 2 * cfg["proposer"]["fallback_cost_usd"]
+    return float(max(10, math.ceil((base_trials * trial + max(rounds, 1) * per_round) / 10) * 10))
+
+
+def _cap(trials: int, trial_cost: float) -> float:
+    return math.ceil(trials * trial_cost * CAP_MARGIN * 100) / 100
+
+
+def stage_caps(base_caps: dict, cfg: dict, n_tasks: int, passes: int) -> dict:
+    """Each call's `--max-cost-usd` (EA-22): its planned trials x the trial cost x `CAP_MARGIN`; the noise cap holds
+    all base passes. The VALIDATION and TEST arm caps (unused by an explore run) are kept from the base yaml."""
+    t = cfg["eval"]["fallback_trial_cost_usd"]
+    full = _cap(n_tasks, t)
+    return {**base_caps, "canary": _cap(CANARY_TRIALS, t), "full": full, "sentinel": _cap(sentinels(cfg), t),
+            "parent_rerun": full, "confirm": _cap(CONFIRM_TRIALS, t), "fresh": full,
+            "noise": _cap(n_tasks * max(passes, 1), t)}
+
+
+# ------------------------------------------------------------------------------------------- configuration
+def slug_for(dataset: dataset_file.Dataset, stamp: str) -> str:
+    """`run.slug` (version names `v<NNN>-<slug>`, EA-33): the dataset's slug cut short and the run's stamp."""
+    head = re.sub(r"[^a-z0-9-]+", "-", dataset.slug.lower())[:20].strip("-") or "explore"
+    return f"{head}-{stamp.replace('-', '')[4:12]}"
+
+
+def build_config(base: dict, args: argparse.Namespace, dataset: dataset_file.Dataset, evolve_value: str,
+                 stamp: str) -> tuple[dict, list[str]]:
+    """The explore run's configuration: the base yaml's limits and gates as they are, with the run's own values.
+    Returns (config, warnings to print)."""
+    cfg = copy.deepcopy(base)
+    warnings: list[str] = []
+    n = len(dataset.tasks)
+    passes = 1 if args.base_results else int(args.base_passes)
+    cfg["run"] = {**cfg["run"], "slug": slug_for(dataset, stamp), "kind": "explore"}
+    if args.seed is not None:
+        cfg["run"]["seed"] = int(args.seed)
+    cfg["datasets"] = {"evolve": evolve_value}
+    cfg["backend"] = args.backend
+    cfg["trials"] = {"manager_model": args.manager_model, "worker_model": args.worker_model,
+                     "manager_thinking": args.manager_thinking, "worker_thinking": args.worker_thinking}
+    cfg["noise"] = {**cfg["noise"], "passes": passes}
+    full = int(args.parallel)
+    ev = cfg["eval"]
+    ev.update(concurrency_full=full, concurrency_sentinel=1, concurrency_small=min(full, CANARY_TRIALS),
+              concurrency_total=full + 1, fallback_trial_cost_usd=float(args.trial_cost_usd))
+    if args.workspace_root:
+        cfg["workspace"] = {**cfg["workspace"], "root": str(Path(args.workspace_root).expanduser())}
+    p = cfg["proposer"]
+    if args.proposer == "fake":
+        p.update(kind="fake", model="fake-proposer")
+    else:
+        p["kind"] = "claude_code"
+        described = p.get("cli") == "codex"
+        p["cli"] = "codex"
+        for key in ("model", "key_env", "api_host"):
+            if not described or replay._placeholder(p.get(key)):
+                p[key] = replay.CODEX[key]
+        p["prices"] = {**replay.CODEX["prices"], **(p.get("prices") or {})} if described \
+            else dict(replay.CODEX["prices"])
+    if replay._placeholder(p.get("container_image")):
+        p["container_image"] = replay.DEFAULT_IMAGE
+    p["fallback_cost_usd"] = float(args.proposer_cap_usd)
+    shared = sorted({m for m in (args.manager_model, args.worker_model) if provider_key(m) == p.get("key_env")})
+    if shared and args.proposer == "codex":
+        p["allow_shared_trial_key"] = True
+        warnings.append(f"the trial model(s) {', '.join(shared)} use the proposer's key {p['key_env']}: "
+                        "proposer.allow_shared_trial_key is set, so the proposer session can read the key the "
+                        "trials spend (the owner's one key; the refusal of EA-32 b becomes a warning)")
+    base_trials = 0 if args.base_results else n * passes
+    budget = float(args.budget_usd) if args.budget_usd is not None else \
+        default_budget(cfg, n, int(args.rounds), base_trials)
+    cfg["budget"] = {**cfg["budget"], "run_usd": budget,
+                     # the run cap decides; raise-cap can lift it to 10x run_usd, and rounds_usd never binds before
+                     "rounds_usd": float(evolve.RAISE_CAP_CEILING * budget),
+                     "stage_caps_usd": stage_caps(cfg["budget"]["stage_caps_usd"], cfg, n, passes)}
+    return cfg, warnings
+
+
+# ------------------------------------------------------------------------------------------- base results
+def _finished_key(folder: Path) -> tuple[str, str]:
+    result = collect.read_dict(folder / "result.json") or {}
+    return str(result.get("finished_at") or ""), str(folder)
+
+
+def _job_dirs(path: Path) -> list[Path]:
+    """The job folders a `--base-results` folder names: an `evaluate.sh` out folder's `jobs/*`, or one job folder
+    of `run_baseline.sh` (trial folders with `config.json`)."""
+    if (path / "jobs").is_dir():
+        found = sorted(d for d in (path / "jobs").iterdir() if d.is_dir() and not d.name.startswith("."))
+        if found:
+            return found
+    if collect.trial_folders(path):
+        return [path]
+    raise ExploreError(f"--base-results {path}: neither a job folder (trial folders with config.json) nor an "
+                       "evaluate.sh out folder (jobs/)")
+
+
+def trials_from_jobs(paths: list[Path], tasks: tuple[str, ...]) -> list[replay.Trial]:
+    """One trial per dataset task from job folders: the latest (result.json `finished_at`) valid graded one."""
+    jobs: list[Path] = []
+    for path in paths:
+        jobs += [j for j in _job_dirs(path) if j not in jobs]
+    names = {job: "attempt-1" if i == 0 else f"attempt-1-resume-{i}" for i, job in enumerate(jobs)}
+    best: dict[str, tuple[tuple[str, str], Path, Path]] = {}
+    for job in jobs:
+        for task, folder in collect.trial_folders(job):
+            if task not in tasks:
+                continue
+            run = collect.score_run(folder, task, "forum", lambda message: None)
+            if run.validity != "valid" or run.reward is None:
+                continue
+            key = _finished_key(folder)
+            if task not in best or key > best[task][0]:
+                best[task] = (key, folder, job)
+    missing = [t for t in tasks if t not in best]
+    if missing:
+        raise ExploreError(f"--base-results: no valid graded trial for {len(missing)} of {len(tasks)} task(s): "
+                           + ", ".join(missing))
+    return [replay.Trial(t, best[t][1], best[t][2].name, names[best[t][2]]) for t in tasks]
+
+
+def select_base_trials(paths: list[str], tasks: tuple[str, ...], jobs_dir: str | None) -> list[replay.Trial]:
+    """`--base-results`: phase 1's summary markdown (its "Trial folders" list, as `try-proposer.sh` reads it) or
+    one or more job folders."""
+    resolved = [Path(p).expanduser().resolve() for p in paths]
+    for p in resolved:
+        if not p.exists():
+            raise ExploreError(f"--base-results {p}: no such file or folder")
+    summaries = [p for p in resolved if p.is_file()]
+    if summaries:
+        if len(resolved) != 1 or summaries[0].suffix != ".md":
+            raise ExploreError("--base-results: give one phase-1 summary .md, or one or more job folders")
+        try:
+            return replay.select_trials(summaries[0], Path(jobs_dir).expanduser() if jobs_dir else None, tasks)
+        except replay.ReplayError as e:
+            raise ExploreError(f"--base-results {summaries[0]}: {e}") from e
+    return trials_from_jobs(resolved, tasks)
+
+
+def _summary(folder: Path) -> dict:
+    return collect.read_dict(folder / "agent" / "decorum" / "summary.json") or {}
+
+
+def check_trial_models(trials: list[replay.Trial], trials_cfg: dict) -> None:
+    """Refuse imported trials whose models (the assistant messages of their sessions, `backend.trial_models`, and
+    the models their summary requested) are not the run's configured trial models: such a base is not this run's."""
+    wanted = {trials_cfg["manager_model"], trials_cfg["worker_model"]}
+    wanted_thinking = {"manager": trials_cfg["manager_thinking"], "member": trials_cfg["worker_thinking"]}
+    seen: set[str] = set()
+    problems = []
+    for trial in trials:
+        returned = trial_models(trial.source / "agent" / "decorum")
+        models = _summary(trial.source).get("models") or {}
+        requested = {models.get("manager"), models.get("member")} - {None}
+        seen |= returned | requested
+        thinking = {k: models.get(f"{k}_thinking") for k in ("manager", "member") if models.get(f"{k}_thinking")}
+        if not returned <= wanted or (requested and requested != wanted) or \
+                any(wanted_thinking[k] != v for k, v in thinking.items()):
+            problems.append(trial.task)
+    if problems:
+        raise ExploreError(
+            f"the imported trials ran other models than this run's trials: {len(problems)} of {len(trials)} trial(s) "
+            f"used {', '.join(sorted(seen)) or 'unknown models'}, the run is configured for "
+            f"{trials_cfg['manager_model']} ({trials_cfg['manager_thinking']}) as manager and "
+            f"{trials_cfg['worker_model']} ({trials_cfg['worker_thinking']}) as worker. Import trials of the same "
+            "models (--base-results), set --manager-model/--worker-model to theirs, or omit --base-results to run "
+            "the base pass for real")
+
+
+def check_trial_version(trials: list[replay.Trial], version_dir: Path) -> None:
+    """Refuse imported trials of another version than `--version` (collect.py would refuse to combine them)."""
+    want = hashes.hash_version(version_dir)
+    other = sorted({str((_summary(t.source).get("version") or {}).get("name")) for t in trials
+                    if (_summary(t.source).get("version") or {}).get("sha256") not in (None, want)})
+    if other:
+        raise ExploreError(f"the imported trials ran version(s) {', '.join(other)}, not {version_dir.name} "
+                           f"(sha256 {want[:12]}): import trials of --version, or omit --base-results")
+
+
+# ------------------------------------------------------------------------------------------ run records
+def explore_dir(run_dir: Path) -> Path:
+    return run_dir.joinpath(*EXPLORE_DIR)
+
+
+def base_record(run_dir: Path) -> dict | None:
+    path = explore_dir(run_dir) / "base.json"
+    return read_json(path) if path.is_file() else None
+
+
+def write_base_record(run_dir: Path, record: dict) -> None:
+    explore_dir(run_dir).mkdir(parents=True, exist_ok=True)
+    write_json_atomic(explore_dir(run_dir) / "base.json", record)
+
+
+def recorded_trials(record: dict) -> list[replay.Trial]:
+    return [replay.Trial(t["task"], Path(t["source"]), t["job"], t["replay_job"]) for t in record["trials"]]
+
+
+@contextmanager
+def _env(name: str, value: str | None):
+    old = os.environ.get(name)
+    if value is not None:
+        os.environ[name] = value
+    try:
+        yield
+    finally:
+        if value is not None:
+            if old is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = old
+
+
+def ensure_scenario(cfg: dict) -> None:
+    """A fake backend or fake proposer reads its scenario from `DECORUM_FAKE_SCENARIO`; the smoke scenario when
+    unset (the same file in every process of the run, so a resume sees the same knobs)."""
+    if (cfg["backend"] == "fake" or cfg["proposer"]["kind"] == "fake") and not os.environ.get(SCENARIO_ENV):
+        os.environ[SCENARIO_ENV] = str(SMOKE_SCENARIO)
+        print(f"explore: {SCENARIO_ENV} is not set; using {SMOKE_SCENARIO.relative_to(TREE)}", flush=True)
+
+
+def ensure_task_text(tree: Path) -> None:
+    clone = task_text_root(tree)
+    if clone is not None:
+        os.environ["SWEPRO_DIR"] = str(clone)
+
+
+# ------------------------------------------------------------------------------------------- the run
+def create_run(tree: Path, run_dir: Path, cfg: dict, dataset: dataset_file.Dataset, version_dir: Path,
+               header: str) -> None:
+    """`evolve.py init` for an explore run: its checks, `evolve._create_run` with `--version` as c000, the workspace
+    claim, the isolation level and the `evaluate.sh --dry-run` pre-flight (EA-53). On any failure nothing is left."""
+    problems = evolve.validate_config(cfg)
+    if problems:
+        raise ExploreError("the run configuration: " + "; ".join(problems))
+    lock_path = tree / "decorum" / "evolver" / "kernel.lock"
+    if not lock_path.is_file():
+        raise ExploreError(f"{lock_path} is missing: a run needs a locked kernel (EA-39)")
+    lock = read_json(lock_path)
+    if hashes.hash_kernel(tree / "decorum") != lock["kernel_sha256"]:
+        raise ExploreError("hash kernel of this tree differs from kernel.lock (EA-13)")
+    slug = cfg["run"]["slug"]
+    if sorted((tree / "decorum" / "versions").glob(f"v*-{slug}")):
+        raise ExploreError(f"versions of run slug {slug} already exist (EA-33)")
+    ev = cfg["eval"]
+    if ev["concurrency_full"] + ev["concurrency_sentinel"] > ev["concurrency_total"] or \
+            ev["concurrency_small"] > ev["concurrency_total"]:
+        raise ExploreError("eval concurrency values exceed eval.concurrency_total (EA-52)")
+    if cfg["proposer"]["isolation_level"] != "container" and not cfg["proposer"]["isolation_accepted"]:
+        raise ExploreError("an isolation level below container needs proposer.isolation_accepted (EA-48)")
+    commit = git_head(tree)
+    if commit is None:
+        raise ExploreError(f"{tree} is not a git checkout: the run records harness_commit and guides_commit")
+    run_dir.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        run_dir.mkdir()
+    except FileExistsError as e:
+        raise ExploreError(f"{run_dir} exists") from e
+    try:
+        raw = (header + yaml.safe_dump(cfg, sort_keys=False)).encode()
+        evolve._create_run(run_dir, raw, cfg, lock, {"name": dataset.slug, "hash": dataset.hash,
+                                                     "tasks": list(dataset.tasks)},
+                           commit, version_dir, evolve.reserved_final_usd(cfg, 0, 0))
+        archive = Archive(run_dir)
+        ctx = evolve._make_context(run_dir, archive)
+        evolve._claim_workspaces(ctx)
+        archive.update_state(isolation_level=evolve.isolation(ctx, None))
+        spec = evolve.CallSpec("noise", 1, "c000", None, ev["concurrency_full"], ev["abort_after_invalid"])
+        if ctx.backend.dry_run(evolve._request(ctx, "c000", spec, cfg["budget"]["stage_caps_usd"]["full"])) != 0:
+            raise ExploreError(f"the evaluate.sh --dry-run pre-flight failed (EA-53): see {run_dir}/host/dry-run.log")
+    except BaseException:
+        shutil.rmtree(run_dir, ignore_errors=True)
+        raise
+    ctx.log.event("init", kernel_sha256=lock["kernel_sha256"], harness_commit=commit,
+                  dataset=archive.evolve_ref(), run_cap_usd=cfg["budget"]["run_usd"], explore=True)
+
+
+def import_base(run_dir: Path) -> int:
+    """The base pass from imported trials: `evolve.run_noise` with `replay.ReplayBackend` in place of the call
+    (the trial folders copied into the noise call's out folder, `results.json` built with collect.py's functions);
+    the attempts, the evidence and `task_classes.json` are the loop's own. Resumable (the record lists the trials)."""
+    trials = recorded_trials(base_record(run_dir))
+
+    def body() -> int:
+        with evolve._session(str(run_dir)) as ctx:
+            st = ctx.state()
+            if (run_dir / "task_classes.json").exists():
+                return evolve.OK
+            if st["phase"] not in ("init", "noise"):
+                raise evolve.Exit(evolve.ENV, f"the base pass is over (phase {st['phase']})")
+            label = ctx.config["backend"] if ctx.config["backend"] in ("local", "prime") else "local"
+            backend = replay.ReplayBackend(run_dir, trials, ctx.backend, label=label,
+                                           kernel_sha256=st["kernel_sha256"], harness_commit=st["harness_commit"],
+                                           retry_infra=ctx.config["eval"]["retry_infra"],
+                                           concurrency_total=ctx.config["eval"]["concurrency_total"],
+                                           lock_path=ctx.config["eval"]["lock_path"],
+                                           evaluate_sh=ctx.tree / "decorum" / "evolver" / "evaluate.sh")
+            ctx = dataclasses.replace(ctx, backend=backend)
+            ctx.archive.update_state(phase="noise")
+            evolve.run_noise(ctx)
+            return evolve.OK
+
+    return _evolve_call("base import", body)
+
+
+def _evolve_call(name: str, body) -> int:
+    """Run `body` as `evolve.main` runs a command: an `Exit` is its code and message, an OSError exit 2."""
+    try:
+        return body()
+    except evolve.Exit as e:
+        if e.message:
+            print(f"explore {name}: {e.message}", file=sys.stderr, flush=True)
+        return e.code
+    except (collect.UsageError, collect.Refusal, ArchiveError, dataset_file.DatasetError) as e:
+        print(f"explore {name}: {e}", file=sys.stderr, flush=True)
+        return evolve.ENV
+
+
+def finish_base(run_dir: Path) -> int:
+    """The base pass, unless done: the import again (it resumes), or `evolve.py noise` (which resumes)."""
+    if (run_dir / "task_classes.json").exists():
+        return evolve.OK
+    record = base_record(run_dir)
+    if record and record["mode"] == "imported":
+        return import_base(run_dir)
+    return evolve.main(["noise", "--run", str(run_dir)])
+
+
+def run_rounds(run_dir: Path, rounds: int) -> int:
+    """`evolve.py run --rounds n`: the round left mid-way first, then n more."""
+    return evolve.main(["run", "--run", str(run_dir), "--rounds", str(rounds)])
+
+
+def continue_command(run_dir: Path, rounds: int = 1) -> str:
+    return f"decorum/evolver/evolve-continue.sh --run {run_dir} --rounds {rounds}"
+
+
+def _finish(run_dir: Path, code: int) -> int:
+    """Rebuild the reports (whatever the code) and print where they are and how to go on."""
+    try:
+        report = write_reports(run_dir)
+    except (OSError, ValueError, KeyError, ArchiveError) as e:
+        print(f"explore: the reports could not be written: {type(e).__name__}: {e}", file=sys.stderr)
+        return code or evolve.CRASH
+    st = Archive(run_dir).state()
+    print(f"report: {report / 'summary.md'}")
+    if st["hold"]:
+        print(f"hold: {st['hold']['reason']}: {st['hold']['detail']}; after looking, clear it with "
+              f"{continue_command(run_dir)} --release-hold \"<reason>\"")
+    print(f"continue: {continue_command(run_dir)}  [--budget-usd X]")
+    return code
+
+
+# --------------------------------------------------------------------------------------------- commands
+def cmd_start(args: argparse.Namespace) -> int:
+    if args.base_results and args.base_passes != 1:
+        raise ExploreError("--base-results imports one base pass; --base-passes applies to a base run for real")
+    if args.rounds < 0 or args.base_passes < 1 or args.parallel < 1:
+        raise ExploreError("--rounds is 0 or more; --base-passes and --parallel are 1 or more")
+    for flag in ("trial_cost_usd", "proposer_cap_usd"):
+        if not getattr(args, flag) > 0:
+            raise ExploreError(f"--{flag.replace('_', '-')} must be above 0")
+    if args.budget_usd is not None and not args.budget_usd > 0:
+        raise ExploreError("--budget-usd must be above 0")
+    stamp = datetime.now(timezone.utc).strftime(STAMP)
+    run_dir = run_dir_of(Path(args.out).expanduser().resolve() if args.out
+                         else EVOLVER / "runs" / f"{RUN_PREFIX}{stamp}")
+    tree = evolve._tree(run_dir)
+    ensure_task_text(tree)
+    dataset_path = resolve_dataset(tree, args.dataset)
+    dataset = dataset_file.load(dataset_path)
+    version_dir = resolve_version(tree, args.version)
+    base = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
+    cfg, warnings = build_config(base, args, dataset, dataset_value(tree, dataset_path), stamp)
+    for warning in warnings:
+        print(f"warning: {warning}", flush=True)
+    trials = None
+    if args.base_results:
+        trials = select_base_trials(args.base_results, dataset.tasks, args.jobs_dir)
+        check_trial_models(trials, cfg["trials"])
+        check_trial_version(trials, version_dir)
+    if cfg["proposer"]["kind"] == "claude_code":
+        try:
+            replay.check_image(cfg["proposer"]["container_image"], cfg["proposer"].get("cli", "claude"))
+        except replay.ReplayError as e:
+            raise ExploreError(str(e)) from e
+    ensure_scenario(cfg)
+    header = (f"# Explore run configuration, built by evolve-start.sh (loop/explore.py) on {stamp} UTC from "
+              f"{args.config}.\n# Frozen at creation like any run's (02 section 5.1).\n")
+    create_run(tree, run_dir, cfg, dataset, version_dir, header)
+    write_base_record(run_dir, {
+        "mode": "imported" if trials else "fresh", "passes": cfg["noise"]["passes"],
+        "sources": [str(Path(p).expanduser().resolve()) for p in args.base_results or []],
+        "trials": [{"task": t.task, "source": str(t.source), "job": t.job, "replay_job": t.replay_job}
+                   for t in trials or []],
+        "version": str(version_dir), "dataset": str(dataset_path), "trial_cost_usd": args.trial_cost_usd,
+        "budget_default": args.budget_usd is None})
+    print(f"run: {run_dir}\n  dataset {dataset.ref} ({len(dataset.tasks)} tasks), c000 = {version_dir.name}, "
+          f"trials {cfg['trials']['manager_model']} ({cfg['trials']['manager_thinking']}) / "
+          f"{cfg['trials']['worker_model']} ({cfg['trials']['worker_thinking']}), backend {cfg['backend']}, "
+          f"proposer {cfg['proposer'].get('cli', 'fake') if cfg['proposer']['kind'] != 'fake' else 'fake'} "
+          f"{cfg['proposer']['model']}, cap ${cfg['budget']['run_usd']:.2f}", flush=True)
+    code = finish_base(run_dir)
+    if code == evolve.OK and args.rounds > 0:
+        code = run_rounds(run_dir, args.rounds)
+    return _finish(run_dir, code)
+
+
+def cmd_continue(args: argparse.Namespace) -> int:
+    if args.rounds < 0:
+        raise ExploreError("--rounds is 0 or more")
+    run_dir = run_dir_of(args.run)
+    if not (run_dir / "state.json").is_file():
+        raise ExploreError(f"{run_dir} is not a run folder (no state.json)")
+    archive = Archive(run_dir)
+    cfg = archive.config()
+    if cfg["run"]["kind"] != "explore":
+        raise ExploreError(f"{run_dir.name} is a {cfg['run']['kind']} run, not an explore run: use evolve.py")
+    ensure_task_text(evolve._tree(run_dir))
+    ensure_scenario(cfg)
+    if args.budget_usd is not None:
+        cap = archive.state()["run_cap_usd"]
+        if args.budget_usd > cap:
+            code = evolve.main(["raise-cap", "--run", str(run_dir), "--usd", str(args.budget_usd),
+                                "--reason", f"evolve-continue.sh --budget-usd {args.budget_usd}"])
+            if code:
+                return _finish(run_dir, code)
+        elif args.budget_usd < cap:
+            raise ExploreError(f"--budget-usd {args.budget_usd} is below the cap in force ${cap}; a cap is only raised")
+    if args.release_hold:
+        code = evolve.main(["release-hold", "--run", str(run_dir), "--reason", args.release_hold])
+        if code:
+            return _finish(run_dir, code)
+    code = finish_base(run_dir)
+    if code == evolve.OK:
+        code = run_rounds(run_dir, args.rounds)
+    return _finish(run_dir, code)
+
+
+# ------------------------------------------------------------------------------------------------ reports
+def _read(path: Path) -> str | None:
+    return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
+
+
+def _json(path: Path):
+    try:
+        return read_json(path)
+    except (OSError, ValueError):
+        return None
+
+
+def _usd(x: float | None) -> str:
+    return "n/a" if x is None else f"${x:,.2f}"
+
+
+def _short(task: str) -> str:
+    """A task id short enough for a table: `instance_<repo>-<first 8 of the commit>`."""
+    m = re.match(r"instance_(.+?)-([0-9a-f]{8})[0-9a-f]{32}(?:-v[0-9a-f]+)?", task)
+    return f"{m.group(1)}-{m.group(2)}" if m else task
+
+
+def _num(x: Fraction | float | int) -> str:
+    return f"{float(x):.2f}".rstrip("0").rstrip(".")
+
+
+def _result(attempt: dict | None) -> str:
+    if attempt is None:
+        return "-"
+    if attempt["validity"] == "rule_invalid":
+        return "rule error"
+    if attempt["validity"] == "infra_invalid":
+        return "infra error"
+    return "pass" if attempt["pass"] else "fail"
+
+
+class RunView:
+    """What the reports read of one run folder (read only)."""
+
+    def __init__(self, run_dir: Path):
+        self.run_dir = run_dir
+        self.archive = Archive(run_dir)
+        self.cfg, self.st, self.spend = self.archive.config(), self.archive.state(), self.archive.spend()
+        self.tree = evolve._tree(run_dir)
+        self.tasks = list(self.st["dataset"]["tasks"])
+        self.metas = {m["id"]: m for m in self.archive.all()}
+        self.rounds = sorted((m for m in self.metas.values() if m["id"] != "c000" and m["round"]),
+                             key=lambda m: (m["round"], m["id"]))
+        self._attempts: dict[str, list[dict]] = {}
+        self.base = base_record(run_dir) or {}
+
+    def attempts(self, cid: str) -> list[dict]:
+        if cid not in self._attempts:
+            self._attempts[cid] = self.archive.attempts(cid)
+        return self._attempts[cid]
+
+    def cost(self, cids) -> float:
+        cids = set(cids)
+        return round(sum(e["usd"] for e in self.spend["entries"] if e["candidate"] in cids), 4)
+
+    def score(self, cid: str) -> Fraction:
+        return selection.score(self.attempts(cid), self.tasks)
+
+    def rates(self, cid: str) -> dict[str, Fraction]:
+        return selection.rates(self.attempts(cid), self.tasks)
+
+    def name(self, cid: str | None) -> str:
+        if not cid:
+            return "-"
+        meta = self.metas.get(cid)
+        return f"{cid} ({meta['version_name']})" if meta else cid
+
+    def next_parent(self, meta: dict) -> tuple[str | None, str]:
+        """The version the round after `meta`'s builds on: the next round's parent, or what SELECT would choose
+        now (read only), or why there is none."""
+        later = [m for m in self.rounds if m["round"] > meta["round"]]
+        if later:
+            return later[0]["parent"], f"round {later[0]['round']} built on it ({later[0]['selection']['reason']})"
+        if meta["status"] == "in_progress":
+            return None, "this round is still in progress"
+        try:
+            from loop import decisions
+            chosen = decisions.GateDecisions(self.archive, self.tree).select_parent(meta["round"] + 1)
+        except Exception as e:  # noqa: BLE001 - a report never fails on a prediction
+            return None, f"could not be computed ({type(e).__name__}: {e})"
+        if chosen is None:
+            return None, SELECTION_WHY["no_never_tasks"]
+        return chosen["parent"], f"what SELECT chooses now: {SELECTION_WHY.get(chosen['selection']['reason'], '')}"
+
+    def best(self) -> tuple[str, Fraction]:
+        flagged = [c for c in self.st["flagged"] if c in self.metas]
+        return max(((c, self.score(c)) for c in flagged), key=lambda x: (x[1], int(x[0][1:])),
+                   default=("c000", self.score("c000")))
+
+
+def outcome_text(meta: dict, decision: dict | None) -> str:
+    if decision is None:
+        return f"in progress (stage {meta['stage']})"
+    kind = decision["outcome"].split(":", 1)[0]
+    return f"{OUTCOME_WORDS.get(kind, kind)}: `{decision['outcome']}` at {decision['stage']}"
+
+
+def round_report(view: RunView, meta: dict) -> tuple[str, str]:
+    """(markdown, diff) of one round."""
+    cid, parent = meta["id"], meta["parent"]
+    archive, run_dir = view.archive, view.run_dir
+    decision = archive.decision(cid)
+    cand, pdir = archive.candidates_dir / cid, archive.host_dir / cid / "proposer"
+    child_dir, parent_dir = archive.version_dir(cid), archive.version_dir(parent) if parent else None
+    diff = replay.version_diff(parent_dir, child_dir, meta["parent_version_name"] or parent, meta["version_name"]) \
+        if parent_dir and child_dir.is_dir() else ""
+    round_ids = {m["id"] for m in view.rounds if m["round"] <= meta["round"]} | {"c000"}
+    nxt, why_next = view.next_parent(meta)
+    L = [f"# Round {meta['round']}: {view.name(cid)}", "",
+         f"Run `{run_dir.name}`; parent {view.name(parent)}. Rebuilt from the run folder by loop/explore.py.", "",
+         "## Outcome", "",
+         f"- Decision: **{outcome_text(meta, decision)}**"]
+    if decision:
+        L.append(f"- Why: {decision['summary']}")
+    L += [f"- Next round builds on: **{view.name(nxt)}**: {why_next}",
+          f"- This round's spend: {_usd(view.cost({cid}))}; run spend through this round: "
+          f"{_usd(view.cost(round_ids))} (cap {_usd(view.st['run_cap_usd'])})", ""]
+    sel, snap = meta.get("selection") or {}, meta.get("s_snapshot") or {}
+    L += ["## Parent chosen", "",
+          f"- {view.name(parent)}, score {_num(view.score(parent))} of {len(view.tasks)} now" if parent else "- none",
+          f"- Why: {SELECTION_WHY.get(sel.get('reason'), sel.get('reason'))} (`{sel.get('reason')}`); top version "
+          f"{sel.get('top')}; passed over: stalled {sel.get('stalled') or 'none'}, exhausted "
+          f"{sel.get('exhausted') or 'none'}",
+          f"- The parent's task classes at selection: {len(snap.get('never', []))} never, "
+          f"{len(snap.get('always', []))} always, {len(snap.get('flaky', []))} flaky, "
+          f"{len(snap.get('unknown', []))} unknown", ""]
+    L += ["## Proposal", ""]
+    for turn in (1, 2):
+        result = _json(pdir / f"result-{turn}.json")
+        if result:
+            L.append(f"- {'Session' if turn == 1 else 'Repair turn'}: model `{result.get('model')}`, exit "
+                     f"{result.get('exit_code')}, timed out {result.get('timed_out')}, launch failed "
+                     f"{result.get('launch_failed')}, {result.get('duration_sec')} s, cost "
+                     f"{_usd(result.get('cost_usd'))} ({result.get('cost_source')})")
+    if meta.get("size"):
+        limits = view.cfg["limits"]
+        L.append("- Size: " + ", ".join(f"{k} {meta['size'].get(k)}/{limits.get(k)}"
+                                        for k in ("rule_files", "rulebook_keys", "changed_lines")))
+    proposal = _read(cand / "proposal.md")
+    L += ["", "### The proposer's rationale (`proposal.md`)", "", proposal.strip() if proposal else "(none)", ""]
+    lines = diff.splitlines()
+    L += [f"### Diff against the parent (`round-{meta['round']}.diff`, {len(lines)} lines: rulebook, rules, "
+          "manifest)", "", "```diff", *(lines[:300] or ["(no change, or no child version)"])]
+    if len(lines) > 300:
+        L.append(f"... {len(lines) - 300} more lines in round-{meta['round']}.diff")
+    L += ["```", ""]
+    records = _json(cand / "stage0" / "check-result.json")
+    L += ["## Stage 0", ""]
+    if records is None:
+        L.append("- not run")
+    else:
+        fails = [r for r in records if r.get("status") == "fail"]
+        L.append(f"- {'passed' if not fails else f'{len(fails)} failure(s)'} "
+                 f"({sum(r.get('status') == 'pass' for r in records)} checks passed)")
+        L += [f"  - `{r.get('step')}` {r.get('code') or ''}: {r.get('message')}" for r in fails[:20]]
+    own = view.attempts(cid)
+    canary = meta.get("canary") or {}
+    L += ["", "## Canary", ""]
+    canary_attempts = {a["task"]: a for a in own if a["stage"] == "canary"}
+    if not canary_attempts and not canary:
+        L.append("- not run")
+    else:
+        L.append(f"- preservation task {_short(canary.get('preservation_task') or '-')}; form "
+                 f"{canary.get('form')}; activation {canary.get('activation')}")
+        L += ["", "| task | child |", "|---|---|"]
+        L += [f"| {_short(t)} | {_result(canary_attempts.get(t))} |" for t in canary.get("tasks", canary_attempts)]
+    full = {a["task"]: a for a in own if a["stage"] == "full"}
+    L += ["", "## Full pass: child against parent", ""]
+    if not full:
+        L.append("- not run")
+    else:
+        rates = view.rates(parent)
+        parent_score = [a for a in view.attempts(parent) if selection.is_score_attempt(a) and a["scored"]]
+        classes = {t: c for c in ("never", "always", "flaky", "unknown") for t in snap.get(c, [])}
+        L += ["| task | parent class | child | child cost | parent pass rate | parent mean cost |",
+              "|---|---|---|---|---|---|"]
+        for t in view.tasks:
+            costs = [a["cost_usd"] for a in parent_score if a["task"] == t and a["cost_usd"] is not None]
+            n_scored = sum(a["task"] == t for a in parent_score)
+            L.append(f"| {_short(t)} | {classes.get(t, '-')} | {_result(full.get(t))} | "
+                     f"{_usd((full.get(t) or {}).get('cost_usd'))} | {_num(rates.get(t, 0))} ({n_scored}) | "
+                     f"{_usd(sum(costs) / len(costs)) if costs else 'n/a'} |")
+        f = (decision or {}).get("full") or {}
+        if f:
+            L += ["", f"- Child total {f.get('total')} against the parent's mean {f.get('parent_mean_on_scored')} on "
+                      f"{len(f.get('scored') or [])} scored tasks; rule errors {len(f.get('rule_invalid') or [])}, "
+                      f"infra errors {len(f.get('infra_invalid') or [])}"]
+    sent = meta.get("sentinel")
+    if sent:
+        L.append(f"- Parent sentinels: {sent.get('scored')} scored, flips {sent.get('flips') or 'none'}, drift "
+                 f"trigger {sent.get('trigger')}")
+    confirm = meta.get("confirm")
+    if confirm:
+        tries = [a for a in own if a["stage"] == "confirm"]
+        L.append("- Confirmation: " + ("skipped" if confirm.get("skipped") else
+                                       ", ".join(f"{_short(a['task'])} {_result(a)}" for a in tries) or "no trial"))
+    fresh = meta.get("fresh") or {}
+    if fresh.get("state") not in (None, "none"):
+        L.append(f"- Fresh pass of the flagged child: {fresh['state']} ({fresh.get('tries')} call(s))")
+    L += ["", "## Decision", ""]
+    if decision is None:
+        L.append(f"- none yet: the round is at stage `{meta['stage']}`; `evolve-continue.sh` resumes it")
+    else:
+        L += [f"- **{decision['outcome']}** at {decision['stage']} ({decision['decided_at']})",
+              f"- {decision['summary']}"]
+        L += [f"- failed check: {c}" for c in decision.get("failed_checks") or []]
+    L += ["", "## Spend of this round", ""]
+    costs = meta.get("costs") or {}
+    L.append("- " + (", ".join(f"{k} {_usd(v)}" for k, v in costs.items() if v) or "nothing charged"))
+    return "\n".join(L) + "\n", diff
+
+
+def summary_report(view: RunView) -> str:
+    cfg, st, spend, run_dir = view.cfg, view.st, view.spend, view.run_dir
+    trials, p = cfg.get("trials") or {}, cfg["proposer"]
+    classes = _json(run_dir / "task_classes.json") or {}
+    L = [f"# Explore run {st['run_id']}", "",
+         f"Created {st['created_at']}; rebuilt from the run folder by loop/explore.py. Run folder: `{run_dir}`.", "",
+         "## Set-up", "",
+         f"- Dataset `{cfg['datasets']['evolve']}` ({st['dataset']['name']}@{st['dataset']['hash']}, "
+         f"{len(view.tasks)} tasks); base version c000 = {view.metas['c000']['version_name']}",
+         f"- Trials: manager {trials.get('manager_model')} ({trials.get('manager_thinking')}), worker "
+         f"{trials.get('worker_model')} ({trials.get('worker_thinking')}); backend {cfg['backend']}; parallel "
+         f"{cfg['eval']['concurrency_full']}; assumed trial cost {_usd(cfg['eval']['fallback_trial_cost_usd'])}",
+         f"- Proposer: {p['kind']}" + (f" {p.get('cli')} `{p.get('model')}`" if p["kind"] != "fake" else "")
+         + f", cap {_usd(p['fallback_cost_usd'])} per session",
+         f"- State: phase {st['phase']}, round {st['round']}, current {st['current'] or 'none'}, "
+         f"stop {(st['stop'] or {}).get('reason', 'none')}, hold "
+         + (f"{st['hold']['reason']} ({st['hold']['detail']})" if st["hold"] else "none"),
+         f"- Spend: **{_usd(spend['total_usd'])}** of the cap {_usd(st['run_cap_usd'])}; by bucket "
+         + (", ".join(f"{b} {_usd(u)}" for b, u in spend["by_bucket"].items()) or "none")]
+    L += [f"- Cap raised {r['at']}: {_usd(r['from_usd'])} -> {_usd(r['to_usd'])} ({r['reason']})"
+          for r in st["cap_raises"]]
+    base = view.base
+    noise = [a for a in view.attempts("c000") if a["stage"] == "noise"]
+    L += ["", "## Base pass", ""]
+    if base.get("mode") == "imported":
+        L.append(f"- Imported: {len(base.get('trials', []))} existing trial(s) as the one base pass, from "
+                 + ", ".join(f"`{s}`" for s in base.get("sources", [])) + " (spent earlier, charged $0 here unless "
+                 "their results carry a cost)")
+    else:
+        L.append(f"- Run here: {cfg['noise']['passes']} pass(es) of {view.name('c000')}")
+    L.append(f"- Base spend: {_usd(sum(e['usd'] for e in spend['entries'] if e['bucket'] == 'noise'))}")
+    if classes:
+        health = classes.get("health") or {}
+        failed = [c["check"] for c in health.get("checks", []) if not c.get("pass")]
+        L.append(f"- Task classes: {classes.get('counts')}; health checks "
+                 + ("passed" if health.get("passed") else f"FAILED: {', '.join(failed)}"))
+    elif st["phase"] in ("init", "noise"):
+        L.append("- not complete: `evolve-continue.sh` resumes it")
+    if noise:
+        by_task: dict[str, list[dict]] = {}
+        for a in noise:
+            by_task.setdefault(a["task"], []).append(a)
+        L += ["", "| task | class | results | cost |", "|---|---|---|---|"]
+        for t in view.tasks:
+            runs = by_task.get(t, [])
+            L.append(f"| {_short(t)} | {(classes.get('classes') or {}).get(t, '-')} | "
+                     f"{' '.join(_result(a) for a in runs) or '-'} | "
+                     f"{_usd(sum(a['cost_usd'] or 0 for a in runs))} |")
+    L += ["", "## Rounds", ""]
+    if not view.rounds:
+        L.append("- none yet")
+    else:
+        L += ["| round | candidate | parent | outcome | child total / parent mean | cost | report |",
+              "|---|---|---|---|---|---|---|"]
+        for m in view.rounds:
+            d = view.archive.decision(m["id"])
+            f = (d or {}).get("full") or {}
+            vs = f"{f.get('total')} / {f.get('parent_mean_on_scored')}" if f else "-"
+            L.append(f"| {m['round']} | {view.name(m['id'])} | {m['parent']} | "
+                     f"{d['outcome'] if d else 'in progress: ' + m['stage']} | {vs} | {_usd(view.cost({m['id']}))} | "
+                     f"[round-{m['round']}.md](round-{m['round']}.md) |")
+    best, score = view.best()
+    L += ["", "## Current best version", "",
+          f"- **{view.name(best)}**: score {_num(score)} of {len(view.tasks)} (the highest-scoring flagged version; "
+          f"the base when nothing was accepted); folder `{view.archive.version_dir(best)}`",
+          f"- Flagged versions: {', '.join(view.name(c) for c in st['flagged'])}"]
+    if view.rounds:
+        nxt, why = view.next_parent(view.rounds[-1])
+        L.append(f"- The next round would build on {view.name(nxt)}: {why}")
+    L += ["", "## Continue", "", "```", f"{continue_command(run_dir)} [--budget-usd X]", "```", ""]
+    if st["hold"]:
+        L += [f"The run is held ({st['hold']['reason']}); look first, then add `--release-hold \"<reason>\"`.", ""]
+    return "\n".join(L)
+
+
+def write_reports(run_dir: Path) -> Path:
+    """`<run>/report/round-<n>.md` (and `.diff`) for every round and `<run>/report/summary.md`, from the run folder."""
+    view = RunView(run_dir)
+    report = run_dir / "report"
+    report.mkdir(exist_ok=True)
+    for meta in view.rounds:
+        text, diff = round_report(view, meta)
+        write_text_atomic(report / f"round-{meta['round']}.md", text)
+        write_text_atomic(report / f"round-{meta['round']}.diff", diff)
+    write_text_atomic(report / "summary.md", summary_report(view))
+    return report
+
+
+# ------------------------------------------------------------------------------------------- command line
+START_HELP = f"""\
+Create an explore run, run its base and its first round(s), and write the reports.
+
+Costs: every trial is paid (backend local or prime) unless --backend fake. A round runs up to about
+canary 3 + full pass N + sentinels 5 + confirmation 3 + (if accepted) a fresh pass N trials, plus up to two
+proposer turns. --trial-cost-usd is the ASSUMED cost of one trial ({DEFAULT_TRIAL_COST_USD} = Kimi K3/K2.7-code
+forum trials of phase 1's base-1). The cost of a trial of another model (e.g. gpt-6-luna) is UNKNOWN: the stage
+caps (trial cost x planned trials x {CAP_MARGIN}) and the default budget scale with it, so set it high enough
+or a call stops at its cap (void:budget, the run stops; raise it with evolve-continue.sh --budget-usd).
+"""
+
+
+def parser() -> argparse.ArgumentParser:
+    top = argparse.ArgumentParser(prog="explore.py", description=__doc__.split("\n\n")[0])
+    sub = top.add_subparsers(dest="command", required=True)
+    s = sub.add_parser("start", prog="evolve-start.sh", description=START_HELP,
+                       formatter_class=argparse.RawDescriptionHelpFormatter)
+    s.add_argument("--version", required=True, help="c000: a version folder name under decorum/versions, or a path")
+    s.add_argument("--dataset", required=True, help="a dataset name under base_forum/tasks/datasets/, or a file path")
+    s.add_argument("--base-results", nargs="+", metavar="PATH",
+                   help="import existing trials as the base pass: phase 1's summary .md, or job folders "
+                        "(run_baseline.sh jobs or evaluate.sh out folders; the latest valid graded trial per task). "
+                        "Omit to run the base pass(es) for real")
+    s.add_argument("--jobs-dir", help="re-root the summary's trial folders under this folder (default: as listed)")
+    s.add_argument("--base-passes", type=int, default=1, help="base passes run for real (default 1; with one "
+                   "pass every task is always or never)")
+    s.add_argument("--manager-model", default=DEFAULT_TRIALS["manager_model"])
+    s.add_argument("--worker-model", default=DEFAULT_TRIALS["worker_model"])
+    s.add_argument("--manager-thinking", default=DEFAULT_TRIALS["manager_thinking"])
+    s.add_argument("--worker-thinking", default=DEFAULT_TRIALS["worker_thinking"])
+    s.add_argument("--backend", choices=BACKENDS, default="local",
+                   help="local (this host), prime (Prime sandboxes), fake (free: loop/fake, for tests and smoke runs)")
+    s.add_argument("--parallel", type=int, default=DEFAULT_PARALLEL,
+                   help=f"trials at once in a full pass (default {DEFAULT_PARALLEL}; +1 sentinel)")
+    s.add_argument("--rounds", type=int, default=1, help="rounds to run after the base (default 1)")
+    s.add_argument("--budget-usd", type=float, help="the run's hard cap (default: base + rounds x a whole round at "
+                   "--trial-cost-usd, plus two proposer caps per round)")
+    s.add_argument("--proposer-cap-usd", type=float, default=DEFAULT_PROPOSER_CAP_USD,
+                   help=f"cost cap of one proposer session (default {DEFAULT_PROPOSER_CAP_USD})")
+    s.add_argument("--trial-cost-usd", type=float, default=DEFAULT_TRIAL_COST_USD,
+                   help=f"ASSUMED cost of one trial (default {DEFAULT_TRIAL_COST_USD}, Kimi); unknown for Luna: "
+                        "sets the stage caps and the default budget")
+    s.add_argument("--proposer", choices=PROPOSERS, default="codex",
+                   help="codex (gpt-6.2-sol in the decorum-proposer:latest container, paid) or fake (free)")
+    s.add_argument("--config", default=str(DEFAULT_CONFIG), help="base yaml (default loop/configs/pilot.yaml)")
+    s.add_argument("--seed", type=int, help="run.seed (default: the base yaml's)")
+    s.add_argument("--workspace-root", help="proposer workspaces (default: the base yaml's)")
+    s.add_argument("--out", help="run folder <tree>/decorum/evolver/runs/<id> (default runs/explore-<UTC stamp>)")
+    s.set_defaults(func=cmd_start)
+    c = sub.add_parser("continue", prog="evolve-continue.sh",
+                       description="Resume an explore run: raise its cap if asked, finish a round left mid-way, run "
+                                   "N more rounds, and rebuild the reports.")
+    c.add_argument("--run", required=True, help="the run folder (or its id under decorum/evolver/runs/)")
+    c.add_argument("--rounds", type=int, default=1, help="more rounds to start (default 1)")
+    c.add_argument("--budget-usd", type=float, help="raise the run's cap to this (evolve.py raise-cap)")
+    c.add_argument("--release-hold", metavar="REASON", help="clear a hold first (evolve.py release-hold)")
+    c.set_defaults(func=cmd_continue)
+    return top
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        args = parser().parse_args(argv)
+    except SystemExit as e:  # --help is 0, a usage error 2
+        return int(e.code or 0)
+    try:
+        return args.func(args)
+    except evolve.Exit as e:
+        print(f"explore {args.command}: {e.message}", file=sys.stderr)
+        return e.code
+    except (ExploreError, dataset_file.DatasetError, collect.UsageError, ArchiveError) as e:
+        print(f"explore {args.command}: {e}", file=sys.stderr)
+        return evolve.ENV
+
+
+if __name__ == "__main__":
+    sys.exit(main())

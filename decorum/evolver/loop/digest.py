@@ -1672,7 +1672,7 @@ def candidates_table(run_dir: Path, parent_id: str, scores: Mapping[str, Score])
 # Layout checker (02 section 2.2; EA-4, EA-6; 07 Q-E3-1)
 
 RUN_ENTRIES = {"config.yaml", "state.json", "spend.json", "history.md", "task_classes.json", "STOP", "candidates",
-               "host", "finalists", ".lock"}  # .lock: the run lock of EA-30
+               "host", "finalists", ".lock", "report"}  # .lock: the run lock of EA-30; report: explore/replay reports
 RUN_REQUIRED = ("state.json", "spend.json", "history.md")  # 07 Q-E3-1
 CANDIDATE_ENTRIES = {"version", "proposal.md", "check_plan.json", "meta.json", "decision.json", "stage0", "tasks"}
 NOT_IN_BASE = {"proposal.md", "check_plan.json", "stage0"}  # EA-4
