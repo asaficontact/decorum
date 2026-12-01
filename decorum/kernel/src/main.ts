@@ -169,7 +169,7 @@ async function main(argv: string[]): Promise<number> {
 	// The version folder (V-1, V-2, V-4): refused with the reason (exit 2), or loaded with its warnings.
 	const { loadVersion } = await import("./manifest.ts");
 	const version = loadVersion(versionDir);
-	const { rulebook, forumVersion } = await loadRunRulebook(versionDir, mode, sets, ruleModeEntries, flags);
+	const { rulebook, forumVersion } = await loadRunRulebook(versionDir, mode, sets, ruleModeEntries, flags, v.set ?? []);
 	const commitPolicy = v["commit-policy"] as CommitPolicy;
 	if (commitPolicy !== "commit" && commitPolicy !== "leave") throw new ConfigError(`--commit-policy must be commit or leave, got "${commitPolicy}".`);
 	const wallClockSec = v["wall-clock-sec"] === undefined ? undefined : Number(v["wall-clock-sec"]);
@@ -260,6 +260,7 @@ async function loadRunRulebook(
 	sets: readonly string[],
 	ruleModes: readonly string[],
 	flags: Record<string, string | undefined>,
+	explicitSets: readonly string[],
 ): Promise<{ readonly rulebook: Rulebook; readonly forumVersion: ForumVersion | null }> {
 	const registry = await import("./registry.ts");
 	const { KERNEL_CONFIG, comparisonRulebook, crossKeyProblem } = await import("./options.ts");
@@ -273,7 +274,6 @@ async function loadRunRulebook(
 	};
 	if (isLegacyRulebook(raw)) {
 		enforceOnly(`${file} is in the base-0 format of M1 to M3, which runs no rule mode`);
-		const explicitSets = sets.filter((s) => !SET_ALIASES.some(([, key]) => s.startsWith(`${key}=`)));
 		if (explicitSets.length > 0) throw new ConfigError(`--set: ${file} is in the base-0 format of M1 to M3; --set needs a section 6.1 rulebook (v000-base).`);
 		const { loadRulebook, withBudget } = await import("./rulebook.ts");
 		const num = (k: string): number | undefined => {

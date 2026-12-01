@@ -85,7 +85,7 @@ test("v000-base (base-1) loads with the kernel options: 19 rules, base values, t
 	assert.deepEqual([...v.roleCards.keys()], ["implementer", "investigator", "reviewer", "tester"]);
 	assert.equal(v.roleCards.get("reviewer")!.tools, "no_edit");
 	assert.equal(v.roleCards.get("implementer")!.tools, "inherit");
-	assert.deepEqual(v.roleCards.get("tester")!.thread_types, ["work"]);
+	assert.deepEqual(v.roleCards.get("tester")!.thread_types, [], "base cards declare thread_types: [] (accepted)");
 	assert.match(v.roleCards.get("tester")!.body, /^You write and run tests\./);
 	assert.ok(v.playbook.manager.length > 0 && v.playbook.member.length > 0);
 	// The kernel options are required: a caller that forgets them is told how to pass them.

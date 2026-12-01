@@ -19,7 +19,11 @@ export interface KernelOption {
 	readonly describe: Describe;
 }
 
-/** The six kernel options of section 7, in rulebook order. */
+/**
+ * The six kernel options of section 7, in rulebook order. Each satisfies prompts.ts `GuideOption` ({ key, describe }):
+ * pass `options: KERNEL_OPTIONS` to buildReferenceGuideContext. The sentences are the reference guide's
+ * (test/fixtures/templates/reference_guide.json).
+ */
 export const KERNEL_OPTIONS: readonly KernelOption[] = [
 	{
 		key: "workspace",
@@ -27,8 +31,8 @@ export const KERNEL_OPTIONS: readonly KernelOption[] = [
 		value: { kind: "enum", values: ["shared", "isolated"] },
 		default: "shared",
 		describe: {
-			shared: "Workspace: every agent works in the same checkout; others may be editing files at the same time.",
-			isolated: "Workspace: each member works in its own git worktree on branch decorum/<name>; the manager merges finished work with merge_member.",
+			shared: "Workspace: every agent works in the one shared checkout of the task.",
+			isolated: "Workspace: each member works in its own git worktree and branch; the manager merges them.",
 		},
 	},
 	{
@@ -37,8 +41,8 @@ export const KERNEL_OPTIONS: readonly KernelOption[] = [
 		value: { kind: "enum", values: ["on_assign", "upfront"] },
 		default: "on_assign",
 		describe: {
-			on_assign: "Team: a member starts when its first task starts.",
-			upfront: "Team: every member of the plan's team starts when the plan is accepted.",
+			on_assign: "Starting members: a member starts when its first task starts.",
+			upfront: "Starting members: every member of the plan starts when the plan is accepted.",
 		},
 	},
 	{
@@ -46,14 +50,14 @@ export const KERNEL_OPTIONS: readonly KernelOption[] = [
 		scope: ["forum"],
 		value: { kind: "int", min: 1, max: null },
 		default: 3,
-		describe: (v) => `Idle members: after ${String(v)} turns in a row without progress, a member's task is marked stalled and the manager is told.`,
+		describe: (v) => `Idle turns: when a member ends ${String(v)} turns in a row with its task in progress, the kernel marks the task stalled, tells the manager and frees the member.`,
 	},
 	{
 		key: "request.timeout_sec",
 		scope: ["forum"],
 		value: { kind: "int", min: 30, max: null },
 		default: 600,
-		describe: (v) => `Requests: a request the manager has not decided within ${String(v)} seconds expires and is refused.`,
+		describe: (v) => `Requests: a request the manager has not answered within ${String(v)} seconds expires.`,
 	},
 	{
 		key: "auto_open",
@@ -61,8 +65,8 @@ export const KERNEL_OPTIONS: readonly KernelOption[] = [
 		value: { kind: "bool" },
 		default: false,
 		describe: {
-			true: "This thread is opened by the kernel when the trial starts, owned by the manager.",
-			false: "Threads of this type are opened when someone opens one.",
+			true: "Opening: the kernel opens one thread of this type at the start, owned by the manager.",
+			false: "Opening: threads of this type are opened with open_thread or in the plan.",
 		},
 	},
 	{
@@ -71,8 +75,8 @@ export const KERNEL_OPTIONS: readonly KernelOption[] = [
 		value: { kind: "bool" },
 		default: false,
 		describe: {
-			true: "Every member joins every open thread of this type when it starts.",
-			false: "Members join threads of this type when assigned or when they ask.",
+			true: "Members: every member joins the open threads of this type when it starts.",
+			false: "Members: no one is added to threads of this type automatically.",
 		},
 	},
 ];
