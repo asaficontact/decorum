@@ -21,8 +21,9 @@ The decisions of a round are taken behind a narrow seam, `Decisions` (below), an
 made in `_make_context`: `backend: fake` is `loop/fake/backend.py`; `local`, `prime` and `faux` run the tree's
 `evaluate.sh` (`backend.EvaluateShBackend`, 06 WE5.7). `proposer.kind: fake` is `loop/fake/proposer.py`;
 `claude_code` is E4's `proposer.py` session (`ClaudeCodeProposer`). Either proposer works in a real exported
-workspace built by E4's `workspace.py` (EA-47). `check.sh` and `new_version.sh` stay faked behind their frozen
-contracts until `phase1-m6a` (`loop.fake.backend.FakeCommands`).
+workspace built by E4's `workspace.py` (EA-47). `check.sh` and `new_version.sh` are phase 1's real scripts on every
+real backend (`backend.ScriptCommands`, 06 WE7.1); only `backend: fake` keeps their fakes
+(`loop.fake.backend.FakeCommands`).
 """
 
 if __package__ in (None, ""):  # run as a script: import as the `loop` package, not from loop/ itself
@@ -57,7 +58,8 @@ from loop import (audit, dataset_file, decisions, digest, finalists, handover, h
 from loop import proposer as proposer_lib
 from loop.archive import (ROUND_BUCKETS, Archive, call_number, money, read_json, trial_cost, utc_now,
                           write_json_atomic, write_text_atomic)
-from loop.backend import Backend, CheckResult, EvalRequest, EvalResult, EvaluateShBackend, git_head
+from loop.backend import (Backend, CheckResult, EvalRequest, EvalResult, EvaluateShBackend, ScriptCommands,
+                          git_head)
 
 EVOLVER = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = EVOLVER / "loop" / "config.yaml"
@@ -781,9 +783,9 @@ def _workspace(ctx: Ctx, cid: str) -> workspace.Workspace:
 
 def _build_workspace(ctx: Ctx, cid: str, task_text: str, *, link_evidence: bool) -> workspace.Workspace:
     """EA-47 steps 1 to 7 (`workspace.create`): the lock commit's and the guides commit's exports, the parent and
-    `v000-base`, the child made by `new_version.sh` (the backend's, faked until `phase1-m6a`), the one-commit
-    repository, the evidence of every finished candidate, `TASK.md`. Then `evidence-digest.json` (02 section 5.12).
-    Raises `workspace.WorkspaceError` (the caller records `void:workspace_failed`)."""
+    `v000-base`, the child made by the exported `new_version.sh` (the backend's; the fake's on `backend: fake`), the
+    one-commit repository, the evidence of every finished candidate, `TASK.md`. Then `evidence-digest.json` (02
+    section 5.12). Raises `workspace.WorkspaceError` (the caller records `void:workspace_failed`)."""
     meta = ctx.archive.get(cid)
     _claim_workspaces(ctx)
 
@@ -1511,19 +1513,19 @@ def load_dataset(tree: Path, name: str) -> dict:
 
 def _make_context(run_dir: Path, archive: Archive) -> Ctx:
     """The run's backend, proposer and decisions (02 section 3). `loop.fake` is imported here and only here. A
-    scenario file (`DECORUM_FAKE_SCENARIO`) is required with `backend: fake` or `proposer.kind: fake`, and read when
-    set with another backend (its `check` and `new_version` knobs drive the fakes of those two commands); its
-    SHA-256 is logged, so a resume on a changed scenario is visible. The decisions are always the real gates
-    (`decisions.GateDecisions`)."""
+    scenario file (`DECORUM_FAKE_SCENARIO`) is required with `backend: fake` or `proposer.kind: fake` and ignored
+    otherwise; its SHA-256 is logged, so a resume on a changed scenario is visible. A real backend (`local`, `prime`,
+    `faux`) runs the tree's `evaluate.sh`, `check.sh` and `new_version.sh` (`ScriptCommands`, 06 WE7.1): the fakes of
+    the two commands live only in `FakeBackend`. The decisions are always the real gates (`decisions.GateDecisions`)."""
     cfg, st = archive.config(), archive.state()
     tree = _tree(run_dir)
-    from loop.fake.backend import FakeBackend, FakeCommands
+    from loop.fake.backend import FakeBackend
     from loop.fake.proposer import FakeProposer
     from loop.fake.scenario import SCENARIO_ENV, Scenario
 
     log = Log(archive)
     scenario = None
-    if cfg["backend"] == "fake" or cfg["proposer"]["kind"] == "fake" or os.environ.get(SCENARIO_ENV):
+    if cfg["backend"] == "fake" or cfg["proposer"]["kind"] == "fake":
         try:
             scenario = Scenario.from_env()
         except LookupError as e:
@@ -1537,7 +1539,8 @@ def _make_context(run_dir: Path, archive: Archive) -> Ctx:
     else:
         backend = EvaluateShBackend(run_dir, label=cfg["backend"], evaluate_sh=tree / "decorum" / "evolver" / "evaluate.sh",
                                     trial_margin_sec=cfg["eval"]["trial_margin_sec"],
-                                    commands=FakeCommands(scenario, st["kernel_sha256"]),
+                                    commands=ScriptCommands(tree, log_dir=run_dir / "host", gate_timeout_sec=float(
+                                        (cfg.get("stage0") or {}).get("gate_timeout_sec", 1800))),
                                     on_wait=lambda message: log.event("lock_wait", message=message), **common)
     if cfg["proposer"]["kind"] == "fake":
         proposer = FakeProposer(scenario, cfg["proposer"]["isolation_level"])

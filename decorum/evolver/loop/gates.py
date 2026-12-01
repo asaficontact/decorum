@@ -308,13 +308,17 @@ def size_findings(size: Mapping[str, int], limits: Limits) -> list[Finding]:
 
 
 def gate_findings(gate: GateRun) -> list[Finding]:
-    """G0.6: the host's `check.sh` must exit 0 in time; its failed steps are copied into the findings."""
+    """G0.6: the host's `check.sh` must exit 0 in time; its failed steps are copied into the findings: the message is
+    `<step>: <message>`, followed by ` [<code>]` when the gate's record has a code (`type_error`, `test_failed`,
+    `step_timeout`, ...; `cli.md` section 3.1), with the record's file, line and key."""
     if gate.timed_out:
         return [Finding("G0.6", "gate_timeout", "check.sh ran past stage0.gate_timeout_sec")]
     if gate.exit_code == 0:
         return []
-    failed = [Finding("G0.6", "gate_failed", f"{r['step']}: {r['message']}", file=r.get("file"),
-                      line=r.get("line"), key=r.get("key"))
+    def message(r: Mapping) -> str:
+        return f"{r['step']}: {r['message']}" + (f" [{r['code']}]" if r.get("code") else "")
+
+    failed = [Finding("G0.6", "gate_failed", message(r), file=r.get("file"), line=r.get("line"), key=r.get("key"))
               for r in gate.records if r.get("status") == "fail"]
     return failed or [Finding("G0.6", "gate_failed", f"check.sh exited {gate.exit_code}")]
 
