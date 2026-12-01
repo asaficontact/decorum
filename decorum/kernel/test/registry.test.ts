@@ -2,7 +2,7 @@
 // duplicate keys, rulebook reading (both formats) and value checks (R-17 to R-19), scope resolution (R-5 to
 // R-8b). Q-M1-7: each registry error is a RuleConfigError that names the file (the CLI exits 2 on it, K-8).
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
@@ -162,10 +162,24 @@ test("valuesOfSpec and valueProblem", () => {
 // Version folders (Q-M1-7)
 // ---------------------------------------------------------------------------------------------------------
 
-const LEGACY_RULEBOOK = readFileSync(join(REPO, "base_forum", "rulebooks", "base-0.yaml"), "utf8");
+/** A section 6.1 rulebook whose forum holds the two probe rules' keys (visibility, budget.max_live_workers). */
+const PROBE_RULEBOOK = `name: probe
+limits:
+  usd_per_trial: 10
+  wall_clock_sec: 9000
+forum:
+  visibility: all
+  budget.max_live_workers: 4
+thread_types:
+  general:
+    description: Everyone.
+    auto_open: true
+    auto_join: true
+norms: ""
+`;
 
-/** A version folder with the legacy base-0 rulebook and the given rule files (file name -> source). */
-function versionDir(name: string, rules: Record<string, string>, rulebook = LEGACY_RULEBOOK): string {
+/** A version folder with PROBE_RULEBOOK and the given rule files (file name -> source). */
+function versionDir(name: string, rules: Record<string, string>, rulebook = PROBE_RULEBOOK): string {
 	const dir = join(TMP, name);
 	mkdirSync(join(dir, "rules"), { recursive: true });
 	writeFileSync(join(dir, "rulebook.yaml"), rulebook);
@@ -252,7 +266,7 @@ test("rulebook values: completeness (R-18), values in the spec (R-17), no forum-
 	const type = (values: Record<string, string>) => ({ description: "T.", auto_open: false, auto_join: false, ...values });
 	const ok = view({ visibility: "all", "thread.read": "off", workspace: "shared" }, { work: type({ "thread.notify": "on" }) });
 	checkRulebookValues(rules, ok, "rb.yaml");
-	assert.equal(configError(() => checkRulebookValues(rules, view({ "thread.read": "off" }), "rb.yaml")).message, "rb.yaml: forum.visibility: missing (every forum-scoped rule key must be set, R-18)");
+	assert.equal(configError(() => checkRulebookValues(rules, view({ "thread.read": "off" }), "rb.yaml")).message, "rb.yaml: forum.visibility: missing (every forum-scoped key must be set, R-18)");
 	assert.match(configError(() => checkRulebookValues(rules, view({ visibility: "some", "thread.read": "off" }), "rb.yaml")).message, /^rb\.yaml: forum\.visibility: "some" is not one of all, participants \(R-17\)$/);
 	assert.match(configError(() => checkRulebookValues(rules, view({ visibility: "all", "thread.read": "off" }, { work: type({}) }), "rb.yaml")).message, /thread_types\.work\.thread\.notify: missing \(R-18\)/);
 	assert.match(configError(() => checkRulebookValues(rules, view({ visibility: "all", "thread.read": "off" }, { work: type({ "thread.notify": "on", visibility: "all" }) }), "rb.yaml")).message, /forum-only key cannot be set under a thread type \(R-19\)/);
@@ -261,37 +275,33 @@ test("rulebook values: completeness (R-18), values in the spec (R-17), no forum-
 	const options = { workspace: { kind: "enum", values: ["shared", "isolated"] } as ValueSpec };
 	checkRulebookValues(rules, ok, "rb.yaml", options);
 	assert.match(configError(() => checkRulebookValues(rules, view({ ...ok.forum, workspace: "own" }, ok.thread_types), "rb.yaml", options)).message, /forum\.workspace: "own" is not one of shared, isolated/);
-	assert.match(configError(() => checkRulebookValues(rules, view({ ...ok.forum, posting: "all" }, ok.thread_types), "rb.yaml", options)).message, /forum\.posting: unknown key \(R-17\)/);
+	assert.match(configError(() => checkRulebookValues(rules, view({ ...ok.forum, posting: "all" }, ok.thread_types), "rb.yaml", options)).message, /forum\.posting: unknown key: neither a rule of this version nor a kernel option \(R-17\)/);
 });
 
 test("checkVersionDir: a rulebook value outside a rule's spec names rulebook.yaml", () => {
-	const dir = versionDir("bad-value", { "visibility.ts": visibility }, LEGACY_RULEBOOK.replace("visibility: all ", "visibility: some"));
+	const dir = versionDir("bad-value", { "visibility.ts": visibility }, PROBE_RULEBOOK.replace("visibility: all", "visibility: some"));
 	const e = configError(() => checkVersionDir(dir, loadRuleFile));
 	assert.equal(e.file, join(dir, "rulebook.yaml"));
 	assert.match(e.message, /forum\.visibility: "some" is not one of all, participants/);
 });
 
-test("rulebookViewFromData: the legacy format (base-0) and the phase 1 format (v900-fixture)", () => {
-	const legacy = readRulebookView(join(REPO, "base_forum", "rulebooks", "base-0.yaml"));
-	assert.equal(legacy.name, "base-0");
-	assert.deepEqual(legacy.limits, { usd_per_trial: 10, wall_clock_sec: 9000 });
-	assert.deepEqual(legacy.forum, {
-		visibility: "all", posting: "all", workspace: "shared", closing: "self", authority: "manager",
-		"budget.max_live_workers": 4, "budget.max_workers_total": 6, "budget.min_workers_total": 3,
-	});
-	assert.deepEqual(legacy.thread_types, {});
-	assert.equal(legacy.norms, "");
+test("rulebookViewFromData: the phase 1 format (v900-fixture); the legacy base-0 format is refused (W4.2)", () => {
 	const v900 = readRulebookView(join(REPO, "decorum", "evolver", "contracts", "fixtures", "v900-fixture", "rulebook.yaml"));
 	assert.equal(v900.forum["task.verify"], "test_run");
 	assert.deepEqual(Object.keys(v900.thread_types), ["general", "work"]);
 	assert.equal(v900.thread_types.general!["thread.notify"], "mentions");
+	// The base-0 format (v000-base0's, deleted at M4 W4.14) is refused everywhere, the rule-test harness included.
+	const base0 = join(REPO, "base_forum", "rulebooks", "base-0.yaml");
+	assert.match(configError(() => readRulebookView(base0)).message, /unknown top-level section "visibility" \(R-17\)/);
 	const bad = (raw: unknown) => configError(() => rulebookViewFromData(raw, "rb.yaml")).message;
+	const ok = { name: "x", limits: { usd_per_trial: 1, wall_clock_sec: null }, forum: {}, thread_types: { work: { description: "W.", auto_open: false, auto_join: false } }, norms: "" };
+	rulebookViewFromData(ok, "rb.yaml");
 	assert.match(bad([]), /must be a YAML mapping/);
-	assert.match(bad({ description: "x" }), /`name` must be a non-empty string/);
-	assert.match(bad({ name: "x", forum: {}, extra: 1 }), /unknown top-level section "extra"/);
-	assert.match(bad({ name: "x", forum: {}, limits: { usd: 1 } }), /unknown limit "usd"/);
-	assert.match(bad({ name: "x", budget: { usd_per_trial: -1 } }), /usd_per_trial must be a positive number or null/);
-	assert.match(bad({ name: "x", visibility: ["all"] }), /visibility: not a value/);
+	assert.match(bad({ ...ok, name: "" }), /name: must be a non-empty string/);
+	assert.match(bad({ ...ok, extra: 1 }), /unknown top-level section "extra"/);
+	assert.match(bad({ ...ok, limits: { usd: 1, usd_per_trial: 1, wall_clock_sec: 1 } }), /limits\.usd: unknown limit/);
+	assert.match(bad({ ...ok, limits: { usd_per_trial: -1, wall_clock_sec: 1 } }), /limits\.usd_per_trial: -1 is not a number > 0 or null/);
+	assert.match(bad({ ...ok, forum: { visibility: ["all"] } }), /forum\.visibility: \["all"\] is not a value/);
 	assert.match(configError(() => readRulebookView(join(TMP, "none.yaml"))).message, /cannot read the rulebook/);
 });
 

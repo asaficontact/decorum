@@ -154,7 +154,7 @@ Steps 7 to 11 are dynamic: they run only if the static steps passed, and stop at
 | 6 | rulebook check | `rulebook_check` | 120 s | `main.ts rulebook check`: schema, completeness, text caps (R-13, R-17 to R-22) |
 | 7 | rule tests | `rule_tests` | 120 s | `node --test` over `rules/*.test.ts` |
 | 8 | default check | `default_check` | 120 s | For every rule key that does not exist in `v000-base`: every handler, called under the rule's default value on each matching entry of the recorded corpus, returns allow and no other effect (R-3). Built-in keys are skipped |
-| 9 | base equivalence | `base_equivalence` | 300 s | E-6a: run A, the golden scripted scenarios against the parent folder as it is; run B, the same scenarios against the parent's `rulebook.yaml` with this version's `rules/`, each added key at its default and each removed key dropped. The normalised traces must be equal. For the root version B is compared with the goldens recorded by `lock_kernel.sh`. If the version removes a rule whose value in the parent was not a no-op: `skip`, code `rule_removed` |
+| 9 | base equivalence | `base_equivalence` | 300 s | E-6a: run A, the golden scripted scenarios against the parent folder as it is; run B, the same scenarios against the parent's `rulebook.yaml` with this version's `rules/`, each added key at its default and each removed key dropped. The normalised traces must be equal, compared as multisets of events: times, `seq`, tool-call ids and scratch paths are dropped, and the arrival-order ids (posts `P`, requests `R`, tasks `K`, threads `T`) lose their number. For the root version run A runs, on the spot, the frozen copy of the root that `lock_kernel.sh` records (with its `rules/` and `manifest.json`). If the version removes a rule whose value in the parent was not a no-op: `skip`, code `rule_removed` |
 | 10 | smoke | `smoke` | 300 s | The scripted forum trial with this version's own rulebook ends before the wall clock with `valid` true, zero rule errors and zero notifications dropped by the caps. It does not have to complete its tasks |
 | 11 | real smoke | `real_smoke` | the trial's wall clock + 10 min | Only with `--real-smoke`: one real task from the `ansible-smoke` dataset runs with `valid` true and zero rule errors; its pass or fail is reported, not required. Its job folder is written under the result folder. The Evolver's proposer never uses this step |
 
@@ -456,7 +456,10 @@ B-8, apply); `evaluate.sh` itself sets only the settings of section 7.
 - `--retry-infra n`: after an attempt's job ends, its `infra_error` trials are launched again (a new job
   `attempt-<k>-retry-<r>` with only those tasks), up to n times per trial. Only the last run is scored.
 - `--max-cost-usd x`: once `summary.cost_usd` reaches x no further trial is started; trials already running
-  finish and are collected; then `stopped: "max_cost"`, `complete: false`, exit 3. `--max-cost-usd 0` launches
+  finish and are collected; then `stopped: "max_cost"`, `complete: false`, exit 3. With `--backend local` the
+  call stops the launcher's starts by creating `<job>/STOP` (section 7.5) as soon as it sees the cap reached
+  (it polls the job folder at least every 5 seconds), so no trial is started after the cap and none is ended
+  with its cost unrecorded; the launcher's exit 3 is expected then. `--max-cost-usd 0` launches
   no trial: the call checks everything, writes `results.json` once with `stopped: "max_cost"`,
   `complete: false`, `attempts: []`, and exits 3.
 - `--abort-after-invalid n`: as soon as more than n trials are `invalid` or `infra_error` after their retries,
@@ -669,7 +672,7 @@ does not edit the launcher files. `evaluate.sh` depends on nothing else in the l
 | `task list` | `DATASET` and `TASK_IDS` | - (`run_baseline.sh` passes one Pier `-i <task id>` per task, and the kwarg `dataset=<slug>@<hash>`) | `DATASET` and `TASK_IDS` | `phase1-m3` (W3.5, W3.4) | `DATASET` is a dataset name (as today) or the path of a dataset file in the `layouts.md` format; it sets the benchmark and the ordered task list, and the job records it as the dataset ref `<slug>@<hash>` (`<slug>` the dataset file's stem, `layouts.md` 6.2). `TASK_IDS` is an explicit list of task ids, comma-separated, no spaces: run only these tasks of the dataset, in the order given. An id not in the dataset exits 2. `TASK_IDS` without `DATASET`, and `TASK_IDS` with `N_TASKS` or `TASKS`, exit 2. `evaluate.sh` always passes `DATASET=<dataset file path>`, and `TASK_IDS` whenever it runs a subset (`--tasks`, a resume, a retry) |
 | `task concurrency` | `CONCURRENCY` | - (Pier `-n <n>`) | `CONCURRENCY` | today; contract from `phase1-m3` (W3.5) | Trials at once, a whole number ≥ 1 (Prime: 1 to 30). Default 2. Recorded in the job `config.json` (B-6) |
 | `rule mode` | `RULE_MODE` | `rule_mode` | `RULE_MODE` | `phase1-m4` (W4.24) | One or more space-separated entries, each `all=enforce`, `all=describe_only` or `<rule-key>=describe_only`; unset or empty means `all=enforce`. `run_baseline.sh` passes it as `--ak "rule_mode=<entries>"`; `run_prime.py` puts it in the agent kwargs; the adapter adds one `--rule-mode <entry>` per entry to the kernel command (B-1). A malformed entry or a rule key the version does not have exits 2 before any trial starts. The job `config.json` records `rule_mode` (`enforce`, `describe_only`, `per_rule`) and the map `rule_modes` (B-6). From `phase1-m3` until W4.24 lands, a value other than empty or `all=enforce` exits 2 (so a rule mode is never silently dropped) |
-| `dry run` | `DRY_RUN=1` | - | `DRY_RUN=1` | `run_baseline.sh` today; with version `phase1-m3`, with rule mode `phase1-m4`; `run_prime.py` `phase1-m3` (W3.4) | Any non-empty value. Runs every check of a real launch, prints the job line and the command (7.3), launches nothing, creates no job folder, exit 0 (or 2 on a failed check). `run_baseline.sh` prints the shell-quoted `pier run …` command, which carries `--ak version=…`, one `-i` per task, `-n <concurrency>`, `-o <JOBS_DIR> --job-name <JOB_NAME>` and, from M4, `--ak rule_mode=…`. `run_prime.py` prints one line `plan: <JSON>` with keys `version`, `dataset`, `tasks`, `concurrency`, `rule_mode`, `job`; it makes no network call and needs no `PRIME_API_KEY` |
+| `dry run` | `DRY_RUN=1` | - | `DRY_RUN=1` | `run_baseline.sh` today; with version `phase1-m3`, with rule mode `phase1-m4`; `run_prime.py` `phase1-m3` (W3.4) | Any non-empty value. Launches nothing, creates no job folder, exit 0 (or 2 on a failed check); prints the job line (7.3) and the plan. `run_baseline.sh` runs every check of its settings: `RULE_MODE`, `TASK_IDS` (and its conflicts with `DATASET`, `TASKS`, `N_TASKS`), `DATASET` (resolved to its tasks and dataset ref), `VERSION`, `BENCHMARK`, `MODE`, `CONCURRENCY` and the other numeric settings, the `JOB_NAME` pattern, the refusal of an existing job folder, and every task id against the task list (and against the benchmark's task folders when they are already fetched; otherwise the time limit is the benchmark catalog's and a note says so on standard error). It then prints the job line, the plan lines and the shell-quoted command that starts Pier, which carries `--ak version=…`, one `-i` per task, `-n <concurrency>`, `-o <JOBS_DIR> --job-name <JOB_NAME>` and, from M4, `--ak rule_mode=…` (today `pier run …`; from the stop file of 7.5, the same arguments after the adapter's Pier entry point), and exits before anything that needs Pier, Docker, the network or secrets: it skips the checks that Pier is installed and Docker is running, the fetch (clone) of the benchmark's tasks, the preparation of the SWE-bench Pro task copies, and the env-file and model-key checks. A dry run therefore needs no Docker, no Pier, no network, no env file and no API key. `run_prime.py` prints one line `plan: <JSON>` with keys `version`, `dataset`, `tasks`, `concurrency`, `rule_mode`, `job`; it makes no network call and needs no `PRIME_API_KEY` |
 | `job folder` | `JOBS_DIR` and `JOB_NAME` | - (Pier `-o <JOBS_DIR> --job-name <JOB_NAME>`) | `JOBS_DIR` and `JOB_NAME` | today; refusal of an existing folder from `phase1-m3` (W3.5) | The job is written to exactly `$JOBS_DIR/$JOB_NAME`. `JOBS_DIR` default `base_forum/jobs`; `JOB_NAME` must match `[A-Za-z0-9][A-Za-z0-9_-]{0,120}`, default `<benchmark>-<mode>-<version or dataset>-<UTC time>` (local) and `prime-<UTC time>` (Prime). A launch whose job folder already exists exits 2. The caller learns the path deterministically: it sets both (`evaluate.sh` passes `JOBS_DIR=<out>/jobs` and `JOB_NAME=attempt-<k>`, `attempt-<k>-retry-<r>` or `attempt-<k>-resume-<r>`, named as section 5.4 says, so it never names an existing folder), and both launchers also print the line `job: <absolute job path>`. The folder's layout (`config.json`, one trial folder per task, the trial records) is defined in `layouts.md` |
 
 The model and thinking settings keep their names (`AUTHORITY_MODEL`, `WORKER_MODEL`, `AUTHORITY_THINKING`,
@@ -692,9 +695,44 @@ job: /abs/path/to/out/jobs/attempt-1
   calls `run_prime.py` directly.)
 - Prime resume: `run_prime.py --resume <job folder>` reattaches to the recorded job and never starts another
   solution for a completed trial (today's behaviour). `evaluate.sh --resume` uses it for a Prime attempt.
-- Exit codes: `run_baseline.sh` exits 2 on its own checks, otherwise with Pier's exit code; `run_prime.py` exits
+- Exit codes: `run_baseline.sh` exits 2 on its own checks, 3 when its stop file (7.5) kept at least one task
+  from starting, otherwise with Pier's exit code; `run_prime.py` exits
   2 on any error before or during the run and 0 when the coordinator finishes. `evaluate.sh` does not score from
   exit codes: it reads the trials from the job folder.
+
+### 7.5 Stop file (`<job>/STOP`)
+
+A caller stops a running launcher from starting trials, without ending the trials already running, by creating
+the file `STOP` in the job folder. Works from: `run_baseline.sh` `phase1-m3` (W3.9); `run_prime.py` from when
+Prime support lands (deferred; until then `evaluate.sh --backend prime` keeps ending the job as before).
+
+- **The file.** `$JOBS_DIR/$JOB_NAME/STOP`, a regular file; its content is not read (empty is fine). Only the
+  caller creates it, and only in a job folder that exists (the launcher creates the job folder; a caller never
+  does). Nobody removes it: a job folder is never launched into again (section 5.4).
+- **What the launcher does.** It checks for the file each time a concurrency slot is free and a task of the job
+  is still waiting to start. Every start other than the first `CONCURRENCY` ones waits until at least 10 seconds
+  have passed since the last trial of the job finished (its `result.json` was written), then checks; so a caller
+  that polls the job folder at least every 5 seconds can stop the next start after a trial that reached its cap.
+  While the file exists the launcher starts no further trial: a task not yet started gets no trial folder, no
+  sandbox and no model call. Trials already started run to their end (agent, verifier, `result.json`) as without
+  the file. When no trial is left running, the launcher prints one line naming the tasks it did not start, then
+  its end-of-job summary as usual, and exits 3.
+- **When the file changes nothing.** A file created after every task has started has no effect (the exit is as
+  without it). A dry run never sees one (it creates no job folder).
+- **The job folder after a stop.** As for a finished job, except that a task the file kept from starting has no
+  trial folder (`layouts.md` 8.1, 9.2), and `STOP` is present. `config.json` (with `decorum.tasks` listing every
+  task the job was launched with) and the job `result.json` are written as usual; the job `result.json`
+  `n_total_trials` still counts every task. A reader finds the tasks not started as the tasks of
+  `decorum.tasks` with no trial folder.
+- **Output** (standard output, ids in the job's order, comma-separated, no spaces):
+
+```output run_baseline.sh
+stopped: 2 task(s) not started: instance_fixture__beta-2222,instance_fixture__gamma-3333
+```
+
+- **The caller.** `evaluate.sh` creates `STOP` in the folder of its running local job when its cost cap is
+  reached (section 5.4), then lets the launcher end by itself and collects every trial that finished; the tasks
+  not started are missing trials, run by a later `--resume` in a new job.
 
 ---
 

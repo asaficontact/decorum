@@ -46,14 +46,15 @@ test("a decision row names the rule key, its value, the agent and the tool; a de
   const defer = T.renderEvent(ev.find((e) => e.kind === "decision" && e.effect === "defer"));
   assert.ok(defer.classList.contains("defer"));
   assert.match(defer.textContent, /plan\.amend = propose/);
-  assert.match(defer.textContent, /Deferred m2’s propose_task \(request R1\)/);
+  // the regenerated fixture (M4, W4.1): the action names the proposed task
+  assert.match(defer.textContent, /Deferred m2’s propose_task on K3 \(request R1\): Accept the change add_task\?/);
 });
 
 test("request rows show who asked whom under which rule, and the outcome", () => {
   const T = module();
   const ev = events("trial-decisions");
   const opened = T.renderEvent(ev.find((e) => e.kind === "request_opened"));
-  assert.match(opened.textContent, /Request R1: m2 asks manager \(plan\.amend\): Add task "Cover the empty-input case"/);
+  assert.match(opened.textContent, /Request R1: m2 asks manager \(plan\.amend\): Accept the change add_task\?/);
   const closed = T.renderEvent(ev.find((e) => e.kind === "request_closed"));
   assert.ok(closed.classList.contains("approved"));
   assert.match(closed.textContent, /Request R1 approved: \[placeholder note\]/);

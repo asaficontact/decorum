@@ -44,23 +44,24 @@ EXTRA = [
 UNKNOWN = {"seq": 35, "at": "2026-12-02T10:10:00.000Z", "kind": "vote_cast", "actor": {"name": "m1", "role": "member"}, "ballot": "yes-please"}
 
 # What watch.py's line for each kind must contain: the actor, then the kind's key fields (Q-M5-3). Keyed by the
-# event's seq in trial-decisions plus EXTRA, so each kind is checked on a real line.
+# event's seq in trial-decisions plus EXTRA, so each kind is checked on a real line. (Seqs and texts follow the
+# contract fixtures regenerated from the real kernel at M4, W4.1.)
 KEY_FIELDS: dict[str, tuple[int, list[str]]] = {
     "trial_started": (1, ["kernel", "v900-fixture", "base-1", "0.2.0-fixture"]),
-    "thread_opened": (4, ["manager", "T2", "[work]", "alpha change"]),
-    "plan_submitted": (3, ["manager", "r1", "K1", "m1", "K2", "m2", "implementer", "tester"]),
+    "thread_opened": (3, ["manager", "T2", "[work]", "alpha change"]),
+    "plan_submitted": (4, ["manager", "r1", "K1", "m1", "K2", "m2", "implementer", "tester"]),
     "task_assigned": (5, ["manager", "K1", "m1", "T2"]),
     "member_spawned": (7, ["kernel", "m1", "implementer", "K1"]),
     "thread_joined": (8, ["kernel", "m1", "T1", "[general]", "auto"]),
     "task_started": (10, ["kernel", "m1", "K1"]),
-    "post": (17, ["m2", "T2", "question", "[placeholder question]"]),
+    "post": (18, ["m2", "T2", "question", "[placeholder question]"]),
     "routing": (16, ["manager", "thread.notify", '"mentions"', "#15", "m1"]),
-    "decision": (18, ["m2", "close_task", "K1", "task.close", '"self"', "task.verify", "Only the task's owner"]),
+    "decision": (17, ["m2", "close_task", "K1", "task.close", '"self"', "task.verify", "Only the task's owner"]),
     "notification": (20, ["m2", "member.idle", '"tell_manager"', "manager", "2 turns in a row"]),
-    "request_opened": (22, ["m2", "R1", "manager", "plan.amend", "Cover the empty-input case"]),
+    "request_opened": (22, ["m2", "R1", "manager", "plan.amend", "Accept the change add_task?"]),
     "plan_amended": (23, ["m2", "r2", "add_task", "K3"]),
     "request_closed": (24, ["manager", "R1", "approved", "[placeholder note]"]),
-    "task_closed": (25, ["m1", "K1", "[placeholder summary]", "evidence"]),
+    "task_closed": (26, ["m1", "K1", "[placeholder summary]", "evidence"]),
     "task_cancelled": (28, ["manager", "K3", "[placeholder reason]"]),
     "thread_closed": (29, ["manager", "T2", "[work]", "[placeholder closing summary]"]),
     "task_reopened": (30, ["manager", "K1", "the empty input still fails"]),
@@ -128,7 +129,7 @@ def test_watch_prints_the_rule_error_and_the_invalid_end_of_a_rule_invalid_trial
 def test_watch_on_a_schema2_trial_prints_its_tool_calls_but_not_the_forum_tools_twice(every_kind: Path) -> None:
     out = run(["watch.py", str(every_kind), "--once"], every_kind).stdout
     calls = [line.strip() for line in out.splitlines() if " › " in line]
-    assert "m1 › bash python -m pytest tests/test_core.py -q" in calls and "m2 › read_thread T2" in calls
+    assert "m1 › bash npm test" in calls and "m1 › edit alpha/core.py" in calls and "m2 › bash npm test" in calls
     assert not [c for c in calls if any(f" › {t} " in c + " " for t in ("close_task", "submit_plan", "post", "decide", "propose_task"))]
 
 

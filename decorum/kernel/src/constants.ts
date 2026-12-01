@@ -68,3 +68,35 @@ export const STATE_HISTORY_MAX = 200;
  * `state.threads[id].type`). The one place this name is spelled; the rule-test harness uses it too.
  */
 export const LEGACY_THREAD_TYPE = "legacy";
+
+// ---- forum v2 (M4 S0) ----
+// Values from 02-architecture.md section 9, 02 section 3 (names), 03 F-23/F-24 (notifications) and
+// decorum/prompts/README.md (the TP-10 marker). Later additions go through the integrator.
+
+/** The forum's lead agent and its role in forum mode (D-5; 02 section 3). */
+export const MANAGER = "manager";
+/** The lead agent's name in the comparison modes (single), kept from before M4 (K-6: comparison modes unchanged). */
+export const LEGACY_AUTHORITY = "authority";
+
+/** H-20 `clock.tick`: the kernel raises one tick every this many seconds of trial time (02 section 9). */
+export const TICK_SEC = 30;
+
+/** F-23: per (rule, recipient), at most one notification per this many seconds of trial time ... */
+export const NOTIFY_MIN_GAP_SEC = 60;
+/** ... and at most this many per trial; a notification over either cap is logged with `dropped: true` and counted. */
+export const NOTIFY_MAX_PER_TRIAL = 20;
+
+/** R-13: a rulebook declares at most this many thread types. */
+export const THREAD_TYPES_MAX = 8;
+
+/** A member's name (02 section 3): lowercase letters, digits and -, starting with a letter, at most 24 characters. */
+export const MEMBER_NAME_RE = /^[a-z][a-z0-9-]{0,23}$/;
+/** Names a member may not take: the manager's, and `all` and `kernel` (brief section 4 resolution 8). */
+export const RESERVED_MEMBER_NAMES: readonly string[] = [MANAGER, "all", "kernel"];
+/** Default member names when the plan gives none: m1, m2, ... */
+export const memberDefaultName = (n: number): string => `m${n}`;
+
+/** TP-10: the last line of the manager's and each member's system prompt (comparison-mode prompts carry none). */
+export const agentMarker = (name: string, role: "manager" | "member"): string => `<!-- decorum-agent: ${name} role: ${role} -->`;
+/** Finds the marker anywhere in a system prompt (pi may append text after it): groups 1 name, 2 role. */
+export const AGENT_MARKER_RE = /^<!-- decorum-agent: (\S+) role: (manager|member) -->$/m;

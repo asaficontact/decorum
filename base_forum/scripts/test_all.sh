@@ -12,7 +12,10 @@
 # HEAD, and tests marked sim_full are deselected always (run them by hand: docs/PRDs/phase-2-evolver/07-test-plan.md).
 #
 # Suites:
-#   runtime      kernel tests (node --test): decorum/kernel/test, and the version folders' rule tests once they exist
+#   runtime      kernel tests (node --test): decorum/kernel/test, and the version folders' rule tests once they exist,
+#                with the hook coverage collector on (test/coverage-preload.ts); test/coverage.test.ts is not among them
+#   coverage     Q-M4-13 (test/coverage.test.ts) on the runtime suite's collection when runtime ran first in this
+#                invocation; run alone, it runs the kernel tests once itself with collection on
 #   typecheck    tsc --noEmit over the kernel package
 #   adapter      base_forum/pier_adapter pytest
 #   scripts      base_forum/scripts/tests pytest (the live Docker witness test_prime_docker.py is run by hand)
@@ -28,7 +31,7 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-ALL_SUITES=(runtime typecheck adapter scripts viewer-py viewer-node contracts evolver gate)
+ALL_SUITES=(runtime coverage typecheck adapter scripts viewer-py viewer-node contracts evolver gate)
 PY_TEST_DEPS=(--with pytest --with jsonschema --with pyyaml)
 
 if [ "${1:-}" = --list ]; then printf '%s\n' "${ALL_SUITES[@]}"; exit 0; fi
@@ -118,8 +121,21 @@ evolver_markers() {
 for suite in "${SUITES[@]}"; do
   case "$suite" in
     runtime)
-      # The rule-test glob is quoted: node --test expands it and skips it when nothing matches (no version folder yet).
-      node_suite runtime "$KERNEL_PKG" test/*.test.ts '../versions/**/rules/*.test.ts' ;;
+      # The globs are quoted: node --test expands them (the rule-test glob matches nothing before a version folder
+      # exists). The coverage test reads this run's collection (the coverage suite), so it is left out here.
+      mkdir -p "$TMP/coverage"
+      DECORUM_COVERAGE_DIR="$TMP/coverage" node_suite runtime "$KERNEL_PKG" --import ./test/coverage-preload.ts 'test/!(coverage).test.ts' '../versions/**/rules/*.test.ts' ;;
+    coverage)
+      if [ -f "$KERNEL_PKG/test/coverage.test.ts" ]; then
+        # Without a collection from the runtime suite above, the test runs the kernel tests itself with collection on.
+        if [ -f "$TMP/runtime.out" ]; then
+          DECORUM_COVERAGE_DIR_DONE="$TMP/coverage" node_suite coverage "$KERNEL_PKG" test/coverage.test.ts
+        else
+          node_suite coverage "$KERNEL_PKG" test/coverage.test.ts
+        fi
+      else
+        echo "== coverage"; echo "coverage: no $KERNEL_PKG/test/coverage.test.ts" >"$TMP/coverage.failures"; record coverage 0 1 0 2
+      fi ;;
     typecheck)
       echo "== typecheck"
       if [ -x "$NODE_MODULES/.bin/tsc" ]; then

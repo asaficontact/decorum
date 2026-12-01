@@ -6,6 +6,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { HOOKS } from "../src/api.ts";
 
 export const KERNEL_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const SRC_DIR = join(KERNEL_DIR, "src");
@@ -110,24 +111,22 @@ export function importClosure(start: string, graph: ImportEdge[]): Set<string> {
 
 // ---------------------------------------------------------------- rule-key literals
 
-/** The rule keys of v000-base0 (02-architecture.md K-12: today's keys in M1 to M3). */
-export const PLAIN_RULE_KEYS: readonly string[] = ["visibility", "posting", "closing"];
-/** Also the agent name and role of the manager, so a bare "authority" string is not a rule-key use. */
-export const AMBIGUOUS_RULE_KEY = "authority";
-export const BUDGET_SUBKEYS: readonly string[] = ["max_live_workers", "max_workers_total", "min_workers_total"];
-export const DOTTED_RULE_KEYS: readonly string[] = BUDGET_SUBKEYS.map((k) => `budget.${k}`);
-/** Property names through which a rulebook value is read. */
-const RULE_PROPERTIES = new Set<string>([...PLAIN_RULE_KEYS, AMBIGUOUS_RULE_KEY, ...BUDGET_SUBKEYS]);
-/** Property names that hold a rule key (a decision's `rule`, a declaration's `key`). */
-const KEY_HOLDERS = new Set(["rule", "key"]);
+/** The rule keys of v000-base (base-1; layouts.md 2.2: a rule file is named after its key). */
+export const RULE_KEYS: readonly string[] = readdirSync(join(KERNEL_DIR, "..", "versions", "v000-base", "rules"))
+	.filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))
+	.map((f) => f.slice(0, -3))
+	.sort();
+/**
+ * The rule keys that are not also hook names (ten base-1 keys equal the hook they act on: `task.close`, `trial.end`,
+ * ...; the kernel raises those hooks by name, so a bare string of one is not a rule-key use).
+ */
+export const NON_HOOK_RULE_KEYS: readonly string[] = RULE_KEYS.filter((k) => !(HOOKS as readonly string[]).includes(k));
 
 /**
- * Files allowed to name rule keys (Q-M1-8, W1.9): `options.ts` (kernel options and the comparison modes' live-cap
- * accessor `maxLiveWorkers`), `rulebook.ts` (the legacy rulebook functions: parse, defaults, describe, workerRange,
- * legacyRulebookView), and `prompts.ts` (renders prompts from rule values until M4 moves that to templates; the
- * owner folded M2 into M4).
+ * Files allowed to name rule keys (Q-M1-8, W1.9; brief section 3 "Lints"): `options.ts` only (the kernel options,
+ * the comparison modes' legacy view `comparisonRulebook` and the cross-key check R-22).
  */
-export const RULE_KEY_ALLOWED_FILES: readonly string[] = ["options.ts", "prompts.ts", "rulebook.ts"];
+export const RULE_KEY_ALLOWED_FILES: readonly string[] = ["options.ts"];
 
 export interface Finding {
 	file: string;
@@ -136,10 +135,7 @@ export interface Finding {
 	why: string;
 }
 
-const nameText = (n: ts.PropertyName | ts.MemberName | undefined): string | null =>
-	n && (ts.isIdentifier(n) || ts.isPrivateIdentifier(n) || ts.isStringLiteralLike(n) || ts.isNumericLiteral(n)) ? n.text : null;
-
-/** The last name of an expression: `rule` for `d.rule`, `x` for `x`, null otherwise. */
+/** The last name of an expression: `forum` for `rb.forum`, `x` for `x`, null otherwise. */
 function lastName(e: ts.Expression): string | null {
 	if (ts.isIdentifier(e)) return e.text;
 	if (ts.isPropertyAccessExpression(e)) return e.name.text;
@@ -147,16 +143,21 @@ function lastName(e: ts.Expression): string | null {
 	return null;
 }
 
+/** Is `e` a rulebook section of rule values: `<x>.forum`, or one thread type of `<x>.thread_types` (by index or name)? */
+function isRuleSection(e: ts.Expression): boolean {
+	if (lastName(e) === "forum") return true;
+	return (ts.isElementAccessExpression(e) || ts.isPropertyAccessExpression(e)) && lastName(e.expression) === "thread_types";
+}
+
 /**
- * Uses of a rule key in one file. What counts (and why it avoids false positives):
- *  - reading a rule value: `x.visibility`, `x.authority`, `x.budget.max_live_workers`, `x["posting"]`, and
- *    destructuring `{ closing } = rb`, `{ max_workers_total } = rb.budget`. Object-literal keys (writes, e.g. the
- *    CLI's budget overrides in main.ts) and interface members are not reads and are not flagged;
- *  - a dotted budget key (`"budget.max_live_workers"` ...) inside any string or template text: unambiguous;
- *  - the strings "visibility", "posting", "closing" anywhere (no other meaning in the kernel);
- *  - the string "authority" only where it is a rule key: as an index (`x["authority"]`), as the value of a
- *    `rule:` or `key:` property, or compared with an expression ending in `.rule` or `.key`. Elsewhere "authority"
- *    is the manager's agent name or role and is not flagged.
+ * Uses of a rule key in one file (base-1, from M4). What counts (and why it avoids false positives):
+ *  - reading a rule value from a rulebook section: `rb.forum["task.close"]`, `forum["team.max"]`,
+ *    `rb.thread_types[type]["thread.join"]`, `rb.thread_types.work["thread.notify"]`, for every rule key;
+ *  - a string that is a rule key not also a hook name (`"team.max_live"`, `"manager.edits"`, `"task.files"`, ...),
+ *    as a decision's `rule`, a comparison, an argument. A key that equals a hook name (`"task.close"`) is not
+ *    flagged as a bare string: the kernel raises that hook by name. Object-literal keys (a default rulebook's
+ *    entries) are writes, not reads, and are not flagged; nor is a key inside longer text (`--set` arguments, usage
+ *    and error text). Kernel option keys (`member.idle_turns`, `workspace`, ...) are the kernel's, not rule keys.
  * Comments are not in the syntax tree, so they never count.
  */
 export function ruleKeyUses(file: string, text?: string): Finding[] {
@@ -164,44 +165,17 @@ export function ruleKeyUses(file: string, text?: string): Finding[] {
 	const out: Finding[] = [];
 	const flag = (node: ts.Node, why: string) => out.push({ file, line: lineOf(sf, node), text: node.getText(sf).slice(0, 80), why });
 	const visit = (node: ts.Node) => {
-		if (ts.isPropertyAccessExpression(node) && RULE_PROPERTIES.has(node.name.text)) flag(node, "reads a rule value by property");
-		else if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) && RULE_PROPERTIES.has(node.argumentExpression.text))
-			flag(node, "reads a rule value by index");
-		else if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
-			const prop = nameText(node.propertyName) ?? (ts.isIdentifier(node.name) ? node.name.text : null);
-			if (prop !== null && RULE_PROPERTIES.has(prop)) flag(node, "destructures a rule value");
-		} else if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
-			const s = node.text;
-			const dotted = DOTTED_RULE_KEYS.find((k) => s.includes(k));
-			if (dotted) flag(node, `names the rule key ${dotted}`);
-			else if (ts.isStringLiteralLike(node) && PLAIN_RULE_KEYS.includes(s)) flag(node, `names the rule key ${s}`);
-			else if (ts.isStringLiteralLike(node) && s === AMBIGUOUS_RULE_KEY && isRuleKeyPosition(node)) flag(node, "names the rule key authority");
+		if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) && RULE_KEYS.includes(node.argumentExpression.text) && isRuleSection(node.expression))
+			flag(node, "reads a rule value");
+		else if (ts.isStringLiteralLike(node) && NON_HOOK_RULE_KEYS.includes(node.text)) {
+			const objectKey = ts.isPropertyAssignment(node.parent) && node.parent.name === node;
+			const sectionRead = ts.isElementAccessExpression(node.parent) && isRuleSection(node.parent.expression);
+			if (!objectKey && !sectionRead) flag(node, `names the rule key ${node.text}`);
 		}
 		ts.forEachChild(node, visit);
 	};
 	visit(sf);
 	return out;
-}
-
-function isRuleKeyPosition(lit: ts.StringLiteralLike): boolean {
-	const p = lit.parent;
-	if (ts.isPropertyAssignment(p) && p.initializer === lit) {
-		const n = nameText(p.name);
-		return n !== null && KEY_HOLDERS.has(n);
-	}
-	if (ts.isBinaryExpression(p)) {
-		const op = p.operatorToken.kind;
-		const eq = [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsToken];
-		if (!eq.includes(op)) return false;
-		const other = p.left === lit ? p.right : p.left;
-		const n = lastName(other);
-		return n !== null && KEY_HOLDERS.has(n);
-	}
-	if (ts.isCaseClause(p) && ts.isSwitchStatement(p.parent.parent)) {
-		const n = lastName(p.parent.parent.expression);
-		return n !== null && KEY_HOLDERS.has(n);
-	}
-	return false;
 }
 
 export const showFinding = (f: Finding) => `src/${f.file}:${f.line} ${f.why}: ${f.text}`;

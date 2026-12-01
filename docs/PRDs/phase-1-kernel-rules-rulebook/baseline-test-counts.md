@@ -144,3 +144,52 @@ By hand: `bash decorum/kernel/test/hash-docker-check.sh` passed (Node 24.21.0, D
 hashes equal to `main.ts hash kernel` and `hash version` on the host. The kernel inside the Linux sandbox printed the
 V-4 warning (v000-base0's manifest records kernel `75ee3d615d57`) naming its own kernel hash `ee7958db2640`, the
 host's value: the kernel hash agrees across macOS and Linux.
+
+## After M4 (branch `phase1/m4-int`, from `phase1/m4` `c79a522`, with `phase1/m4` `2846f94` merged)
+
+The M4 integration (W4.22 successors, the forum golden re-record, W4.14 deletion of `v000-base0`, the lint update).
+Run on 2026-12-01 on macOS with Node 22.22.3, `GOLDEN_PROCS=2`. Every suite passes with zero skips; the three pinned
+comparison-mode goldens are byte-identical (PINNED hashes unchanged); `forum.golden.json` was re-recorded once on
+base-1.
+
+| Suite | Passed | Failed | Skipped |
+|---|---|---|---|
+| runtime | 561 | 0 | 0 |
+| typecheck | 1 | 0 | 0 |
+| adapter | 41 | 0 | 0 |
+| scripts | 209 | 0 | 0 |
+| viewer-py | 127 | 0 | 0 |
+| viewer-node | 19 | 0 | 0 |
+| contracts | 26 | 0 | 0 |
+| evolver | 14 | 0 | 0 |
+| gate | 154 | 0 | 0 |
+
+What the integration changed in the kernel tests (top-level tests per file, at `c79a522` and here):
+
+| File | Tests | Change |
+|---|---|---|
+| `test/runtime.test.ts` | parked -> 16 | base-1 successors (06 W4.22 table); the rows tested elsewhere are listed in its header |
+| `test/invariants.test.ts` | 1 -> 5 | steer reclaim, no lost wake (two), price-table fallback on forum v2 |
+| `test/state.test.ts` | 3 -> 4 | the state view equals the kernel's members, live members and tasks during a base-1 trial |
+| `test/golden.test.ts` | 6 -> 7 | the forum goldens and the sensitivity test (c) back, on base-1 |
+| `test/rules.test.ts` | 8 -> 2 | the base-0 parser tests deleted with the parser; limits kept; a Forum v2 thread test |
+| `test/cli.test.ts` | 21 -> 20 | base-1 smoke, budget flags as `--set` aliases, W3.1 on base-1; the transitional base-0 test deleted |
+| `test/prompts.test.ts`, `test/prompt-corpus.test.ts` | 3, 1 -> deleted | base-0 forum prompts (successors: `templates.test.ts`); Q-M2-1 dropped (cut 5) |
+| `.pending` files | 6 -> 1 | `runtime`, `invariants-forum`, `state-forum`, `golden-forum` replaced; `rules-behaviour-base0` deleted (covered by `rules-behaviour.test.ts`); `coverage.test.ts.pending` stays parked (06 M4 deviations) |
+
+Changed without a count change: `trace.test.ts` (K-7 and tool.result trials on v000-base), `scheduler.test.ts`,
+`sandbox.test.ts` (Q-M1-10 on base-1), `manifest.test.ts`, `registry.test.ts`, `testing.test.ts` (no base-0 format),
+`lint.test.ts` (the base-1 rule-key detector). Adapter: the real smoke trajectory runs base-1 and reads schema 2;
+scripts and viewer: the schema 2 readers' tests follow the contract fixtures regenerated at M4, and the version and
+Prime tests no longer name `v000-base0`.
+
+## After the M4 coverage gap (branch `phase1/m4-coverage`, from `phase1/m4` `8f889f0`)
+
+`test_all.sh` has a new suite, `coverage`: Q-M4-13 (`test/coverage.test.ts`, no longer `.pending`) on the
+collection the runtime suite now makes (`--import ./test/coverage-preload.ts`; the runtime glob leaves out
+`coverage.test.ts`), so the kernel tests run once. Every other suite is unchanged.
+
+| Suite | Passed | Failed | Skipped | Change |
+|---|---|---|---|---|
+| runtime | 563 | 0 | 0 | +2: `test/coverage-trials.test.ts` (a member's claim deferred by `fx.task_assign` under `request.timeout_sec 30`; the manager's tool errors under `team.max 0` and `workspace: isolated`) |
+| coverage | 1 | 0 | 0 | new suite |

@@ -31,8 +31,8 @@ base_forum/
 ## How a trial runs
 
 Pier starts the task's sandbox (no network except the model provider's API), uploads the runtime (`decorum/kernel`,
-and the version folder `decorum/versions/v000-base0` once it exists) and the rulebook, and runs
-`node /installed-agent/decorum/kernel/src/main.ts run` with the task's instruction.
+`decorum/prompts` and the version folder, `decorum/versions/v000-base` by default), and runs
+`node /installed-agent/decorum/kernel/src/main.ts run --version-dir ...` with the task's instruction.
 
 The image installer reuses existing system tools and installs only missing prerequisites. It checks that curl,
 xz, git, ripgrep and fd run before the sandbox's network closes; existing tools are not requested for upgrade.
@@ -191,7 +191,7 @@ Node is only needed to run the runtime's own tests.
 
 ```bash
 git clone https://github.com/asaficontact/decorum && cd decorum   # or git pull on the merged main
-uv tool install datacurve-pier --with-editable ./base_forum/pier_adapter
+uv tool install datacurve-pier==0.3.1 --with-editable ./base_forum/pier_adapter   # pinned: see pier_adapter/pier-launch
 printf 'MOONSHOT_API_KEY=%s\n' "<your key>" > base_forum/.env       # gitignored
 
 FAUX=smoke N_TASKS=1 base_forum/scripts/run_baseline.sh   # scripted agents, no key, no cost: checks Docker + Pier

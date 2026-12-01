@@ -33,7 +33,79 @@ Entry format:
 
 ## Entries
 
-(None yet. The freeze itself and the decisions taken in it are recorded below.)
+## 2026-12-01 — M4: trial fixtures regenerated from the real kernel, every hook raised, root base equivalence (W4.1, W4.13, E-6a)
+- What:
+  1. `fixtures/trial-decisions/`, `fixtures/trial-rule-error/` and `fixtures/trial-failed/` regenerated from the
+     real M4 kernel (`phase1/m4`) by the scripted scenarios on `v900-fixture` in `decorum/kernel/test/fixture-trials.ts`
+     (regenerate: `node --import ./test/isolate-git.ts test/fixture-trials.ts write` in `decorum/kernel`; checked by
+     `test/fixture-trials.test.ts`). `trial-failed/` is `trial-decisions/` with reward 0; `trial-no-summary/` stays
+     hand-made. Kept, as W4.1 requires: the layout, every event kind (and the count of each), every field, the
+     decisions (the double refusal `task.close` refuse with `also_refused: ["task.verify"]`, refuse 1 for each rule;
+     the `plan.amend` deferral with request R1; the `member.idle` notification; the `thread.notify` routing), every
+     refuse/defer/notify/route/errors count of `by_hook`, the validity, and the rule error (`task.verify`,
+     `task.close`, `threw`). The identity fields keep the fixture constants (`version.sha256` `bbc93695…`,
+     `kernel.sha256` `78363fc3…`, `kernel.version` `0.2.0-fixture`), as do the values only the fixture world fixes
+     (the models and thinking levels `config.json` names, the repository `/app`, `base_sha`/`final_sha`); times are
+     shifted by one offset so each trial starts when the replaced one did; `config.json`, `result.json`, `verifier/`
+     and `kernel_exit.json` are unchanged. Changed, as values only a real run fixes: times (each trial now lasts under
+     a second), tool-call, session and post ids, the session files (now the real pi sessions of the scripted agents),
+     costs, tokens, usage, `system_prompt_sha256`, `evaluations`, `allow`, `probe_evaluations`, `max_handler_ms`
+     and text (the rule reasons, the notification text, the rule error's message). Differences of the real kernel
+     from the hand-made folders, kept because they are what the kernel writes and validate against the frozen
+     schema: `summary.json` has the additional fields `auto_committed`, `commits_undone`, `errors` and `kernel.constants.MODEL_RETRIES_MAX`;
+     `members[].state` is `idle`; the proposal's decision and request events carry task `K3` (was null) and posts
+     and assignment joins task null (was the author's task); K2 closes before K1. `results-complete.json` and
+     `results-incomplete.json`: `cost_usd` and `duration_sec` of the three derived rows and `summary.cost_usd`.
+     `v900-fixture`'s own `task.verify.ts` cannot throw, so the rule-error trial ran a copy of `v900-fixture` with one
+     injected line in `task.verify.ts` (an unguarded `event.evidence.trim()`; nothing else differs, tested); the
+     trace records `v900-fixture`'s hash, like every identity field.
+  2. `hook-status.md`: the 13 hooks that read "declared, raised from M4" read "raised from M4"; no hook is declared
+     only (W4.13, decision 35).
+  3. `cli.md` 3.1 step 9 (`base_equivalence`): the traces are compared as multisets of normalised events (times,
+     `seq`, tool-call ids and scratch paths dropped; the arrival-order ids `P`, `R`, `K`, `T` lose their number), and
+     for the root version run A runs the frozen copy of the root that `lock_kernel.sh` records (which now holds its
+     `rules/` and `manifest.json` too) on the spot, instead of comparing run B with recorded trace goldens.
+  No schema, `schema_version` or `API_VERSION` change. No relock: this lands before `phase1-m6a`, and the fixtures
+  keep the fixture constants, so `kernel.lock` and the `v900-fixture` hash are unchanged.
+- Why: P1 05 W4.1 (the fixtures regenerated from the real kernel at M4, decisions 29 and 40), W4.13 (decision 35).
+  Step 9: phase 1's implementation (`decorum/evolver/check.sh`, `decorum/kernel/src/gate.ts` on `phase1/m4`) keeps
+  the root's frozen copy at `decorum/kernel/test/golden/v000-base-frozen/` (decision 36) and runs it; recorded
+  traces would carry scratch paths, times and arrival orders that differ between runs, and a run on the spot
+  compares like with like.
+- Who is affected: both. Evolver: nothing for code that reads the TR-4a fields, the fold, the validity or the
+  timeline fields; tests that pin the old fixture costs and durations (`0.05296`, `570.0`) must read the fixtures;
+  step 9's record names and codes are unchanged. Phase 1: `phase1/m4` carries the kernel side, so that the real
+  kernel writes what the fixtures hold (the trace's rulebook keeps `description`; action events always carry
+  `task`, `thread` and `thread_type`, null when none applies; `member_spawned` names its task's thread; a
+  `plan_amended` change names an added task by id and title and an added member by name, as
+  `$defs.ev_plan_amended` describes, not as the whole `PlannedTask` or `TeamEntry`), and the scenario test; it
+  merges `main` after this pull request.
+- Approved by: <phase 1 lead>, <Evolver lead> (pending: `APPROVED (Evolver lead)` on the pull request)
+
+## 2026-12-01 — Launcher dry-run scope and stop file (R-E-1, R-E-2)
+- What: `cli.md` 7.2 `dry run` row (what a `run_baseline.sh` dry run checks and what it skips); new `cli.md` 7.5
+  (the stop file `<job>/STOP`: the launcher starts no further trial while it exists, lets running trials finish,
+  prints `stopped: <n> task(s) not started: <ids>` and exits 3; a start after the first `CONCURRENCY` waits 10 s
+  after the last trial end before it checks); `cli.md` 7.4 (exit 3) and 5.4 (`--max-cost-usd` creates the stop
+  file on a local job); `layouts.md` 8.1 and 9.2 (a task the stop file kept from starting has no trial folder;
+  the `STOP` entry). No schema, fixture or `API_VERSION` change; the 7.2 table keeps its six rows.
+- Why: requested by phase 1 and by the Evolver (`docs/PRDs/status/evolver.md` on `evolver/main`, requests R-E-1
+  and R-E-2). R-E-1: the 7.2 cell said "Runs every check of a real launch", but a dry run that checked Pier,
+  Docker, the clone and the env file needed Docker, the network and secrets (Q-E5-5 (a)); phase 1 implemented the
+  dry run that exits before those (`phase1/main` `base_forum/scripts/run_baseline.sh`), and the contract now says
+  so. R-E-2: on `--max-cost-usd` `evaluate.sh` had to end the launcher's job, killing the trials Pier started
+  after the cap with their cost unrecorded (EA-21, EA-25; Q-E6-5 expects the second trial never to start). Pier
+  (`datacurve-pier` 0.3.1) queues every trial of a `pier run` at once behind a semaphore and has no way to stop
+  starting trials (SIGTERM cancels the running ones too), so the stop file is checked by the launcher at the
+  moment a slot frees, before Pier creates the trial; the 10 s wait lets a caller that polls every few seconds
+  win the race at concurrency 1.
+- Who is affected: both. Phase 1: `run_baseline.sh` implements 7.5 in W3.9 (before `phase1-m3`) by starting
+  Pier through a small entry point of the Pier adapter that gates Pier's trial queue on the stop file (same
+  `run` arguments; Pier version pinned and checked), and exits 3 after a stop; the dry run is already as stated.
+  `run_prime.py`: from when Prime support lands (deferred). Evolver: `evaluate.sh` (`collect.py`) creates
+  `<job>/STOP` instead of ending a local job on `--max-cost-usd`, polls at least every 5 s, treats the
+  launcher's exit 3 as expected, and keeps ending the job on `--abort-after-invalid`, on a signal, and on Prime.
+- Approved by: <phase 1 lead>, <Evolver lead> (pending: `APPROVED (Evolver lead)` on the pull request)
 
 ## The freeze (MC = E0)
 

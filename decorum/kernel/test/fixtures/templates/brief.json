@@ -1,0 +1,28 @@
+{
+	"task": {
+		"id": "K3",
+		"title": "Document --format",
+		"goal": "Requirement 4.",
+		"instructions": "Objective: document --format in README.md, with one example of each format, copied from a real run.\nVerify: python -m pytest -q\nClose report: the README section you wrote.",
+		"files": [
+			"README.md"
+		],
+		"labels": [
+			"docs"
+		],
+		"depends_on": [
+			{
+				"id": "K1",
+				"title": "JSON output for report",
+				"state": "closed",
+				"summary": "Added --format {text,json}; JSON is one object with keys rows and totals."
+			}
+		]
+	},
+	"thread": {
+		"id": "T2",
+		"type": "work"
+	},
+	"collaborators": [],
+	"manager": "manager"
+}

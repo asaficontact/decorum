@@ -5,8 +5,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ManualScheduler, realScheduler } from "../src/scheduler.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Turn } from "./helpers.ts";
-import { call, runTrial } from "./helpers.ts";
+import { call, plan, planTask, runTrial } from "./helpers.ts";
 import "./isolate-git.ts";
 
 test("the real scheduler is Node's clock and timers", async () => {
@@ -93,10 +95,10 @@ test("a throwing timer stops the advance at its due time; a further advance fire
 	assert.equal(s.now(), 30);
 });
 
-test("the runtime's wait timeout and wall clock run on the injected scheduler", async () => {
+test("the runtime's wait timeout and wall clock run on the injected scheduler (forum v2, base-1)", async () => {
 	const s = new ManualScheduler();
-	const timeouts: Record<string, number> = { authority: 0, w1: 0 };
-	// Both agents wait forever: the authority for w1, w1 for a message. Only simulated time can end the trial.
+	const timeouts: Record<string, number> = { manager: 0, m1: 0 };
+	// Both agents wait forever: the manager for m1, m1 for a message. Only simulated time can end the trial.
 	const waiter =
 		(who: string) =>
 		({ ctx }: Turn) => {
@@ -107,14 +109,10 @@ test("the runtime's wait timeout and wall clock run on the injected scheduler", 
 		};
 	const trial = runTrial(
 		{
-			authority: (t) => {
-				if (t.step === 0) return call("open_thread", { title: "t", goal: "g" });
-				if (t.step === 1) return call("assign_workers", { thread: "T1", workers: [{ name: "w1", persona: "p", instructions: "wait" }] });
-				return waiter("authority")(t);
-			},
-			w1: waiter("w1"),
+			manager: (t) => (t.step === 0 ? call("submit_plan", plan([planTask("m1")], ["m1"])) : waiter("manager")(t)),
+			m1: waiter("m1"),
 		},
-		{ rulebook: { budget: { wall_clock_sec: 100, usd_per_trial: null } }, extra: { scheduler: s } },
+		{ set: { "forum.team.min": 0, "limits.wall_clock_sec": 100, "limits.usd_per_trial": null }, extra: { scheduler: s } },
 	);
 	let done = false;
 	void trial.finally(() => (done = true));
@@ -124,17 +122,20 @@ test("the runtime's wait timeout and wall clock run on the injected scheduler", 
 		for (let k = 0; k < 200 && s.pending < 3 && !done; k++) await new Promise((r) => setTimeout(r, 5));
 		await s.advance(10_000);
 	}
-	const { summary } = await trial;
-	assert.equal(summary.end_reason, "budget.wall_clock_sec", "the simulated wall clock of 100 s ended the trial");
-	// the wall-clock timer stopped it at exactly 100 simulated seconds, not the budget check at a later tool call
+	const { summary, outDir } = await trial;
+	const s2 = summary as unknown as { end_reason: string };
+	assert.equal(s2.end_reason, "limits.wall_clock_sec", "the simulated wall clock of 100 s ended the trial");
+	// the wall-clock timer stopped it at exactly 100 simulated seconds, not the limit check at a later tool call
 	// (the next wait timeouts fall at about 120 s)
 	const at100 = new Date(Date.UTC(2026, 0, 1) + 100_000).toISOString();
+	const events = readFileSync(join(outDir, "forum.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)) as Array<{ kind: string; at: string; limit?: string; reason?: string }>;
+	const stops = events.filter((e) => e.kind === "limit_stop");
 	assert.ok(
-		summary.refusals.some((r) => r.rule === "budget.wall_clock_sec" && r.at === at100 && r.reason.includes("run 100 s of its 100 s")),
-		`the wall-clock timer stopped the trial: ${JSON.stringify(summary.refusals)}`,
+		stops.length === 1 && stops[0]!.limit === "limits.wall_clock_sec" && stops[0]!.at === at100 && stops[0]!.reason!.includes("run 100 s of its 100 s"),
+		`the wall-clock timer stopped the trial: ${JSON.stringify(stops)}`,
 	);
 	// waits started near 0 s time out at about 30, 60 and 90 s; the clock stops the trial at 100 s
-	assert.ok(timeouts.authority! >= 2 && timeouts.w1! >= 2, `waits timed out on the simulated clock: ${JSON.stringify(timeouts)}`);
+	assert.ok(timeouts.manager! >= 2 && timeouts.m1! >= 2, `waits timed out on the simulated clock: ${JSON.stringify(timeouts)}`);
 	assert.ok(Date.now() - t0 < 15_000, "no real 30 s or 100 s timer was waited for");
 	assert.equal(s.pending, 0, "the trial leaves no timer behind");
 });
