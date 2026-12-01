@@ -1,0 +1,34 @@
+{#
+decorum-template: brief.md.j2
+Rendered for: a member's prompt when one of its tasks starts (04 section 2.2); delivered as a prompt, not as a
+digest line. Sent to the task's owner only.
+@var task: {id: string, title: string, goal: string, instructions: string, files: list[string], labels: list[string], depends_on: list[{id: string, title: string, state: string, summary: string|null}]} -- The task that starts. depends_on lists its dependencies with their state and, when closed, their close summary.
+@var thread: {id: string, type: string}|null -- The task's thread, or null when it has none.
+@var collaborators: list[string] -- The task's collaborators' names; may be empty.
+@var manager: string -- The manager's name, as the author of the instructions.
+-#}
+[brief] Task {{ task.id }}: {{ task.title }}
+
+You own this task.{% if thread %} Its thread is {{ thread.id }} ({{ thread.type }}).{% endif %}{% if collaborators | length %} Collaborators: {{ collaborators | join(", ") }}.{% endif %}
+
+
+Goal: {{ task.goal }}
+{% if task.files | length %}
+Files: {{ task.files | join(", ") }}
+{% endif %}
+{% if task.labels | length %}
+Labels: {{ task.labels | join(", ") }}
+{% endif %}
+{% if task.depends_on | length %}
+Depends on:
+{% for d in task.depends_on %}
+- {{ d.id }} "{{ d.title }}" ({{ d.state }}){% if d.summary %}: {{ d.summary }}{% endif %}
+
+{% endfor %}
+{% endif %}
+
+Instructions from {{ manager }}:
+
+{{ task.instructions }}
+
+When the work is done and verified, close the task with close_task({{ task.id }}, summary, evidence).

@@ -1,0 +1,8 @@
+{#
+decorum-template: manager_sent_back.md.j2
+Rendered for: the re-prompt to the manager when trial.end is refused (H-2); replaces today's "[rulebook] <reason>".
+@var reason: string -- The refusal, as rendered by refusal.md.j2 (it names the rule).
+-#}
+[rulebook] You ended your turn, but the trial did not end.
+{{ reason }}
+Deal with what it names, then end your turn again.
