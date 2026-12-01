@@ -190,7 +190,9 @@ function renderRail() {
     card.append(head);
     const meta = el("div", "run-meta");
     const st = el("span", `st ${r.status === "running" ? "running" : r.status === "stopped" ? "stopped" : "finished"}`, r.status === "running" ? "running" : r.status === "stopped" ? "stopped" : "finished");
-    meta.append(st, el("span", "", [r.name ? defaultLabel(r) : r.job, r.version || "", r.cost_usd ? money(r.cost_usd) : ""].filter(Boolean).join(" · ")));
+    // the version of a run from M3 on; a forum or single run from before it names its rulebook (Q-M5-7 item 1)
+    const setup = r.version || (!EVOMAS_MODES.includes(r.mode) && r.rulebook) || "";
+    meta.append(st, el("span", "", [r.name ? defaultLabel(r) : r.job, setup, r.cost_usd ? money(r.cost_usd) : ""].filter(Boolean).join(" · ")));
     card.append(meta, runBar(r, false), el("div", "run-counts", runCounts(r)));
     if (open) {
       const list = el("div", "run-trials");
