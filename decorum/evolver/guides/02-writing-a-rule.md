@@ -203,14 +203,12 @@ node --test --test-skip-pattern "scripted trial" decorum/versions/v001-example/r
 ```
 
 ```sh
-# pending: M4 (scripted trials of the forum-v2 kernel, W4.18 integration)
 node --test decorum/versions/v001-example/rules/task.verify.test.ts
 ```
 
 **Step 7. Run the gate** until it exits 0 (guide 04):
 
 ```sh
-# pending: W6.3 (gate steps 4 to 11 are completed with M4/M6a)
 decorum/evolver/check.sh decorum/versions/v001-example --workspace --out ../out/check
 ```
 

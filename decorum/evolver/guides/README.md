@@ -113,7 +113,6 @@ decorum/evolver/check.sh <version-dir> --workspace --out <dir>
 ```
 
 ```sh
-# pending: W6.3 (gate steps 4 to 11 are completed with M4/M6a; until then the gate records them as not implemented)
 decorum/evolver/check.sh decorum/versions/v001-example --workspace --out ../out/check
 ```
 

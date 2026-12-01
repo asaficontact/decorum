@@ -38,12 +38,11 @@ node decorum/kernel/src/main.ts rulebook check --version-dir decorum/versions/v0
 node decorum/kernel/src/main.ts hash version decorum/versions/v001-example
 ```
 
-`new_version.sh` needs `kernel.lock`; until the kernel is locked (tag `phase1-m6a`) it exits 2 with
-`kernel.lock missing`. The full gate, as the Evolver's host runs it (results go to
-`decorum/evolver/results/<version>/check-result.json`):
+`new_version.sh` writes the locked kernel hash, read from `kernel.lock` (written by `lock_kernel.sh` at tag
+`phase1-m6a`); without the lock it exits 2 with `kernel.lock missing`. The full gate, as the Evolver's host runs
+it (results go to `decorum/evolver/results/<version>/check-result.json`):
 
 ```sh
-# pending: W6.3 (gate steps 4 to 11 are completed with M4/M6a) and the kernel lock (W6.1)
 decorum/evolver/check.sh decorum/versions/v000-base
 decorum/evolver/check.sh decorum/versions/v000-base --out "$(mktemp -d)/check" --workspace
 ```
@@ -263,10 +262,8 @@ python3 decorum/evolver/loop/make_splits.py --seed "<seed string>" --dataset-rev
 
 Parts not finished when the draft was written, each marked in the text where a command depends on it:
 
-- Gate steps 4 (rule source checks) and 6 to 11 record `not_implemented` until M4 and W6.3 complete them, so
-  `check.sh` exits 1 on every version until then.
-- `kernel.lock` does not exist before the lock of `phase1-m6a`; `new_version.sh` exits 2 until then (the
-  documentation test uses a stand-in lock in its throw-away tree).
-- Scripted trials of rule tests (`runScriptedTrial`) run on the forum-v2 kernel of M4; until it is integrated a
-  rule test's scripted trial fails.
-- `evaluate.sh`, `collect.py` and `loop/` arrive with the Evolver team's merge.
+- `evaluate.sh`, `collect.py` and `loop/` arrive with the Evolver team's merge; the commands that use them are
+  marked `# pending:`.
+
+The gate (every step of `check.sh`), the forum-v2 kernel behind the scripted trials of rule tests, and the kernel
+lock (`kernel.lock`, tag `phase1-m6a`) are finished; their commands run in the documentation test.
