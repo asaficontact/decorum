@@ -9,7 +9,7 @@
             --manager-model X --manager-thinking T [--member-model Y --member-thinking U] [--dataset REF]
             [--override section.key=value]... --out FILE
         write the job config's `decorum` member (layouts.md 9.3) to FILE: the version, both content hashes (computed
-        with the kernel's hash.ts, so node must be on PATH or DECORUM_NODE set), the mode, rule mode, overrides,
+        with `node decorum/kernel/src/main.ts hash`, so node must be on PATH or DECORUM_NODE set), the mode, rule mode, overrides,
         dataset, tasks and the run environment. Exit 2 on any error.
     python3 base_forum/scripts/job_record.py add <job folder> <record file>
         add the record as the top-level member `decorum` of <job folder>/config.json (Pier's job config), keeping
@@ -84,13 +84,13 @@ def resolve_version(value: str, versions_dir: Path = VERSIONS_DIR) -> tuple[str,
 
 
 def node_hash(args: list[str], decorum_dir: Path = DECORUM_DIR) -> str:
-    """One `hash` command (cli.md section 4) through the kernel's hash.ts."""
+    """One `main.ts hash` command (cli.md section 4)."""
     node = os.environ.get("DECORUM_NODE") or shutil.which("node")
     if not node:
         raise RecordError("node is not on PATH (or set DECORUM_NODE): the job record hashes the kernel and the version "
-                          "with decorum/kernel/src/hash.ts")
-    p = subprocess.run([node, str(decorum_dir / "kernel" / "src" / "hash.ts"), *args], capture_output=True, text=True,
-                       timeout=120)
+                          "with `node decorum/kernel/src/main.ts hash`")
+    p = subprocess.run([node, str(decorum_dir / "kernel" / "src" / "main.ts"), "hash", *args], capture_output=True,
+                       text=True, timeout=120)
     sha = p.stdout.strip()
     if p.returncode != 0 or not re.fullmatch(r"[0-9a-f]{64}", sha):
         raise RecordError(f"hash {' '.join(args)} failed (exit {p.returncode}): {(p.stderr or p.stdout).strip()}")

@@ -29,9 +29,8 @@ LOCK="$ROOT/decorum/evolver/kernel.lock"
 usage_error() { echo "new_version.sh: $1" >&2; echo "$USAGE" >&2; exit 1; }
 fail() { echo "new_version.sh: $1" >&2; exit 2; }
 
-# The one place this script invokes the kernel CLI (cli.md section 4). Until main.ts wires its `hash` subcommand,
-# hash.ts is run directly; at that point this becomes: node "$ROOT/decorum/kernel/src/main.ts" hash "$@".
-kernel_hash() { node "$ROOT/decorum/kernel/src/hash.ts" "$@"; }
+# The one place this script invokes the kernel CLI (cli.md section 4). main.ts loads no npm package for `hash`.
+kernel_hash() { node "$ROOT/decorum/kernel/src/main.ts" hash "$@"; }
 
 # ---- Arguments (cli.md 1.2: any order; a value flag takes the next argument; --flag=value is not accepted) ----
 POSITIONAL=()

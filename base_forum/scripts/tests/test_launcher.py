@@ -281,7 +281,7 @@ def job_config_schema() -> dict:
 
 
 def node_hash(*args: str) -> str:
-    return subprocess.run(["node", str(ROOT / "decorum/kernel/src/hash.ts"), *args], capture_output=True, text=True,
+    return subprocess.run(["node", str(ROOT / "decorum/kernel/src/main.ts"), "hash", *args], capture_output=True, text=True,
                           check=True).stdout.strip()
 
 

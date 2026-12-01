@@ -54,7 +54,7 @@
 #
 # The job's config.json (Pier's) gains the member `decorum` (B-6, contracts/layouts.md section 9.3): the version, its
 # folder, both content hashes, the mode, rule mode, overrides, dataset, tasks and the run environment. It is built
-# before Pier starts (a real launch needs node on PATH, or DECORUM_NODE, for the kernel's hash.ts) and added to
+# before Pier starts (a real launch needs node on PATH, or DECORUM_NODE, for the kernel's `main.ts hash`) and added to
 # config.json when Pier exits.
 #
 # The launcher contract (settings, messages, exit codes) is decorum/evolver/contracts/cli.md section 7: this script
