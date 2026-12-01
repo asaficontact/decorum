@@ -630,3 +630,21 @@ def test_q_e4_3_removal_never_chmods_through_a_link_swapped_in(tmp_path, monkeyp
         workspace.remove_path(tree)
     monkeypatch.undo()
     assert stat.S_IMODE(victim.stat().st_mode) == 0o644
+
+
+
+def test_q_e4_3_the_kernel_package_mount_point_is_empty_and_no_candidate_may_touch_it(built):
+    """The container mounts the kernel's packages read-only at repo/decorum/kernel/node_modules; on the host the
+    mount point is an empty folder in both the workspace and the baseline, so it is no change, and anything written
+    under it is a change outside the child."""
+    ws, _ = built
+    mount = ws.repo / "decorum" / "kernel" / "node_modules"
+    assert mount.is_dir() and not any(mount.iterdir())
+    assert (ws.baseline_dir / "decorum" / "kernel" / "node_modules").is_dir()
+    before = workspace.evidence_digest(ws)
+    assert workspace.diff_guard(ws, before) == []
+    os.chmod(mount, 0o755)
+    (mount / "yaml").mkdir()
+    (mount / "yaml" / "index.js").write_text("module.exports = 'planted';\n")
+    files = {f["file"] for f in workspace.diff_guard(ws, before) if f["code"] == "outside_child"}
+    assert "repo/decorum/kernel/node_modules/yaml" in files

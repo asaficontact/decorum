@@ -307,7 +307,13 @@ def _tag(ws: Workspace) -> str:
 def container_command(cfg: dict, ws: Workspace, inner: list[str], *, env_file: Path, node_modules: Path,
                       network: str, egress_ip: str | None) -> list[str]:
     """`docker run` of the session (EA-48): the workspace read-only at /work, read-write over it only the child
-    folder, out/, tmp/ and home/; the kernel's node_modules read-only at /deps/node_modules; nothing else of the host.
+    folder, out/ and home/, and tmp/ (TMPDIR) an in-memory folder owned by the session's uid (the gate copies the
+    read-only kernel there and makes the copies writable, which a bind-mounted host folder does not allow under
+    `--cap-drop ALL`); the kernel's node_modules read-only at /deps/node_modules (DECORUM_NODE_MODULES)
+    and at repo/decorum/kernel/node_modules (so `node --test` and `main.ts` work from repo/); nothing else of the
+    host. At `host_user` there is no read-only mount: the kernel package folder stays empty (a link to the real one
+    would let the session write into the operator's packages), and only `check.sh` finds the packages, through
+    DECORUM_NODE_MODULES.
     With `egress_ip` the model API host name resolves to the egress forwarder on an internal network. The CLI is
     started through `env -i` with the allow-listed names only, so neither the image's own `ENV` nor Docker's
     `HOSTNAME` reaches the session."""
@@ -317,8 +323,10 @@ def container_command(cfg: dict, ws: Workspace, inner: list[str], *, env_file: P
             "--env-file", str(env_file), "-w", WORK,
             "-v", f"{ws.path}:{WORK}:ro",
             "-v", f"{ws.child_dir}:{child}:rw",
-            "-v", f"{ws.out}:{WORK}/out:rw", "-v", f"{ws.tmp}:{WORK}/tmp:rw", "-v", f"{ws.home}:{WORK}/home:rw",
-            "-v", f"{node_modules}:{DEPS}:ro"]
+            "-v", f"{ws.out}:{WORK}/out:rw", "-v", f"{ws.home}:{WORK}/home:rw",
+            "--tmpfs", f"{WORK}/tmp:rw,nosuid,nodev,size=1g,uid={os.getuid()},gid={os.getgid()},mode=0700",
+            "-v", f"{node_modules}:{DEPS}:ro",
+            "-v", f"{node_modules}:{WORK}/repo/{workspace.KERNEL_PACKAGES}:ro"]
     if egress_ip is not None:
         argv += ["--add-host", f"{_api_host(cfg)}:{egress_ip}"]
     keep = " ".join(f'{name}="${name}"' for name in allow_list(cfg))

@@ -51,6 +51,7 @@ LOCKED_EXPORTS = (
 )
 GUIDE_EXPORTS = ("decorum/evolver/guides", "decorum/evolver/reference")
 KERNEL_LOCK = "decorum/evolver/kernel.lock"
+KERNEL_PACKAGES = "decorum/kernel/node_modules"  # never part of a candidate; a container mount point (EA-48)
 VERSIONS = "decorum/versions"
 BASE_VERSION = "v000-base"
 
@@ -265,7 +266,10 @@ def create(src: Sources, cid: str, *, parent_name: str, parent_dir: Path, base_d
         new_version(parent_name, child_name, versions, repo)
         if not (versions / child_name / "manifest.json").is_file():
             raise WorkspaceError(f"new_version.sh did not create {VERSIONS}/{child_name}")
-        # 5. Its own repository with exactly one commit of everything in it, and the host's copy of that tree.
+        # 5. Its own repository with exactly one commit of everything in it, and the host's copy of that tree. The
+        #    empty kernel package folder is where the container mounts the kernel's packages read-only (EA-48), so
+        #    `node` finds them from repo/ as in a checkout; empty in both trees, it is no change for the guard.
+        (repo / KERNEL_PACKAGES).mkdir()
         _copy_tree(repo, baseline_dir)
         baseline = _commit_everything(repo)
         ws = Workspace(path=path, run_id=src.run_id, cid=cid, child=child_name, parent=parent_name,

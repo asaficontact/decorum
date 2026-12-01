@@ -42,8 +42,9 @@ def test_q_e4_9_mounts_only_the_workspace_with_four_writable_folders(ws, tmp_pat
     child = f"/work/repo/decorum/versions/{ws.child}"
     assert sorted(_mounts(argv)) == sorted([
         (str(ws.path), "/work", "ro"), (str(ws.child_dir), child, "rw"), (str(ws.out), "/work/out", "rw"),
-        (str(ws.tmp), "/work/tmp", "rw"), (str(ws.home), "/work/home", "rw"),
-        (str(node_modules), "/deps/node_modules", "ro")])
+        (str(ws.home), "/work/home", "rw"),
+        (str(node_modules), "/deps/node_modules", "ro"),
+        (str(node_modules), "/work/repo/decorum/kernel/node_modules", "ro")])  # node and main.ts work from repo/
     for src, _, mode in _mounts(argv):  # evidence/ and repo/ outside the child stay under the read-only /work
         if mode == "rw":
             assert Path(src) in ws.writable
@@ -57,7 +58,9 @@ def test_q_e4_9_mounts_only_the_workspace_with_four_writable_folders(ws, tmp_pat
     assert _flag(argv, "--security-opt") == "no-new-privileges"
     assert _flag(argv, "-w") == "/work" and _flag(argv, "--env-file") == str(env_file)
     assert (_flag(argv, "--pids-limit"), _flag(argv, "--memory"), _flag(argv, "--memory-swap")) == ("512", "4g", "4g")
-    assert _flag(argv, "--tmpfs").startswith("/tmp:")  # in-memory, inside the container: never a host folder
+    tmpfs = {t.split(":")[0]: t for t in (argv[i + 1] for i, a in enumerate(argv) if a == "--tmpfs")}
+    assert set(tmpfs) == {"/work/tmp", "/tmp"}  # in-memory, inside the container: never a host folder
+    assert f"uid={os.getuid()},gid={os.getgid()},mode=0700" in tmpfs["/work/tmp"]  # TMPDIR is the session uid's
     image_at = argv.index("decorum-proposer:test")
     assert argv[image_at + 1:image_at + 3] == ["/bin/sh", "-c"] and argv[image_at + 4:] == ["sh", *inner]
     script = argv[image_at + 3]  # exec env -i NAME="$NAME"... "$@": the allow-list, nothing of the image's ENV
