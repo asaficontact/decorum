@@ -262,7 +262,7 @@ def create(src: Sources, cid: str, *, parent_name: str, parent_dir: Path, base_d
         if parent_name != BASE_VERSION:
             _copy_tree(base_dir, versions / BASE_VERSION)
         parent_sha256 = hashes.hash_version(versions / parent_name)
-        # 4. The child, made by the exported new_version.sh (02 section 6.1).
+        # 4. The child, made by the exported new_version.sh (02 section 6.1; `backend.ScriptCommands.new_version`).
         new_version(parent_name, child_name, versions, repo)
         if not (versions / child_name / "manifest.json").is_file():
             raise WorkspaceError(f"new_version.sh did not create {VERSIONS}/{child_name}")
@@ -608,8 +608,10 @@ def file_hook_requests(collected: Path, main_checkout: Path, date: str) -> list[
 
 
 def workspace_gate_argv(ws: Workspace) -> list[str]:
-    """The proposer's own gate run (02 section 6.2, EA-54; contracts/cli.md section 8.2), from the workspace root.
-    Its environment is the session's (`proposer.build_env`): `TMPDIR` is the workspace's `tmp/`."""
+    """The proposer's own gate run (02 section 6.2, EA-54; contracts/cli.md section 3.4), from the workspace root.
+    Its environment is the session's (`proposer.build_env`): `TMPDIR` is the workspace's `tmp/`, `DECORUM_NODE_MODULES`
+    the main checkout's packages. The host runs the same command with `backend.ScriptCommands.check(...,
+    workspace=True)`; the run that decides is the host's full gate on its own copy (G0.6)."""
     return ["repo/decorum/evolver/check.sh", f"repo/{VERSIONS}/{ws.child}", "--out", "out/check", "--workspace"]
 
 
