@@ -1,0 +1,33 @@
+{
+	"repo": "/app",
+	"member_model": "anthropic/claude-sonnet-4-5",
+	"commit_policy": "commit",
+	"thread_types": [
+		{
+			"name": "general"
+		},
+		{
+			"name": "work"
+		}
+	],
+	"role_cards": [
+		{
+			"name": "implementer",
+			"when_to_use": "The change is code to write or fix."
+		},
+		{
+			"name": "investigator",
+			"when_to_use": "The cause of a problem is unknown and has to be found before anyone edits."
+		},
+		{
+			"name": "reviewer",
+			"when_to_use": "A finished change should be read by someone who did not write it."
+		},
+		{
+			"name": "tester",
+			"when_to_use": "The change needs new tests, or existing tests must be run and read carefully."
+		}
+	],
+	"playbook": "# How you run a task\n\n(fixture playbook text)",
+	"reference_guide": "# Reference guide\n\n(fixture reference guide text)"
+}

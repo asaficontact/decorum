@@ -1,0 +1,308 @@
+{
+	"rulebook_name": "base-1",
+	"forum_rules": [
+		{
+			"key": "manager.edits",
+			"value": "false",
+			"enforcement": "prevented",
+			"sentence": "Editing: the manager does not write or edit files; it assigns every change to a member."
+		},
+		{
+			"key": "workspace",
+			"value": "shared",
+			"enforcement": "kernel",
+			"sentence": "Workspace: every agent works in the one shared checkout of the task."
+		},
+		{
+			"key": "team.min",
+			"value": "3",
+			"enforcement": "prevented",
+			"sentence": "Team size: the trial ends only after 3 members have been started."
+		},
+		{
+			"key": "team.max",
+			"value": "6",
+			"enforcement": "prevented",
+			"sentence": "Team size: no more than 6 members are started in the trial."
+		},
+		{
+			"key": "team.max_live",
+			"value": "4",
+			"enforcement": "prevented",
+			"sentence": "Live members: no more than 4 members work on tasks at the same time."
+		},
+		{
+			"key": "team.spawn",
+			"value": "on_assign",
+			"enforcement": "kernel",
+			"sentence": "Starting members: a member starts when its first task starts."
+		},
+		{
+			"key": "plan.amend",
+			"value": "manager",
+			"enforcement": "prevented",
+			"sentence": "Plan changes: the manager changes the plan; a member's change is refused."
+		},
+		{
+			"key": "task.assign",
+			"value": "manager",
+			"enforcement": "prevented",
+			"sentence": "Assignment: the manager assigns every task; members do not claim tasks."
+		},
+		{
+			"key": "task.start",
+			"value": "any",
+			"enforcement": "prevented",
+			"sentence": "Starting: a task starts as soon as its owner is free."
+		},
+		{
+			"key": "task.close",
+			"value": "self",
+			"enforcement": "prevented",
+			"sentence": "Closing: an owner closes its own task with a summary."
+		},
+		{
+			"key": "task.files",
+			"value": "none",
+			"enforcement": "prevented",
+			"sentence": "Files: a member may write and edit any file."
+		},
+		{
+			"key": "thread.create",
+			"value": "manager",
+			"enforcement": "prevented",
+			"sentence": "Threads: the manager opens threads; a member's request to open one is refused."
+		},
+		{
+			"key": "thread.read",
+			"value": "all",
+			"enforcement": "prevented",
+			"sentence": "Reading: anyone may read these threads."
+		},
+		{
+			"key": "thread.post",
+			"value": "all",
+			"enforcement": "prevented",
+			"sentence": "Posting: anyone may post in these threads."
+		},
+		{
+			"key": "member.idle",
+			"value": "quiet",
+			"enforcement": "detected",
+			"sentence": "Idle members: the kernel reminds a member whose turn ends with its task open; nobody else is told."
+		},
+		{
+			"key": "member.idle_turns",
+			"value": "3",
+			"enforcement": "kernel",
+			"sentence": "Idle turns: when a member ends 3 turns in a row with its task in progress, the kernel marks the task stalled, tells the manager and frees the member."
+		},
+		{
+			"key": "request.timeout_sec",
+			"value": "600",
+			"enforcement": "kernel",
+			"sentence": "Requests: a request the manager has not answered within 600 seconds expires."
+		},
+		{
+			"key": "trial.end",
+			"value": "manager",
+			"enforcement": "prevented",
+			"sentence": "Ending: the manager decides when the trial ends."
+		},
+		{
+			"key": "role.tools",
+			"value": "enforce",
+			"enforcement": "prevented",
+			"sentence": "Roles: a member whose role card says no_edit does not write or edit files."
+		}
+	],
+	"thread_types": [
+		{
+			"name": "general",
+			"description": "Whole-team channel for questions, notices and requests. Opened at the start; everyone is in it.",
+			"rules": [
+				{
+					"key": "auto_open",
+					"value": "true",
+					"enforcement": "kernel",
+					"sentence": "Opening: the kernel opens one thread of this type at the start, owned by the manager."
+				},
+				{
+					"key": "auto_join",
+					"value": "true",
+					"enforcement": "kernel",
+					"sentence": "Members: every member joins the open threads of this type when it starts."
+				},
+				{
+					"key": "thread.join",
+					"value": "open",
+					"enforcement": "prevented",
+					"sentence": "Joining: anyone may join a thread of this type."
+				},
+				{
+					"key": "thread.notify",
+					"value": "mentions",
+					"enforcement": "prevented",
+					"sentence": "Notices: a post in a thread of this type reaches only the agents it mentions; @all mentions every participant."
+				},
+				{
+					"key": "thread.tools",
+					"value": "inherit",
+					"enforcement": "prevented",
+					"sentence": "Tools: a member working on a task of this thread type uses every tool its role allows."
+				},
+				{
+					"key": "thread.max_members",
+					"value": "null",
+					"enforcement": "prevented",
+					"sentence": "Thread size: a thread of this type takes any number of participants."
+				}
+			]
+		},
+		{
+			"name": "work",
+			"description": "Discussion of one or more tasks between their owners and the manager.",
+			"rules": [
+				{
+					"key": "auto_open",
+					"value": "false",
+					"enforcement": "kernel",
+					"sentence": "Opening: threads of this type are opened with open_thread or in the plan."
+				},
+				{
+					"key": "auto_join",
+					"value": "false",
+					"enforcement": "kernel",
+					"sentence": "Members: no one is added to threads of this type automatically."
+				},
+				{
+					"key": "thread.join",
+					"value": "assigned",
+					"enforcement": "prevented",
+					"sentence": "Joining: an agent joins a thread of this type only by being assigned one of its tasks."
+				},
+				{
+					"key": "thread.notify",
+					"value": "all",
+					"enforcement": "prevented",
+					"sentence": "Notices: a post in a thread of this type reaches every participant."
+				},
+				{
+					"key": "thread.tools",
+					"value": "inherit",
+					"enforcement": "prevented",
+					"sentence": "Tools: a member working on a task of this thread type uses every tool its role allows."
+				},
+				{
+					"key": "thread.max_members",
+					"value": "null",
+					"enforcement": "prevented",
+					"sentence": "Thread size: a thread of this type takes any number of participants."
+				}
+			]
+		}
+	],
+	"tools": [
+		{
+			"name": "post",
+			"args": "thread, text, kind?",
+			"who": "all",
+			"line": "Write a post in a thread; kind is note (the default), question, answer, objection, approval or decision."
+		},
+		{
+			"name": "read_thread",
+			"args": "thread",
+			"who": "all",
+			"line": "Show a thread's header (id, title, type, status, owner, participants, tasks, goal) and every post."
+		},
+		{
+			"name": "list_threads",
+			"args": "",
+			"who": "all",
+			"line": "One line per thread: id, title, type, status, owner, participants, posts, and posts you have not been sent; then the member status line."
+		},
+		{
+			"name": "list_tasks",
+			"args": "",
+			"who": "all",
+			"line": "One line per task: id, title, state, owner, collaborators, open dependencies, thread; then the pending requests that involve you."
+		},
+		{
+			"name": "open_thread",
+			"args": "type, title, goal, tasks?",
+			"who": "all",
+			"line": "Open a thread of one of the rulebook's thread types, linked to the given tasks; you own it."
+		},
+		{
+			"name": "join_thread",
+			"args": "thread",
+			"who": "all",
+			"line": "Become a participant of a thread."
+		},
+		{
+			"name": "wait",
+			"args": "timeout_sec",
+			"who": "all",
+			"line": "Wait for messages for you (10 to 1800 seconds, default 600); returns the messages, or the timeout with the member status line."
+		},
+		{
+			"name": "close_task",
+			"args": "task, summary, evidence?",
+			"who": "all",
+			"line": "Close a task with a summary and, optionally, evidence: the commands run to check the work and what they printed."
+		},
+		{
+			"name": "submit_plan",
+			"args": "tasks, team, threads?",
+			"who": "manager",
+			"line": "Submit the plan, once: tasks (ids K1, K2, ... in list order), team entries and threads; all of it is accepted or none, with every refusal listed."
+		},
+		{
+			"name": "amend_plan",
+			"args": "add_tasks, update_tasks, cancel_tasks, add_members",
+			"who": "manager",
+			"line": "Change the plan; each change is decided on its own and the result lists each outcome."
+		},
+		{
+			"name": "assign_task",
+			"args": "task, owner, collaborators?, instructions?",
+			"who": "manager",
+			"line": "Set the owner of a pending, stalled or in-progress task, with collaborators or new instructions."
+		},
+		{
+			"name": "reopen_task",
+			"args": "task, reason",
+			"who": "manager",
+			"line": "Send a task back to pending with its owner, who is told the reason."
+		},
+		{
+			"name": "close_thread",
+			"args": "thread, summary",
+			"who": "manager",
+			"line": "Close a thread with a summary; its tasks stay as they are."
+		},
+		{
+			"name": "decide",
+			"args": "request, decision, note?",
+			"who": "manager",
+			"line": "Approve or reject a pending request; on approval the action happens as requested, unless a rule now refuses it."
+		},
+		{
+			"name": "claim_task",
+			"args": "task",
+			"who": "member",
+			"line": "Take a pending task that has no owner."
+		},
+		{
+			"name": "propose_task",
+			"args": "title, goal, depends_on, files",
+			"who": "member",
+			"line": "Add a task to the plan, with no owner."
+		}
+	],
+	"limits_of_enforcement": [
+		"After each shell command the kernel compares git status from before and after it, so a rule may learn which files changed and send notices; it cannot undo the change."
+	],
+	"limits": "The trial stops when it has spent $10 on model calls or run for 9000 seconds, whichever comes first.",
+	"norms": ""
+}
