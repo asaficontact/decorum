@@ -5,7 +5,8 @@
 //   3. the happens-before pairs (HAPPENS_BEFORE below) are the same, i.e. every pair that holds in one holds in the other;
 //
 // and, beside the trace, the summary, the agents' views (system-prompt hashes and delivered messages) and the final
-// tree's file list are equal. Fields listed as additive for a comparison are dropped from both sides first.
+// tree's file list are equal. Fields listed as additive for a comparison (the caller's `ignore`, and each mode's
+// ADDITIVE_SUMMARY_FIELDS) are dropped from both sides first.
 // Objects are compared with sorted keys: a refactor that writes the same fields in another order changes nothing.
 
 import type { CallView, ForumView, Golden, TraceEntry } from "./normalise.ts";
@@ -33,6 +34,17 @@ export function canonical(v: unknown): string {
 	}
 	return JSON.stringify(v);
 }
+
+/**
+ * Fields added to a mode's summary.json after its goldens were pinned, ignored for that mode in every comparison
+ * (test plan section 2: "fields listed as additive"; Q-M4-23). TR-7 (W4.19 part 2): the comparison modes'
+ * summary.json gains `valid`, `validity` and `infra_reason`; their values are checked by test/trace.test.ts.
+ */
+export const ADDITIVE_SUMMARY_FIELDS: Readonly<Record<string, readonly string[]>> = {
+	single: ["valid", "validity", "infra_reason"],
+	vote: ["valid", "validity", "infra_reason"],
+	"peer-review": ["valid", "validity", "infra_reason"],
+};
 
 function without(v: unknown, path: string[]): unknown {
 	if (!path.length) return v;
@@ -218,7 +230,8 @@ export function compare(golden: Golden, actual: Golden, opts: CompareOptions = {
 	if (lost.length || gained.length) diffs.push(`trace: happens-before pairs differ${lost.length ? `; no longer holds: ${lost.slice(0, 3).join("; ")}` : ""}${gained.length ? `; newly holds: ${gained.slice(0, 3).join("; ")}` : ""}`);
 
 	// beside the trace
-	const sd = firstDiff(withoutAll(golden.summary, opts.ignore?.summary), withoutAll(actual.summary, opts.ignore?.summary));
+	const summaryIgnore = [...(opts.ignore?.summary ?? []), ...(ADDITIVE_SUMMARY_FIELDS[golden.mode] ?? [])];
+	const sd = firstDiff(withoutAll(golden.summary, summaryIgnore), withoutAll(actual.summary, summaryIgnore));
 	if (sd) diffs.push(`summary: ${sd}`);
 	for (const agent of opts.skipViews ? [] : [...new Set([...Object.keys(golden.views), ...Object.keys(actual.views)])].sort()) {
 		const d = firstDiff(golden.views[agent] as CallView[] | ForumView | undefined, actual.views[agent] as CallView[] | ForumView | undefined, agent);
