@@ -31,7 +31,7 @@ const rule: RuleFactory<boolean> = ({ allow, refuse, notify }) => {
 					probe("Date", () => typeof g.Date),
 					probe("eval", () => typeof g.eval),
 					probe("Function", () => typeof g.Function),
-					probe("Math.random", () => typeof Math.random),
+					probe("Math.random", () => typeof (Math as any)["random"]), // `Math.random` is refused at load (R-10)
 					probe("console", () => typeof g.console),
 					probe("WebAssembly", () => typeof g.WebAssembly),
 					probe("Intl", () => typeof g.Intl),

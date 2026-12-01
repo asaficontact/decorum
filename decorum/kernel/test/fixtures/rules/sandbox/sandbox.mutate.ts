@@ -46,8 +46,11 @@ const rule: RuleFactory<boolean> = ({ allow, refuse, notify }) => {
 					attempt("prepareStackTrace", () => {
 						(Error as any).prepareStackTrace = () => "x";
 					}),
+					attempt("stackTraceLimit", () => {
+						(Error as any).stackTraceLimit = 10;
+					}),
 					attempt("functionPrototype", () => {
-						(Function.prototype as any).call = () => 1;
+						(Object.getPrototypeOf(() => 1) as any).call = () => 1; // Function.prototype (the name is refused at load, R-10)
 					}),
 					attempt("newGlobal", () => {
 						g.counter = (g.counter ?? 0) + 1;

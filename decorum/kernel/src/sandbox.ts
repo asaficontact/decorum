@@ -11,10 +11,15 @@
 // - The context. `vm.createContext(DONT_CONTEXTIFY, { codeGeneration: { strings: false, wasm: false },
 //   microtaskMode: "afterEvaluate" })`. The prelude (effect constructors, deep-freeze and the state view with
 //   its S-11 helpers, all built from state.ts source, plus the `__declare`/`__call`/`__describe` entry points)
-//   runs first; then every global not on ALLOWED_GLOBALS is deleted (fail closed: a global that cannot be
-//   deleted, e.g. `gc` under --expose-gc, makes the load fail), `Math.random` is deleted, every intrinsic is
-//   frozen (Function.prototype included) and the global object is made non-extensible with every binding
-//   read-only, so rule code can neither tamper with built-ins nor keep state in globals between calls.
+//   runs first; then `Error.stackTraceLimit` is set to 0 (a rule sees no stack frame, so no host path), every
+//   global not on ALLOWED_GLOBALS is deleted (fail closed: a global that cannot be deleted, e.g. `gc` under
+//   --expose-gc, makes the load fail), `Math.random` is deleted, every intrinsic a rule can reach is frozen
+//   (Function.prototype, the global object's prototype and the iterator prototypes included; a test walks
+//   everything reachable) and the global object is made non-extensible with every binding read-only. So rule
+//   code can neither tamper with built-ins nor keep state in globals. It CAN keep state in its own closure (a
+//   top-level `let` its handler updates persists from call to call). vm cannot prevent that and the spec
+//   accepts it: R-1's "keeps no state of its own between calls" binds the rule author (review and the gate's
+//   tests), and a context belongs to one rule, so such state never reaches the kernel or another rule.
 // - Calling (R-16c). The host writes `{hook, event, state, value}` as ONE JSON STRING into the context slot
 //   `__in` and runs the precompiled `__call()` script with `timeout: HANDLER_TIMEOUT_MS`. Inside, the input
 //   is parsed and deep-frozen, the handler runs, and its return value is normalised and serialised to JSON
@@ -23,14 +28,17 @@
 //   `Function`, which ignores the context's code-generation setting), and the host never calls a function or
 //   reads a property of a value a rule built: errors are classified with `util.types` and own data
 //   descriptors only.
-// - No promises (beyond the spike; R-1: handlers are synchronous). Rule code cannot create a promise: the
-//   loader rejects the keywords `async` and `await` (a small lexer skips comments, strings, template text and
-//   regular expressions), `Promise` is not on the allow-list, `Array.fromAsync` is deleted, and `import()` is
-//   rejected statically. Reason: when async hooks or promise hooks are enabled in the process (node:test
+// - No promises (R-16f; R-1: handlers are synchronous). Rule code cannot create a promise: the loader refuses
+//   the keywords `async` and `await` and every `import` (so async functions and generators, `for await`,
+//   dynamic `import()` and `import.meta`), reading the code with a tokenizer whose reading V8 confirms (see
+//   "The static checks" below); `Promise` is not on the allow-list and `Array.fromAsync` is deleted. Note that
+//   `import()` in a vm script with no `importModuleDynamically` still returns a (rejected) promise, so it must
+//   be refused statically too. Reason: when async hooks or promise hooks are enabled in the process (node:test
 //   enables them; AsyncLocalStorage on Node 22 too), a timeout that terminates a promise job inside the
 //   context leaves Node's async-hook stack corrupted and Node aborts the whole process ("async hook stack has
 //   become corrupted"), which `microtaskMode: "afterEvaluate"` alone does not prevent. With no promise there is
-//   no promise job, no unhandled rejection and no such abort.
+//   no promise job, no unhandled rejection and no such abort. The same pass refuses the identifiers R-10 lists
+//   (FORBIDDEN_IDENTIFIERS and `Math.random`), so the author gets a clear load error naming the file.
 // - Unhandled rejections (defence in depth, spike Q2). V8 tracks promise rejections per isolate, so a promise
 //   a rule rejects and drops would reach Node's default `unhandledRejection` behaviour (exit the process). The
 //   first rule context installs one process-level guard: a rejected promise from a rule's realm (recognised
@@ -222,7 +230,7 @@ export function normalizeResult(result: unknown, maxText: number): NormalizedRes
 }
 
 /** A thrown value as text, without trusting it. SELF-CONTAINED (injected). */
-export function errorText(error: unknown, maxText: number): string {
+export function thrownText(error: unknown, maxText: number): string {
 	try {
 		if (typeof error === "object" && error !== null) {
 			const e = error as { name?: unknown; message?: unknown };
@@ -243,7 +251,7 @@ function installEntrypoints(
 		readonly effects: unknown;
 		readonly stateView: (data: unknown) => unknown;
 		readonly normalize: (result: unknown) => unknown;
-		readonly errorText: (error: unknown) => string;
+		readonly thrownText: (error: unknown) => string;
 	},
 ): void {
 	const { parse, stringify } = JSON;
@@ -291,7 +299,7 @@ function installEntrypoints(
 				})
 			);
 		} catch (e) {
-			return "E" + lib.errorText(e);
+			return "E" + lib.thrownText(e);
 		}
 	});
 	lock("__call", () => {
@@ -302,7 +310,7 @@ function installEntrypoints(
 			const result = handler(lib.deepFreeze(input.event), lib.stateView(input.state), lib.deepFreeze(input.value));
 			return "R" + stringify(lib.normalize(result));
 		} catch (e) {
-			return "E" + lib.errorText(e);
+			return "E" + lib.thrownText(e);
 		}
 	});
 	lock("__describe", () => {
@@ -311,7 +319,7 @@ function installEntrypoints(
 			const s = describe(lib.deepFreeze(parse(g.__in as string)));
 			return "R" + stringify(typeof s === "string" ? s : null);
 		} catch (e) {
-			return "E" + lib.errorText(e);
+			return "E" + lib.thrownText(e);
 		}
 	});
 }
@@ -344,14 +352,14 @@ const PRELUDE = `"use strict";
 	const stateViewFromData = (${stateViewFromData});
 	const makeEffectConstructors = (${makeEffectConstructors});
 	const normalizeResult = (${normalizeResult});
-	const errorText = (${errorText});
+	const thrownText = (${thrownText});
 	const parseTime = Date.parse;
 	(${installEntrypoints})(globalThis, {
 		deepFreeze,
-		effects: makeEffectConstructors(),
+		effects: ((e) => { for (const k of Object.keys(e)) Object.freeze(e[k]); return e; })(makeEffectConstructors()),
 		stateView: (data) => stateViewFromData(data, parseTime),
 		normalize: (result) => normalizeResult(result, ${RULE_TEXT_MAX_CHARS}),
-		errorText: (error) => errorText(error, ${RULE_TEXT_MAX_CHARS}),
+		thrownText: (error) => thrownText(error, ${RULE_TEXT_MAX_CHARS}),
 	});
 })();`;
 
@@ -359,6 +367,7 @@ const LOCKDOWN = `"use strict";
 (() => {
 	const allow = new Set(${JSON.stringify([...ALLOWED_GLOBALS, ...ENTRY_POINTS])});
 	const g = globalThis;
+	Error.stackTraceLimit = 0; // a rule sees no stack frames (no host file paths), and cannot change it (Error is frozen below)
 	for (const n of Reflect.ownKeys(g)) if (typeof n !== "string" || !allow.has(n)) { try { delete g[n]; } catch {} }
 	const left = Reflect.ownKeys(g).filter((n) => typeof n !== "string" || !allow.has(n));
 	if (left.length > 0) throw new Error("globals that cannot be removed: " + left.map(String).join(", "));
@@ -376,10 +385,17 @@ const LOCKDOWN = `"use strict";
 		walk(Object.getPrototypeOf(o));
 	};
 	for (const n of Reflect.ownKeys(g)) if (n !== "globalThis" && n !== "__in") walk(g[n]);
+	walk(Object.getPrototypeOf(g));
+	// Intrinsics that no global names but syntax or a built-in method reaches: the function kinds, the
+	// iterators (array, string, map, set, regexp string, generator, iterator helper, Iterator.from's wrapper).
 	walk(Object.getPrototypeOf(() => {}));
 	walk(Object.getPrototypeOf(function* () {}));
 	walk(Object.getPrototypeOf(async () => {}));
 	walk(Object.getPrototypeOf(async function* () {}));
+	const iterators = [[].values(), ""[Symbol.iterator](), new Map().entries(), new Set().values(), "".matchAll(/x/g), (function* () {})()];
+	if (typeof Iterator === "function" && typeof Iterator.from === "function") iterators.push(Iterator.from({ next() { return { done: true, value: undefined }; } }));
+	if (typeof [].values().map === "function") iterators.push([].values().map((x) => x));
+	for (const it of iterators) walk(Object.getPrototypeOf(it));
 	for (const n of Reflect.ownKeys(g)) {
 		if (n === "__in") continue;
 		const d = Reflect.getOwnPropertyDescriptor(g, n);
@@ -517,124 +533,388 @@ function classify(error: unknown, limitMs: number): RuleFault {
 	return { code: "threw", message: truncateText(text) };
 }
 
-let stripping = false;
-/** stripTypeScriptTypes without its one ExperimentalWarning (brief risk 5; spike Q1). */
-function stripTypes(text: string): string {
+/**
+ * stripTypeScriptTypes without its one ExperimentalWarning (brief risk 5; spike Q1). Node emits an
+ * experimental warning once per process (it remembers the feature), synchronously inside the first call. So the
+ * first call, made here when the module loads, runs with `process.emitWarning` wrapped to drop that one warning,
+ * and the wrapper is removed before the call returns; every later call emits nothing. The alternatives do not
+ * work or reach further: a `process.on("warning")` listener cannot stop Node's default printing, and
+ * `--disable-warning=ExperimentalWarning` would have to be on every command line that loads a rule (the kernel,
+ * `node --test`, the CLI) and would hide other experimental warnings too.
+ */
+function stripTypesQuietly(): void {
 	const emitWarning = process.emitWarning;
-	if (!stripping) {
-		stripping = true;
-		process.emitWarning = function (this: unknown, warning: string | Error, ...rest: unknown[]) {
-			const text = typeof warning === "string" ? warning : warning.message;
-			if (text.includes("stripTypeScriptTypes")) return;
-			return (emitWarning as (...a: unknown[]) => void).call(process, warning, ...rest);
-		} as typeof process.emitWarning;
-	}
+	process.emitWarning = function (this: unknown, warning: string | Error, ...rest: unknown[]) {
+		const text = typeof warning === "string" ? warning : warning.message;
+		if (text.includes("stripTypeScriptTypes")) return;
+		return (emitWarning as (...a: unknown[]) => void).call(process, warning, ...rest);
+	} as typeof process.emitWarning;
 	try {
-		return stripTypeScriptTypes(text, { mode: "strip" });
+		stripTypeScriptTypes("", { mode: "strip" });
 	} finally {
 		process.emitWarning = emitWarning;
-		stripping = false;
+	}
+}
+stripTypesQuietly();
+
+function stripTypes(text: string): string {
+	return stripTypeScriptTypes(text, { mode: "strip" });
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The static checks (R-10, R-16f): a JavaScript tokenizer whose reading V8 confirms
+// ---------------------------------------------------------------------------------------------------------
+//
+// The checks look at the identifiers of the stripped JavaScript, so they must know exactly which characters
+// are code and which are comments, strings, template text or regular expressions. The one hard part of
+// tokenizing JavaScript is the `/`: it starts a regular expression where an operand is expected and is a
+// division after an operand, which depends on the grammar (`a++ / b` is a division, `if (x) /re/` a regular
+// expression). `tokenize` decides it from the previous significant token and a stack of open brackets (a `)`
+// remembers whether it closes an `if`/`while`/`for`/`with` head, a `}` whether it closed a block, a function
+// body or an object literal, `++`/`--` whether they are postfix). That is right for ordinary code; for code
+// where it might not be, `confirmTokens` makes V8 the judge: it compiles (never runs) a copy of the code in
+// which each `/` the tokenizer read as a division is followed by a line break and each regular expression is
+// replaced by `/#/`. Where V8 reads the same tokens the copy compiles; where V8 sees a regular expression the
+// tokenizer took for a division, the line break ends that regular expression unterminated, and where V8 sees a
+// division the tokenizer took for a regular expression, `#/` is not valid code: either way the copy is a syntax
+// error and the rule is refused. Up to the first such disagreement both read the same tokens, so V8 is in the
+// same parser state in the copy as in the original. The tokenizer also refuses outright what it does not need
+// to understand: a backslash in code (unicode escapes in identifiers, e.g. `async`), any other non-ASCII
+// character in code, and HTML-like comments (`<!--`, `-->`).
+
+/** A token of the stripped JavaScript of a rule file. Comments and white space are not tokens. */
+export interface Token {
+	readonly kind: "name" | "punct" | "number" | "string" | "template" | "regex";
+	/** The source text (a template token is one chunk: from "`" or "}" up to "${" or "`"). */
+	readonly text: string;
+	readonly start: number;
+	readonly end: number;
+	/** 1-based line. */
+	readonly line: number;
+	/** A line terminator (possibly inside a comment) separates it from the previous token. */
+	readonly newlineBefore: boolean;
+	/** A name right after `.` or `?.`: a property name, not a reference. */
+	readonly property: boolean;
+	/** An operand may follow this token, so a `/` after it starts a regular expression. */
+	readonly operandNext: boolean;
+}
+
+/** A character sequence the tokenizer refuses (fail closed); `line` is 1-based. */
+export class RuleLexError extends Error {
+	readonly line: number;
+	constructor(message: string, line: number) {
+		super(message);
+		this.name = "RuleLexError";
+		this.line = line;
 	}
 }
 
-const IDENT_START = /[A-Za-z_$\u0080-\uffff]/;
-const IDENT_PART = /[\w$\u0080-\uffff]/;
-/** After one of these tokens a `/` starts a regular expression, not a division. */
-const BEFORE_REGEX = new Set(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield"]);
+const LINE_TERMINATOR = /[\n\r\u2028\u2029]/;
+const WHITE_SPACE = /[\t\v\f \u00a0\ufeff\p{Zs}]/u;
+const NAME_START = /[A-Za-z_$]/;
+const NAME_PART = /[A-Za-z0-9_$]/;
+const DIGIT = /[0-9]/;
+const PUNCTUATORS = [">>>=", "...", "===", "!==", "**=", "<<=", ">>=", ">>>", "&&=", "||=", "??=", "=>", "==", "!=", "<=", ">=", "&&", "||", "??", "?.", "++", "--", "+=", "-=", "*=", "%=", "&=", "|=", "^=", "<<", ">>", "**", "{", "}", "(", ")", "[", "]", ";", ",", "<", ">", "+", "-", "*", "%", "&", "|", "^", "!", "~", "?", ":", "=", ".", "@", "#"];
+/** Names after which an operand is expected (a `/` starts a regular expression). */
+const OPERAND_AFTER_NAME = new Set(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await", "extends"]);
+/** Names whose `( ... )` head is followed by a statement: a `/` after the `)` starts a regular expression. */
+const CONTROL_HEADS = new Set(["if", "while", "for", "with", "catch", "switch"]);
+
+type Group =
+	| { readonly type: "paren"; readonly control: boolean; readonly fn: "statement" | "expression" | null }
+	| { readonly type: "bracket" }
+	| { readonly type: "brace"; readonly statements: boolean; readonly operandAfter: boolean }
+	| { readonly type: "substitution" };
 
 /**
- * The first occurrence of one of `names` as an identifier or keyword in JavaScript text (comments, string
- * literals, template text and regular-expression literals skipped), with its 1-based line, or null.
+ * Splits the stripped JavaScript of a rule file into tokens (comments and white space dropped). Throws
+ * RuleLexError for what it refuses: an unterminated string, template, comment or regular expression, a
+ * backslash or non-ASCII character in code, an HTML-like comment, or unbalanced brackets.
  */
-export function findKeyword(js: string, names: readonly string[]): { readonly name: string; readonly line: number } | null {
-	const wanted = new Set(names);
-	const templates: number[] = []; // brace depth at which each open template's `${` was entered
-	let depth = 0;
-	let prev: string | null = null; // the previous significant token: an identifier, a number, or a punctuator
+export function tokenize(js: string): Token[] {
+	const tokens: Token[] = [];
+	const groups: Group[] = [];
 	let i = 0;
-	const line = (at: number) => js.slice(0, at).split("\n").length;
-	const skipString = (quote: string) => {
-		i++;
-		while (i < js.length && js[i] !== quote) i += js[i] === "\\" ? 2 : 1;
-		i++;
+	let line = 1;
+	let newline = false;
+	let pendingFunction: { readonly statement: boolean; readonly depth: number } | null = null;
+	let pendingClass: { readonly statement: boolean; readonly depth: number } | null = null;
+	let lastParen: (Group & { readonly type: "paren" }) | null = null; // the group the last `)` closed
+	const fail = (message: string): never => {
+		throw new RuleLexError(message, line);
 	};
-	const skipTemplateText = () => {
-		// at the character after "`" or after the "}" closing a substitution
-		while (i < js.length) {
-			const c = js[i];
+	const prev = (): Token | null => tokens[tokens.length - 1] ?? null;
+	const top = (): Group | null => groups[groups.length - 1] ?? null;
+	/** Whether the next token starts a statement (the innermost group holds statements). */
+	const statementNext = (): boolean => {
+		const g = top();
+		if (g !== null && !(g.type === "brace" && g.statements)) return false;
+		const p = prev();
+		if (p === null) return true;
+		if (p.kind === "name") return !p.property && (p.text === "else" || p.text === "do");
+		if (p.kind !== "punct") return false;
+		return p.text === ";" || p.text === "{" || ((p.text === "}" || p.text === ")") && p.operandNext);
+	};
+	const push = (kind: Token["kind"], start: number, startLine: number, operandNext: boolean, property = false) => {
+		tokens.push({ kind, text: js.slice(start, i), start, end: i, line: startLine, newlineBefore: newline, property, operandNext });
+		newline = false;
+	};
+	/** Counts the line terminators of js[from, to) (CRLF as one) and notes a line break. */
+	const lines = (from: number, to: number) => {
+		for (let k = from; k < to; k++) {
+			const c = js[k] as string;
+			if (c === "\n" || c === "\u2028" || c === "\u2029" || (c === "\r" && js[k + 1] !== "\n")) {
+				line++;
+				newline = true;
+			}
+		}
+	};
+	/** Scans template text from i (just after "`" or the "}" closing a substitution) and pushes the chunk. */
+	const templateChunk = (start: number, startLine: number) => {
+		for (;;) {
+			if (i >= js.length) fail("an unterminated template literal");
+			const c = js[i] as string;
 			if (c === "\\") i += 2;
 			else if (c === "`") {
 				i++;
+				const nl: boolean = newline;
+				lines(start, i);
+				newline = nl;
+				push("template", start, startLine, false);
 				return;
 			} else if (c === "$" && js[i + 1] === "{") {
 				i += 2;
-				templates.push(depth);
-				depth++;
+				const nl: boolean = newline;
+				lines(start, i);
+				newline = nl;
+				push("template", start, startLine, true);
+				groups.push({ type: "substitution" });
 				return;
 			} else i++;
 		}
 	};
 	while (i < js.length) {
 		const c = js[i] as string;
-		if (c === "/" && js[i + 1] === "/") {
-			while (i < js.length && js[i] !== "\n") i++;
+		const start = i;
+		const startLine = line;
+		if (LINE_TERMINATOR.test(c)) {
+			lines(i, i + 1);
+			i++;
+		} else if (WHITE_SPACE.test(c)) {
+			i++;
+		} else if (c === "/" && js[i + 1] === "/") {
+			while (i < js.length && !LINE_TERMINATOR.test(js[i] as string)) i++;
 		} else if (c === "/" && js[i + 1] === "*") {
 			const end = js.indexOf("*/", i + 2);
-			i = end < 0 ? js.length : end + 2;
+			if (end < 0) fail("an unterminated comment");
+			i = end + 2;
+			lines(start, i);
+		} else if (c === "/") {
+			const p = prev();
+			if (p === null || p.operandNext) {
+				// A regular expression literal, scanned as V8 does: `\` escapes, `/` inside [...] does not end it.
+				i++;
+				let inClass = false;
+				for (;;) {
+					const d = js[i];
+					if (d === undefined || LINE_TERMINATOR.test(d)) fail("an unterminated regular expression");
+					if (d === "\\") {
+						i++;
+						if (js[i] === undefined || LINE_TERMINATOR.test(js[i] as string)) fail("an unterminated regular expression");
+					} else if (d === "[") inClass = true;
+					else if (d === "]") inClass = false;
+					else if (d === "/" && !inClass) {
+						i++;
+						break;
+					}
+					i++;
+				}
+				while (i < js.length && NAME_PART.test(js[i] as string)) i++;
+				push("regex", start, startLine, false);
+			} else {
+				i += js[i + 1] === "=" ? 2 : 1;
+				push("punct", start, startLine, true);
+			}
 		} else if (c === "'" || c === '"') {
-			skipString(c);
-			prev = "string";
+			i++;
+			for (;;) {
+				const d = js[i];
+				if (d === undefined || d === "\n" || d === "\r") fail("an unterminated string literal");
+				if (d === c) {
+					i++;
+					break;
+				}
+				if (d === "\\") i += js[i + 1] === "\r" && js[i + 2] === "\n" ? 3 : 2;
+				else i++;
+			}
+			const nl: boolean = newline;
+			lines(start, i); // line continuations
+			newline = nl;
+			push("string", start, startLine, false);
 		} else if (c === "`") {
 			i++;
-			skipTemplateText();
-			prev = "string";
-		} else if (c === "/" && (prev === null || BEFORE_REGEX.has(prev) || (!IDENT_PART.test(prev[prev.length - 1] as string) && prev !== ")" && prev !== "]" && prev !== "}" && prev !== "string"))) {
-			i++;
-			let inClass = false;
-			while (i < js.length && (js[i] !== "/" || inClass) && js[i] !== "\n") {
-				if (js[i] === "\\") i++;
-				else if (js[i] === "[") inClass = true;
-				else if (js[i] === "]") inClass = false;
-				i++;
-			}
-			i++;
-			while (i < js.length && IDENT_PART.test(js[i] as string)) i++;
-			prev = "string";
-		} else if (IDENT_START.test(c)) {
-			const start = i;
-			while (i < js.length && IDENT_PART.test(js[i] as string)) i++;
+			templateChunk(start, startLine);
+		} else if (NAME_START.test(c)) {
+			while (i < js.length && NAME_PART.test(js[i] as string)) i++;
+			if (js[i] === "\\") fail("a backslash in code (an escape in an identifier) is not allowed in a rule file");
+			const p = prev();
+			const property = p !== null && p.kind === "punct" && (p.text === "." || p.text === "?.");
 			const name = js.slice(start, i);
-			if (wanted.has(name)) return { name, line: line(start) };
-			prev = name;
-		} else if (/[0-9]/.test(c)) {
-			while (i < js.length && /[\w.]/.test(js[i] as string)) i++;
-			prev = "0";
-		} else if (/\s/.test(c)) {
-			i++;
-		} else {
-			if (c === "{") depth++;
-			else if (c === "}") {
-				depth--;
-				if (templates.length > 0 && templates[templates.length - 1] === depth) {
-					templates.pop();
+			if (!property && name === "function") pendingFunction = { statement: statementNext(), depth: groups.length };
+			if (!property && name === "class") pendingClass = { statement: statementNext(), depth: groups.length };
+			push("name", start, startLine, !property && OPERAND_AFTER_NAME.has(name), property);
+		} else if (DIGIT.test(c) || (c === "." && DIGIT.test(js[i + 1] ?? ""))) {
+			if (c === "0" && /[xXoObB]/.test(js[i + 1] ?? "")) {
+				i += 2;
+				while (i < js.length && /[0-9a-fA-F_]/.test(js[i] as string)) i++;
+			} else {
+				while (i < js.length && /[0-9_]/.test(js[i] as string)) i++;
+				if (js[i] === ".") {
 					i++;
-					skipTemplateText();
-					prev = "string";
-					continue;
+					while (i < js.length && /[0-9_]/.test(js[i] as string)) i++;
+				}
+				if (js[i] === "e" || js[i] === "E") {
+					i++;
+					if (js[i] === "+" || js[i] === "-") i++;
+					while (i < js.length && /[0-9_]/.test(js[i] as string)) i++;
 				}
 			}
-			prev = c;
-			i++;
+			if (js[i] === "n") i++;
+			push("number", start, startLine, false);
+		} else if (c === "\\") {
+			fail("a backslash in code (an escape in an identifier) is not allowed in a rule file");
+		} else if (c.charCodeAt(0) > 0x7f) {
+			fail(`the non-ASCII character U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")} is allowed only in comments, strings and regular expressions`);
+		} else {
+			if (js.startsWith("<!--", i) || js.startsWith("-->", i)) fail("HTML-like comments (`<!--`, `-->`) are not allowed in a rule file");
+			let p = PUNCTUATORS.find((x) => js.startsWith(x, i));
+			if (p === "?." && DIGIT.test(js[i + 2] ?? "")) p = "?"; // `a?.5:b` is a conditional
+			if (p === undefined) fail(`an unexpected character ${JSON.stringify(c)}`);
+			const before = prev();
+			i += p!.length;
+			switch (p) {
+				case "(": {
+					const fn = pendingFunction !== null && pendingFunction.depth === groups.length ? pendingFunction : null;
+					if (fn !== null) pendingFunction = null;
+					const control = fn === null && before !== null && before.kind === "name" && !before.property && CONTROL_HEADS.has(before.text);
+					groups.push({ type: "paren", control, fn: fn === null ? null : fn.statement ? "statement" : "expression" });
+					push("punct", start, startLine, true);
+					break;
+				}
+				case ")": {
+					const g = groups.pop();
+					if (g === undefined || g.type !== "paren") fail("unbalanced brackets");
+					const paren = g as Group & { readonly type: "paren" };
+					lastParen = paren;
+					push("punct", start, startLine, paren.control);
+					break;
+				}
+				case "[":
+					groups.push({ type: "bracket" });
+					push("punct", start, startLine, true);
+					break;
+				case "]": {
+					const g = groups.pop();
+					if (g === undefined || g.type !== "bracket") fail("unbalanced brackets");
+					push("punct", start, startLine, false);
+					break;
+				}
+				case "{": {
+					let g: Group;
+					const cls = pendingClass !== null && pendingClass.depth === groups.length ? pendingClass : null;
+					if (cls !== null) {
+						pendingClass = null;
+						g = { type: "brace", statements: false, operandAfter: cls.statement };
+					} else if (before !== null && before.kind === "punct" && before.text === ")" && lastParen !== null) {
+						// a statement body, a function body or a method body
+						if (lastParen.control) g = { type: "brace", statements: true, operandAfter: true };
+						else g = { type: "brace", statements: true, operandAfter: lastParen.fn === "statement" };
+					} else if (before !== null && before.kind === "punct" && before.text === "=>") {
+						g = { type: "brace", statements: true, operandAfter: true };
+					} else if (statementNext() || (before !== null && before.kind === "name" && !before.property && (before.text === "try" || before.text === "finally"))) {
+						g = { type: "brace", statements: true, operandAfter: true }; // a block
+					} else g = { type: "brace", statements: false, operandAfter: false }; // an object literal
+					groups.push(g);
+					push("punct", start, startLine, true);
+					break;
+				}
+				case "}": {
+					const g = groups.pop();
+					if (g === undefined || (g.type !== "brace" && g.type !== "substitution")) fail("unbalanced brackets");
+					if (g!.type === "substitution") {
+						templateChunk(start, startLine);
+						break;
+					}
+					push("punct", start, startLine, (g as { operandAfter: boolean }).operandAfter);
+					break;
+				}
+				case "++":
+				case "--": {
+					const postfix = before !== null && !before.operandNext && !newline;
+					push("punct", start, startLine, !postfix);
+					break;
+				}
+				default:
+					push("punct", start, startLine, true);
+			}
 		}
 	}
-	return null;
+	if (groups.length > 0) fail("unbalanced brackets");
+	return tokens;
 }
 
-const FINAL_EXPORT = /export\s+default\s+([A-Za-z_$][\w$]*)\s*;?\s*$/;
+/**
+ * The identifiers R-10 lists: the sandbox removes them from a rule's scope, and the loader refuses them so the
+ * author gets an early, clear error (`Math.random` is checked as `Math.random`; dynamic `import()` with
+ * every other `import`). As a property name (`x.Date`) or an object key (`{ Date: 1 }`) they are allowed.
+ */
+export const FORBIDDEN_IDENTIFIERS: readonly string[] = [
+	"process", "require", "fetch", "setTimeout", "setInterval", "setImmediate", "clearTimeout", "clearInterval",
+	"clearImmediate", "queueMicrotask", "eval", "Function", "Date",
+];
+
+const isName = (t: Token | undefined, text?: string): t is Token => t !== undefined && t.kind === "name" && !t.property && (text === undefined || t.text === text);
+const isPunct = (t: Token | undefined, ...texts: string[]): boolean => t !== undefined && t.kind === "punct" && texts.includes(t.text);
 
 /**
- * The static checks of R-10 and R-11 and the rewrite of R-16b. Returns the script text that evaluates to
- * `__declare(<the factory>)`. Throws RuleConfigError naming the file.
+ * Has V8 confirm the tokenizer's reading of `js[0, end)` (see the section comment). `wrap` turns a body into
+ * the script to compile. Returns null when V8 agrees, else the token where they first disagree.
+ */
+function firstDisagreement(js: string, tokens: readonly Token[], end: number, wrap: (body: string) => string): Token | null {
+	const slashes = tokens.filter((t) => t.end <= end && (t.kind === "regex" || (t.kind === "punct" && (t.text === "/" || t.text === "/="))));
+	const compiles = (n: number): boolean => {
+		const armed = new Set(slashes.slice(0, n));
+		let body = "";
+		let at = 0;
+		for (const t of tokens) {
+			if (t.end > end) break;
+			if (!armed.has(t)) continue;
+			body += js.slice(at, t.start) + (t.kind === "regex" ? "/#/" : `${t.text}\n`);
+			at = t.end;
+		}
+		body += js.slice(at, end);
+		try {
+			new Script(wrap(body));
+			return true;
+		} catch {
+			return false;
+		}
+	};
+	if (compiles(slashes.length)) return null;
+	// The first disagreement is the smallest n for which arming the first n slashes fails to compile.
+	let lo = 0;
+	let hi = slashes.length;
+	while (lo + 1 < hi) {
+		const mid = (lo + hi) >> 1;
+		if (compiles(mid)) lo = mid;
+		else hi = mid;
+	}
+	return slashes[hi - 1] ?? null;
+}
+
+/**
+ * The static checks of R-10, R-11 and R-16f and the rewrite of R-16b. Returns the script text that evaluates
+ * to `__declare(<the factory>)`. Throws RuleConfigError naming the file.
  */
 export function toDeclareScript(text: string, where: string, file: string | null): string {
 	const fail = (problem: string): never => {
@@ -659,20 +939,58 @@ export function toDeclareScript(text: string, where: string, file: string | null
 		}
 		fail(`TypeScript that cannot be stripped (R-11)${typeof code === "string" ? ` [${code}]` : ""}: ${message}`);
 	}
-	if (/^[ \t]*import(?=[\s{*"'])\s*(?![(.])/m.test(js))
-		fail("only `import type` is allowed in a rule file; a value import was found (R-10)");
-	if (/\bimport\s*\(/.test(js)) fail("dynamic import() is not allowed in a rule file (R-10)");
-	const keyword = findKeyword(js, ["async", "await"]);
-	if (keyword !== null)
-		fail(`line ${keyword.line}: \`${keyword.name}\` is not allowed in a rule file: handlers are synchronous and rule code creates no promises (R-1)`);
-	if (/\bimport\s*\.\s*meta\b/.test(js)) fail("import.meta is not allowed in a rule file (R-10)");
-	const m = FINAL_EXPORT.exec(js);
-	const before = m === null ? "" : js.slice(0, m.index);
-	if (m === null || (before.length > 0 && !/[\s;}]$/.test(before)))
+	let tokens: Token[] = [];
+	try {
+		tokens = tokenize(js);
+	} catch (e) {
+		if (e instanceof RuleLexError) fail(`line ${e.line}: ${e.message} (R-16f)`);
+		throw e;
+	}
+	// `import` in any form: a value import, a dynamic import() (a promise, even when it is refused), import.meta.
+	for (const [k, t] of tokens.entries()) {
+		if (!isName(t, "import")) continue;
+		const next = tokens[k + 1];
+		if (isPunct(next, "(")) fail(`line ${t.line}: dynamic import() is not allowed in a rule file (R-10, R-16f)`);
+		if (isPunct(next, ".")) fail(`line ${t.line}: import.meta is not allowed in a rule file (R-10)`);
+		fail(`line ${t.line}: only \`import type\` is allowed in a rule file; a value import was found (R-10)`);
+	}
+	// R-16f: no `async` and no `await` anywhere in code (async functions and generators, `for await`), even as a
+	// property name, so rule code can create no promise.
+	const keyword = tokens.find((t) => t.kind === "name" && (t.text === "async" || t.text === "await"));
+	if (keyword !== undefined)
+		fail(`line ${keyword.line}: \`${keyword.text}\` is not allowed in a rule file: handlers are synchronous and rule code creates no promises (R-1, R-16f)`);
+	// R-10: the identifiers the sandbox removes.
+	for (const [k, t] of tokens.entries()) {
+		if (!isName(t)) continue;
+		const objectKey = isPunct(tokens[k - 1], "{", ",") && isPunct(tokens[k + 1], ":");
+		const name = FORBIDDEN_IDENTIFIERS.includes(t.text) && !objectKey ? t.text : t.text === "Math" && isPunct(tokens[k + 1], ".", "?.") && tokens[k + 2]?.text === "random" ? "Math.random" : null;
+		if (name !== null) fail(`line ${t.line}: \`${name}\` is not allowed in a rule file: a rule uses only deterministic ECMAScript built-ins (R-10)`);
+	}
+	// R-10: one export, the last statement, `export default <name>;`.
+	let n = tokens.length;
+	if (isPunct(tokens[n - 1], ";")) n--;
+	const exp = tokens[n - 3];
+	const name = tokens[n - 1];
+	const before = exp === undefined ? "" : js.slice(0, exp.start);
+	if (n < 3 || !isName(exp, "export") || !isName(tokens[n - 2], "default") || !isName(name) || (before.length > 0 && !/[\s;}]$/.test(before)))
 		fail("the default export must be the file's last statement, written `export default <name>;` (R-10)");
-	if (/^[ \t]*export\b/m.test(before)) fail("a rule file has one export, the final `export default <name>;` (R-10)");
+	const other = tokens.find((t) => isName(t, "export") && t !== exp);
+	if (other !== undefined) fail(`line ${other.line}: a rule file has one export, the final \`export default <name>;\` (R-10)`);
 	// The wrapper opens on line 1 with no newline, so error line numbers match the .ts file.
-	return `__declare((function () { "use strict"; ${before}return ${m![1]};\n})())`;
+	const wrap = (body: string) => `__declare((function () { "use strict"; ${body}return ${name!.text};\n})())`;
+	const source = wrap(before);
+	const disagreement = firstDisagreement(js, tokens, exp!.start, wrap);
+	if (disagreement !== null) {
+		try {
+			new Script(source);
+		} catch {
+			return source; // plain invalid JavaScript: the loader reports the syntax error with its position
+		}
+		fail(
+			`line ${disagreement.line}: the loader cannot tell whether this \`/\` starts a regular expression or is a division (R-16f); put the regular expression or the division in parentheses`,
+		);
+	}
+	return source;
 }
 
 /**
