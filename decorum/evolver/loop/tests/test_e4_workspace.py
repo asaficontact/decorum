@@ -7,6 +7,7 @@ import json
 import os
 import stat
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -463,5 +464,105 @@ def test_q_e4_3_limits_on_what_the_host_reads_back(built, tmp_path, monkeypatch)
         (ws.out / "hook-requests" / f"r{i}.md").write_text("wanted\n")
     monkeypatch.setattr(workspace, "MAX_HOOK_REQUESTS", 3)
     assert len(workspace.collect_hook_requests(ws, tmp_path / "hooks")) == 3
-    monkeypatch.setattr(workspace, "MAX_CHILD_FILES", 5)
+    monkeypatch.setattr(workspace, "MAX_CHILD_ENTRIES", 5)
     assert workspace.snapshot(ws, tmp_path / "snap") is None  # no hash: stage 0 rejects the version
+
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Adversarial round 2: trees past PATH_MAX, unarchived entries, names, bounded diff, filters at create
+
+
+def _deep(folder: Path, depth: int) -> None:
+    fd = os.open(folder, os.O_RDONLY)
+    try:
+        for _ in range(depth):
+            os.mkdir("dd", dir_fd=fd)
+            nfd = os.open("dd", os.O_RDONLY, dir_fd=fd)
+            os.close(fd)
+            fd = nfd
+        os.close(os.open("leaf.md", os.O_WRONLY | os.O_CREAT, 0o644, dir_fd=fd))
+    finally:
+        os.close(fd)
+
+
+def test_q_e4_3_a_tree_deeper_than_path_max_is_a_finding_not_a_crash(built, tmp_path):
+    ws, _ = built
+    before = workspace.evidence_digest(ws)
+    _deep(ws.child_dir / "rules", 700)  # 2,100 characters below the child: past PATH_MAX
+    findings = workspace.diff_guard(ws, before)
+    assert any(f["code"] == "outside_child" and "deeper" in f["message"] for f in findings)
+    assert workspace.snapshot(ws, tmp_path / "snap") is None
+    assert workspace.workspace_diff(ws).startswith("# workspace.diff could not be made: TreeError")
+    workspace.remove(ws)  # an fd-based removal, however deep
+    assert not ws.path.exists()
+
+
+def test_q_e4_3_entries_a_version_folder_does_not_hold_are_findings_and_not_archived(built, tmp_path):
+    ws, _ = built
+    before = workspace.evidence_digest(ws)
+    (ws.child_dir / "notes.txt").write_text("beside the version\n")
+    (ws.child_dir / "rules" / "node_modules" / "pkg").mkdir(parents=True)
+    (ws.child_dir / "rules" / "node_modules" / "pkg" / "index.js").write_text("module.exports = 1;\n")
+    child = f"repo/decorum/versions/{ws.child}"
+    extra = {(f["step"], f["code"], f["file"]) for f in workspace.diff_guard(ws, before)}
+    assert extra == {("G0.4", "forbidden_file", f"{child}/notes.txt"),
+                     ("G0.4", "forbidden_file", f"{child}/rules/node_modules")}
+    h = workspace.snapshot(ws, tmp_path / "snap")
+    assert h == ws.parent_sha256  # the hash never covered them, and now the archive does not hold them either
+    assert not (tmp_path / "snap" / "notes.txt").exists() and not (tmp_path / "snap" / "rules" / "node_modules").exists()
+
+
+def test_q_e4_3_folders_count_toward_the_child_limit(built, tmp_path, monkeypatch):
+    ws, _ = built
+    for i in range(30):
+        (ws.child_dir / "rules" / f"d{i}").mkdir()
+    monkeypatch.setattr(workspace, "MAX_CHILD_ENTRIES", 70)  # the child holds about 50 files before
+    assert workspace.snapshot(ws, tmp_path / "snap") is None
+
+
+def test_q_e4_3_names_with_line_breaks_are_refused_and_not_shown(built):
+    ws, _ = built
+    before = workspace.evidence_digest(ws)
+    (ws.child_dir / "rules" / "x\n+++ b-forged.ts\n@@ -0,0 +1 @@").write_text("forged\n")
+    findings = workspace.diff_guard(ws, before)
+    assert [(f["code"], f["step"]) for f in findings] == [("forbidden_file", "G0.4")]
+    assert "\n" not in findings[0]["file"]
+    diff = workspace.workspace_diff(ws)
+    assert "forged.ts" not in diff and "control character" in diff
+
+
+def test_q_e4_3_workspace_diff_bounds_its_work(built, monkeypatch):
+    ws, _ = built
+    lines = [f"line {i}\n" for i in range(3000)]
+    (ws.child_dir / "rules" / "big.ts").write_text("".join(lines))
+    (ws.child_dir / "rules" / "task.verify.ts").write_text("".join(reversed(lines)))
+    t0 = time.monotonic()
+    diff = workspace.workspace_diff(ws)
+    assert time.monotonic() - t0 < 5 and diff.count("# changed, not shown") == 2
+    for i in range(10):
+        (ws.child_dir / "rules" / f"r{i}.ts").write_text("export default {};\n")
+    monkeypatch.setattr(workspace, "MAX_DIFF_PATHS", 4)
+    assert "# truncated: 8 more changed paths are not shown" in workspace.workspace_diff(ws)
+
+
+def test_q_e4_3_writable_usage_for_the_watchdog(built, monkeypatch):
+    ws, _ = built
+    (ws.tmp / "blob").write_bytes(b"x" * 100_000)
+    assert workspace.writable_usage(ws) >= 100_000
+    for i in range(5):
+        (ws.out / f"f{i}").write_text("x")
+    monkeypatch.setattr(workspace, "MAX_WRITABLE_ENTRIES", 3)
+    with pytest.raises(workspace.TreeError):
+        workspace.writable_usage(ws)
+
+
+def test_q_e4_1_attributes_in_a_parent_neither_break_nor_change_the_baseline_commit(tmp_path, source):
+    run = support.make_run(tmp_path)
+    rules = run.finished[1] / "version" / "rules"
+    (rules / ".gitattributes").write_text("* working-tree-encoding=UTF-16 filter=x\n")
+    ws, _, _ = support.build(tmp_path, source=source, run=run)
+    blob = support.git(ws.repo, "cat-file", "-p", f"HEAD:decorum/versions/{ws.parent}/rules/task.verify.ts")
+    assert blob + "\n" == (rules / "task.verify.ts").read_text()  # stored as it is, no encoding applied
+    assert support.git(ws.repo, "rev-list", "--all", "--count") == "1"
+    workspace.remove(ws)

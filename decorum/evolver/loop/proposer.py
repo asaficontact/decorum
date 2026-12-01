@@ -26,7 +26,9 @@ import re
 import shutil
 import signal
 import subprocess
+import stat
 import tempfile
+import threading
 import time
 import uuid
 from contextlib import contextmanager
@@ -35,6 +37,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterator, Mapping
 
+from loop import workspace
 from loop.workspace import CLI_CONFIG_DIR, LOOP, Workspace
 
 log = logging.getLogger(__name__)
@@ -81,6 +84,11 @@ SESSION_LIMITS = ("--pids-limit", "512", "--memory", "4g", "--memory-swap", "4g"
 CONTAINER_DIR = LOOP / "container"
 PROBE_OTHER_HOSTS = ("1.1.1.1", "example.com")  # must be unreachable from the session's network (EA-32 c)
 KILL_GRACE_SEC = 10
+POLL_SEC = 0.5  # the supervisor's step: descendants noted, log size checked
+WATCH_SEC = 10  # the workspace watchdog's step
+MAX_LOG_BYTES = 50_000_000  # the session log; past it the session is stopped and the round voids
+MAX_WRITABLE_BYTES = 2_000_000_000  # allocated bytes under the four writable folders (workspace.writable_usage)
+FORWARDER_LIMITS = ("--pids-limit", "64", "--memory", "128m", "--memory-swap", "128m")
 
 ACCEPTANCE_LINE = re.compile(r"^\s*isolation_level_accepted:\s*(\S+)\s*$", re.MULTILINE)
 HOST_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?")
@@ -278,7 +286,9 @@ def isolation_refusal(measured: str, cfg: dict, backend: str, preregistration_te
                 "its fallback, the CLI's shell sandbox, has not been shown to start inside the hardened container "
                 "(it needs namespaces Docker's defaults deny; unverifiable without the real CLI, EA-48)")
     if cfg["proposer"].get("isolation_accepted") is not True:
-        return f"isolation level {measured} needs proposer.isolation_accepted: true"
+        return (f"isolation level {measured} needs proposer.isolation_accepted: true (at host_user the session runs "
+                "as the operator: it can read the operator's files, and the host cannot guarantee that no process "
+                "of the session outlives it)")
     if measured not in ACCEPTANCE_LINE.findall(preregistration_text):
         return f"preregistration.md holds no line 'isolation_level_accepted: {measured}'"
     return None
@@ -296,7 +306,7 @@ def proposer_unavailable(previous_outcome: str | None, result: ProposerResult) -
 def run(ws: Workspace, cfg: dict, launch: Launch, docker: Docker | None = None,
         max_budget_usd: float | None = None) -> ProposerResult:
     """The first session: a new session id chosen here (EP-39), the prompt of `TASK.md`, `proposer.timeout_sec`.
-    `max_budget_usd` is passed to the CLI by the paid integration test only."""
+    The CLI's own budget is `max_budget_usd`, by default `proposer.fallback_cost_usd` (the reserve of EA-22)."""
     task = (ws.path / "TASK.md").read_text(encoding="utf-8")
     return _session(ws, cfg, launch, session_prompt(task), str(uuid.uuid4()), resume=False,
                     timeout=float(cfg["proposer"]["timeout_sec"]), docker=docker or run_docker,
@@ -304,46 +314,71 @@ def run(ws: Workspace, cfg: dict, launch: Launch, docker: Docker | None = None,
 
 
 def repair(ws: Workspace, cfg: dict, launch: Launch, session_id: str, check_result: Path,
-           docker: Docker | None = None) -> ProposerResult:
-    """The one repair turn: `check_result` (`stage0/check-result.json`) copied byte for byte to
+           docker: Docker | None = None, max_budget_usd: float | None = None) -> ProposerResult:
+    """The one repair turn: `check_result` (`stage0/check-result.json`) written byte for byte to
     `out/check-result.json`, then the same session resumed with the repair prompt (04 section 12). Refused when
-    this candidate already has a repair log: there is never a third session (EP-35)."""
+    this candidate already has a repair log (there is never a third session, EP-35), and when `out/` or the name in
+    it is not what the host left (a link, a folder, or a file that reappears: a process of the session is alive)."""
     if Path(launch.log).exists():
         raise SessionRefused(f"a repair turn was already started: {launch.log}")
-    if os.path.islink(ws.out) or not os.path.isdir(ws.out):
-        raise SessionRefused(f"out/ is not a folder: {ws.out}")
-    target = ws.out / "check-result.json"
-    if os.path.isdir(target) and not os.path.islink(target):  # whatever the first session left under that name
-        shutil.rmtree(target)
-    elif os.path.lexists(target):
-        target.unlink()
-    shutil.copyfile(check_result, target)
+    _write_new(ws.out, "check-result.json", Path(check_result).read_bytes())
     return _session(ws, cfg, launch, REPAIR_PROMPT, session_id, resume=True,
-                    timeout=float(cfg["proposer"]["repair_timeout_sec"]), docker=docker or run_docker)
+                    timeout=float(cfg["proposer"]["repair_timeout_sec"]), docker=docker or run_docker,
+                    max_budget_usd=max_budget_usd)
+
+
+def _write_new(folder: Path, name: str, data: bytes) -> None:
+    """Replace `folder/name` with `data`, relative to a descriptor of `folder` opened without following a link, and
+    created with O_EXCL | O_NOFOLLOW, so no link planted by the session is ever followed by the host."""
+    try:
+        dirfd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as e:
+        raise SessionRefused(f"{folder.name}/ is not a folder ({e.strerror})") from None
+    try:
+        try:
+            st = os.lstat(name, dir_fd=dirfd)
+        except FileNotFoundError:
+            st = None
+        if st is not None:
+            if stat.S_ISDIR(st.st_mode):
+                raise SessionRefused(f"{folder.name}/{name} is a folder")
+            os.unlink(name, dir_fd=dirfd)
+        try:
+            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=dirfd)
+        except FileExistsError:
+            raise SessionRefused(f"{folder.name}/{name} reappeared: a process of the session is alive") from None
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+    finally:
+        os.close(dirfd)
+
+
+@dataclass
+class _Outcome:
+    launched: bool = False
+    timed_out: bool = False
+    exit_code: int | None = None
+    void: str | None = None  # why the session voids the round although it ran (closest code: proposer_failed)
 
 
 def _session(ws: Workspace, cfg: dict, launch: Launch, prompt: str, session_id: str, *, resume: bool,
-             timeout: float, docker: Docker, max_budget_usd: float | None = None) -> ProposerResult:
+             timeout: float, docker: Docker, max_budget_usd: float | None) -> ProposerResult:
     if launch.phase != "rounds":
         raise SessionRefused(f"no proposer session in phase {launch.phase}")
     if launch.level not in LEVELS:
         raise ValueError(f"unknown isolation level {launch.level!r}")
     env = build_env(cfg, ws, launch)
+    budget = max_budget_usd if max_budget_usd is not None else float(cfg["proposer"]["fallback_cost_usd"])
     inner = build_command(cfg, prompt, session_id, resume=resume, sandbox=launch.level != "container",
-                          max_budget_usd=max_budget_usd)
+                          max_budget_usd=budget)
     Path(launch.log).parent.mkdir(parents=True, exist_ok=True)
     started = datetime.now(timezone.utc)
     t0 = time.monotonic()
-    exit_code: int | None = None
-    timed_out = launched = lingered = False
+    outcome = _Outcome()
     with open(launch.log, "wb") as out, _private_dir() as private:
         try:
             if launch.level == "host_user":
-                launched, timed_out, exit_code = _supervise(inner, env, ws.path, out, timeout, kill=None)
-                survivors = _end_lingering(ws)
-                if survivors:
-                    out.write(f"processes of the session outlived it and could not be killed: {survivors}\n".encode())
-                    lingered = True
+                outcome = _supervise(inner, env, ws.path, out, timeout, ws, kill=None, host_user=True)
             else:
                 env_file = private / "session.env"
                 fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -352,52 +387,200 @@ def _session(ws: Workspace, cfg: dict, launch: Launch, prompt: str, session_id: 
                 with _session_network(cfg, ws, launch.level, docker) as (network, ip):
                     argv = container_command(cfg, ws, inner, env_file=env_file, node_modules=launch.node_modules,
                                              network=network, egress_ip=ip)
-                    launched, timed_out, exit_code = _supervise(
-                        argv, _docker_env(), None, out, timeout,
-                        kill=lambda: docker(["kill", container_name(ws)], 30))
+                    outcome = _supervise(argv, _docker_env(), None, out, timeout, ws, host_user=False,
+                                         kill=lambda: docker(["kill", container_name(ws)], 30))
         except EgressError as e:
             out.write(f"egress allow-list could not be built: {e}\n".encode())
         finally:
-            if launch.level != "host_user":
-                cleanup(ws, docker)
+            if launch.level != "host_user" and not cleanup(ws, docker) and outcome.launched:
+                outcome.void = "the session's container could not be shown to be gone"
+        if outcome.void:
+            out.write(f"the round is void: {outcome.void}\n".encode())
     ended = datetime.now(timezone.utc)
-    events = read_events(launch.log)
-    # A process that outlived the session voids the round like a failed launch (the closest code, 03 section 7).
-    launch_failed = not launched or (not timed_out and not events) or lingered
-    cost, source = _cost(events, cfg, launch.log, launch_failed and not lingered) or (None, None)
+    seen = _log_costs(launch.log, cfg)
+    launch_failed = not outcome.launched or (not outcome.timed_out and not seen.events)
+    finished = outcome.launched and not outcome.timed_out and not outcome.void and seen.last_is_result
+    cost = _charge(seen, cfg, launch.log, finished=finished, launch_failed=launch_failed and not outcome.void)
     return ProposerResult(
         session_id=session_id, model=cfg["proposer"]["model"], started_at=_iso(started), ended_at=_iso(ended),
-        duration_sec=int(round(time.monotonic() - t0)), exit_code=None if timed_out else exit_code,
-        timed_out=timed_out, launch_failed=launch_failed, isolation_level=launch.level, cost_usd=cost,
-        cost_source=source, log=Path(launch.log))
+        duration_sec=int(round(time.monotonic() - t0)), exit_code=None if outcome.timed_out else outcome.exit_code,
+        timed_out=outcome.timed_out, launch_failed=launch_failed or outcome.void is not None,
+        isolation_level=launch.level, cost_usd=cost[0] if cost else None, cost_source=cost[1] if cost else None,
+        log=Path(launch.log))
 
 
-def _supervise(argv: list[str], env: dict, cwd: Path | None, out, timeout: float,
-               kill: Callable[[], object] | None) -> tuple[bool, bool, int | None]:
-    """Start `argv` in its own process group and wait. On timeout run `kill` (the container) and kill the whole
-    group. Returns (launched, timed_out, exit code)."""
+def _supervise(argv: list[str], env: dict, cwd: Path | None, out, timeout: float, ws: Workspace, *,
+               kill: Callable[[], object] | None, host_user: bool) -> _Outcome:
+    """Start `argv` in its own process group, its output pumped into the log by the host up to `MAX_LOG_BYTES`.
+    Every `POLL_SEC` the host notes the session's descendants (`host_user`), and every `WATCH_SEC` it checks the
+    space used under the writable folders. A timeout, an oversized log or an oversized workspace stops it: `kill`
+    (the container by name), then the whole process group, then (at `host_user`) every noted descendant and every
+    process that `_strays` attributes to the session."""
+    outcome = _Outcome()
     try:
-        proc = subprocess.Popen(argv, env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out,
+        proc = subprocess.Popen(argv, env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, start_new_session=True)
     except OSError as e:
         out.write(f"launch failed: {e}\n".encode())
-        return False, False, None
+        return outcome
+    outcome.launched = True
+    overflow = threading.Event()
+    pump = threading.Thread(target=_pump, args=(proc.stdout, out, overflow), daemon=True)
+    pump.start()
+    started = time.time()
+    tracked: dict[int, str] = {}
+    deadline, next_watch = time.monotonic() + timeout, 0.0
     try:
-        return True, False, proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return True, True, None
+        while True:
+            try:
+                outcome.exit_code = proc.wait(timeout=POLL_SEC)
+                break
+            except subprocess.TimeoutExpired:
+                pass
+            if host_user:
+                _track(tracked, proc.pid)
+            if overflow.is_set():
+                outcome.void = f"the session log passed {MAX_LOG_BYTES} bytes"
+                break
+            if time.monotonic() >= next_watch:
+                next_watch = time.monotonic() + WATCH_SEC
+                outcome.void = _over_space(ws)
+                if outcome.void:
+                    break
+            if time.monotonic() >= deadline:
+                outcome.timed_out = True
+                break
     finally:  # also after a normal exit: nothing the command started may outlive it
         if proc.poll() is None and kill is not None:
             kill()
         _kill_group(proc)
+        if host_user:
+            survivors = _kill_all(lambda: _alive(tracked) | _strays(ws, started))
+            if survivors:
+                outcome.void = f"processes of the session outlived it and could not be killed: {survivors}"
+        pump.join(timeout=KILL_GRACE_SEC)
+    if overflow.is_set() and not outcome.void:
+        outcome.void = f"the session log passed {MAX_LOG_BYTES} bytes"
+    if outcome.void or outcome.timed_out:
+        outcome.exit_code = None
+    return outcome
 
 
-def _end_lingering(ws: Workspace) -> list[int]:
-    """At `host_user`, kill what the session left running outside its process group (a `setsid` child): every
-    process found by `_session_processes`. Returns those still alive afterwards. Best effort: `host_user` cannot
-    guarantee this (it already needs the owner's written acceptance, EA-48)."""
+def _pump(src, out, overflow: threading.Event) -> None:
+    """Copy the session's output into the log, at most `MAX_LOG_BYTES`; the rest is read and dropped."""
+    written = 0
+    while chunk := os.read(src.fileno(), 1 << 16):
+        if written < MAX_LOG_BYTES:
+            out.write(chunk[:MAX_LOG_BYTES - written])
+            out.flush()
+        written += len(chunk)
+        if written > MAX_LOG_BYTES:
+            overflow.set()
+
+
+def _over_space(ws: Workspace) -> str | None:
+    try:
+        used = workspace.writable_usage(ws)
+    except workspace.TreeError as e:
+        return f"the writable folders cannot be measured: {e}"
+    return f"the writable folders use {used} bytes, over {MAX_WRITABLE_BYTES}" if used > MAX_WRITABLE_BYTES else None
+
+
+def _process_table() -> dict[int, tuple[int, str]]:
+    """pid -> (parent pid, start time token) of every live, non-zombie process."""
+    table: dict[int, tuple[int, str]] = {}
+    if os.path.isdir("/proc/self"):  # Linux: fields after the command name in /proc/<pid>/stat
+        for d in Path("/proc").iterdir():
+            if not d.name.isdigit():
+                continue
+            try:
+                fields = (d / "stat").read_text().rsplit(")", 1)[1].split()
+            except (OSError, IndexError):
+                continue
+            if fields[0] != "Z":
+                table[int(d.name)] = (int(fields[1]), fields[19])
+        return table
+    try:
+        text = subprocess.run(["ps", "-axo", "pid=,ppid=,stat=,lstart="], capture_output=True, text=True,
+                              env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, timeout=30,
+                              stdin=subprocess.DEVNULL).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return table
+    for line in text.splitlines():
+        parts = line.split(None, 3)
+        if len(parts) == 4 and parts[0].isdigit() and parts[1].isdigit() and not parts[2].startswith("Z"):
+            table[int(parts[0])] = (int(parts[1]), parts[3].strip())
+    return table
+
+
+def _track(tracked: dict[int, str], leader: int) -> None:
+    """Add to `tracked` (pid -> start token) the leader and every live process descended from a tracked one."""
+    table = _process_table()
+    if leader in table:
+        tracked.setdefault(leader, table[leader][1])
+    grown = True
+    while grown:
+        grown = False
+        for pid, (ppid, start) in table.items():
+            if pid not in tracked and tracked.get(ppid) == table.get(ppid, (0, None))[1]:
+                tracked[pid] = start
+                grown = True
+
+
+def _alive(tracked: dict[int, str]) -> set[int]:
+    table = _process_table()
+    return {pid for pid, start in tracked.items() if table.get(pid, (0, None))[1] == start}
+
+
+def _strays(ws: Workspace, since: float) -> set[int]:
+    """Processes of the operator started after the session began that carry the session: its unique TMPDIR in their
+    environment (Linux, where the environment can be read apart from the command line) or the workspace as their
+    working folder. A command line that merely names the workspace never counts."""
+    inside, token = str(ws.path) + os.sep, f"TMPDIR={ws.tmp}".encode()
+    found: set[int] = set()
+    if os.path.isdir("/proc/self"):
+        booted_at = time.time() - time.monotonic()  # CLOCK_MONOTONIC counts from boot: close enough to the second
+        hz = os.sysconf("SC_CLK_TCK")
+        for pid, (_, start) in _process_table().items():
+            d = Path("/proc") / str(pid)
+            try:
+                if d.stat().st_uid != os.getuid() or booted_at + int(start) / hz < since - 1:
+                    continue
+                if token in (d / "environ").read_bytes().split(b"\0") or \
+                        (os.readlink(d / "cwd") + os.sep).startswith(inside):
+                    found.add(pid)
+            except OSError:
+                continue
+    else:
+        table = _process_table()
+        try:
+            text = subprocess.run(["lsof", "-a", "-d", "cwd", "-Fpn", "-u", str(os.getuid())], capture_output=True,
+                                  text=True, errors="replace", env={"PATH": "/usr/bin:/usr/sbin:/bin:/sbin"},
+                                  timeout=60, stdin=subprocess.DEVNULL).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            text = ""
+        pid = None
+        for line in text.splitlines():
+            if line.startswith("p") and line[1:].isdigit():
+                pid = int(line[1:])
+            elif line.startswith("n") and pid in table and (line[1:] + os.sep).startswith(inside) \
+                    and _started_after(table[pid][1], since):
+                found.add(pid)
+    found.discard(os.getpid())
+    return found
+
+
+def _started_after(lstart: str, since: float) -> bool:
+    try:
+        return datetime.strptime(lstart, "%a %b %d %H:%M:%S %Y").timestamp() >= since - 1
+    except ValueError:
+        return False
+
+
+def _kill_all(find: Callable[[], set[int]]) -> list[int]:
+    """Kill what `find` returns, up to three times. Returns what is still alive."""
     for _ in range(3):
-        pids = _session_processes(ws)
+        pids = find()
         if not pids:
             return []
         for pid in pids:
@@ -406,43 +589,7 @@ def _end_lingering(ws: Workspace) -> list[int]:
             except (ProcessLookupError, PermissionError):
                 pass
         time.sleep(0.2)
-    return sorted(_session_processes(ws))
-
-
-def _session_processes(ws: Workspace) -> set[int]:
-    """Processes that still carry the workspace: its path in their environment (the session's HOME and TMPDIR
-    point into it) or as their working folder. A process that left both behind is not found."""
-    inside = str(ws.path) + os.sep
-    found: set[int] = set()
-    if os.path.isdir("/proc/self"):  # Linux
-        for d in Path("/proc").iterdir():
-            try:
-                if d.name.isdigit() and ((os.readlink(d / "cwd") + os.sep).startswith(inside)
-                                         or inside.encode() in (d / "environ").read_bytes()):
-                    found.add(int(d.name))
-            except OSError:
-                continue
-    else:  # macOS: environments through `ps -E`, working folders through `lsof`
-        env = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C"}
-        for argv in (["ps", "-E", "-ww", "-axo", "pid=,command="], ["lsof", "-a", "-d", "cwd", "-Fpn",
-                                                                     "-u", str(os.getuid())]):
-            try:
-                text = subprocess.run(argv, capture_output=True, text=True, errors="replace", env=env,
-                                      timeout=60, stdin=subprocess.DEVNULL).stdout
-            except (OSError, subprocess.TimeoutExpired):
-                continue
-            pid = None
-            for line in text.splitlines():
-                if argv[0] == "ps":
-                    head, _, rest = line.strip().partition(" ")
-                    if head.isdigit() and inside in rest:
-                        found.add(int(head))
-                elif line.startswith("p") and line[1:].isdigit():
-                    pid = int(line[1:])
-                elif line.startswith("n") and pid is not None and (line[1:] + os.sep).startswith(inside):
-                    found.add(pid)
-    found.discard(os.getpid())
-    return found
+    return sorted(find())
 
 
 def _kill_group(proc: subprocess.Popen) -> None:
@@ -457,76 +604,94 @@ def _kill_group(proc: subprocess.Popen) -> None:
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# Cost (EA-23)
+# Cost (EA-23, with the rule that a session can only raise its recorded cost)
 
 
-def parse_cost(log_path: Path, cfg: dict, *, launch_failed: bool = False) -> tuple[float, str] | None:
-    """(usd, source), never 0: the CLI's `total_cost_usd` of the last `result` event when above 0 (`cli`); else
-    the token usage of the assistant messages priced with `proposer.prices` (`tokens`; a model missing from the
-    table makes this step fail); else `proposer.fallback_cost_usd` (`estimate`, logged as a warning). For a launch
-    failure (EA-32 h) with no cost in its log: None, and the loop writes no spend entry (orchestrator decision; EA-25
-    forbids recording 0, not recording nothing)."""
-    return _cost(read_events(log_path), cfg, log_path, launch_failed)
+@dataclass
+class _Seen:
+    """What a session log shows about cost, read line by line."""
+
+    events: int = 0
+    cli: float = 0.0  # the largest `total_cost_usd` of any `result` event
+    tokens: float | None = 0.0  # max usage per message id, priced; None when a model has no price
+    last_is_result: bool = False
 
 
-def _cost(events: list[dict], cfg: dict, log_path: Path, launch_failed: bool) -> tuple[float, str] | None:
-    results = [e for e in events if e.get("type") == "result"]
-    if results:
-        c = results[-1].get("total_cost_usd")
-        if _positive(c):
-            return float(c), "cli"
-    priced = _token_cost(events, cfg["proposer"].get("prices") or {})
-    if priced is not None and priced > 0:
-        return priced, "tokens"
+def parse_cost(log_path: Path, cfg: dict, *, finished: bool = False,
+               launch_failed: bool = False) -> tuple[float, str] | None:
+    """(usd, source) of one session, never 0, and never lowered by what the session itself printed: the largest of
+    every `result` event's `total_cost_usd` (`cli`) and the token usage priced with `proposer.prices`, each message
+    id counted once at its largest usage (`tokens`; a model missing from the table drops this signal). When the
+    session did not finish with its own final `result` (`finished` false: a timeout, a kill, a crash), the fallback
+    `proposer.fallback_cost_usd` is a floor (`estimate` when it is the largest). With no signal at all, the fallback.
+    For a launch failure (EA-32 h) with no cost in its log: None, and the loop writes no spend entry (orchestrator
+    decision; EA-25 forbids recording 0, not recording nothing)."""
+    return _charge(_log_costs(log_path, cfg), cfg, log_path, finished=finished, launch_failed=launch_failed)
+
+
+def _charge(seen: _Seen, cfg: dict, log_path: Path, *, finished: bool, launch_failed: bool) -> tuple[float, str] | None:
+    signals = [(seen.cli, "cli"), (seen.tokens or 0.0, "tokens")]
+    best = max(signals, key=lambda s: s[0])
     if launch_failed:
-        return None
+        return best if best[0] > 0 else None
     fallback = cfg["proposer"]["fallback_cost_usd"]
     if not _positive(fallback):
         raise ValueError("proposer.fallback_cost_usd must be above 0 (EA-25)")
+    if best[0] > 0 and (finished or best[0] >= fallback):
+        return best
     log.warning("proposer cost of %s is the estimate %.2f USD", log_path, fallback)
     return float(fallback), "estimate"
 
 
-def _token_cost(events: list[dict], prices: dict) -> float | None:
-    """Sum over assistant messages, each counted once (the stream repeats a message's usage on every content
-    block, so the last usage seen per message id counts). None when there is no usage or a model has no price."""
-    usage_by_message: dict[str, tuple[str, dict]] = {}
-    for i, e in enumerate(events):
+def _log_costs(log_path: Path, cfg: dict) -> _Seen:
+    prices = cfg["proposer"].get("prices") or {}
+    seen = _Seen()
+    usage_cost: dict[str, float] = {}
+    priced = True
+    for e in read_events(log_path):
+        seen.events += 1
+        seen.last_is_result = e.get("type") == "result"
+        if seen.last_is_result and _positive(e.get("total_cost_usd")):
+            seen.cli = max(seen.cli, float(e["total_cost_usd"]))
         msg = e.get("message") if e.get("type") == "assistant" else None
         if isinstance(msg, dict) and isinstance(msg.get("usage"), dict):
-            usage_by_message[str(msg.get("id") or f"#{i}")] = (msg.get("model"), msg["usage"])
-    if not usage_by_message:
+            c = _usage_cost(msg.get("model"), msg["usage"], prices)
+            if c is None:
+                priced = False
+            else:
+                key = str(msg.get("id") or f"#{seen.events}")
+                usage_cost[key] = max(usage_cost.get(key, 0.0), c)
+    seen.tokens = sum(usage_cost.values()) if priced else None
+    return seen
+
+
+def _usage_cost(model: object, usage: dict, prices: dict) -> float | None:
+    price = prices.get(model) if isinstance(model, str) else None
+    if not isinstance(price, dict):
         return None
-    total = 0.0
-    for model, usage in usage_by_message.values():
-        price = prices.get(model)
-        if not isinstance(price, dict):
-            return None
-        try:
-            total += (usage.get("input_tokens", 0) * price["input"]
-                      + usage.get("output_tokens", 0) * price["output"]
-                      + usage.get("cache_read_input_tokens", 0) * price["cache_read"]
-                      + usage.get("cache_creation_input_tokens", 0) * price["cache_write"]) / 1e6
-        except (KeyError, TypeError):
-            return None
-    return total
-
-
-def read_events(log_path: Path) -> list[dict]:
-    """The JSON objects with a `type` in a stream log; other lines (stderr, a line cut by a kill) are skipped."""
     try:
-        lines = Path(log_path).read_bytes().splitlines()
+        return (usage.get("input_tokens", 0) * price["input"] + usage.get("output_tokens", 0) * price["output"]
+                + usage.get("cache_read_input_tokens", 0) * price["cache_read"]
+                + usage.get("cache_creation_input_tokens", 0) * price["cache_write"]) / 1e6
+    except (KeyError, TypeError):
+        return None
+
+
+def read_events(log_path: Path) -> Iterator[dict]:
+    """The JSON objects with a `type` in a stream log, read line by line; other lines (stderr, a line cut by a
+    kill) are skipped."""
+    try:
+        f = open(log_path, "rb")
     except FileNotFoundError:
-        return []
-    events = []
-    for line in lines:
-        try:
-            e = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(e, dict) and "type" in e:
-            events.append(e)
-    return events
+        return
+    with f:
+        for line in f:
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(e, dict) and "type" in e:
+                yield e
 
 
 def _positive(x: object) -> bool:
@@ -575,7 +740,7 @@ def _egress(cfg: dict, tag: str, docker: Docker) -> Iterator[tuple[str, str]]:
     try:
         ok(["network", "create", "--internal", network])
         ok(["run", "-d", "--rm", "--name", forwarder, "--network", "bridge", "--user", f"{os.getuid()}:{os.getgid()}",
-            *CONTAINER_HARDENING, image, "node", "-e", code, api])
+            *CONTAINER_HARDENING, *FORWARDER_LIMITS, image, "node", "-e", code, api])
         ok(["network", "connect", network, forwarder])
         ip = ok(["inspect", "-f", '{{(index .NetworkSettings.Networks "%s").IPAddress}}' % network, forwarder])
         if not ip:
@@ -585,11 +750,14 @@ def _egress(cfg: dict, tag: str, docker: Docker) -> Iterator[tuple[str, str]]:
         _remove(docker, [forwarder], network)
 
 
-def cleanup(ws: Workspace, docker: Docker | None = None) -> None:
-    """Remove the session's container, its egress forwarder and its network by name. Run after every container
+def cleanup(ws: Workspace, docker: Docker | None = None) -> bool:
+    """Remove the session's container, its egress forwarder and its network by name, and confirm that the
+    container is gone (False when `docker inspect` still finds it: the round voids). Run after every container
     session, and by the loop when it resumes `propose` or `repair` after a crash (02 EA-14: killed by name)."""
+    docker = docker or run_docker
     network, forwarder = _egress_names(f"{ws.run_id}-{ws.cid}")
-    _remove(docker or run_docker, [container_name(ws), forwarder], network)
+    _remove(docker, [container_name(ws), forwarder], network)
+    return docker(["inspect", "--type", "container", container_name(ws)], 30).returncode != 0
 
 
 def _egress_names(tag: str) -> tuple[str, str]:

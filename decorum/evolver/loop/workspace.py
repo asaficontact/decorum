@@ -35,7 +35,7 @@ import subprocess
 import tarfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterable, Sequence
+from typing import Callable, Iterable, Iterator, Sequence
 
 from loop import hashes
 
@@ -68,10 +68,24 @@ CLI_CONFIG_DIR = ".claude"  # the CLI's configuration folder under the synthetic
 MAX_OUTPUT_BYTES = 1_000_000  # out/proposal.md, out/check_plan.json
 MAX_HOOK_REQUESTS = 20
 MAX_HOOK_REQUEST_BYTES = 200_000
-MAX_CHILD_FILES = 2_000
+MAX_CHILD_ENTRIES = 2_000  # files and folders of the child
 MAX_CHILD_BYTES = 20_000_000
-MAX_DIFF_FILE_BYTES = 1_000_000  # a larger or non-text file is named in workspace.diff, not shown
+MAX_REPO_ENTRIES = 50_000  # the whole of repo/: kernel, prompts, guides, contracts, three versions
+MAX_EVIDENCE_ENTRIES = 500_000
+MAX_DEPTH = 32  # a deeper or longer path is not walked: it is a finding (PATH_MAX, descriptors held per level)
+MAX_REL_PATH = 512
+MAX_DIFF_BYTES = 5_000_000  # workspace.diff, then "truncated"
+MAX_DIFF_PATHS = 500
+MAX_DIFF_FILE_BYTES = 100_000  # a larger, longer or non-text file is named in workspace.diff, not shown,
+MAX_DIFF_FILE_LINES = 2_000  # which bounds difflib's work on hostile input
+MAX_WRITABLE_BYTES = 2_000_000_000  # the session watchdog: allocated bytes under child, out/, tmp/, home/
+MAX_WRITABLE_ENTRIES = 200_000  # per writable folder
 GIT_TIMEOUT_SEC = 120
+VERSION_ENTRIES = ("rulebook.yaml", "rules", "playbook", "team")  # what `hash version` covers (layouts.md 4.1)
+VERSION_FOLDERS = ("rules", "playbook", "team")
+ARCHIVED_FILES = ("rulebook.yaml", "manifest.json")
+EXCLUDED_NAME = "node_modules"  # never hashed below an entry (layouts.md 4.2), so never archived
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 # The identity of the workspace's one commit. No operator configuration is read (`_git`).
 _GIT_IDENTITY = ("-c", "user.name=decorum-evolver", "-c", "user.email=evolver@decorum.invalid",
@@ -87,6 +101,10 @@ NewVersion = Callable[[str, str, Path, Path], None]
 
 class WorkspaceError(Exception):
     """The workspace could not be built as EA-47 requires (the loop records `void:workspace_failed`, exit 2)."""
+
+
+class TreeError(Exception):
+    """A tree the host will not read: deeper, longer or larger than the limits, or unreadable."""
 
 
 @dataclass(frozen=True)
@@ -218,10 +236,7 @@ def create(src: Sources, cid: str, *, parent_name: str, parent_dir: Path, base_d
             raise WorkspaceError(f"new_version.sh did not create {VERSIONS}/{child_name}")
         # 5. Its own repository with exactly one commit of everything in it, and the host's copy of that tree.
         _copy_tree(repo, baseline_dir)
-        _git(repo, "init", "-q", "--template=", "-b", "main")
-        _git(repo, "add", "--all", "--force", ".")
-        _git(repo, *_GIT_IDENTITY, "commit", "-q", "--no-verify", "-m", "workspace baseline")
-        baseline = _git(repo, "rev-parse", "HEAD").decode().strip()
+        baseline = _commit_everything(repo)
         ws = Workspace(path=path, run_id=src.run_id, cid=cid, child=child_name, parent=parent_name,
                        baseline_commit=baseline, parent_sha256=parent_sha256)
         # 6. The evidence, then a check that no copied file names a host path (EP-43, EA-32 j).
@@ -264,16 +279,41 @@ def remove(ws: Workspace) -> None:
 
 
 def remove_path(path: Path) -> None:
-    """Delete a folder the host built: give its folders back their write bit, then remove the tree (no link
-    followed)."""
+    """Delete a folder the host built, however deep: walked through folder descriptors (one held at a time), each
+    folder given back its owner's write bit first, no link followed."""
+    path = Path(path)
     if not os.path.lexists(path):
         return
-    for dirpath, dirnames, _ in os.walk(path):
-        for d in [dirpath, *(os.path.join(dirpath, n) for n in dirnames)]:
-            st = os.lstat(d)
-            if stat.S_ISDIR(st.st_mode):
-                os.chmod(d, st.st_mode | stat.S_IRWXU)
-    shutil.rmtree(path)
+    if not _is_real_dir(path):
+        path.unlink()
+        return
+    os.chmod(path, stat.S_IRWXU)
+    cur = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    pending, names = [os.listdir(cur)], []
+    try:
+        while True:
+            if pending[-1]:
+                name = pending[-1].pop()
+                if stat.S_ISDIR(os.lstat(name, dir_fd=cur).st_mode):
+                    os.chmod(name, stat.S_IRWXU, dir_fd=cur)
+                    child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cur)
+                    os.close(cur)
+                    cur = child
+                    pending.append(os.listdir(cur))
+                    names.append(name)
+                else:
+                    os.unlink(name, dir_fd=cur)
+                continue
+            pending.pop()
+            if not names:
+                break
+            up = os.open("..", os.O_RDONLY | os.O_DIRECTORY, dir_fd=cur)
+            os.close(cur)
+            cur = up
+            os.rmdir(names.pop(), dir_fd=cur)
+    finally:
+        os.close(cur)
+    os.rmdir(path)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -282,106 +322,135 @@ def remove_path(path: Path) -> None:
 
 def changed_paths(ws: Workspace) -> list[str]:
     """Paths under `repo/` that differ from the baseline (added, removed, changed in content or kind; folders
-    included), from the host's copy and the working tree. `repo/.git` itself is not compared; a `.git` anywhere
-    else is an ordinary added path."""
-    before, after = _entries(ws.baseline_dir), _entries(ws.repo, skip_top_git=True)
-    changed = []
-    for rel in before.keys() | after.keys():
-        a, b = before.get(rel), after.get(rel)
-        if a != b or (a and a[0] == "f" and not _same_bytes(ws.baseline_dir / rel, ws.repo / rel)):
-            changed.append(rel)
-    return sorted(changed)
+    included), from the host's copy and the working tree, both walked through folder descriptors. `repo/.git`
+    itself is not compared; a `.git` anywhere else is an ordinary added path. A change of file mode alone is not a
+    change (the version hash ignores modes; no host step depends on them). Raises TreeError past the limits."""
+    before = _entries(ws.baseline_dir, max_entries=MAX_REPO_ENTRIES)
+    after = _entries(ws.repo, max_entries=MAX_REPO_ENTRIES, skip_top_git=True)
+    return sorted(rel for rel in before.keys() | after.keys() if before.get(rel) != after.get(rel))
 
 
 def evidence_digest(ws: Workspace) -> dict:
     """The content of `evidence-digest.json` (02 section 5.12): path, size and modification time of every entry
     under `evidence/` that is not a folder (a planted link or special file is listed too), sorted by path."""
-    files = []
-    for dirpath, dirnames, filenames in os.walk(ws.evidence):
-        for name in dirnames + filenames:
-            full = os.path.join(dirpath, name)
-            st = os.lstat(full)
-            if stat.S_ISDIR(st.st_mode):
-                continue
-            files.append({"path": os.path.relpath(full, ws.evidence).replace(os.sep, "/"),
-                          "size": st.st_size, "mtime_ns": st.st_mtime_ns})
+    files = [{"path": rel, "size": st.st_size, "mtime_ns": st.st_mtime_ns}
+             for rel, st, _, _ in _walk(ws.evidence, max_entries=MAX_EVIDENCE_ENTRIES) if not stat.S_ISDIR(st.st_mode)]
     files.sort(key=lambda f: f["path"])
     canonical = json.dumps(files, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     digest = hashlib.sha256(canonical.encode("utf-8", errors="surrogateescape")).hexdigest()
     return {"schema_version": 1, "files": files, "sha256": digest}
 
 
+def writable_usage(ws: Workspace) -> int:
+    """Bytes allocated under the four writable folders, for the session watchdog. Raises TreeError past
+    `MAX_WRITABLE_ENTRIES` entries in a folder or on an unreadable folder."""
+    return sum(st.st_blocks * 512 for folder in ws.writable
+               for _, st, _, _ in _walk(folder, max_entries=MAX_WRITABLE_ENTRIES, max_depth=64, max_rel=4096))
+
+
 def diff_guard(ws: Workspace, evidence_before: dict) -> list[dict]:
-    """G0.2 and EA-32 e. Records in the check-result shape, code `outside_child` for: a missing baseline commit, a
-    link or special file in the child folder or `out/`, a `.git` (or an alias of it) anywhere under `repo/` but its
-    own `.git`, a change outside the child folder, a changed parent copy; code `evidence_modified` when the evidence
-    differs from `evidence_before` (the loop then records `void:evidence_modified` and stops the run for the
-    operator). No message names a host path (EA-32 j): the repair turn shows these records to the session."""
+    """G0.2 and EA-32 e. Records in the check-result shape:
+
+    - `outside_child` (step G0.2): a missing baseline commit; a link or special file in the child folder or `out/`;
+      a `.git` (or an alias of it) anywhere under `repo/` but its own `.git`; a change outside the child folder; a
+      changed parent copy; a tree the host will not walk (too deep, too long, too many entries, unreadable);
+    - `forbidden_file` (step G0.4): an entry of the child that a version folder does not hold and the snapshot
+      therefore does not archive (layouts.md 1.1: anything beside `rulebook.yaml`, `rules/`, `playbook/`, `team/`,
+      `manifest.json`, and any `node_modules`), or a name holding a line break or control character;
+    - `evidence_modified`: the evidence differs from `evidence_before` (the loop then records
+      `void:evidence_modified` and stops the run for the operator).
+
+    No message names a host path (EA-32 j): the repair turn shows these records to the session."""
     findings: list[dict] = []
     if not _commit_exists(ws):
         findings.append(_finding("outside_child", f"the baseline commit {ws.baseline_commit} no longer exists"))
     for folder in (ws.child_dir, ws.out):
-        for p in _non_regular(folder):
-            findings.append(_finding("outside_child", "a link or special file (EA-47: no link of any kind)",
-                                     file=os.path.relpath(p, ws.path)))
+        where = os.path.relpath(folder, ws.path)
+        try:
+            for rel in _non_regular(folder):
+                findings.append(_finding("outside_child", "a link or special file (EA-47: no link of any kind)",
+                                         file=f"{where}/{rel}"))
+        except TreeError as e:
+            findings.append(_finding("outside_child", f"the folder cannot be walked: {e}", file=where))
+    try:
+        changed = changed_paths(ws)
+    except TreeError as e:
+        findings.append(_finding("outside_child", f"repo/ cannot be compared with its baseline: {e}", file="repo"))
+        changed = []
     prefix = f"{VERSIONS}/{ws.child}/"
-    git_named: list[str] = []
-    for p in changed_paths(ws):
-        top = _git_component(p)
-        if top is not None:
-            if top not in git_named:  # one finding per nested repository, not one per file inside it
-                git_named.append(top)
-                findings.append(_finding("outside_child", "a git repository or git metadata name (EA-47: the "
-                                         "workspace has one repository, repo/.git)", file=f"repo/{top}"))
+    reported: set[str] = set()
+    for p in changed:
+        git_top = _git_component(p)
+        if git_top is not None:
+            code, step, top = "outside_child", GUARD_STEP, git_top
+            message = "a git repository or git metadata name (EA-47: the workspace has one repository, repo/.git)"
         elif not p.startswith(prefix):
-            findings.append(_finding("outside_child", "changed outside the child folder", file=f"repo/{p}"))
+            code, step, top, message = "outside_child", GUARD_STEP, p, "changed outside the child folder"
+        elif CONTROL.search(p):
+            code, step, top = "forbidden_file", "G0.4", p.encode("unicode_escape").decode("ascii")
+            message = "a name with a line break or control character"
+        elif (extra := _unarchived(p[len(prefix):])) is not None:
+            code, step, top = "forbidden_file", "G0.4", prefix + extra
+            message = "not part of a version folder (layouts.md 1.1); it is not archived"
+        else:
+            continue
+        if top not in reported:  # one record per entry, not one per file inside it
+            reported.add(top)
+            findings.append({**_finding(code, message, file=f"repo/{top}"), "step": step})
     if _version_hash_or_none(ws.parent_dir) != ws.parent_sha256:
         findings.append(_finding("outside_child", "the parent's copy was changed",
                                  file=f"repo/{VERSIONS}/{ws.parent}"))
-    now = evidence_digest(ws)
-    if now["sha256"] != evidence_before["sha256"]:
-        before = {f["path"]: f for f in evidence_before["files"]}
-        after = {f["path"]: f for f in now["files"]}
-        for p in sorted(set(before) | set(after)):
-            if before.get(p) != after.get(p):
-                findings.append(_finding("evidence_modified", "evidence changed, added or removed",
-                                         file=f"evidence/{p}"))
+    try:
+        now = evidence_digest(ws)
+    except TreeError as e:
+        findings.append(_finding("evidence_modified", f"the evidence cannot be walked: {e}", file="evidence"))
+    else:
+        if now["sha256"] != evidence_before["sha256"]:
+            before = {f["path"]: f for f in evidence_before["files"]}
+            after = {f["path"]: f for f in now["files"]}
+            for p in sorted(set(before) | set(after)):
+                if before.get(p) != after.get(p):
+                    findings.append(_finding("evidence_modified", "evidence changed, added or removed",
+                                             file=f"evidence/{p}"))
     hosts = [str(p) for p in (ws.path, ws.baseline_dir, ws.path.parent, Path.home()) if str(p) not in ("", "/")]
     return [{k: _scrub(v, hosts) for k, v in f.items()} for f in findings]
 
 
 def snapshot(ws: Workspace, dest: Path) -> str | None:
-    """Copy the child folder to `dest` (a folder the archive names; this module never writes inside `candidates/`)
-    and return its `hash version`. A partial copy left at `dest` by a crash is replaced, and the copy appears at
-    `dest` only when complete. Only folders and regular files are copied, with default modes; links, special
-    files and `.git` names are left behind (`diff_guard` reports them), so nothing outside the workspace is ever read
-    through one. None (no hash; stage 0 rejects the version) when the child exceeds `MAX_CHILD_FILES` or
-    `MAX_CHILD_BYTES`, or cannot be hashed (a name that is not UTF-8, two names equal after NFC normalisation)."""
+    """Copy what a version folder holds from the child (layouts.md 1.1: `rulebook.yaml`, `rules/`, `playbook/`,
+    `team/`, `manifest.json`; regular files and folders only, no `node_modules`, no `.git` names, default modes) to
+    `dest` (a folder the archive names; this module never writes inside `candidates/`) and return its
+    `hash version`, so the archive holds exactly what the hash covers plus the manifest. A partial copy left at
+    `dest` by a crash is replaced; the copy appears at `dest` only when complete. None (no hash; stage 0 rejects the
+    version) when the child exceeds `MAX_CHILD_ENTRIES` (folders count) or `MAX_CHILD_BYTES`, cannot be walked, or
+    cannot be hashed (a name that is not UTF-8, two names equal after NFC normalisation). What is left behind is
+    reported by `diff_guard`."""
     if not _is_real_dir(ws.child_dir):
         raise WorkspaceError(f"the child folder is not a folder: {ws.child_dir}")
     dest = Path(dest)
     partial = dest.with_name(dest.name + ".partial")
     remove_path(partial)
     partial.mkdir(parents=True)
-    files = size = 0
-    within = True
-    for dirpath, dirnames, filenames in os.walk(ws.child_dir):
-        rel = Path(dirpath).relative_to(ws.child_dir)
-        dirnames[:] = [n for n in dirnames if not _git_name(n)
-                       and stat.S_ISDIR(os.lstat(os.path.join(dirpath, n)).st_mode)]
-        for name in dirnames:
-            (partial / rel / name).mkdir()
-        for name in filenames:
-            if _git_name(name):
+    complete, size = True, 0
+    try:
+        for rel, st, dirfd, name in _walk(ws.child_dir, max_entries=MAX_CHILD_ENTRIES):
+            if _unarchived(rel) is not None:
                 continue
-            files += 1
-            within = files <= MAX_CHILD_FILES and within
-            if within and _copy_regular(Path(dirpath) / name, partial / rel / name, MAX_CHILD_BYTES - size):
-                size += os.lstat(partial / rel / name).st_size
+            if stat.S_ISDIR(st.st_mode):
+                (partial / rel).mkdir()
+            elif stat.S_ISREG(st.st_mode):
+                data = _read_at(dirfd, name, MAX_CHILD_BYTES - size)
+                if data is None:
+                    complete = False
+                    continue
+                with open(partial / rel, "xb") as f:
+                    f.write(data)
+                size += len(data)
+    except TreeError:
+        complete = False
     remove_path(dest)
     os.replace(partial, dest)
-    copied_all = within and size <= MAX_CHILD_BYTES and not _too_big(ws.child_dir, MAX_CHILD_BYTES)
-    return _version_hash_or_none(dest) if copied_all else None
+    return _version_hash_or_none(dest) if complete else None
 
 
 def read_output(ws: Workspace, name: str) -> bytes | None:
@@ -394,12 +463,22 @@ def read_output(ws: Workspace, name: str) -> bytes | None:
 
 def workspace_diff(ws: Workspace) -> str:
     """`workspace.diff` (04 section 15): `repo/` against the baseline, with new files, as a unified diff made by
-    the host from its own copy (no git, so no attribute of the tree changes it). Files over `MAX_DIFF_FILE_BYTES`
-    or not UTF-8 text are named, not shown. It never raises: a failure is reported in the text."""
+    the host from its own copy (no git, so no attribute of the tree changes it). At most `MAX_DIFF_PATHS` paths and
+    about `MAX_DIFF_BYTES`, then "truncated"; a file over `MAX_DIFF_FILE_BYTES` or `MAX_DIFF_FILE_LINES`, not UTF-8
+    text, or named with a control character is named, not shown. It never raises: a failure is reported in the
+    text."""
+    hosts = [str(ws.path), str(ws.baseline_dir)]
     try:
-        return "".join(_diff_one(ws, rel) for rel in changed_paths(ws))
+        changed = changed_paths(ws)
+        parts, total = [], 0
+        for i, rel in enumerate(changed):
+            if i == MAX_DIFF_PATHS or total > MAX_DIFF_BYTES:
+                parts.append(f"# truncated: {len(changed) - i} more changed paths are not shown\n")
+                break
+            parts.append(_diff_one(ws, rel))
+            total += len(parts[-1])
+        return "".join(parts)
     except Exception as e:  # noqa: BLE001 - the diff is a record for people; the round must go on
-        hosts = [str(ws.path), str(ws.baseline_dir)]
         return f"# workspace.diff could not be made: {type(e).__name__}: {_scrub(str(e), hosts)}\n"
 
 
@@ -461,7 +540,7 @@ def _check_name(pattern: re.Pattern, value: str, what: str) -> None:
         raise WorkspaceError(f"invalid {what}: {value!r}")
 
 
-def _git(cwd: Path, *args: str) -> bytes:
+def _git(cwd: Path, *args: str, stdin: bytes = b"") -> bytes:
     """Git on a tree the host made itself (the main checkout, or the workspace repository before the session),
     without the operator's configuration, prompts or optional locks, and with a time limit."""
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.devnull, "LC_ALL": "C",
@@ -469,12 +548,31 @@ def _git(cwd: Path, *args: str) -> bytes:
            "GIT_OPTIONAL_LOCKS": "0"}
     try:
         proc = subprocess.run(["git", *_GIT_HARDENING, "-C", str(cwd), *args], capture_output=True, env=env,
-                              stdin=subprocess.DEVNULL, timeout=GIT_TIMEOUT_SEC)
+                              input=stdin, timeout=GIT_TIMEOUT_SEC)
     except subprocess.TimeoutExpired:
         raise WorkspaceError(f"git {args[0]} gave no answer in {GIT_TIMEOUT_SEC} s in {cwd}") from None
     if proc.returncode != 0:
         raise WorkspaceError(f"git {args[0]} failed in {cwd}: {proc.stderr.decode(errors='replace').strip()}")
     return proc.stdout
+
+
+def _commit_everything(repo: Path) -> str:
+    """`git init` and one commit of every file under `repo`, built with plumbing that never reads attributes or
+    runs a filter (`hash-object --no-filters`, `update-index --index-info`), so no `.gitattributes` copied in with a
+    parent (a `working-tree-encoding`, a filter) can change or break it. Returns the commit id."""
+    files = sorted((Path(d) / n).relative_to(repo).as_posix() for d, _, names in os.walk(repo) for n in names)
+    if any(CONTROL.search(f) for f in files):
+        raise WorkspaceError("a file name with a control character cannot enter the workspace repository")
+    _git(repo, "init", "-q", "--template=", "-b", "main")
+    shas = _git(repo, "hash-object", "-w", "--no-filters", "--stdin-paths",
+                stdin="".join(f"{f}\n" for f in files).encode()).decode().split()
+    modes = ["100755" if os.stat(repo / f).st_mode & 0o100 else "100644" for f in files]
+    _git(repo, "update-index", "-z", "--index-info",
+         stdin="".join(f"{m} {h}\t{f}\0" for m, h, f in zip(modes, shas, files, strict=True)).encode())
+    tree = _git(repo, "write-tree").decode().strip()
+    commit = _git(repo, *_GIT_IDENTITY, "commit-tree", tree, "-m", "workspace baseline").decode().strip()
+    _git(repo, "update-ref", "refs/heads/main", commit)
+    return commit
 
 
 def _commit_exists(ws: Workspace) -> bool:
@@ -577,49 +675,106 @@ def _copy_regular(src: Path, dst: Path, limit: int | None = None) -> bool:
     return True
 
 
-def _entries(root: Path, *, skip_top_git: bool = False) -> dict[str, tuple]:
-    """Every entry under `root` by relative path: ("d",), ("f", size), ("l", target) or ("o", file type)."""
-    found: dict[str, tuple] = {}
-    for dirpath, dirnames, filenames in os.walk(root):
-        if skip_top_git and dirpath == str(root):
+def _walk(root: Path, *, max_entries: int, max_depth: int = MAX_DEPTH, max_rel: int = MAX_REL_PATH,
+          skip_top_git: bool = False) -> Iterator[tuple[str, os.stat_result, int, str]]:
+    """(relative path, lstat, folder descriptor, name) of every entry under `root`, top down, walked through folder
+    descriptors (the system never resolves a path longer than one name) and never through a link. The descriptor is
+    valid until the next item. Raises TreeError past the limits or on an unreadable folder."""
+    def unreadable(e: OSError) -> None:
+        raise TreeError(f"a folder cannot be read ({e.strerror})")
+
+    if not _is_real_dir(root):
+        raise TreeError("not a folder")
+    top, count = str(root), 0
+    for dirpath, dirnames, filenames, dirfd in os.fwalk(top, onerror=unreadable):
+        rel_dir = dirpath[len(top) + 1:]
+        if skip_top_git and not rel_dir:
             dirnames[:] = [n for n in dirnames if n != ".git"]
             filenames = [n for n in filenames if n != ".git"]
-        for name in dirnames + filenames:
-            full = os.path.join(dirpath, name)
-            st = os.lstat(full)
-            rel = os.path.relpath(full, root).replace(os.sep, "/")
-            if stat.S_ISDIR(st.st_mode):
-                found[rel] = ("d",)
-            elif stat.S_ISREG(st.st_mode):
-                found[rel] = ("f", st.st_size)
-            elif stat.S_ISLNK(st.st_mode):
-                found[rel] = ("l", os.readlink(full))
-            else:
-                found[rel] = ("o", stat.S_IFMT(st.st_mode))
+        depth = rel_dir.count("/") + 1 if rel_dir else 0
+        for name in [*dirnames, *filenames]:
+            rel = f"{rel_dir}/{name}" if rel_dir else name
+            count += 1
+            if count > max_entries:
+                raise TreeError(f"more than {max_entries} entries")
+            if depth >= max_depth or len(rel) > max_rel:
+                raise TreeError(f"a path deeper than {max_depth} or longer than {max_rel} characters")
+            try:
+                st = os.lstat(name, dir_fd=dirfd)
+            except OSError as e:
+                raise TreeError(f"an entry cannot be read ({e.strerror})") from None
+            yield rel, st, dirfd, name
+
+
+def _entries(root: Path, *, max_entries: int, skip_top_git: bool = False) -> dict[str, tuple]:
+    """Every entry under `root` by relative path: ("d",), ("f", sha256), ("l", target) or ("o", file type)."""
+    found: dict[str, tuple] = {}
+    for rel, st, dirfd, name in _walk(root, max_entries=max_entries, skip_top_git=skip_top_git):
+        if stat.S_ISDIR(st.st_mode):
+            found[rel] = ("d",)
+        elif stat.S_ISREG(st.st_mode):
+            found[rel] = ("f", _hash_at(dirfd, name))
+        elif stat.S_ISLNK(st.st_mode):
+            found[rel] = ("l", os.readlink(name, dir_fd=dirfd))
+        else:
+            found[rel] = ("o", stat.S_IFMT(st.st_mode))
     return found
 
 
-def _same_bytes(a: Path, b: Path) -> bool:
-    fa, fb = _open_regular(a), _open_regular(b)
-    if fa is None or fb is None:
-        for fd in (fa, fb):
-            if fd is not None:
-                os.close(fd)
-        return False
-    with os.fdopen(fa, "rb") as x, os.fdopen(fb, "rb") as y:
-        while True:
-            ca, cb = x.read(1 << 16), y.read(1 << 16)
-            if ca != cb:
-                return False
-            if not ca:
-                return True
+def _open_at(dirfd: int, name: str) -> int | None:
+    """A read descriptor of a regular file `name` in folder `dirfd`, else None (no link followed, no pipe blocks)."""
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dirfd)
+    except OSError:
+        return None
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        return None
+    return fd
+
+
+def _hash_at(dirfd: int, name: str) -> str | None:
+    fd = _open_at(dirfd, name)
+    if fd is None:
+        return None
+    h = hashlib.sha256()
+    with os.fdopen(fd, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 16), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _read_at(dirfd: int, name: str, limit: int) -> bytes | None:
+    fd = _open_at(dirfd, name)
+    if fd is None:
+        return None
+    with os.fdopen(fd, "rb") as f:
+        data = f.read(limit + 1)
+    return None if len(data) > limit else data
+
+
+def _unarchived(rel: str) -> str | None:
+    """For a path inside a version folder: the part of it that a version folder does not hold (so it is neither
+    hashed nor archived), or None."""
+    parts = rel.split("/")
+    if parts[0] in ARCHIVED_FILES and len(parts) == 1:
+        return None
+    if parts[0] not in VERSION_FOLDERS:
+        return parts[0]
+    for i, part in enumerate(parts[1:], 1):
+        if part == EXCLUDED_NAME or _git_name(part):
+            return "/".join(parts[:i + 1])
+    return None
 
 
 def _diff_one(ws: Workspace, rel: str) -> str:
+    if CONTROL.search(rel):
+        return "# changed, not shown: a path whose name holds a line break or control character\n"
     old, new = ws.baseline_dir / rel, ws.repo / rel
     a, b = _diff_text(old), _diff_text(new)
-    if a is None or b is None:
-        return f"Changed (not shown: a folder, link, special, large or non-text file): a/{rel} b/{rel}\n"
+    if a is None or b is None or max(a.count("\n"), b.count("\n")) > MAX_DIFF_FILE_LINES:
+        return (f"# changed, not shown (a folder, link, special, large or non-text file; {_size(old)} -> "
+                f"{_size(new)} bytes): {rel}\n")
     lines = difflib.unified_diff(a.splitlines(keepends=True), b.splitlines(keepends=True),
                                  "/dev/null" if not os.path.lexists(old) else f"a/{rel}",
                                  "/dev/null" if not os.path.lexists(new) else f"b/{rel}")
@@ -639,6 +794,10 @@ def _diff_text(p: Path) -> str | None:
         return None
 
 
+def _size(p: Path) -> str:
+    return str(os.lstat(p).st_size) if os.path.lexists(p) else "-"
+
+
 def _git_name(name: str) -> bool:
     return GIT_NAME.fullmatch(name.rstrip(" .").lower()) is not None
 
@@ -650,16 +809,6 @@ def _git_component(rel: str) -> str | None:
         if _git_name(part):
             return "/".join(parts[:i + 1])
     return None
-
-
-def _too_big(folder: Path, limit: int) -> bool:
-    total = 0
-    for dirpath, _, filenames in os.walk(folder):
-        for name in filenames:
-            total += os.lstat(os.path.join(dirpath, name)).st_size
-            if total > limit:
-                return True
-    return False
 
 
 def _refuse_host_paths(folder: Path, prefixes: Iterable[Path]) -> None:
@@ -697,18 +846,14 @@ def _is_real_dir(p: Path) -> bool:
 
 
 def _non_regular(folder: Path) -> list[str]:
-    found: list[str] = []
+    """Paths (relative to `folder`) of the links and special files under it; `.` when `folder` itself is not a
+    folder. Raises TreeError past the limits."""
     if not os.path.lexists(folder):
-        return found
+        return []
     if not _is_real_dir(folder):
-        return [str(folder)]
-    for dirpath, dirnames, filenames in os.walk(folder):
-        for name in dirnames + filenames:
-            full = os.path.join(dirpath, name)
-            mode = os.lstat(full).st_mode
-            if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode)):
-                found.append(full)
-    return sorted(found)
+        return ["."]
+    return [rel for rel, st, _, _ in _walk(folder, max_entries=MAX_REPO_ENTRIES)
+            if not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode))]
 
 
 def _version_hash_or_none(folder: Path) -> str | None:

@@ -3,7 +3,8 @@
 
 It appends each call to $DOCKER_CONFIG/calls.jsonl (for `run --env-file`, the variable names and the file's mode
 instead of its content). A foreground `run` prints a first event and, when $DOCKER_CONFIG/hang exists, records its
-pid and sleeps; `kill` kills that pid. `inspect` prints an address, `run -d` an id.
+pid and sleeps; `kill` kills that pid. `inspect -f` prints an address; a plain `inspect` finds the container only
+when $DOCKER_CONFIG/stuck exists. `run -d` prints an id.
 """
 import json
 import os
@@ -22,8 +23,10 @@ if args[:1] == ["run"] and "--env-file" in args:
 with open(state / "calls.jsonl", "a") as f:
     f.write(json.dumps(rec) + "\n")
 command = args[0] if args else ""
-if command == "inspect":
+if command == "inspect" and "-f" in args:
     print("172.30.0.2")
+elif command == "inspect":  # is the container still there? Only when $DOCKER_CONFIG/stuck exists
+    sys.exit(0 if (state / "stuck").exists() else 1)
 elif command == "run" and "-d" in args:
     print("0123456789ab")
 elif command == "run":
