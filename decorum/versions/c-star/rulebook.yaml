@@ -1,0 +1,43 @@
+name: c-star
+description: >-
+  Comparison rulebook c-star (P1 07 E-17): base-1 as a star around the manager. There is no general thread;
+  only the manager opens threads; members join a thread only by assignment and read only threads they are in,
+  so members talk only to the manager.
+
+limits:
+  usd_per_trial: 10
+  wall_clock_sec: 9000
+
+forum:
+  manager.edits: false        # false | true
+  workspace: shared           # shared | isolated            (kernel option)
+  team.min: 3                 # integer >= 0
+  team.max: 6                 # integer >= 0 | null
+  team.max_live: 4            # integer >= 1
+  team.spawn: on_assign       # on_assign | upfront          (kernel option)
+  plan.amend: manager         # manager | propose | any
+  task.assign: manager        # manager | self_claim
+  task.start: any             # any | deps_done
+  task.close: self            # self | evidence | manager
+  task.files: none            # none | owned
+  thread.create: manager      # manager | request | open
+  thread.read: all            # all | participants
+  thread.post: all            # all | participants
+  member.idle: quiet          # quiet | tell_manager
+  member.idle_turns: 3        # integer >= 1                 (kernel option)
+  request.timeout_sec: 600    # integer >= 30                (kernel option)
+  trial.end: manager          # manager | all_tasks_closed
+  role.tools: enforce         # enforce | ignore
+
+thread_types:
+  work:
+    description: Discussion of one or more tasks between their owners and the manager.
+    auto_open: false
+    auto_join: false
+    thread.read: participants # all | participants
+    thread.join: assigned
+    thread.notify: all
+    thread.tools: inherit
+    thread.max_members: null
+
+norms: ""
