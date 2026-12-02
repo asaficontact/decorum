@@ -25,7 +25,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import NamedTuple
 
-from loop import dataset_file
+from loop import dataset_file, grading
 from loop.atomic import fsync_dir, fsync_file, write_text_atomic as _write_atomic
 from loop.render_session import clip, split_lines
 
@@ -368,6 +368,58 @@ def _write_bytes(path: Path, text: str) -> None:
         fsync_file(f)
 
 
+PROMPTS = "prompts"  # <trial>/agent/decorum/prompts/: each agent's rendered system prompt, with index.json
+PROMPT_NAME = re.compile(r"[a-z][a-z0-9-]{0,40}")  # <agent> or <agent>-<n> (a respawn)
+PROMPT_BYTES = 300_000
+
+
+def read_prompts(trial_dir: Path, prefixes: Mapping[str, str], warnings: list[str]) -> dict[str, str]:
+    """The system prompts phase 1 records beside the trace, by file stem (`<agent>` or `<agent>-<n>`), scrubbed.
+    Only those `prompts/index.json` marks `"verified": true` (re-rendered by the kernel's code and checked against
+    summary.json's `system_prompt_sha256`); none without an index. Absence is normal: older trials have none."""
+    folder = trial_dir / PROMPTS
+    index_path = folder / "index.json"
+    if not _real_dir(folder) or index_path.is_symlink() or not index_path.is_file():
+        return {}
+    try:
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        _warn(warnings, f"prompts/index.json does not parse; no system prompt copied: {trial_dir}")
+        return {}
+    if isinstance(index, dict):
+        index = next((index[k] for k in ("agents", "prompts") if isinstance(index.get(k), dict)), index)
+    prompts: dict[str, str] = {}
+    for stem, entry in sorted(index.items()) if isinstance(index, dict) else ():
+        if not (isinstance(entry, dict) and entry.get("verified") is True):
+            continue
+        path = folder / f"{stem}.md"
+        if not PROMPT_NAME.fullmatch(stem) or path.is_symlink() or not path.is_file() \
+                or path.stat().st_size > PROMPT_BYTES:
+            _warn(warnings, f"prompts/{stem}.md is not a regular prompt file of at most {PROMPT_BYTES} bytes; "
+                            f"not copied: {trial_dir}")
+            continue
+        text = _read_trace_file(path, prefixes, warnings)
+        if text is not None:
+            prompts[stem] = text
+    return prompts
+
+
+def prompt_order(stems: Iterable[str]) -> list[str]:
+    """The manager's prompts first, then by name (`m1` before `m1-2` before `m2`)."""
+    return sorted(stems, key=lambda s: (s.split("-")[0] != "manager", _natural_key(s)))
+
+
+def prompts_line(prompts: Mapping[str, str], agents: Iterable[str]) -> str:
+    """trial.md's line naming the copied system prompts and the agents (with a session) that have none."""
+    if not prompts:
+        return "System prompts: not recorded for this trial"
+    names = prompt_order(prompts)
+    lacking = [a for a in _session_order(agents)
+               if not any(s == a or re.fullmatch(re.escape(a) + r"-[0-9]+", s) for s in prompts)]
+    return (f"System prompts: {', '.join(f'prompts/{n}.md' for n in names)}"
+            + (f" · not recorded: {', '.join(lacking)}" if lacking else ""))
+
+
 class Written(NamedTuple):
     """A new attempt folder and the warnings met while writing it (for `evolve.log`)."""
 
@@ -380,9 +432,10 @@ def write_attempt(trial: Mapping, dest: Path, stage: str, n: int, *, call: Call,
     """Write `<dest>/tasks/<task>/attempt-<n>/` for one `results.json` trial entry, and `task.md` if missing.
 
     `dest` is the candidate folder `candidates/<cNNN>` (for a sentinel or drift re-run attempt: the parent's).
-    `trial["trial_dir"]` must be absolute. Copies only `summary.json`, `forum.jsonl` and each agent's one session
-    file (as `sessions/<agent>.jsonl`), scrubbed (EP-43); writes `attempt.json`, `trial.md` and, when there are
-    sessions or the adapter's `final.diff` (`FINAL_DIFF`), `changes.md` (04 section 6.5). The folder is built
+    `trial["trial_dir"]` must be absolute. Copies only `summary.json`, `forum.jsonl`, each agent's one session
+    file (as `sessions/<agent>.jsonl`) and the verified system prompts (`prompts/<stem>.md`, `read_prompts`),
+    scrubbed (EP-43); writes `attempt.json`, `trial.md`, `tests.md` (the grading result, `grading.py`) and, when
+    there are sessions or the adapter's `final.diff` (`FINAL_DIFF`), `changes.md` (04 section 6.5). The folder is built
     as `attempt-<n>.tmp/`, every file and the folder flushed to disk, and renamed when complete (EA-10); a
     finished folder is never rewritten (EP-16). Idempotency on `attempt.json` `source` is the caller's
     (`archive.add_attempts`, EA-14). Returns the attempt folder and the warnings, which are also logged.
@@ -404,7 +457,10 @@ def write_attempt(trial: Mapping, dest: Path, stage: str, n: int, *, call: Call,
     final_diff = _final_diff(trial_dir, prefixes, warnings)
     changes = (reconstruct_changes(trace.sessions, _trial_start(trace.forum), final_diff)
                if trace.sessions or final_diff else None)
-    trial_md = _trial_md(record, trace, trial_dir, warnings, changes)  # a schema 1 trace raises here: no folder
+    tests = grading.read_result(trial_dir.parents[1], lambda text: scrub_paths(text, prefixes))
+    prompts = read_prompts(trial_dir, prefixes, warnings)
+    extra = Extra(grading.trial_section(tests), prompts_line(prompts, trace.sessions), prompt_order(prompts))
+    trial_md = _trial_md(record, trace, trial_dir, warnings, changes, extra)  # a schema 1 trace raises: no folder
     write_task_md(task, task_dir, call.dataset)
     tmp = task_dir / f"attempt-{n}.tmp"
     if tmp.exists():
@@ -416,12 +472,16 @@ def write_attempt(trial: Mapping, dest: Path, stage: str, n: int, *, call: Call,
                 _write_bytes(tmp / name, text)
         for agent, text in trace.sessions.items():
             _write_bytes(tmp / "sessions" / f"{agent}.jsonl", text)
+        for stem, text in prompts.items():
+            _write_bytes(tmp / PROMPTS / f"{stem}.md", text)
         _write_bytes(tmp / "attempt.json", _json_text(record))
         _write_bytes(tmp / "trial.md", trial_md)
+        _write_bytes(tmp / grading.TESTS_MD, grading.render_tests_md(record, tests))
         if changes is not None:
             _write_bytes(tmp / "changes.md", render_changes(record, changes))
-        if trace.sessions:
-            fsync_dir(tmp / "sessions")
+        for sub in ("sessions", PROMPTS):
+            if (tmp / sub).is_dir():
+                fsync_dir(tmp / sub)
         fsync_dir(tmp)
         os.replace(tmp, final)
     except BaseException:
@@ -431,24 +491,34 @@ def write_attempt(trial: Mapping, dest: Path, stage: str, n: int, *, call: Call,
     return Written(final, warnings)
 
 
+class Extra(NamedTuple):
+    """What trial.md shows besides the trace: the `## Test result` section (`grading.trial_section`), the system
+    prompts line (`prompts_line`) and the copied prompt stems."""
+
+    test_section: list[str]
+    prompts_line: str
+    prompts: list[str]
+
+
 def _trial_md(record: Mapping, trace: _Trace, trial_dir: Path, warnings: list[str],
-              changes: Changes | None = None) -> str:
+              changes: Changes | None = None, extra: Extra | None = None) -> str:
     """`trial.md` of a new attempt. A trace that is missing, unreadable or does not render gets the short form, so
     one bad trace never blocks collection (EA-19); a trace that names another schema is an error (EP-17)."""
     absent = [n for n, t in (("summary.json", trace.summary_text), ("forum.jsonl", trace.forum))
               if t is None and n not in trace.unreadable]
+    tail = "" if extra is None else "\n".join(["", *extra.test_section, "", extra.prompts_line, ""])
     if trace.unreadable or absent:
         why = [f"{' and '.join(absent)} missing"] if absent else []
         why += [f"{' and '.join(trace.unreadable)} not readable"] if trace.unreadable else []
-        return render_untraced(record, f"No usable kernel output: {'; '.join(why)}")
+        return render_untraced(record, f"No usable kernel output: {'; '.join(why)}") + tail
     try:
-        return render_trial(record, trace.forum, trace.summary, trace.sessions, changes)
+        return render_trial(record, trace.forum, trace.summary, trace.sessions, changes, extra)
     except TraceSchemaError:
         raise
     except (ValueError, KeyError, TypeError, IndexError, AttributeError) as e:
         _warn(warnings, f"the trace does not render ({type(e).__name__}: {e}); trial.md has the short form: "
                         f"{trial_dir}")
-        return render_untraced(record, "The trace does not render (see summary.json and forum.jsonl)")
+        return render_untraced(record, "The trace does not render (see summary.json and forum.jsonl)") + tail
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -456,10 +526,10 @@ def _trial_md(record: Mapping, trace: _Trace, trial_dir: Path, warnings: list[st
 #
 # Phase 1 records no diff at trial end (its commit policy is `leave`), so the change is rebuilt from the copied session
 # files only: the agents' `edit` and `write` calls and the `git diff` outputs they printed. Nothing else of the trial
-# folder is read (04 section 10): no `verifier/`, no grading file. The diff phase 1's adapter writes at kernel end,
-# before the verifier (`<trial>/agent/final.diff`, `git diff --binary <base_sha>` of the repository, untracked files
-# included, with `final_diff.json` beside it), is used instead when present. It is optional and best effort (trials
-# before it have none): its absence is normal.
+# folder is read here (the grading logs are read by `grading.py`, for tests.md). The diff phase 1's adapter writes at
+# kernel end, before the verifier (`<trial>/agent/final.diff`, `git diff --binary <base_sha>` of the repository,
+# untracked files included, with `final_diff.json` beside it), is used instead when present. It is optional and best
+# effort (trials before it have none): its absence is normal.
 
 FINAL_DIFF = "../final.diff"  # the hook, relative to trial_dir (`<trial>/agent/decorum/`): preferred when present
 FINAL_DIFF_META = "../final_diff.json"  # written last; truncated, gitlinks and kernel (ok/failed/cancelled) are caveats
@@ -834,15 +904,7 @@ def _fence(body: list[str]) -> str:
 
 
 def _clip_body(body: list[str], limit: int) -> list[str]:
-    """A file's diff kept under about cputime         unlimited
-filesize        unlimited
-datasize        unlimited
-stacksize       7MB
-coredumpsize    0kB
-addressspace    unlimited
-memorylocked    unlimited
-maxproc         10666
-descriptors     1048576 bytes: its first and last lines around one marker line."""
+    """A file's diff kept under about `limit` bytes: its first and last lines around one marker line."""
     sizes = [len(line.encode("utf-8", errors="surrogateescape")) + 1 for line in body]
     if sum(sizes) <= limit:
         return body
@@ -1226,10 +1288,11 @@ def _session_order(agents: Iterable[str]) -> list[str]:
 
 
 def render_trial(attempt: Mapping, forum_jsonl: str, summary: Mapping, sessions: Mapping[str, str],
-                 changes: Changes | None = None) -> str:
+                 changes: Changes | None = None, extra: Extra | None = None) -> str:
     """`trial.md` (04 section 6) from the content of `attempt.json`, the copied `forum.jsonl` and `summary.json`, and
     the copied session files by agent name; with `changes` (written to changes.md beside it), a short `## Final
-    change` section before `## Files`. Trace schema 2 only (EP-17). Same inputs, same bytes (EP-18)."""
+    change` section before `## Files`; with `extra`, the `## Test result` section after the status line and the
+    system prompts line under `## Files`. Trace schema 2 only (EP-17). Same inputs, same bytes (EP-18)."""
     raw_lines = split_lines(forum_jsonl)
     first = json.loads(raw_lines[0]) if raw_lines else None
     if not isinstance(first, dict) or first.get("kind") != "trial_started":
@@ -1245,7 +1308,8 @@ def render_trial(attempt: Mapping, forum_jsonl: str, summary: Mapping, sessions:
     files = " · ".join([f"forum.jsonl ({len(raw_lines)} lines)", "summary.json",
                         *(f"sessions/{a}.jsonl ({len(split_lines(sessions[a]))} lines)"
                           for a in _session_order(sessions)),
-                        *(["changes.md"] if changes is not None else [])])
+                        *(["changes.md"] if changes is not None else []),
+                        *([grading.TESTS_MD, *(f"{PROMPTS}/{p}.md" for p in extra.prompts)] if extra else [])])
     folder = f"evidence/candidates/{attempt['candidate']}/tasks/{attempt['task']}/attempt-{attempt['attempt']}"
     open_tasks = ", ".join(f"{t['id']} ({t['state']})" for t in _unclosed(summary)) or "none"
     end_json = json.dumps({k: attempt[k] for k in ("end_reason", "validity", "rule_errors", "cost_usd",
@@ -1254,6 +1318,7 @@ def render_trial(attempt: Mapping, forum_jsonl: str, summary: Mapping, sessions:
     def assemble(entries: list[_Entry], reduced: str) -> str:
         return "\n".join([
             _heading(attempt), status + (f" · reduced: {reduced}" if reduced else ""), "",
+            *([*extra.test_section, ""] if extra else []),
             "## Signals", _signals(summary, plain), "",
             "## Rule decisions", *_rule_table(summary), "",
             "## Plan", *_plan_section(summary), "",
@@ -1263,7 +1328,7 @@ def render_trial(attempt: Mapping, forum_jsonl: str, summary: Mapping, sessions:
             f" · pending requests: {', '.join(_pending_requests(plain)) or 'none'}",
             f"**END** {end_json}", "",
             *([*trial_changes_section(changes), ""] if changes is not None else []),
-            "## Files", files,
+            "## Files", files, *([extra.prompts_line] if extra else []),
             f"Full session: python3 render_session.py {folder}/sessions/<agent>.jsonl", ""])
 
     entries = _timeline(events, sessions)
@@ -1677,7 +1742,7 @@ RUN_REQUIRED = ("state.json", "spend.json", "history.md")  # 07 Q-E3-1
 CANDIDATE_ENTRIES = {"version", "proposal.md", "check_plan.json", "meta.json", "decision.json", "stage0", "tasks"}
 NOT_IN_BASE = {"proposal.md", "check_plan.json", "stage0"}  # EA-4
 VERSION_ENTRIES = {"rulebook.yaml", "rules", "playbook", "team", "manifest.json"}  # V-1
-ATTEMPT_FILES = {"attempt.json", "trial.md", "summary.json", "forum.jsonl", "changes.md"}
+ATTEMPT_FILES = {"attempt.json", "trial.md", "summary.json", "forum.jsonl", "changes.md", grading.TESTS_MD}
 
 
 def check_layout(run_dir: Path) -> list[str]:
@@ -1798,7 +1863,8 @@ def _check_attempt(adir: Path, where: str, cid: str, task: str, n: int) -> list[
     if adir.is_symlink():
         return []
     entries = set(_entries(adir))
-    problems = [f"{where}/{e}: not part of an attempt folder" for e in sorted(entries - ATTEMPT_FILES - {"sessions"})]
+    problems = [f"{where}/{e}: not part of an attempt folder"
+                for e in sorted(entries - ATTEMPT_FILES - {"sessions", PROMPTS})]
     problems += [f"{where}/{e}: missing" for e in ("attempt.json", "trial.md") if e not in entries]
     if "sessions" in entries and not (adir / "sessions").is_dir():
         problems.append(f"{where}/sessions: not a folder")
@@ -1806,6 +1872,12 @@ def _check_attempt(adir: Path, where: str, cid: str, task: str, n: int) -> list[
         agent = name.removesuffix(".jsonl")
         if name == agent or not AGENT_NAME.fullmatch(agent) or not (adir / "sessions" / name).is_file():
             problems.append(f"{where}/sessions/{name}: not a session file")
+    if PROMPTS in entries and not (adir / PROMPTS).is_dir():
+        problems.append(f"{where}/{PROMPTS}: not a folder")
+    for name in _entries(adir / PROMPTS):
+        stem = name.removesuffix(".md")
+        if name == stem or not PROMPT_NAME.fullmatch(stem) or not (adir / PROMPTS / name).is_file():
+            problems.append(f"{where}/{PROMPTS}/{name}: not a system prompt file")
     if "attempt.json" in entries:
         data = _json_or_none(adir / "attempt.json")
         if not isinstance(data, dict):

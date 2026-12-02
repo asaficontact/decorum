@@ -139,6 +139,42 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
   `handover/evolver-replay-validation.md`. Merged: Codex proposer (CODEX_API_KEY, live rollout meter, container
   fixes), prompt v5, final change per trial in evidence (`changes.md`; phase 1's `agent/final.diff`), limits 3/5/400,
   E7 real gate. Fixed after merging: the kernel package mount point now exists only during a container session.
+- 2026-12-02: owner request: grading output and system prompts in the evidence. Each attempt folder now has
+  `tests.md` (`loop/grading.py`): result, required and passed counts, the required tests that did not pass (and,
+  apart, other tests reported failing), and failure excerpts from `run-script-stdout.txt`/`-stderr.txt` (ANSI
+  stripped, the lines around each failure for go test/testify, ginkgo, pytest, jest and mocha, deduplicated, the
+  required tests' blocks first, at most 60 lines / 6 KB, "… N more lines omitted"); read from `regrade/verifier/`
+  when `regrade/reward.json` exists, else `verifier/`; only those four verifier files are read. trial.md gains a
+  `## Test result` section after the status line and a `System prompts:` line; `prompts/<stem>.md` is copied from
+  `<trial>/agent/decorum/prompts/` for the agents `prompts/index.json` marks `"verified": true` (phase 1 writes
+  them; none without an index). G0.7 now also rejects a rule quoting a failing test name or 8 consecutive tokens of
+  a failure excerpt of any evidence task (`leak.with_grading`, code `leak_task_text`; `GateDecisions.corpus` reads
+  every `tests.md` of the archive on each call). The proposer prompt replaces "you cannot see the hidden tests"
+  with: use the failing test only to find where the collaboration diverged (requirement → plan and brief → work →
+  checks → close), diagnose the forum mechanism, never target a test, file, repository or error text (held-out
+  tasks decide). Layout check, evidence digest and workspace export accept the new files.
+- 2026-12-02: owner decision, explore runs only: **no fresh pass**, **`--full-attempts N`**, **`--no-canary`**. A
+  flagged explore child goes from decide straight to record; its own full-pass attempts are its score (SC-1 with
+  `own_full`: `select.is_score_attempt(..., own_full=True)`, threaded through `rates`/`score`/`provisional`/
+  `parent_mean`/`score_passes`/`select_parent`; `decisions.own_full_score` is true for `run.kind: explore`), so
+  SEL, "best so far", the scoreboard, the reports and `status` rank it on that pass, not provisionally. Each new
+  decision's `host/<id>/decision-inputs.json` records `own_full_score: true`, and `decide` (so `readjudicate` and
+  `audit`) uses the rule recorded there (absent: SC-1 as written, so older explore decisions readjudicate
+  unchanged). The child's full pass runs every task N times (`evaluate.sh --attempts N`); G2.8 with N attempts:
+  scored if any attempt is, rate = passes / scored attempts, total = the sum of rates (compared with the parent's
+  mean, also a sum of rates), a fix = any pass on a parent-never task, qualifying when a passing attempt shows the
+  signature, lost = a parent-always task passed in fewer than half its attempts; each reduces to G2.8 at N = 1.
+  G2.4's and the call's invalid limit is `abort_after_invalid` x N; admission, `_planned`, the call cap
+  (`stage_caps.full` x N) and the round reserve count N x the tasks. The parent's sentinels, its drift re-run and
+  the confirmation stay one trial per task (they compare rates, which N does not bias; the confirmation stays as
+  strict as before). `--no-canary` goes from stage 0 to full; `decide` skips G1 for such a round. The settings live
+  in `host/explore/settings.json` (`loop/explore_settings.py`, with a history), written by `evolve-start.sh
+  --full-attempts N --no-canary` and `evolve-continue.sh --full-attempts N / --no-canary / --canary`, read by
+  evolve.py when a round starts and copied into `meta.explore` (a resumed round keeps its values; `--retest` rounds
+  use the settings in force; `--rounds 0` with a setting while another process runs the run only changes the
+  setting). Shown at start/continue, in `status`, round-<n>.md, summary.md (a settings column) and the scoreboard
+  (`c001 38/40 (95%) over 2 attempts`). The explore default budget drops the fresh pass. Main and setup runs are
+  unchanged (a flagged main child still goes to `fresh`). Tests: `test_explore_scoring.py` (14).
 
 ## Decisions made where the docs are silent
 
@@ -240,3 +276,17 @@ attempts = min(configured, base passes)). `loop/explore.py` builds the run from 
 summary or job folders; model and version checked) or runs it, runs rounds through evolve.py, and writes
 `report/summary.md` and `report/round-<n>.md`. Usage: `docs/PRDs/status/handover/explore-runs.md`. Tests: contracts
 26, evolver 1032, gate 170, 0 failed, 0 skipped; free smoke of both scripts (fake backend and proposer) ran 2 rounds.
+
+## 2026-12-01: explore runs: re-test, credit check, Docker wake-up
+
+Three changes to explore runs after round c004 of `explore-20261202-001030` was voided (`void:canary_infra`: the
+OpenAI account had no credits) and an earlier round was refused because Docker Desktop was asleep.
+`evolve-continue.sh --retest cNNN` (`evolve.py run --retest`, explore runs only) starts one round whose candidate
+reuses a void candidate's proposal (its version renamed, `proposal.md`, `check_plan.json`, its diff guard record; the
+same parent) with no proposer session and no proposer cost, then runs stage 0 (no repair turn), canary, full pass and
+the decision as usual; `meta.retest_of` and the reports name it; the source's decision is never touched and `audit`
+passes. A credit and key check (`loop/credits.py`: one tiny request per provider and key, OpenAI responses and Moonshot
+chat completions) runs before a real base pass and before every round; no credits or a refused key exit 2 before
+anything is spent, transient trouble is a warning; `--skip-credit-check` on both scripts. `proposer.probe_isolation`
+wakes a sleeping Docker (`docker info`, then polls every 5 s for up to 120 s) and the `host_user` refusal shows
+Docker's last error. Usage: `docs/PRDs/status/handover/explore-runs.md`.

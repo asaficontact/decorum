@@ -7,8 +7,13 @@
 #       [--manager-model M] [--worker-model W] [--manager-thinking T] [--worker-thinking T]
 #       [--backend local|prime|fake] [--parallel N] [--rounds 1] [--budget-usd X] [--proposer-cap-usd 10]
 #       [--trial-cost-usd 1.65] [--proposer codex|fake] [--config <base yaml>] [--out <run folder>]
+#       [--full-attempts 1] [--no-canary] [--skip-credit-check]
 #
+# --full-attempts N: the child's full pass runs every task N times (its score per task is passes/N); --no-canary skips
+# the canary. Both can be changed later with evolve-continue.sh. An accepted child gets no fresh pass.
 # Paid unless --backend fake and --proposer fake: the trials (local or prime) and the Codex proposer session.
+# Before a base pass run for real and before each round a credit check makes one tiny request per (provider, key)
+# of the trial and proposer models (well under a cent); no credits or a refused key stop it with exit 2.
 # --trial-cost-usd is an ASSUMED cost per trial (Kimi's is about 1.65; Luna's is unknown): it sets the stage caps and
 # the default budget. The report and the exact continue command are printed last
 # (<run folder>/report/summary.md; default run folder decorum/evolver/runs/explore-<UTC stamp>/, git-ignored).

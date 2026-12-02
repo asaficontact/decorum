@@ -1,7 +1,8 @@
 """The team's final change in the evidence: `changes.md` and trial.md's `## Final change` (04 section 6.5).
 
 Free tests on small synthetic sessions (edit, write and read calls, `git diff` outputs), the size cap, the path scrub,
-the adapter's `final.diff` hook, and that nothing under `verifier/` is read; one `needs_phase1_jobs` test on a real
+the adapter's `final.diff` hook, and that nothing under `verifier/` but the grading logs of tests.md is read; one
+`needs_phase1_jobs` test on a real
 base-1 trial read in place.
 """
 
@@ -140,12 +141,13 @@ def trial(tmp_path, monkeypatch):
     return {**t, "trial_dir": str(decorum)}, call
 
 
-def test_write_attempt_writes_changes_md_scrubbed_and_never_reads_verifier(trial, run_dir, monkeypatch):
+def test_write_attempt_writes_changes_md_scrubbed_and_reads_no_other_verifier_file(trial, run_dir, monkeypatch):
     entry, call = trial
     real_open, real_bytes, real_text = builtins.open, Path.read_bytes, Path.read_text
+    grading_logs = {"output.json", "test-stdout.txt", "run-script-stdout.txt", "run-script-stderr.txt"}
 
     def guard(path):
-        if "verifier" in Path(path).parts:
+        if "verifier" in Path(path).parts and Path(path).name not in grading_logs:
             raise AssertionError(f"read under verifier/: {path}")
 
     monkeypatch.setattr(builtins, "open", lambda f, *a, **k: (guard(f), real_open(f, *a, **k))[1])
