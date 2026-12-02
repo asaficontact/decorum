@@ -44,7 +44,7 @@ def child_sha(tree: Path) -> str:
     shutil.copytree(FIXTURES / "v000-base", versions / "v000-base")
     assert FakeCommands(None, "0" * 64).new_version("v000-base", "v001-r1", versions, scratch) == 0
     (scratch / "out").mkdir()
-    data = dataset_file.load(tree / "decorum" / "evolver" / "splits" / "evolve-20.json")
+    data = dataset_file.load(tree / "decorum" / "evolver_prompt" / "splits" / "evolve-20.json")
     apply_patch("good", versions / "v001-r1", scratch / "out",
                 {"treatment": NEVER, "repos": {t: m["repo"] for t, m in data.task_meta.items()}})
     sha = hashes.hash_version(versions / "v001-r1")
@@ -77,7 +77,7 @@ def write_rewards(root: Path, name: str, child: dict | None, child_hash: str | N
 
 def capture_wrapper(tree: Path, capture: Path) -> None:
     """Replace the tree's `evaluate.sh` by one that records its arguments, then runs the real collector."""
-    evaluate = tree / "decorum" / "evolver" / "evaluate.sh"
+    evaluate = tree / "decorum" / "evolver_prompt" / "evaluate.sh"
     record = "import json, sys; open(sys.argv[1], 'a').write(json.dumps(sys.argv[2:]) + '\\n')"
     evaluate.write_text("#!/usr/bin/env bash\n"
                         f"{sys.executable} -c \"{record}\" '{capture}' \"$@\"\n"
@@ -130,7 +130,7 @@ def check_call(argv: list[str], run_dir: Path, tree: Path) -> str:
     assert rel.parts[0] == "host" and rel.parts[2] == "eval", rel
     stage, n = out.name.rsplit("-", 1)
     cid = rel.parts[1]
-    assert pos[1] == str(tree / "decorum" / "evolver" / "splits" / "evolve-20.json")  # a dataset file path
+    assert pos[1] == str(tree / "decorum" / "evolver_prompt" / "splits" / "evolve-20.json")  # a dataset file path
     owner = Path(pos[0]).parent.name
     assert Path(pos[0]) == run_dir / "candidates" / owner / "version"
     if stage in ("sentinel", "parent_rerun"):

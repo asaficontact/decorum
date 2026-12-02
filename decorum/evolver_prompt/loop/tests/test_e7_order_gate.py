@@ -71,7 +71,7 @@ def test_signature_hashes_must_equal_the_files(tmp_path):
     preregistration(env.tree, sig1=sig1(env.tree))
     (env.tree / order_gate.SPLITS_LOCK).write_text("{}\n")  # the splits changed after the signature
     assert order_gate.signature_problems(env.tree, "signature-1") == [
-        "signature-1: splits_sha256 differs from the SHA-256 of decorum/evolver/splits/splits.lock.json"]
+        "signature-1: splits_sha256 differs from the SHA-256 of decorum/evolver_prompt/splits/splits.lock.json"]
 
 
 def test_the_tag_must_exist_and_be_an_ancestor_of_head(tmp_path):
@@ -193,7 +193,7 @@ def test_q_e7_8_a_comparison_rulebook_needs_its_folder_hash_line_and_canary(tmp_
     assert "no dated hash line" in order_gate.comparison_problems(env.tree, cfg)[0]
     pilot = {"backend": "fake", "test": {"arms": ["winner", "base"], "optional_arms": []}}
     shutil.rmtree(folder)
-    (env.tree / "decorum" / "evolver" / "runs").joinpath("setup", "host", "setup-check.json").unlink()
+    (env.tree / "decorum" / "evolver_prompt" / "runs").joinpath("setup", "host", "setup-check.json").unlink()
     assert order_gate.comparison_problems(env.tree, pilot) == []  # the pilot plans no comparison arm
 
 
@@ -276,7 +276,7 @@ def test_a_b1_or_b2_pass_is_tied_to_the_present_lock(tmp_path):
     record(env.tree, "b1", kernel_sha256=HEX)
     assert "passed at kernel aaaaaaaaaaaa, not at the kernel of the present kernel.lock" in \
         order_gate.part_problems(env.tree, "b1", "fake")[0]
-    setup_check.record_part(env.tree / "decorum/evolver/runs/setup", "b2",
+    setup_check.record_part(env.tree / "decorum/evolver_prompt/runs/setup", "b2",
                             {"passed": True, "at": RECORDED_AT, "backend": "fake", "checks": []})  # no kernel recorded
     assert "passed at kernel None" in order_gate.part_problems(env.tree, "b2", "fake")[0]
 

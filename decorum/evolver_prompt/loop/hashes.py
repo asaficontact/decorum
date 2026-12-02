@@ -34,9 +34,11 @@ import sys
 from pathlib import Path
 from types import ModuleType
 
+from loop import paths
+
 EVOLVER = Path(__file__).resolve().parents[1]
 DECORUM = EVOLVER.parent
-_REFERENCE = EVOLVER / "contracts" / "tests" / "reference_hash.py"
+_REFERENCE = DECORUM.parent / paths.CONTRACTS_REL / "tests" / "reference_hash.py"  # shared (phase 1's)
 TIMEOUT_SEC = 60.0
 NODE_NEEDED = ("main.ts hash needs Node 22.18 or later (it runs .ts files by type stripping; the kernel's engines field "
                "asks for 24.5): put one first on PATH or set DECORUM_NODE")

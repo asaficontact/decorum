@@ -3,7 +3,7 @@
 # tools of the CLI's sandbox (the fallback below level `container`). It holds no project file and no key: the host mounts the workspace and passes the allow-listed
 # environment at `docker run` (loop/proposer.py `container_command`).
 #
-#   docker build -t <proposer.container_image> decorum/evolver/loop/container
+#   docker build -t <proposer.container_image> decorum/evolver_prompt/loop/container
 #
 # The same image runs the egress forwarder (egress_forwarder.js) and the egress probe (egress_probe.js), whose code
 # the host passes with `node -e`; nothing is copied in.

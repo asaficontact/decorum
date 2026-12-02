@@ -63,7 +63,7 @@ def tree(tmp_path) -> Path:
 
 
 def evaluate_in(tree: Path) -> Path:
-    return tree / "decorum" / "evolver" / "evaluate.sh"
+    return tree / "decorum" / "evolver_prompt" / "evaluate.sh"
 
 
 def pier_env(tmp: Path, **extra: str) -> dict[str, str]:

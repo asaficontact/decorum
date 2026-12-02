@@ -57,7 +57,7 @@ def test_q_e7_5_a_relock_is_refused_at_the_real_lock(tmp_path, monkeypatch, caps
     version = env.tree / "decorum" / "versions" / "v000-base"
 
     def dry_run() -> subprocess.CompletedProcess:
-        return evaluate_sh(env.tree / "decorum" / "evolver" / "evaluate.sh", version, FIXTURE_2, "--backend", "local",
+        return evaluate_sh(env.tree / "decorum" / "evolver_prompt" / "evaluate.sh", version, FIXTURE_2, "--backend", "local",
                            "--dry-run", "--out", tmp_path / "out", env=clean_env())
 
     lock_path.write_text(json.dumps({**json.loads(original), "kernel_sha256": "f" * 64}, indent=2) + "\n")

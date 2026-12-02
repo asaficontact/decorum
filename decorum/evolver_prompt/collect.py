@@ -36,12 +36,12 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
-from loop import dataset_file, hashes
+from loop import dataset_file, hashes, paths
 
-EVOLVER = Path(__file__).resolve().parent
-TREE = EVOLVER.parents[1]
-FIXTURES = EVOLVER / "contracts" / "fixtures"
-HOOKS = tuple(json.loads((EVOLVER / "contracts" / "hook-effects.json").read_text())["hooks"])
+EVOLVER = paths.OWN  # this clone's folder (runs, results); phase 1's shared files are paths.SHARED
+TREE = paths.TREE
+FIXTURES = paths.contracts(TREE) / "fixtures"
+HOOKS = tuple(json.loads((paths.contracts(TREE) / "hook-effects.json").read_text())["hooks"])
 
 USAGE = ("usage: evaluate.sh <version> <dataset> [--attempts n] [--tasks id,id,...|@file] "
          "[--mode forum|single|vote|peer-review] [--backend local|prime|faux] [--rule-mode <entry>]... "
@@ -353,7 +353,7 @@ def rule_mode_of(entries: list[str], rule_keys: list[str], mode: str) -> tuple[s
 
 def check_kernel_lock(kernel_sha256: str, allow_unlocked: bool) -> bool:
     """cli.md 5.1 for a non-faux backend; returns `unlocked`."""
-    lock_path = EVOLVER / "kernel.lock"
+    lock_path = paths.kernel_lock(TREE)
     if not lock_path.exists():
         if not allow_unlocked:
             raise UsageError(f"{lock_path} does not exist; a call without it needs --allow-unlocked")
@@ -464,7 +464,7 @@ def prepare_call(args: Args) -> Call:
     if "--out" in args.values:
         out = Path(args.values["--out"]).resolve()
     else:
-        out = EVOLVER / "results" / version / dataset.ref / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        out = paths.results(TREE) / version / dataset.ref / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     if not resume and (out / "results.json").exists():
         raise UsageError(f"{out} already holds a results.json (use another --out, or --resume)")
     call = Call(version_dir=version_dir, version=version, version_sha256=version_sha256, kernel_sha256=kernel_sha256,

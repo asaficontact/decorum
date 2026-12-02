@@ -309,7 +309,7 @@ def test_q_e5_1_a_bad_rewards_file_exits_2(faux, tmp_path, monkeypatch, content)
 def test_q_e5_1_without_kernel_lock_a_real_backend_needs_allow_unlocked(tmp_path):
     tree = stub_tree(tmp_path)
     v900 = copy_version(tmp_path)
-    evaluate = tree / "decorum" / "evolver" / "evaluate.sh"
+    evaluate = tree / "decorum" / "evolver_prompt" / "evaluate.sh"
     common = [v900, FIXTURE_2, "--backend", "local", "--no-manifest-write"]
     p = evaluate_sh(evaluate, *common, "--dry-run", env=stub_env(tmp_path))
     assert p.returncode == 2 and "--allow-unlocked" in p.stderr and not stub_calls(tmp_path)
@@ -327,7 +327,7 @@ def test_q_e5_1_without_kernel_lock_a_real_backend_needs_allow_unlocked(tmp_path
 def test_q_e5_1_a_kernel_hash_that_differs_from_the_lock_exits_2(tmp_path):
     tree = stub_tree(tmp_path)
     write_lock(tree, kernel_sha256="0" * 64)
-    evaluate = tree / "decorum" / "evolver" / "evaluate.sh"
+    evaluate = tree / "decorum" / "evolver_prompt" / "evaluate.sh"
     v900 = copy_version(tmp_path)
     for flags in (["--dry-run"], ["--dry-run", "--allow-unlocked"], ["--out", tmp_path / "out"]):
         p = evaluate_sh(evaluate, v900, FIXTURE_2, "--backend", "prime", *flags, env=stub_env(tmp_path))
@@ -344,7 +344,7 @@ def test_q_e5_1_faux_needs_no_lock_and_reads_none(tmp_path):
     tree = stub_tree(tmp_path)
     write_lock(tree, kernel_sha256="0" * 64)
     out = tmp_path / "out"
-    p = evaluate_sh(tree / "decorum" / "evolver" / "evaluate.sh", copy_version(tmp_path), FIXTURE_2, "--backend",
+    p = evaluate_sh(tree / "decorum" / "evolver_prompt" / "evaluate.sh", copy_version(tmp_path), FIXTURE_2, "--backend",
                     "faux", "--no-manifest-write", "--out", out)
     assert p.returncode == 0, p.stderr
     assert load(out / "results.json")["kernel_sha256"] == hashes.hash_kernel(tree / "decorum")

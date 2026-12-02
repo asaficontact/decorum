@@ -46,13 +46,13 @@ from pathlib import Path
 
 import yaml
 
-from loop import digest, hashes, order_gate
+from loop import digest, hashes, order_gate, paths
 from loop.archive import money, read_json, utc_now, write_json_atomic, write_text_atomic
 
-EVOLVER = Path(__file__).resolve().parents[1]
+EVOLVER = paths.OWN
 LOOP = EVOLVER / "loop"
 EVOLVE_PY = LOOP / "evolve.py"
-CONTRACT_FIXTURES = EVOLVER / "contracts" / "fixtures"
+CONTRACT_FIXTURES = paths.contracts() / "fixtures"  # shared (phase 1's)
 LOOP_FIXTURES = LOOP / "tests" / "fixtures"
 SCENARIOS = LOOP / "fake" / "scenarios"
 SETUP_CONFIG = LOOP / "configs" / "setup.yaml"
@@ -142,7 +142,7 @@ class FakeTree:
     """A temporary git checkout holding what a run reads, with stand-ins: a stand-in kernel and prompts, a
     `kernel.lock` naming their `hash kernel` and the lock commit, what a workspace exports (02 EA-47: contracts,
     the stand-in `check.sh` and `new_version.sh` of `loop/tests/fixtures/e4`, guides and references), the
-    fixture-20 dataset as the three splits, the contract fixtures' `v000-base`. Runs are made under `decorum/evolver/runs/` and driven by `evolve.py` subprocesses."""
+    fixture-20 dataset as the three splits, the contract fixtures' `v000-base`. Runs are made under `decorum/evolver_prompt/runs/` and driven by `evolve.py` subprocesses."""
 
     def __init__(self, root: Path):
         self.root = Path(root)
@@ -155,13 +155,13 @@ class FakeTree:
         (decorum / "kernel" / "package-lock.json").write_text("{}\n")
         (decorum / "prompts").mkdir()
         (decorum / "prompts" / "manager.md").write_text("stand-in prompt\n")
-        evolver = decorum / "evolver"
+        evolver = paths.shared(self.tree)  # phase 1's files, shared with the rules Evolver
         (evolver / "contracts").mkdir(parents=True)  # what a workspace exports at the lock commit (02 EA-47)
         (evolver / "contracts" / "cli.md").write_text("# CLI contracts (stand-in of setup-check part (a))\n")
         for script in ("check.sh", "new_version.sh"):
             shutil.copy2(LOOP_FIXTURES / "e4" / script, evolver / script)
-        splits = evolver / "splits"
-        splits.mkdir()
+        splits = paths.splits(self.tree)  # this clone's own
+        splits.mkdir(parents=True)
         for name in ("evolve-20", "validation-20", "test-30"):
             shutil.copy(LOOP_FIXTURES / "datasets" / "fixture-20.json", splits / f"{name}.json")
         shutil.copytree(CONTRACT_FIXTURES / "v000-base", decorum / "versions" / "v000-base")
@@ -192,7 +192,7 @@ class FakeTree:
         return list(self.dataset["tasks"])
 
     def run_dir(self, run: str) -> Path:
-        return self.tree / "decorum" / "evolver" / "runs" / run
+        return paths.runs(self.tree) / run
 
     def config(self, **sections) -> dict:
         """`loop/config.yaml` on the fakes: backend and proposer fake, host lock and workspaces in the temporary
@@ -410,13 +410,13 @@ def comparison_rulebooks(tree: Path) -> list[str]:
 def preconditions(tree: Path, cfg: dict, part: str) -> list[str]:
     """What part `part` (b1, b2 or c) needs before it may spend anything; empty when everything holds."""
     problems = order_gate.tag_problems(tree)
-    evolver = tree / "decorum" / "evolver"
+    evolver = paths.shared(tree)  # phase 1's gate scripts and kernel.lock, shared with the rules Evolver
     for script in ("check.sh", "new_version.sh"):
         if not (evolver / script).is_file() or not os.access(evolver / script, os.X_OK):
-            problems.append(f"decorum/evolver/{script} is missing or not executable (the real gate arrives with "
+            problems.append(f"{paths.SHARED_REL}/{script} is missing or not executable (the real gate arrives with "
                             f"{order_gate.TAG})")
     if not (evolver / "kernel.lock").is_file():
-        problems.append("decorum/evolver/kernel.lock is missing")
+        problems.append(f"{paths.KERNEL_LOCK_REL} is missing")
     problems += [f"{key} is not filled in the setup run's config.yaml" for key in _placeholders(cfg)]
     backend = cfg.get("backend")
     if part in ("b1", "b2"):
@@ -438,7 +438,7 @@ def preconditions(tree: Path, cfg: dict, part: str) -> list[str]:
                                 "(02 section 5.1)")
     if part == "c" and not comparison_rulebooks(tree):
         problems.append("no comparison rulebook under decorum/versions/ (c-hand, c-star, c-open; 05 XP-42)")
-    split = tree / "decorum" / "evolver" / "splits" / f"{(cfg.get('datasets') or {}).get('evolve')}.json"
+    split = paths.splits(tree) / f"{(cfg.get('datasets') or {}).get('evolve')}.json"
     if not split.is_file():
         problems.append(f"the setup dataset {split.relative_to(tree)} is missing")
     return problems

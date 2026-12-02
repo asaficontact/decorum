@@ -12,12 +12,12 @@ does is the Evolver's own code; this module only builds the run and drives `evol
     continue  `evolve.py raise-cap` when `--budget-usd` is above the cap, the base if it was cut short, then
               `evolve.py run --rounds N` (which first finishes a round left mid-way), then the reports.
 
-The run folder is `decorum/evolver/runs/explore-<UTC stamp>/` by default (a plain run id, so every `evolve.py`
+The run folder is `decorum/evolver_prompt/runs/explore-<UTC stamp>/` by default (a plain run id, so every `evolve.py`
 command, `status` included, works on it); the reports are rebuilt from the run folder each time:
 `<run>/report/round-<n>.md` (and `round-<n>.diff`) and `<run>/report/summary.md`.
 
-    python decorum/evolver/loop/explore.py start --version v000-base --dataset <name|path> [options]
-    python decorum/evolver/loop/explore.py continue --run <dir> --rounds N [--budget-usd X]
+    python decorum/evolver_prompt/loop/explore.py start --version v000-base --dataset <name|path> [options]
+    python decorum/evolver_prompt/loop/explore.py continue --run <dir> --rounds N [--budget-usd X]
 """
 
 if __package__ in (None, ""):  # run as a script: import as the `loop` package, not from loop/ itself
@@ -45,14 +45,14 @@ from pathlib import Path
 import yaml
 
 import collect
-from loop import dataset_file, evolve, hashes, replay
+from loop import dataset_file, evolve, hashes, paths, replay
 from loop import proposer as proposer_lib
 from loop import select as selection
 from loop.archive import Archive, ArchiveError, read_json, write_json_atomic, write_text_atomic
 from loop.backend import git_head, trial_models
 
-EVOLVER = Path(__file__).resolve().parents[1]
-TREE = EVOLVER.parents[1]
+EVOLVER = paths.OWN
+TREE = paths.TREE
 DEFAULT_CONFIG = EVOLVER / "loop" / "configs" / "pilot.yaml"
 SMOKE_SCENARIO = EVOLVER / "loop" / "fake" / "scenarios" / "explore_smoke.yaml"
 SCENARIO_ENV = "DECORUM_FAKE_SCENARIO"
@@ -92,7 +92,7 @@ class ExploreError(Exception):
 
 # ------------------------------------------------------------------------------------------------ resolution
 def run_dir_of(arg: str | Path) -> Path:
-    """A run folder `<tree>/decorum/evolver/runs/<id>` (`evolve._run_dir`; exit 2 otherwise)."""
+    """A run folder `<tree>/decorum/evolver_prompt/runs/<id>` (`evolve._run_dir`; exit 2 otherwise)."""
     return evolve._run_dir(str(arg))
 
 
@@ -399,7 +399,7 @@ def create_run(tree: Path, run_dir: Path, cfg: dict, dataset: dataset_file.Datas
     problems = evolve.validate_config(cfg)
     if problems:
         raise ExploreError("the run configuration: " + "; ".join(problems))
-    lock_path = tree / "decorum" / "evolver" / "kernel.lock"
+    lock_path = paths.kernel_lock(tree)
     if not lock_path.is_file():
         raise ExploreError(f"{lock_path} is missing: a run needs a locked kernel (EA-39)")
     lock = read_json(lock_path)
@@ -461,7 +461,7 @@ def import_base(run_dir: Path) -> int:
                                            retry_infra=ctx.config["eval"]["retry_infra"],
                                            concurrency_total=ctx.config["eval"]["concurrency_total"],
                                            lock_path=ctx.config["eval"]["lock_path"],
-                                           evaluate_sh=ctx.tree / "decorum" / "evolver" / "evaluate.sh")
+                                           evaluate_sh=paths.evaluate_sh(ctx.tree))
             ctx = dataclasses.replace(ctx, backend=backend)
             ctx.archive.update_state(phase="noise")
             evolve.run_noise(ctx)
@@ -532,7 +532,7 @@ def cmd_start(args: argparse.Namespace) -> int:
     if args.budget_usd is not None and not args.budget_usd > 0:
         raise ExploreError("--budget-usd must be above 0")
     stamp = datetime.now(timezone.utc).strftime(STAMP)
-    run_dir = run_dir_of(args.out or EVOLVER / "runs" / f"{RUN_PREFIX}{stamp}")
+    run_dir = run_dir_of(args.out or paths.runs() / f"{RUN_PREFIX}{stamp}")
     tree = evolve._tree(run_dir)
     ensure_task_text(tree)
     dataset_path = resolve_dataset(tree, args.dataset)
@@ -963,16 +963,16 @@ def parser() -> argparse.ArgumentParser:
                    help=f"ASSUMED cost of one trial (default {DEFAULT_TRIAL_COST_USD}, Kimi); unknown for Luna: "
                         "sets the stage caps and the default budget")
     s.add_argument("--proposer", choices=PROPOSERS, default="codex",
-                   help="codex (gpt-6.2-sol in the decorum-proposer:latest container, paid) or fake (free)")
+                   help="codex (gpt-6.2-sol in the decorum-proposer-prompt:latest container, paid) or fake (free)")
     s.add_argument("--config", default=str(DEFAULT_CONFIG), help="base yaml (default loop/configs/pilot.yaml)")
     s.add_argument("--seed", type=int, help="run.seed (default: the base yaml's)")
     s.add_argument("--workspace-root", help="proposer workspaces (default: the base yaml's)")
-    s.add_argument("--out", help="run folder <tree>/decorum/evolver/runs/<id> (default runs/explore-<UTC stamp>)")
+    s.add_argument("--out", help="run folder <tree>/decorum/evolver_prompt/runs/<id> (default runs/explore-<UTC stamp>)")
     s.set_defaults(func=cmd_start)
     c = sub.add_parser("continue", prog="evolve-continue.sh",
                        description="Resume an explore run: raise its cap if asked, finish a round left mid-way, run "
                                    "N more rounds, and rebuild the reports.")
-    c.add_argument("--run", required=True, help="the run folder (or its id under decorum/evolver/runs/)")
+    c.add_argument("--run", required=True, help="the run folder (or its id under decorum/evolver_prompt/runs/)")
     c.add_argument("--rounds", type=int, default=1, help="more rounds to start (default 1)")
     c.add_argument("--budget-usd", type=float, help="raise the run's cap to this (evolve.py raise-cap)")
     c.add_argument("--release-hold", metavar="REASON", help="clear a hold first (evolve.py release-hold)")

@@ -89,16 +89,18 @@ def stub_tree(tmp: Path) -> Path:
     """A tree with this branch's evaluate.sh and collect.py, the contracts, a stub kernel and the stub launcher.
 
     The tree root is found from the scripts' own path (cli.md 1.2), so evaluate.sh run from here launches the stub
-    as `base_forum/scripts/run_baseline.sh` and `run_prime.py`, and reads `decorum/evolver/kernel.lock` here.
+    as `base_forum/scripts/run_baseline.sh` and `run_prime.py`, and reads the shared `decorum/evolver/kernel.lock`
+    here (the clone's code under `decorum/evolver_prompt/`, phase 1's shared files under `decorum/evolver/`).
     """
     tree = tmp / "tree"
-    ev = tree / "decorum" / "evolver"
+    ev = tree / "decorum" / "evolver_prompt"
     (ev / "loop").mkdir(parents=True)
     for f in ("evaluate.sh", "collect.py"):
         shutil.copy2(EVOLVER / f, ev / f)
-    for f in ("__init__.py", "hashes.py", "dataset_file.py"):
+    for f in ("__init__.py", "hashes.py", "dataset_file.py", "paths.py"):
         shutil.copy2(EVOLVER / "loop" / f, ev / "loop" / f)
-    (ev / "contracts").symlink_to(CONTRACTS)
+    (tree / "decorum" / "evolver").mkdir(parents=True)
+    (tree / "decorum" / "evolver" / "contracts").symlink_to(CONTRACTS)
     (tree / "decorum" / "kernel" / "src").mkdir(parents=True)
     (tree / "decorum" / "kernel" / "src" / "main.ts").write_text("// stub kernel of the E5 tests\n")
     scripts = tree / "base_forum" / "scripts"

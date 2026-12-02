@@ -59,7 +59,7 @@ def run(tmp_path_factory):
     root = tmp_path_factory.mktemp("e3-six-rounds")
     tree = make_tree(root)
     for split, name in HELDOUT.items():
-        shutil.copy(LOOP_FIXTURES / "datasets" / f"{name}.json", tree / "decorum/evolver/splits" / f"{split}.json")
+        shutil.copy(LOOP_FIXTURES / "datasets" / f"{name}.json", tree / "decorum/evolver_prompt/splits" / f"{split}.json")
     git = {**os.environ, **GIT_ENV}
     subprocess.run(["git", *GIT_ID, "-C", str(tree), "commit", "-q", "-a", "-m", "held-out splits"], check=True,
                    env=git)
@@ -372,7 +372,7 @@ def test_q_e3_5_no_heldout_id_repository_or_text_reaches_evidence_or_workspaces(
     """Q-E3-5 (02 section 12; EA-31, EA-47): no VALIDATION or TEST task id, repository or text marker is under
     `candidates/`, in `history.md` or `task_classes.json`, under `host/*/proposer/`, in any kept workspace or in
     `evolve.log`. The terms are in the tree's split files, so the search could find them."""
-    splits = b"".join(p.read_bytes() for p in (run.tree / "decorum" / "evolver" / "splits").glob("*.json"))
+    splits = b"".join(p.read_bytes() for p in (run.tree / "decorum" / "evolver_prompt" / "splits").glob("*.json"))
     terms = heldout_terms()
     assert all(t.encode() in splits for t in terms if t != MARKER)
     workspaces = workspace_files(run)

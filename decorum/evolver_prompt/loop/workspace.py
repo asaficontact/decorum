@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Iterator, Sequence
 
-from loop import hashes
+from loop import hashes, paths
 
 LOOP = Path(__file__).resolve().parent
 
@@ -45,12 +45,12 @@ LOOP = Path(__file__).resolve().parent
 LOCKED_EXPORTS = (
     "decorum/kernel",
     "decorum/prompts",
-    "decorum/evolver/contracts",
-    "decorum/evolver/check.sh",
-    "decorum/evolver/new_version.sh",
+    str(paths.CONTRACTS_REL),  # phase 1's files, shared with the rules Evolver (paths.SHARED)
+    str(paths.CHECK_SH_REL),
+    str(paths.NEW_VERSION_SH_REL),
 )
-GUIDE_EXPORTS = ("decorum/evolver/guides", "decorum/evolver/reference")
-KERNEL_LOCK = "decorum/evolver/kernel.lock"
+GUIDE_EXPORTS = (str(paths.GUIDES_REL), str(paths.REFERENCE_REL))  # shared with the rules Evolver for now
+KERNEL_LOCK = str(paths.KERNEL_LOCK_REL)
 KERNEL_PACKAGES = "decorum/kernel/node_modules"  # never part of a candidate; a container mount point (EA-48)
 VERSIONS = "decorum/versions"
 BASE_VERSION = "v000-base"
@@ -588,7 +588,7 @@ def file_hook_requests(collected: Path, main_checkout: Path, date: str) -> list[
     """At RECORD: file each collected request as `decorum/evolver/hook-requests/<date>-<slug>.md` in the main
     checkout (EA-44). Running it again files nothing twice; a different file with the same name gets `-2`, `-3`."""
     _check_name(DATE, date, "date")
-    target_dir = Path(main_checkout) / "decorum" / "evolver" / "hook-requests"
+    target_dir = Path(main_checkout) / paths.HOOK_REQUESTS_REL
     filed: list[Path] = []
     for src in sorted(Path(collected).glob("*.md")):
         body = src.read_bytes()
@@ -612,7 +612,7 @@ def workspace_gate_argv(ws: Workspace) -> list[str]:
     Its environment is the session's (`proposer.build_env`): `TMPDIR` is the workspace's `tmp/`, `DECORUM_NODE_MODULES`
     the main checkout's packages. The host runs the same command with `backend.ScriptCommands.check(...,
     workspace=True)`; the run that decides is the host's full gate on its own copy (G0.6)."""
-    return ["repo/decorum/evolver/check.sh", f"repo/{VERSIONS}/{ws.child}", "--out", "out/check", "--workspace"]
+    return [f"repo/{paths.CHECK_SH_REL}", f"repo/{VERSIONS}/{ws.child}", "--out", "out/check", "--workspace"]
 
 
 # ---------------------------------------------------------------------------------------------------------------

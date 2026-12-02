@@ -2,7 +2,7 @@
 # evolve-continue.sh: resume an explore run: raise its cap if asked, finish a round left mid-way, run N more
 # rounds and rebuild the reports (loop/explore.py continue; docs/PRDs/status/handover/explore-runs.md).
 #
-#   decorum/evolver/evolve-continue.sh --run <run folder> --rounds N [--budget-usd X] [--release-hold "<reason>"]
+#   decorum/evolver_prompt/evolve-continue.sh --run <run folder> --rounds N [--budget-usd X] [--release-hold "<reason>"]
 #
 # Paid like the run it continues. --budget-usd raises the run's cap (evolve.py raise-cap; never lowers it).
 #

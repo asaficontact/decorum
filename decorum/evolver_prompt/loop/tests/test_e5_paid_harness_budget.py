@@ -49,7 +49,7 @@ def test_each_call_gets_only_what_the_earlier_calls_left(harness, tmp_path):
 
 
 def test_the_calls_run_locked_once_kernel_lock_exists(harness, tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(harness, "EVOLVER", tmp_path)
+    monkeypatch.setattr(harness, "SHARED", tmp_path)
     assert harness._unlock_flags() == ["--allow-unlocked"]
     (tmp_path / "kernel.lock").write_text("{}")
     assert harness._unlock_flags() == [] and "runs locked" in capsys.readouterr().out
@@ -79,7 +79,7 @@ def one_trial_out(tmp_path: Path, *, locked: bool) -> Path:
     if locked:
         write_lock(tree)
     out = tmp_path / "out"
-    p = evaluate_sh(tree / "decorum" / "evolver" / "evaluate.sh", copy_version(tmp_path / "v"), FIXTURE_2, "--tasks",
+    p = evaluate_sh(tree / "decorum" / "evolver_prompt" / "evaluate.sh", copy_version(tmp_path / "v"), FIXTURE_2, "--tasks",
                     TASK_A, "--backend", "local", "--no-manifest-write", "--out", out,
                     *([] if locked else ["--allow-unlocked"]), env=stub_env(tmp_path))
     assert p.returncode == 0, p.stderr
@@ -134,7 +134,7 @@ def test_q_e6_4_recheck_after_a_kill_and_resume(tmp_path):
     write_lock(tree)
     tasks = list(json.loads(FIXTURE_20.read_text())["tasks"][:3])
     out = tmp_path / "out"
-    argv = [str(tree / "decorum" / "evolver" / "evaluate.sh"), str(copy_version(tmp_path / "v")), str(FIXTURE_20),
+    argv = [str(tree / "decorum" / "evolver_prompt" / "evaluate.sh"), str(copy_version(tmp_path / "v")), str(FIXTURE_20),
             "--tasks", ",".join(tasks), "--concurrency", "3", "--backend", "local", "--no-manifest-write", "--out",
             str(out)]
     env = stub_env(tmp_path, STUB_CANCEL="1", STUB_CANCEL_COST="0.003", STUB_KERNEL_OUTPUT="1")
@@ -161,7 +161,7 @@ def test_q_e6_5_recheck_of_a_cap_that_stopped_the_call(tmp_path):
     write_lock(tree)
     tasks = list(json.loads(FIXTURE_20.read_text())["tasks"][:2])
     out = tmp_path / "out"
-    p = evaluate_sh(tree / "decorum" / "evolver" / "evaluate.sh", copy_version(tmp_path / "v"), FIXTURE_20, "--tasks",
+    p = evaluate_sh(tree / "decorum" / "evolver_prompt" / "evaluate.sh", copy_version(tmp_path / "v"), FIXTURE_20, "--tasks",
                     ",".join(tasks), "--concurrency", "1", "--backend", "local", "--no-manifest-write", "--out", out,
                     "--max-cost-usd", "0.01", env=stub_env(tmp_path, STUB_TRIAL_SEC="0.3", STUB_STOP_WAIT="3"))
     assert p.returncode == 3, p.stderr

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """The paid tests and the live container tests (07-test-plan.md sections 1 and 2; 06 rule 3). Not collected by pytest.
 
-    DECORUM_PAID_TESTS=1 python3 decorum/evolver/loop/tests/paid/run.py <Q-id> --max-cost-usd <x> [options]
+    DECORUM_PAID_TESTS=1 python3 decorum/evolver_prompt/loop/tests/paid/run.py <Q-id> --max-cost-usd <x> [options]
 
 A test runs only by this command, only with DECORUM_PAID_TESTS=1, and only with an explicit cap no higher than its
-own (07 section 8). It writes `decorum/evolver/runs/paid-tests/<Q-id>/report.json`: the test id, the command, the
+own (07 section 8). It writes `decorum/evolver_prompt/runs/paid-tests/<Q-id>/report.json`: the test id, the command, the
 cap, the spend with its estimated share, the isolation level, and pass or fail per criterion (07 section 7).
 
 | Test | Cap | What it needs |
@@ -22,7 +22,7 @@ and Q-E6-3 checks a locked trial instead of the refusal of an unlocked one. `--v
 `--backend` (default `local`) choose what runs; the spend is the calls' own `summary.cost_usd`, and the test's cap
 holds across its calls: each call gets only what the earlier calls (on other out folders) left of it.
 
-    python3 decorum/evolver/loop/tests/paid/run.py <Q-E6-3|Q-E6-4|Q-E6-5> --recheck <out folder> [--report <file>]
+    python3 decorum/evolver_prompt/loop/tests/paid/run.py <Q-E6-3|Q-E6-4|Q-E6-5> --recheck <out folder> [--report <file>]
 
 re-evaluates a test's criteria from the out folder of an earlier paid call, launching nothing (no spend; no
 DECORUM_PAID_TESTS needed), and writes the report (the earlier report.json is kept beside it). What only the launch
@@ -56,12 +56,13 @@ from pathlib import Path
 from loop import proposer, workspace
 
 TESTS = Path(__file__).resolve().parents[1]
-EVOLVER = TESTS.parents[1]
+EVOLVER = TESTS.parents[1]  # decorum/evolver_prompt (this clone)
+SHARED = EVOLVER.parent / "evolver"  # phase 1's kernel.lock, contracts, check.sh, new_version.sh
 E4 = TESTS / "fixtures" / "e4"
 CAPS = {"Q-E4-10": 0.0, "Q-E4-10-gate": 0.0, "Q-E4-8": 10.0, "Q-E6-3": 5.0, "Q-E6-4": 8.0, "Q-E6-5": 4.0}
 SMOKE = EVOLVER.parents[1] / "base_forum" / "tasks" / "datasets" / "ansible-smoke.json"
-STANDIN_IMAGE = "decorum-proposer-standin:q-e4-10"
-DEFAULT_IMAGE = "decorum-proposer:latest"  # loop/container/Dockerfile: Node, git, Python 3, the CLI
+STANDIN_IMAGE = "decorum-proposer-prompt-standin:q-e4-10"
+DEFAULT_IMAGE = "decorum-proposer-prompt:latest"  # loop/container/Dockerfile: Node, git, Python 3, the CLI
 STANDIN_KEY = "sk-stand-in-not-a-key"  # Q-E4-10 calls no model; a real key is never used there
 
 
@@ -79,7 +80,7 @@ def _now() -> str:
 
 def _scratch() -> Path:
     """A folder Docker Desktop shares (under the home folder), outside the repository."""
-    base = Path("~/decorum-evolver-work/paid-tests").expanduser()
+    base = Path("~/decorum-evolver-prompt-work/paid-tests").expanduser()
     base.mkdir(parents=True, exist_ok=True)
     return Path(tempfile.mkdtemp(prefix="run-", dir=base))
 
@@ -186,7 +187,7 @@ def q_e4_10_gate(args, report: dict) -> dict[str, bool]:
     """The proposer's own gate run (02 EA-54) works in the container (`--cap-drop ALL`, read-only workspace, TMPDIR a
     uid-owned tmpfs), twice in a row, rule tests included: the real tree, `v000-base` as parent, no model or network."""
     tree = EVOLVER.parents[1]
-    lock = json.loads((EVOLVER / "kernel.lock").read_text())
+    lock = json.loads((SHARED / "kernel.lock").read_text())
     head = subprocess.run(["git", "-C", str(tree), "rev-parse", "HEAD"], capture_output=True,
                           text=True).stdout.strip()
     tmp = _scratch()
@@ -302,13 +303,13 @@ def _tools_used(events) -> set[str]:
 
 
 def _locked() -> bool:
-    return (EVOLVER / "kernel.lock").is_file()
+    return (SHARED / "kernel.lock").is_file()
 
 
 def _unlock_flags() -> list[str]:
     """`--allow-unlocked` while no kernel.lock exists; none once it does (the call then runs locked)."""
     if _locked():
-        print(f"note: {EVOLVER / 'kernel.lock'} exists: the call runs locked (no --allow-unlocked)", flush=True)
+        print(f"note: {SHARED / 'kernel.lock'} exists: the call runs locked (no --allow-unlocked)", flush=True)
         return []
     return ["--allow-unlocked"]
 
@@ -362,7 +363,7 @@ def _out(test: str, name: str) -> Path:
 
 def _dataset_for(results: dict, given: str | None) -> Path:
     """The dataset file of a results.json: `given`, else the file whose ref is the results' `dataset` among the
-    smoke set, `base_forum/tasks/datasets/<slug>.json` and `decorum/evolver/splits/<slug>.json`."""
+    smoke set, `base_forum/tasks/datasets/<slug>.json` and `decorum/evolver_prompt/splits/<slug>.json`."""
     from loop import dataset_file
 
     if given:
@@ -624,7 +625,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--config", default=str(EVOLVER / "loop" / "config.yaml"), help="Q-E4-8: the configuration")
     ap.add_argument("--base-image", default=DEFAULT_IMAGE,
                     help="Q-E4-10: a local image with Node and git; the default is built by "
-                         "`docker build -t decorum-proposer decorum/evolver/loop/container`")
+                         "`docker build -t decorum-proposer-prompt decorum/evolver_prompt/loop/container`")
     ap.add_argument("--keep", action="store_true", help="Q-E4-10: keep the scratch folder for inspection")
     ap.add_argument("--cli", default="codex", choices=("claude", "codex"), help="Q-E4-10: the CLI the stand-in plays")
     ap.add_argument("--timeout-sec", type=int, default=900, help="Q-E4-8: the session's time limit")

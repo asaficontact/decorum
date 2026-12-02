@@ -36,7 +36,7 @@ CAPTURE = "calls.jsonl"
 
 def faux_wrapper(tree: Path, capture: Path) -> None:
     """The tree's `evaluate.sh`: record the arguments, build the call's rewards file, run the real collector."""
-    evaluate = tree / "decorum" / "evolver" / "evaluate.sh"
+    evaluate = tree / "decorum" / "evolver_prompt" / "evaluate.sh"
     record = "import json, sys; open(sys.argv[1], 'a').write(json.dumps(sys.argv[2:]) + '\\n')"
     evaluate.write_text("#!/usr/bin/env bash\n"
                         f"{sys.executable} -c \"{record}\" '{capture}' \"$@\"\n"

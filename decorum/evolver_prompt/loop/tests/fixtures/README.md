@@ -1,6 +1,6 @@
 # Evolver test fixtures (WE0.5)
 
-Evolver-only test inputs. They are **not contracts**: nothing outside `decorum/evolver/loop/` may depend on them,
+Evolver-only test inputs. They are **not contracts**: nothing outside `decorum/evolver_prompt/loop/` may depend on them,
 and they change without the contract procedure. The contracts and their fixtures live in
 `decorum/evolver/contracts/` (`layouts.md`, `fixtures/`). The contracts fixture
 `decorum/evolver/contracts/fixtures/kernel.lock` gives the lock's format only: its hashes are not the hash of any
@@ -22,7 +22,7 @@ The folder is laid out as the task-text rule of `contracts/layouts.md` section 7
 `swebenchpro`. Point the rule at it with the existing launcher variable:
 
 ```
-SWEPRO_DIR=decorum/evolver/loop/tests/fixtures/swebench-pro
+SWEPRO_DIR=decorum/evolver_prompt/loop/tests/fixtures/swebench-pro
 ```
 
 (`layouts.md` section 7 does not name this folder: these fixtures are not contracts.)

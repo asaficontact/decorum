@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Calibration from finished calls (06 WE6.5): the measured trial cost and duration of `results.json` files.
 
-    python3 decorum/evolver/loop/calibrate.py <results.json or folder>... [--config decorum/evolver/loop/config.yaml]
+    python3 decorum/evolver_prompt/loop/calibrate.py <results.json or folder>... [--config decorum/evolver_prompt/loop/config.yaml]
 
 Every `results.json` named, or found under a named folder, is read (`contracts/cli.md` 5.3). Each trial entry is
 one trial as recorded (its cost summed over its infra re-runs, cli.md 5.4). Faux calls (`backend: faux`) are left
@@ -21,7 +21,7 @@ import statistics
 import sys
 from pathlib import Path
 
-EVOLVER = Path(__file__).resolve().parents[1]
+EVOLVER = Path(__file__).resolve().parents[1]  # paths.OWN
 
 
 def results_files(paths: list[Path]) -> list[Path]:

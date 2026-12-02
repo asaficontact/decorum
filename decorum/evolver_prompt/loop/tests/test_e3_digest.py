@@ -228,7 +228,7 @@ def test_q_e3_7_host_paths_are_scrubbed(tmp_path, monkeypatch):
     nothing else changes and no line is added or removed; candidates/ names none of them."""
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
-    run_dir = home / "decorum/evolver/runs/r1"
+    run_dir = home / "decorum/evolver_prompt/runs/r1"
     job = tmp_path / "elsewhere/jobs/attempt-1"
     trials = copy_trials(job)
     trial_folder = trials / "trial-decisions"

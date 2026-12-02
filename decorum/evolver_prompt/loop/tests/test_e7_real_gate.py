@@ -159,7 +159,7 @@ def test_q_e7_1_stage0_on_the_real_gate(main, tmp_path):
     file, line and key copied into the findings; `--out` wrote only under `host/`, nothing was written in the version
     folder, and the main checkout is unchanged."""
     work = tmp_path / "w"
-    run_dir = main / "decorum" / "evolver" / "runs" / "e7"  # git-ignored, as a real run folder
+    run_dir = main / "decorum" / "evolver_prompt" / "runs" / "e7"  # git-ignored, as a real run folder
     cases = {"c001": ("v001-r1", example), "c002": ("v002-r1", type_error),
              "c003": ("v003-r1", default_not_a_no_op), "c004": ("v004-r1", built_in_value)}
     spaces = {cid: build(main, work, cid, child, edit) for cid, (child, edit) in cases.items()}
@@ -273,7 +273,7 @@ def test_q_e7_7_workspace_gate_and_the_hosts_full_check(main, tmp_path):
         lock = json.loads((main / "decorum" / "evolver" / "kernel.lock").read_text())
         assert int(git(main, "rev-list", "--count", f"{lock['commit']}..HEAD").stdout) >= 2
         assert git(main, "status", "--porcelain").stdout == ""
-        run_dir = main / "decorum" / "evolver" / "runs" / "e7"
+        run_dir = main / "decorum" / "evolver_prompt" / "runs" / "e7"
         clean, host_try = host_gate(main, run_dir, ws)
         assert "decorum/versions" not in str(host_try.relative_to(main))
         assert clean.exit_code == 0, failed(clean)

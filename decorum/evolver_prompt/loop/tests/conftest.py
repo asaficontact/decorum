@@ -19,8 +19,10 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
-EVOLVER = REPO_ROOT / "decorum" / "evolver"
-CONTRACTS = EVOLVER / "contracts"
+# This clone (docs/PRDs/evolver-prompt/PLAN.md 4.1) and the rules Evolver, whose phase 1 files it shares (loop/paths.py).
+EVOLVER = REPO_ROOT / "decorum" / "evolver_prompt"
+SHARED = REPO_ROOT / "decorum" / "evolver"
+CONTRACTS = SHARED / "contracts"
 FIXTURES = CONTRACTS / "fixtures"
 LOOP_FIXTURES = Path(__file__).resolve().parent / "fixtures"
 PHASE1_JOBS = Path(os.environ.get("DECORUM_PHASE1_JOBS", "/Users/tawab/Projects/decorum-phase1-jobs"))
@@ -117,7 +119,7 @@ def loop_fixtures_dir() -> Path:
 
 @pytest.fixture
 def run_dir(tmp_path: Path) -> Path:
-    """An empty run folder, as `decorum/evolver/runs/<run-id>/` would be."""
+    """An empty run folder, as `decorum/evolver_prompt/runs/<run-id>/` would be."""
     d = tmp_path / "runs" / "test-run"
     d.mkdir(parents=True)
     return d

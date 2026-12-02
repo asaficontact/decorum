@@ -56,7 +56,7 @@ def real_tree(root: Path) -> Path:
     """`<root>/tree`: `clone_repo` with the fixture-20 split files a run reads (git-ignored), as `e1_support.Env`
     uses it."""
     tree = clone_repo(root / "tree")
-    splits = tree / "decorum" / "evolver" / "splits"
+    splits = tree / "decorum" / "evolver_prompt" / "splits"
     for name in ("evolve-20", "validation-20", "test-30"):
         shutil.copy(LOOP_FIXTURES / "datasets" / "fixture-20.json", splits / f"{name}.json")
     return tree
@@ -94,7 +94,7 @@ def setup3(tree: Path) -> Path:
 
     out = {**data, "name": "setup-3", "tasks": tasks, "hash": dataset_file.content_hash(data["benchmark"], tasks),
            "task_meta": {t: data["task_meta"][t] for t in tasks}}
-    path = tree / "decorum" / "evolver" / "splits" / "setup-3.json"
+    path = tree / "decorum" / "evolver_prompt" / "splits" / "setup-3.json"
     path.write_text(json.dumps(out, indent=2) + "\n")
     return path
 
@@ -148,7 +148,7 @@ def record(tree: Path, part: str, passed: bool = True, backend: str = "fake", at
            kernel_sha256: str | None = None, **extra) -> None:
     """A setup-check record in `runs/setup/host/setup-check.json`, as `setup-check --part <part>` writes it (at the
     kernel of the tree's present `kernel.lock` unless `kernel_sha256` is given)."""
-    run_dir = tree / "decorum" / "evolver" / "runs" / order_gate.SETUP_RUN
+    run_dir = tree / "decorum" / "evolver_prompt" / "runs" / order_gate.SETUP_RUN
     (run_dir / "host").mkdir(parents=True, exist_ok=True)
     setup_check.record_part(run_dir, part, {"passed": passed, "at": at, "backend": backend, "proposer_kind": "fake",
                                             "kernel_sha256": kernel_sha256 or kernel_hash(tree), "checks": [],

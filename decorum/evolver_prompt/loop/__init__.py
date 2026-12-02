@@ -3,7 +3,7 @@
 Import convention (every module, script and test):
 - `loop` is a package; `decorum/evolver` is the import root. Intra-loop imports are absolute:
   `from loop import archive`, `from loop.fake import backend as fake_backend`.
-- Never put `decorum/evolver/loop` itself on `sys.path`: `loop/select.py` would shadow the standard library's
+- Never put `decorum/evolver_prompt/loop` itself on `sys.path`: `loop/select.py` would shadow the standard library's
   `select` module, which `subprocess` imports.
 - A module that is also run as a script (`evolve.py`, `render_session.py`, `make_splits.py`) starts with:
 
@@ -15,5 +15,5 @@ Import convention (every module, script and test):
           sys.path.insert(0, str(_here.parent))
 
   before any other import, and imports the rest of the loop as `from loop import ...`.
-- `collect.py` sits in `decorum/evolver/`, so the import root is already its own folder.
+- `collect.py` sits in `decorum/evolver_prompt/`, so the import root is already its own folder.
 """

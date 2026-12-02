@@ -49,7 +49,7 @@ def tree(tmp_path) -> Path:
 
 
 def call_args(tree: Path, tmp_path: Path, *extra: str) -> list[str]:
-    return [str(tree / "decorum" / "evolver" / "evaluate.sh"), str(copy_version(tmp_path / "v")), str(FIXTURE_20),
+    return [str(tree / "decorum" / "evolver_prompt" / "evaluate.sh"), str(copy_version(tmp_path / "v")), str(FIXTURE_20),
             "--backend", "local", "--allow-unlocked", "--no-manifest-write", "--out", str(tmp_path / "out"),
             "--tasks", f"{T0},{T1},{T2}", *extra]
 

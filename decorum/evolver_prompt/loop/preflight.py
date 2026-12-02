@@ -28,7 +28,7 @@ from pathlib import Path
 
 import yaml
 
-from loop import dataset_file, hashes, order_gate
+from loop import dataset_file, hashes, order_gate, paths
 from loop.archive import Archive, read_json
 
 CONFIGS = Path(__file__).resolve().parent / "configs"
@@ -131,9 +131,9 @@ def _splits(tree: Path, st: dict) -> list[dict]:
     evolve = (lock.get("splits") or {}).get("evolve") or {}
     if st["dataset"]["name"] == evolve.get("name") and st["dataset"]["hash"] != evolve.get("hash"):
         problems.append("state.dataset.hash differs from the lock's EVOLVE hash")
-    ignored = _git(tree, "check-ignore", "-q", "decorum/evolver/splits/x.json").returncode == 0
+    ignored = _git(tree, "check-ignore", "-q", f"{paths.SPLITS_REL}/x.json").returncode == 0
     if not ignored:
-        problems.append("decorum/evolver/splits/ is not git-ignored")
+        problems.append(f"{paths.SPLITS_REL}/ is not git-ignored")
     return [_check("splits: files match splits.lock.json, hashes and sizes; splits/ git-ignored", not problems,
                    "; ".join(problems) or f"seed string {lock.get('seed_string')!r}")]
 

@@ -20,7 +20,7 @@ from pathlib import Path
 
 import yaml
 
-from conftest import EVOLVER, FIXTURES, LOOP_FIXTURES, normalise_timestamps
+from conftest import EVOLVER, FIXTURES, LOOP_FIXTURES, SHARED, normalise_timestamps
 from loop import evolve, hashes
 
 EVOLVE_PY = EVOLVER / "loop" / "evolve.py"
@@ -92,7 +92,8 @@ def make_tree(root: Path, *, faux: bool = False, kernel: bool = False) -> Path:
     reads), so faux runs the kernel's scripted trial here."""
     tree = root / "tree"
     decorum = tree / "decorum"
-    evolver = decorum / "evolver"
+    evolver = decorum / "evolver"  # phase 1's shared files (loop/paths.py SHARED)
+    own = decorum / "evolver_prompt"  # this clone's files (loop/paths.py OWN)
     if kernel:
         real = EVOLVER.parent
         shutil.copytree(real / "kernel" / "src", decorum / "kernel" / "src")
@@ -111,20 +112,21 @@ def make_tree(root: Path, *, faux: bool = False, kernel: bool = False) -> Path:
         (decorum / "prompts").mkdir()
         (decorum / "prompts" / "manager.md").write_text("stand-in prompt\n")
     evolver.mkdir()
+    own.mkdir()
     if faux:
-        shutil.copytree(EVOLVER / "contracts", evolver / "contracts",
+        shutil.copytree(SHARED / "contracts", evolver / "contracts",
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-        (evolver / "loop").mkdir()
+        (own / "loop").mkdir()
         for f in ("evaluate.sh", "collect.py"):
-            shutil.copy2(EVOLVER / f, evolver / f)
-        for f in ("__init__.py", "hashes.py", "dataset_file.py"):
-            shutil.copy2(EVOLVER / "loop" / f, evolver / "loop" / f)
+            shutil.copy2(EVOLVER / f, own / f)
+        for f in ("__init__.py", "hashes.py", "dataset_file.py", "paths.py"):
+            shutil.copy2(EVOLVER / "loop" / f, own / "loop" / f)
     else:
         (evolver / "contracts").mkdir()
         (evolver / "contracts" / "cli.md").write_text("# CLI contracts (stand-in of the loop tests)\n")
     for script in ("check.sh", "new_version.sh"):
         shutil.copy2(E4_FIXTURES / script, evolver / script)
-    splits = evolver / "splits"
+    splits = own / "splits"
     splits.mkdir()
     for name in ("evolve-20", "validation-20", "test-30"):
         shutil.copy(LOOP_FIXTURES / "datasets" / "fixture-20.json", splits / f"{name}.json")
@@ -186,14 +188,14 @@ class Env:
         self.tree = root / "tree" if (root / "tree").exists() else make_tree(root, faux=faux, kernel=kernel)
         self.config_path = write_yaml(root / "config" / f"{run}.yaml", cfg or config(root))
         self.scenario_path = write_yaml(root / "scenarios" / f"{run}.yaml", scen or scenario())
-        self.run_dir = self.tree / "decorum" / "evolver" / "runs" / run
+        self.run_dir = self.tree / "decorum" / "evolver_prompt" / "runs" / run
         if monkeypatch is not None:
             monkeypatch.setenv(SCENARIO_ENV, str(self.scenario_path))
             monkeypatch.setenv("SWEPRO_DIR", SWEPRO_DIR)
 
     def clone(self, run: str, monkeypatch=None, scen: dict | None = None) -> Env:
         """A copy of this run under another run folder name (so its workspaces are its own)."""
-        shutil.copytree(self.run_dir, self.tree / "decorum" / "evolver" / "runs" / run)
+        shutil.copytree(self.run_dir, self.tree / "decorum" / "evolver_prompt" / "runs" / run)
         data = scen if scen is not None else yaml.safe_load(self.scenario_path.read_text())
         return Env(self.root, monkeypatch, yaml.safe_load(self.config_path.read_text()), data, run)
 

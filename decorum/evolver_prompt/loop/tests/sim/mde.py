@@ -14,7 +14,7 @@ whatever the number of worker processes.
 
 Command line (the full run, minutes of CPU, writes the report):
 
-    python decorum/evolver/loop/tests/sim/mde.py [--workers N] [--reps R] [--out reports/mde.json]
+    python decorum/evolver_prompt/loop/tests/sim/mde.py [--workers N] [--reps R] [--out reports/mde.json]
 """
 
 from __future__ import annotations

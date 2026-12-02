@@ -235,7 +235,7 @@ def test_q_e5_4_a_failed_write_leaves_nothing_and_can_be_run_again(bench, monkey
 
 def test_q_e5_4_splits_are_git_ignored_and_no_result_file_is_an_input():
     for name in ("evolve-20.json", "validation-20.json", "test-30.json", "splits.lock.json"):
-        r = subprocess.run(["git", "-C", str(REPO_ROOT), "check-ignore", "-q", f"decorum/evolver/splits/{name}"])
+        r = subprocess.run(["git", "-C", str(REPO_ROOT), "check-ignore", "-q", f"decorum/evolver_prompt/splits/{name}"])
         assert r.returncode == 0, name
     help_text = subprocess.run([sys.executable, str(SCRIPT), "--help"], capture_output=True, text=True).stdout
     options = help_text[help_text.index("options:"):]

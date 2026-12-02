@@ -29,7 +29,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from loop import digest
+from loop import digest, paths
 from loop.archive import Archive, read_json, utc_now, write_json_atomic, write_text_atomic
 
 BUNDLE = Path("host") / "handover"
@@ -57,11 +57,11 @@ def _held_out_ids(archive: Archive, tree: Path) -> set[str]:
         if not name:
             raise HandoverError(f"the run names no {key.upper()} dataset (datasets.{key}), so the bundle cannot be "
                                 "scanned for its task ids; a hand-over is made from a main run")
-        path = tree / "decorum" / "evolver" / "splits" / f"{name}.json"
+        path = paths.splits(tree) / f"{name}.json"
         try:
             tasks = read_json(path)["tasks"]
         except (OSError, ValueError, KeyError, TypeError) as e:
-            raise HandoverError(f"decorum/evolver/splits/{name}.json ({key.upper()}) is missing or unreadable, so the "
+            raise HandoverError(f"{paths.SPLITS_REL}/{name}.json ({key.upper()}) is missing or unreadable, so the "
                                 f"bundle cannot be scanned for its task ids ({type(e).__name__})") from e
         ids |= set(tasks)
     return ids - set(archive.state()["dataset"]["tasks"])

@@ -40,7 +40,7 @@ def test_q_e7_5_a_changed_kernel_under_the_same_lock_is_refused_too(tmp_path, mo
 def test_q_e7_5_evaluate_sh_local_dry_run_refuses_a_changed_lock(tmp_path):
     tree = stub_tree(tmp_path)
     write_lock(tree, kernel_sha256="0" * 64)
-    p = evaluate_sh(tree / "decorum" / "evolver" / "evaluate.sh", copy_version(tmp_path), FIXTURE_2,
+    p = evaluate_sh(tree / "decorum" / "evolver_prompt" / "evaluate.sh", copy_version(tmp_path), FIXTURE_2,
                     "--backend", "local", "--dry-run", env=stub_env(tmp_path))
     assert p.returncode == 2 and "refused" in p.stderr
     assert not stub_calls(tmp_path)

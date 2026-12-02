@@ -37,13 +37,13 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from loop import hashes
+from loop import hashes, paths
 from loop.archive import call_number, read_json, utc_now, write_json_atomic
 from loop.backend import Backend, CheckResult, EvalRequest, EvalResult, Progress, check_results
 from loop.fake.scenario import Scenario
 
-EVOLVER = Path(__file__).resolve().parents[2]
-FIXTURES = EVOLVER / "contracts" / "fixtures"
+EVOLVER = paths.OWN
+FIXTURES = paths.contracts() / "fixtures"  # shared (phase 1's contract fixtures)
 MODELS = {"manager": "moonshotai/kimi-k3", "member": "moonshotai/kimi-k2.7-code"}
 THINKING = {"manager": "max", "member": "high"}
 DURATION_SEC = 570.0
@@ -61,7 +61,7 @@ class FakeBackend(Backend):
         super().__init__(None if memory else run_dir, label=scenario.label, kernel_sha256=kernel_sha256,
                          harness_commit=harness_commit, retry_infra=retry_infra,
                          concurrency_total=concurrency_total, lock_path=lock_path,
-                         evaluate_sh=EVOLVER / "evaluate.sh")
+                         evaluate_sh=paths.evaluate_sh())
         self.scenario = scenario
         self.memory = memory
         self.commands = FakeCommands(scenario, kernel_sha256)

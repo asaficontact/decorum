@@ -20,7 +20,7 @@ number of worker processes or the chunk size (SIM-6).
 
 Command line (the full run; writes the report):
 
-    python decorum/evolver/loop/tests/sim/acceptance.py [--workers N] [--rounds R] [--out reports/acceptance.json]
+    python decorum/evolver_prompt/loop/tests/sim/acceptance.py [--workers N] [--rounds R] [--out reports/acceptance.json]
 """
 
 from __future__ import annotations

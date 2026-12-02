@@ -75,7 +75,7 @@ def test_q_e8_6_only_noise_attempts_go_in(tmp_path, monkeypatch):
 def test_q_e8_6_a_held_out_task_id_refuses_the_bundle(tmp_path, monkeypatch, capsys):
     env = ready(tmp_path, monkeypatch, config(tmp_path))
     held_out = "instance_fixture__zeta-9999999999999999999999999999999999999999-v0000000000000000000000000000000000000000"
-    (env.tree / "decorum" / "evolver" / "splits" / "validation-20.json").write_text(json.dumps({"tasks": [held_out]}))
+    (env.tree / "decorum" / "evolver_prompt" / "splits" / "validation-20.json").write_text(json.dumps({"tasks": [held_out]}))
     trial = next(env.run_dir.glob("candidates/c000/tasks/*/attempt-1/trial.md"))
     trial.write_text(trial.read_text() + f"\nsee {held_out}\n")
     assert cli(env, "handover") == evolve.ENV
@@ -94,7 +94,7 @@ def test_q_e8_6_needs_a_complete_noise_run(tmp_path, monkeypatch, capsys):
 def test_q_e8_6_missing_split_files_refuse_the_bundle(tmp_path, monkeypatch, capsys):
     """Without the VALIDATION or TEST split file the held-out scan cannot be made: exit 2, nothing written."""
     env = ready(tmp_path, monkeypatch, config(tmp_path))
-    (env.tree / "decorum" / "evolver" / "splits" / "test-30.json").unlink()
+    (env.tree / "decorum" / "evolver_prompt" / "splits" / "test-30.json").unlink()
     assert cli(env, "handover") == 2
     assert "test-30.json (TEST) is missing or unreadable" in capsys.readouterr().err
     assert not (env.run_dir / "host" / "handover").exists()

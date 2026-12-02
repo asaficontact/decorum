@@ -38,7 +38,7 @@ def explore_config(root: Path, evolve_value: str, **sections) -> dict:
 
 
 def dataset_in_tree(env_root: Path) -> str:
-    """A copy of fixture-20 outside `decorum/evolver/splits/`, named relative to the tree root."""
+    """A copy of fixture-20 outside `decorum/evolver_prompt/splits/`, named relative to the tree root."""
     dest = env_root / "tree" / "data" / "explore-20.json"
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(FIXTURE_20, dest)
@@ -169,7 +169,7 @@ def test_explore_rounds_one_at_a_time_in_fresh_processes(tmp_path, monkeypatch, 
     assert env.decision("c002")["outcome"].startswith("rejected:")
     status = env.evolve_proc("status")
     assert status.returncode == 0 and "round 2" in status.stdout
-    # every call ran on the dataset file, never on a split under decorum/evolver/splits/
+    # every call ran on the dataset file, never on a split under decorum/evolver_prompt/splits/
     datasets = {c["command"].split()[2] for c in env.calls()}
     assert datasets == {str(evolve.load_dataset(env.tree, yaml.safe_load(env.config_path.read_text())
                                                 ["datasets"]["evolve"])["path"])}
@@ -260,7 +260,7 @@ def _stub_backend(tmp_path: Path, trial_env: dict | None) -> tuple[EvaluateShBac
     script.write_text('#!/bin/sh\necho "AM=${AUTHORITY_MODEL-unset} WM=${WORKER_MODEL-unset} '
                       'AT=${AUTHORITY_THINKING-unset} WT=${WORKER_THINKING-unset}"\necho "ARGS=$*"\n')
     script.chmod(0o755)
-    version = e4_support.EVOLVER / "contracts" / "fixtures" / "v900-fixture"
+    version = e4_support.CONTRACT_FIXTURES / "v900-fixture"
     backend = EvaluateShBackend(tmp_path, label="faux", kernel_sha256="k" * 64, harness_commit="", retry_infra=1,
                                 concurrency_total=22, lock_path=tmp_path / "lock", evaluate_sh=script,
                                 trial_margin_sec=1, trial_env=trial_env)

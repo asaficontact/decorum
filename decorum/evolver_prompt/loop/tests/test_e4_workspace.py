@@ -170,7 +170,7 @@ def _fails_closed(tmp_path, error, **kwargs):
 
 def test_q_e4_1_an_absolute_host_path_in_the_evidence_fails_closed(tmp_path, source):
     run = support.make_run(tmp_path)
-    (run.finished[1] / "tasks/alpha/attempt-1/trial.md").write_text(f"see {source.path}/decorum/evolver/runs\n")
+    (run.finished[1] / "tasks/alpha/attempt-1/trial.md").write_text(f"see {source.path}/decorum/evolver_prompt/runs\n")
     _fails_closed(tmp_path, workspace.WorkspaceError, source=source, run=run)
 
 

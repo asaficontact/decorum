@@ -2,13 +2,13 @@
 # try-proposer.sh: replay phase 1's base-1 hard-20 trials into ONE Evolver proposer round, through the Evolver's own
 # code (collect.py, digest.py, workspace.py, proposer.run, phase 1's new_version.sh and check.sh); see loop/replay.py.
 #
-#   decorum/evolver/try-proposer.sh [--proposer fake|stub-container|claude|codex] [--config f] [--max-cost-usd 10]
-#                                   [--timeout-sec 900] [--model id] [--key-env NAME] [--image decorum-proposer:latest]
+#   decorum/evolver_prompt/try-proposer.sh [--proposer fake|stub-container|claude|codex] [--config f] [--max-cost-usd 10]
+#                                   [--timeout-sec 900] [--model id] [--key-env NAME] [--image decorum-proposer-prompt:latest]
 #                                   [--summary md] [--jobs-dir dir] [--out run-folder]
 #
 # fake (the default) and stub-container spend nothing; claude and codex run one real, paid session in the container.
 # The report folder is printed last: <run folder>/report/report.md (default run folder
-# decorum/evolver/runs/replay/<timestamp>/, git-ignored).
+# decorum/evolver_prompt/runs/replay/<timestamp>/, git-ignored).
 #
 # ENV_FILE names the file the proposer key is read from BY NAME by loop/proposer.py (default: this tree's
 # base_forum/.env, else the main checkout's); this script never reads it.

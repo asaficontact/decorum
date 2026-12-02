@@ -9,8 +9,8 @@ The gate reads, all in the run's own tree:
 
 - `docs/PRDs/phase-2-evolver/preregistration.md`, only its fenced `signature-1` and `signature-2` blocks and the
   hash lines of the comparison rulebooks (`preregistration-template.md`, "What the loop checks mechanically");
-- `decorum/evolver/runs/setup/host/setup-check.json`, the setup check's record (written by `loop/setup_check.py`);
-- `decorum/evolver/splits/splits.lock.json` and `decorum/evolver/kernel.lock`, whose hashes the signatures name;
+- `decorum/evolver_prompt/runs/setup/host/setup-check.json`, the setup check's record (written by `loop/setup_check.py`);
+- `decorum/evolver_prompt/splits/splits.lock.json` and `decorum/evolver/kernel.lock`, whose hashes the signatures name;
 - the git tags of the checkout.
 
 Strict on purpose: a block with a missing, empty, placeholder or out-of-order key is no signature; two blocks of
@@ -35,9 +35,11 @@ import subprocess
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+from loop import paths
+
 PREREGISTRATION = Path("docs/PRDs/phase-2-evolver/preregistration.md")
-SPLITS_LOCK = Path("decorum/evolver/splits/splits.lock.json")
-KERNEL_LOCK = Path("decorum/evolver/kernel.lock")
+SPLITS_LOCK = Path(paths.SPLITS_LOCK_REL)  # own
+KERNEL_LOCK = Path(paths.KERNEL_LOCK_REL)  # shared with the rules Evolver
 SETUP_RUN = "setup"  # 05 section 5: the setup check's run folder is runs/setup
 SETUP_RECORD = Path("host/setup-check.json")
 TAG = "phase1-m6a"
@@ -223,7 +225,7 @@ def tag_problems(tree: Path, tag: str = TAG) -> list[str]:
 
 # ------------------------------------------------------------------------------------- the setup check record
 def setup_record_path(tree: Path) -> Path:
-    return tree / "decorum" / "evolver" / "runs" / SETUP_RUN / SETUP_RECORD
+    return paths.runs(tree) / SETUP_RUN / SETUP_RECORD
 
 
 def read_setup_record(tree: Path) -> dict:

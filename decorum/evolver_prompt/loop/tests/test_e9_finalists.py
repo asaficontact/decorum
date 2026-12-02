@@ -127,7 +127,7 @@ def test_delta_rules_returns_exactly_the_added_and_changed_rule_keys(tmp_path):
 # ------------------------------------------------------------------------------------- pure: XP-22, EA-41, EA-52
 
 def _req(**kw) -> EvalRequest:
-    base = dict(version_dir=Path("R/candidates/c004/version"), dataset=Path("decorum/evolver/splits/test-30.json"),
+    base = dict(version_dir=Path("R/candidates/c004/version"), dataset=Path("decorum/evolver_prompt/splits/test-30.json"),
                 out=Path("R/finalists/test/winner"), bucket="test", candidate="winner", concurrency=1,
                 max_cost_usd=175.5, version_sha256="0" * 64, attempts=3)
     base.update(kw)
@@ -154,7 +154,7 @@ def test_command_lines_carry_the_flags_of_xp22():
     backend = Backend(None, label="local", kernel_sha256="0" * 64, harness_commit="", retry_infra=1,
                       concurrency_total=5, lock_path="/nonexistent", evaluate_sh=Path("evaluate.sh"))
     line = backend.command(_req())
-    assert line[:3] == ["evaluate.sh", "R/candidates/c004/version", "decorum/evolver/splits/test-30.json"]
+    assert line[:3] == ["evaluate.sh", "R/candidates/c004/version", "decorum/evolver_prompt/splits/test-30.json"]
     assert _flags(line) == {"--mode": ["forum"], "--rule-mode": ["all=enforce"], "--backend": ["local"],
                             "--attempts": ["3"], "--concurrency": ["1"], "--retry-infra": ["1"],
                             "--no-manifest-write": [True], "--max-cost-usd": ["175.5000"],

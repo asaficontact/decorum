@@ -46,8 +46,8 @@ import time
 from pathlib import Path
 
 TREE = Path(__file__).resolve().parents[2]
-EVOLVER = TREE / "decorum" / "evolver"
-FIXTURES = EVOLVER / "contracts" / "fixtures"
+EVOLVER = TREE / "decorum" / "evolver_prompt"  # the clone's code; the contracts are the rules Evolver's (shared)
+FIXTURES = TREE / "decorum" / "evolver" / "contracts" / "fixtures"
 SETTINGS = ("VERSION", "DATASET", "TASK_IDS", "CONCURRENCY", "RULE_MODE", "JOBS_DIR", "JOB_NAME", "MODE", "DRY_RUN")
 
 sys.path.insert(0, str(EVOLVER))

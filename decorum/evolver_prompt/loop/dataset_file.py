@@ -15,6 +15,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from loop import paths
+
 TREE = Path(__file__).resolve().parents[3]
 BENCHMARKS = ("swebenchpro", "deepswe")
 TASK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,254}")
@@ -91,12 +93,12 @@ def is_path(value: object) -> bool:
 
 
 def resolve(tree: str | os.PathLike, value: str) -> Path:
-    """The dataset file a `datasets.<split>` value names: a slug is `<tree>/decorum/evolver/splits/<slug>.json`; a
+    """The dataset file a `datasets.<split>` value names: a slug is `<tree>/decorum/evolver_prompt/splits/<slug>.json`; a
     path (explore runs, `is_path`) is taken as it is when absolute, else relative to the tree root."""
     if is_path(value):
         p = Path(value).expanduser()
         return p if p.is_absolute() else Path(tree) / p
-    return Path(tree) / "decorum" / "evolver" / "splits" / f"{value}.json"
+    return paths.splits(tree) / f"{value}.json"
 
 
 def task_root(benchmark: str, env: Mapping[str, str] = os.environ) -> Path:

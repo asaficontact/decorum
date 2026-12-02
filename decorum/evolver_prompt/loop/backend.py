@@ -37,6 +37,7 @@ from pathlib import Path
 
 import yaml
 
+from loop import paths
 from loop.archive import utc_now
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -517,8 +518,8 @@ class EvaluateShBackend(Backend):
         return self.commands.new_version(parent, name, dest, cwd)
 
 
-CHECK_SH = Path("decorum") / "evolver" / "check.sh"
-NEW_VERSION_SH = Path("decorum") / "evolver" / "new_version.sh"
+CHECK_SH = Path(paths.CHECK_SH_REL)  # shared with the rules Evolver (phase 1's gate)
+NEW_VERSION_SH = Path(paths.NEW_VERSION_SH_REL)
 NODE_MODULES = Path("decorum") / "kernel" / "node_modules"
 NEW_VERSION_TIMEOUT_SEC = 60  # 02 section 6.1
 
@@ -595,7 +596,7 @@ class ScriptCommands:
 
     def new_version(self, parent: str, name: str, dest: Path, cwd: Path) -> int:
         dest = Path(dest).resolve()
-        script = dest.parent / "evolver" / "new_version.sh"  # <tree>/decorum/evolver/new_version.sh
+        script = paths.new_version_sh(dest.parents[1])  # <tree>/decorum/evolver/new_version.sh (shared)
         log = self.log_dir / "new_version.log" if self.log_dir is not None else Path(os.devnull)
         exit_code, _ = run_process_group([str(script), parent, name, "--dest", str(dest)], log_path=log,
                                          timeout_sec=self.new_version_timeout_sec, poll_sec=60.0,

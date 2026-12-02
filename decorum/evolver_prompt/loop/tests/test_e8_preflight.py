@@ -23,13 +23,13 @@ def _checks(env) -> dict:
 
 
 def _splits_lock(tree) -> None:
-    splits = tree / "decorum" / "evolver" / "splits"
+    splits = tree / "decorum" / "evolver_prompt" / "splits"
     entries = {}
     for split, name in (("evolve", "evolve-20"), ("validation", "validation-20"), ("test", "test-30")):
         data = read_json(splits / f"{name}.json")
         entries[split] = {"name": name, "hash": data["hash"], "tasks": len(data["tasks"])}
     (splits / "splits.lock.json").write_text(json.dumps({"seed_string": "decorum-e7-test-seed", "splits": entries}))
-    (tree / ".gitignore").write_text("decorum/evolver/splits/*\ndecorum/evolver/runs/*\n")
+    (tree / ".gitignore").write_text("decorum/evolver_prompt/splits/*\ndecorum/evolver_prompt/runs/*\n")
 
 
 def test_q_e8_1_a_fresh_run_lists_what_is_missing(tmp_path, monkeypatch, capsys):
@@ -78,7 +78,7 @@ def test_q_e8_1_a_split_file_that_differs_from_the_lock_fails(tmp_path, monkeypa
     env = Env(tmp_path, monkeypatch, config(tmp_path))
     _splits_lock(env.tree)
     assert env.evolve("init") == 0
-    lock = env.tree / "decorum" / "evolver" / "splits" / "splits.lock.json"
+    lock = env.tree / "decorum" / "evolver_prompt" / "splits" / "splits.lock.json"
     data = json.loads(lock.read_text())
     data["splits"]["test"]["hash"] = "0" * 12
     lock.write_text(json.dumps(data))

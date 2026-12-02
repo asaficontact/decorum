@@ -1,7 +1,7 @@
 """`evolve.py`: the Evolver's command line and the round as a state machine (02 sections 3, 4 and 7; 06 E1).
 
-Commands, each with `--run <id>` (an id under `decorum/evolver/runs/`, or the path of a run folder, which must be
-`<tree>/decorum/evolver/runs/<id>`; the tree the run uses is the checkout that holds that folder):
+Commands, each with `--run <id>` (an id under `decorum/evolver_prompt/runs/`, or the path of a run folder, which must be
+`<tree>/decorum/evolver_prompt/runs/<id>`; the tree the run uses is the checkout that holds that folder):
 
     init --run <id> [--config f]     create the run, freeze its configuration, seed c000 (EA-4, EA-9, EA-33)
     noise --run <id>                 the noise run: noise.passes separate one-pass calls (EA-49), then
@@ -60,15 +60,15 @@ from typing import Protocol
 
 import yaml
 
-from loop import (audit, dataset_file, decisions, digest, finalists, handover, hashes, order_gate, preflight, promote,
-                  setup_check, workspace)
+from loop import (audit, dataset_file, decisions, digest, finalists, handover, hashes, order_gate, paths, preflight,
+                  promote, setup_check, workspace)
 from loop import proposer as proposer_lib
 from loop.archive import (ROUND_BUCKETS, Archive, call_number, money, read_json, trial_cost, utc_now,
                           write_json_atomic, write_text_atomic)
 from loop.backend import (Backend, CheckResult, EvalRequest, EvalResult, EvaluateShBackend, ScriptCommands,
                           clean_tree, git_head)
 
-EVOLVER = Path(__file__).resolve().parents[1]
+EVOLVER = paths.OWN
 DEFAULT_CONFIG = EVOLVER / "loop" / "config.yaml"
 OK, CRASH, ENV, CAP, HOLD = 0, 1, 2, 3, 4
 STATES = ("select", "propose", "stage0", "repair", "canary", "full", "parent_rerun", "confirm", "decide", "fresh",
@@ -401,7 +401,7 @@ def should_stop(ctx: Ctx) -> str | None:
 # --------------------------------------------------------------------------------------------- checks
 def _check_kernel(ctx: Ctx) -> None:
     """EA-13: `hash kernel` of the tree equals `state.kernel_sha256` and `kernel.lock` (a relock voids the run)."""
-    lock_path = ctx.tree / "decorum" / "evolver" / "kernel.lock"
+    lock_path = paths.kernel_lock(ctx.tree)
     if not lock_path.exists():
         raise Exit(ENV, f"{lock_path} is missing (EA-39)")
     locked = read_json(lock_path)["kernel_sha256"]
@@ -1520,11 +1520,11 @@ def run_noise(ctx: Ctx) -> None:
 
 # --------------------------------------------------------------------------------------------- set-up
 def _run_dir(arg: str) -> Path:
-    """`--run`: an id under this checkout's `decorum/evolver/runs/`, or a path `<tree>/decorum/evolver/runs/<id>`;
-    the id matches `RUN_ID`."""
-    path = Path(arg).expanduser().resolve() if "/" in arg else EVOLVER / "runs" / arg
-    if [p.name for p in path.parents[:3]] != ["runs", "evolver", "decorum"] or not RUN_ID.fullmatch(path.name):
-        raise Exit(ENV, f"--run {arg}: a run folder is <tree>/decorum/evolver/runs/<id>, <id> matching "
+    """`--run`: an id under this checkout's `decorum/evolver_prompt/runs/`, or a path
+    `<tree>/decorum/evolver_prompt/runs/<id>`; the id matches `RUN_ID`."""
+    path = Path(arg).expanduser().resolve() if "/" in arg else paths.runs() / arg
+    if tuple(p.name for p in path.parents[:3]) != paths.RUN_PARENTS or not RUN_ID.fullmatch(path.name):
+        raise Exit(ENV, f"--run {arg}: a run folder is <tree>/{paths.RUNS_REL}/<id>, <id> matching "
                         f"{RUN_ID.pattern}")
     return path
 
@@ -1569,7 +1569,7 @@ def validate_config(cfg: object) -> list[str]:
 
 
 def _dataset_problems(cfg: dict) -> list[str]:
-    """`datasets.<split>` values: a slug under `decorum/evolver/splits/`; in an explore run `datasets.evolve` may
+    """`datasets.<split>` values: a slug under `decorum/evolver_prompt/splits/`; in an explore run `datasets.evolve` may
     instead be the path of a dataset file (absolute, or relative to the tree root)."""
     problems = []
     for split, value in (cfg.get("datasets") or {}).items():
@@ -1577,7 +1577,7 @@ def _dataset_problems(cfg: dict) -> list[str]:
             problems.append(f"datasets.{split} must be a dataset slug or path")
         elif dataset_file.is_path(value) and not (split == "evolve" and cfg["run"]["kind"] == "explore"):
             problems.append(f"datasets.{split} is a path; only an explore run's datasets.evolve may name a file "
-                            "outside decorum/evolver/splits/")
+                            "outside decorum/evolver_prompt/splits/")
     return problems
 
 
@@ -1610,7 +1610,7 @@ def _trials_problems(cfg: dict) -> list[str]:
 
 def load_dataset(tree: Path, name: str) -> dict:
     """A split's dataset file (`contracts/layouts.md` section 6), read through `dataset_file.load`: `name` is a slug
-    under `decorum/evolver/splits/` or, in an explore run, the path of a dataset file (`dataset_file.resolve`)."""
+    under `decorum/evolver_prompt/splits/` or, in an explore run, the path of a dataset file (`dataset_file.resolve`)."""
     path = dataset_file.resolve(tree, name)
     try:
         data = dataset_file.load(path)
@@ -1659,7 +1659,7 @@ def _make_context(run_dir: Path, archive: Archive) -> Ctx:
     if cfg["backend"] == "fake":
         backend = FakeBackend(scenario, run_dir, **common)
     else:
-        backend = EvaluateShBackend(run_dir, label=cfg["backend"], evaluate_sh=tree / "decorum" / "evolver" / "evaluate.sh",
+        backend = EvaluateShBackend(run_dir, label=cfg["backend"], evaluate_sh=paths.evaluate_sh(tree),
                                     trial_margin_sec=cfg["eval"]["trial_margin_sec"],
                                     trial_env=proposer_lib.trial_env(cfg.get("trials")),
                                     commands=ScriptCommands(tree, log_dir=run_dir / "host", gate_timeout_sec=float(
@@ -1757,7 +1757,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         raise Exit(ENV, f"{config_path}: " + "; ".join(problems))
     if refusal := order_gate.setup_init_refusal(run_dir.name, cfg):  # a setup run only as runs/setup (05 section 5)
         raise Exit(ENV, refusal)
-    lock_path = tree / "decorum" / "evolver" / "kernel.lock"
+    lock_path = paths.kernel_lock(tree)
     if not lock_path.exists():
         raise Exit(ENV, f"{lock_path} is missing: a run needs a locked kernel (EA-39)")
     lock = read_json(lock_path)

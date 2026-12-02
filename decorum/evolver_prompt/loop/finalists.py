@@ -39,7 +39,7 @@ from typing import NamedTuple
 
 import yaml
 
-from loop import hashes
+from loop import hashes, paths
 from loop import select as selection
 from loop.archive import (BUCKETS, ROUND_BUCKETS, Archive, money, read_json, trial_cost, utc_now, write_json_atomic,
                           write_text_atomic)
@@ -522,7 +522,7 @@ def _dataset(run: Run, split: str) -> dict:
 
 def _check_kernel(run: Run) -> None:
     """EA-13, EA-42: `hash kernel` of the tree equals `kernel.lock` and the run's `kernel_sha256`."""
-    lock_path = run.tree / "decorum" / "evolver" / "kernel.lock"
+    lock_path = paths.kernel_lock(run.tree)
     if not lock_path.exists():
         raise FinalistsError(ENV, f"{lock_path} is missing (EA-39)")
     locked = read_json(lock_path)["kernel_sha256"]
@@ -1255,8 +1255,8 @@ def analyse(run: Run) -> dict:
                     "seed": seed, "bootstrap_resamples": resamples, "ci_level": level}
 
     # T1 splits
-    lock = run.tree / "decorum" / "evolver" / "splits" / "splits.lock.json"
-    splits = read_json(lock) if lock.exists() else {"missing": "decorum/evolver/splits/splits.lock.json"}
+    lock = run.tree / paths.SPLITS_LOCK_REL
+    splits = read_json(lock) if lock.exists() else {"missing": str(paths.SPLITS_LOCK_REL)}
     write_json_atomic(out / "splits.json", splits)
     files["T1"] = "splits.json"
 

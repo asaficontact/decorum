@@ -2,7 +2,7 @@
 # evolve-start.sh: create an explore run of the Evolver, run its base and its first round(s) and write the
 # reports (loop/explore.py start; docs/PRDs/status/handover/explore-runs.md).
 #
-#   decorum/evolver/evolve-start.sh --version v000-base --dataset <name under base_forum/tasks/datasets/ | path>
+#   decorum/evolver_prompt/evolve-start.sh --version v000-base --dataset <name under base_forum/tasks/datasets/ | path>
 #       [--base-results <phase-1 summary .md | job folder>...] [--base-passes 1]
 #       [--manager-model M] [--worker-model W] [--manager-thinking T] [--worker-thinking T]
 #       [--backend local|prime|fake] [--parallel N] [--rounds 1] [--budget-usd X] [--proposer-cap-usd 10]
@@ -11,7 +11,7 @@
 # Paid unless --backend fake and --proposer fake: the trials (local or prime) and the Codex proposer session.
 # --trial-cost-usd is an ASSUMED cost per trial (Kimi's is about 1.65; Luna's is unknown): it sets the stage caps and
 # the default budget. The report and the exact continue command are printed last
-# (<run folder>/report/summary.md; default run folder decorum/evolver/runs/explore-<UTC stamp>/, git-ignored).
+# (<run folder>/report/summary.md; default run folder decorum/evolver_prompt/runs/explore-<UTC stamp>/, git-ignored).
 #
 # ENV_FILE names the file the trial and proposer keys are read from BY NAME (default: this tree's base_forum/.env,
 # else the main worktree's); this script never reads it. SWEPRO_DIR defaults to the main worktree's task clone when

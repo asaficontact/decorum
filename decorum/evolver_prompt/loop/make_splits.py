@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the three frozen splits (docs/PRDs/phase-2-evolver/05-evaluation-protocol.md section 2, XP-1 to XP-7).
 
-    python3 decorum/evolver/loop/make_splits.py --seed <string> --dataset-revision <text> --env-faults <file>
+    python3 decorum/evolver_prompt/loop/make_splits.py --seed <string> --dataset-revision <text> --env-faults <file>
         [--benchmark <dataset file>] [--smoke <dataset file>] [--dev-tasks <dataset file>]... [--out-dir <folder>]
 
 Inputs are dataset files only (layouts.md 6, new form) and one task list; no result file is read. The candidates
@@ -49,7 +49,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from loop import dataset_file
+from loop import dataset_file, paths
 from loop.dataset_file import Dataset, DatasetError
 
 TREE = dataset_file.TREE
@@ -195,7 +195,7 @@ def dataset_record(name: str, bench: Dataset, tasks: list[str], split: str) -> d
     """A dataset file of layouts.md 6.1, its metadata taken from the whole-benchmark file (layouts.md 7)."""
     return {"schema_version": 1, "name": name, "benchmark": bench.benchmark,
             "description": f"The {split.upper()} split of {bench.ref} (phase 2 05 section 2); built by "
-                           "decorum/evolver/loop/make_splits.py, whose seed and assignment are in splits.lock.json.",
+                           "decorum/evolver_prompt/loop/make_splits.py, whose seed and assignment are in splits.lock.json.",
             "how": "",  # what `datasets.py save --tasks` writes, so the file is the one save would write
             "created_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(), "tasks": tasks,
             "hash": dataset_file.content_hash(bench.benchmark, tasks),
@@ -219,7 +219,7 @@ def main(argv: list[str]) -> int:
     p.add_argument("--smoke", type=Path, default=DATASETS / "ansible-smoke.json")
     p.add_argument("--dev-tasks", type=Path, action="append",
                    help="repeatable; default: the October hard set, swe-pro-hard-mix-20-14vh-4h-2m.json")
-    p.add_argument("--out-dir", type=Path, default=TREE / "decorum" / "evolver" / "splits")
+    p.add_argument("--out-dir", type=Path, default=paths.splits(TREE))
     a = p.parse_args(argv)
     try:
         if not a.seed.strip():

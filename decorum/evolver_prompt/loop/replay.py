@@ -20,11 +20,11 @@ up to the end of stage 0, through the Evolver's own code (nothing below re-imple
    session) and before RECORD (which files hook requests into the checkout and removes the workspace), and writes a
    report folder.
 
-Two overrides, both because the replay's EVOLVE split is not a file under `decorum/evolver/splits/` (which holds the
+Two overrides, both because the replay's EVOLVE split is not a file under `decorum/evolver_prompt/splits/` (which holds the
 real run's frozen splits and is not touched): `ReplayArchive.evolve_dataset` and `ReplayDecisions.corpus` read the
 hard-20 dataset file instead. Nothing of phase 1's job folders is ever written; they are copied (APFS clones on macOS).
 
-    python decorum/evolver/loop/replay.py --proposer fake|stub-container|claude|codex [options]
+    python decorum/evolver_prompt/loop/replay.py --proposer fake|stub-container|claude|codex [options]
 
 `stub-container` is a free proof of the container path: the real `proposer.run` at level `container` (image, egress
 network, hardened `docker run`, mounts, supervision, cleanup), but the CLI inside is replaced by a stub that calls no
@@ -59,20 +59,20 @@ from unittest import mock
 import yaml
 
 import collect
-from loop import dataset_file, decisions, evolve, hashes, leak, workspace
+from loop import dataset_file, decisions, evolve, hashes, leak, paths, workspace
 from loop import proposer as proposer_lib
 from loop.archive import Archive, ArchiveError, read_json, write_text_atomic
 from loop.backend import Backend, CheckResult, EvalRequest, ScriptCommands, git_head
 
-EVOLVER = Path(__file__).resolve().parents[1]
-TREE = EVOLVER.parents[1]
+EVOLVER = paths.OWN
+TREE = paths.TREE
 DEFAULT_CONFIG = EVOLVER / "loop" / "configs" / "pilot.yaml"
 # Phase 1's base-1 run on the owner's host (overridable; loop/tests/conftest.py reads the same two variables).
 DEFAULT_SUMMARY = Path(os.environ.get("DECORUM_PHASE1_SUMMARY",
                                       "/Users/tawab/Projects/decorum-phase1-notes/base1-hard20-results.md"))
 DEFAULT_JOBS = Path(os.environ.get("DECORUM_PHASE1_JOBS", "/Users/tawab/Projects/decorum-phase1-jobs"))
 DEFAULT_DATASET = TREE / "base_forum" / "tasks" / "datasets" / "swe-pro-hard-mix-20-14vh-4h-2m.json"
-DEFAULT_IMAGE = "decorum-proposer:latest"  # an explicit tag: some Docker image stores do not resolve the bare name
+DEFAULT_IMAGE = "decorum-proposer-prompt:latest"  # an explicit tag: some Docker image stores do not resolve the bare name
 PROPOSERS = ("fake", "stub-container", "claude", "codex")
 STOP_BEFORE = ("canary", "repair", "record", "done")  # the replay runs select, propose and stage0 only
 # Codex defaults (owner decision O-6; the values of evolver/proposer-codex's config.yaml), used only when the given
@@ -372,7 +372,7 @@ def check_image(image: str, binary: str) -> None:
     done = proposer_lib.run_docker(["run", "--rm", image, "sh", "-c", f"command -v {binary}"], 120)
     if done.returncode != 0:
         raise ReplayError(f"the image {image} is missing or has no {binary} CLI: rebuild it with "
-                          f"docker build -t {image} decorum/evolver/loop/container")
+                          f"docker build -t {image} decorum/evolver_prompt/loop/container")
 
 
 def run_replay(args: argparse.Namespace) -> Path:
@@ -384,7 +384,7 @@ def run_replay(args: argparse.Namespace) -> Path:
         os.environ["SWEPRO_DIR"] = str(swepro)  # the task text G0.7 and the evidence read (dataset_file.py)
     dataset = dataset_file.load(Path(args.dataset))
     trials = select_trials(Path(args.summary), Path(args.jobs_dir), dataset.tasks)
-    lock = read_json(TREE / "decorum" / "evolver" / "kernel.lock")
+    lock = read_json(paths.kernel_lock(TREE))
     if hashes.hash_kernel(TREE / "decorum") != lock["kernel_sha256"]:
         raise ReplayError("hash kernel of this tree differs from kernel.lock (EA-13)")
     commit = git_head(TREE)
@@ -392,7 +392,7 @@ def run_replay(args: argparse.Namespace) -> Path:
         raise ReplayError(f"{TREE} is not a git checkout")
     cfg = build_config(yaml.safe_load(Path(args.config).read_text(encoding="utf-8")), args, dataset)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    run_dir = Path(args.out).resolve() if args.out else EVOLVER / "runs" / "replay" / stamp
+    run_dir = Path(args.out).resolve() if args.out else paths.runs(TREE) / "replay" / stamp
     if not workspace.RUN_ID.fullmatch(run_dir.name):
         raise ReplayError(f"the run folder's name {run_dir.name!r} must match {workspace.RUN_ID.pattern}")
     if args.proposer in ("claude", "codex"):
@@ -410,7 +410,7 @@ def run_replay(args: argparse.Namespace) -> Path:
                             label=cfg["backend"], kernel_sha256=st["kernel_sha256"],
                             harness_commit=st["harness_commit"], retry_infra=cfg["eval"]["retry_infra"],
                             concurrency_total=cfg["eval"]["concurrency_total"], lock_path=cfg["eval"]["lock_path"],
-                            evaluate_sh=EVOLVER / "evaluate.sh")
+                            evaluate_sh=paths.evaluate_sh(TREE))
     ctx = evolve.Ctx(run_dir=run_dir, tree=TREE, archive=archive, config=archive.config(),
                      dataset={"path": dataset.path, "name": dataset.slug, "hash": dataset.hash, "ref": dataset.ref,
                               "tasks": list(dataset.tasks), "task_meta": dict(dataset.task_meta)},
@@ -625,8 +625,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--dataset", default=str(DEFAULT_DATASET), help="the dataset file of those trials")
     p.add_argument("--swepro-dir", help="SWE-bench Pro task folders (default: $SWEPRO_DIR, the tree's, "
                    "<jobs-dir>/_data/swebench-pro)")
-    p.add_argument("--out", help="run folder (default decorum/evolver/runs/replay/<timestamp>)")
-    p.add_argument("--workspace-root", default="~/decorum-evolver-work/replay")
+    p.add_argument("--out", help="run folder (default decorum/evolver_prompt/runs/replay/<timestamp>)")
+    p.add_argument("--workspace-root", default="~/decorum-evolver-prompt-work/replay")
     return p
 
 

@@ -18,12 +18,12 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from loop import decisions, hashes
+from loop import decisions, hashes, paths
 from loop import select as selection
 from loop.archive import Archive, read_json
 
 BRANCH = "evolver/main"
-HOOK_REQUESTS = "decorum/evolver/hook-requests"  # filed by the host at RECORD (EA-44)
+HOOK_REQUESTS = str(paths.HOOK_REQUESTS_REL)  # filed by the host at RECORD (EA-44); shared with the rules Evolver
 FILED = "hook-requests-filed.json"  # host/<cNNN>/proposer/: the files RECORD filed for that candidate
 
 

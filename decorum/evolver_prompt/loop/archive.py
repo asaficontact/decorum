@@ -107,7 +107,7 @@ class Archive:
         return f"{dataset['name']}@{dataset['hash']}"
 
     def evolve_dataset(self) -> dataset_file.Dataset:
-        """The run's EVOLVE split file, `decorum/evolver/splits/<name>.json` of the run's tree (in an explore run
+        """The run's EVOLVE split file, `decorum/evolver_prompt/splits/<name>.json` of the run's tree (in an explore run
         the dataset file `datasets.evolve` may name instead: `dataset_file.resolve`), checked against
         `state.dataset`."""
         if self._dataset is None:

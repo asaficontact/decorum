@@ -4,7 +4,7 @@ The quick form runs in `test_all.sh`: few rounds, checking the code path (the re
 the fake backend in memory mode), determinism (SIM-6) and that the figures do not depend on the chunking. The full
 form (`-m sim_full`, run by hand, about an hour on 4 workers) runs the full simulation again and checks that it
 gives exactly the checked-in report `loop/tests/sim/reports/acceptance.json` (the first run): same seed, same
-figures. The checked-in report is written by `python decorum/evolver/loop/tests/sim/acceptance.py --workers 4`.
+figures. The checked-in report is written by `python decorum/evolver_prompt/loop/tests/sim/acceptance.py --workers 4`.
 """
 
 from __future__ import annotations

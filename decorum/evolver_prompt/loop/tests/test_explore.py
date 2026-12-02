@@ -40,7 +40,7 @@ def tree(tmp_path: Path):
 
 
 def run_dir(tree: Path, name: str = "explore-t1") -> Path:
-    return tree / "decorum" / "evolver" / "runs" / name
+    return tree / "decorum" / "evolver_prompt" / "runs" / name
 
 
 def env(scenario: Path | None = None) -> dict:
@@ -266,7 +266,7 @@ def test_the_config_of_an_explore_run():
     assert cfg["budget"]["run_usd"] == 330.0 and cfg["budget"]["rounds_usd"] == 3300.0
     p = cfg["proposer"]
     assert (p["kind"], p["cli"], p["model"], p["key_env"], p["container_image"], p["fallback_cost_usd"]) == \
-        ("claude_code", "codex", "gpt-6.2-sol", "OPENAI_API_KEY", "decorum-proposer:latest", 10.0)
+        ("claude_code", "codex", "gpt-6.2-sol", "OPENAI_API_KEY", "decorum-proposer-prompt:latest", 10.0)
     assert evolve.validate_config(cfg) == []
 
 
@@ -314,7 +314,7 @@ def test_smoke_both_scripts_end_to_end_on_the_fakes(tree, tmp_path):
     done = subprocess.run([str(EVOLVER / "evolve-start.sh"), *start_args(tree)], capture_output=True, text=True,
                           env=e, timeout=600)
     assert done.returncode == 0, done.stderr
-    assert "using decorum/evolver/loop/fake/scenarios/explore_smoke.yaml" in done.stdout
+    assert "using decorum/evolver_prompt/loop/fake/scenarios/explore_smoke.yaml" in done.stdout
     # progress while a call runs (done/planned, passed, cost) and one scoreboard line per finished round
     assert re.search(r"^r1 c001 full-1: \d+/20 done, \d+ passed \(\d+%\), \$\d+\.\d\d so far$", done.stdout, re.M)
     assert re.search(r"^round 1: c001 [\d.]+/\d+ \(\d+%\) vs parent c000 [\d.]+/\d+ \(\d+%\), \S+ \| base [\d.]+/20 "
@@ -342,7 +342,7 @@ def test_phase1_base1_summary_imports_for_kimi_and_is_refused_for_luna():
 
 def _git_tree(tmp_path: Path) -> Path:
     tree = tmp_path / "checkout"
-    for rel in ("docs/notes.md", "decorum/versions/v000-base/rulebook.yaml", "decorum/evolver/loop/x.py",
+    for rel in ("docs/notes.md", "decorum/versions/v000-base/rulebook.yaml", "decorum/evolver_prompt/loop/x.py",
                 "decorum/evolver/check.sh"):
         (tree / rel).parent.mkdir(parents=True, exist_ok=True)
         (tree / rel).write_text("one\n")
