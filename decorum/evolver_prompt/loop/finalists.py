@@ -925,18 +925,28 @@ def recorded_hash(text: str, version: str) -> tuple[str | None, str | None]:
     return found
 
 
+def frozen_version_dir(run: Run, version: str) -> Path:
+    """A frozen version's folder: `decorum/versions/<version>`, else this clone's `versions/<version>` (the lead
+    base, docs/PRDs/evolver-prompt/PLAN.md 4.4)."""
+    shared = run.tree / "decorum" / "versions" / version
+    return shared if shared.is_dir() else paths.own(run.tree) / "versions" / version
+
+
 def freeze_check(run: Run, preregistration: str, baseline_results: str,
-                 versions: Sequence[str] = ("v000-base",)) -> list[str]:
-    """Q-E9-2 (E-17, Q-M6-9), before VALIDATION: `hash version` of each frozen version equals the value recorded in
-    both files; the comparison rulebooks' entries are dated no later than round 1 (the first candidate's `created_at` date);
-    `state.phase` is `finalists`. Returns the problems (empty when the freeze holds)."""
+                 versions: Sequence[str] | None = None) -> list[str]:
+    """Q-E9-2 (E-17, Q-M6-9), before VALIDATION: `hash version` of each frozen version (by default the base, c000's
+    version: the prompt Evolver has no comparison rulebook) equals the value recorded in both files; any other
+    frozen version's entry is dated no later than round 1 (the first candidate's `created_at` date); `state.phase` is
+    `finalists`. Returns the problems (empty when the freeze holds)."""
     problems = []
+    base = run.archive.get(BASE)["version_name"]
+    versions = [base] if versions is None else list(versions)
     if run.state()["phase"] != "finalists":
         problems.append(f"state.phase is {run.state()['phase']}, not finalists")
     first = sorted((m for m in run.archive.all() if m["id"] != BASE), key=lambda m: m["id"])
     round1 = first[0]["created_at"][:10] if first else None
     for version in versions:
-        path = run.tree / "decorum" / "versions" / version
+        path = frozen_version_dir(run, version)
         if not path.is_dir():
             problems.append(f"{version}: missing")
             continue
@@ -945,7 +955,8 @@ def freeze_check(run: Run, preregistration: str, baseline_results: str,
             recorded, date = recorded_hash(text, version)
             if recorded != actual:
                 problems.append(f"{version}: hash in {name} is {recorded}, the folder's is {actual}")
-            if version != "v000-base" and name == "preregistration.md" and round1 and (date is None or date > round1):
+            if version not in (base, "v000-base") and name == "preregistration.md" and round1 and \
+                    (date is None or date > round1):
                 problems.append(f"{version}: the entry in {name} is not dated before round 1 ({round1})")
     return problems
 

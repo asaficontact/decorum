@@ -129,7 +129,7 @@ def reserve_plan(cfg: dict) -> dict:
 
 @pytest.mark.parametrize("name, final, noise, rounds", [
     ("pilot.yaml", 240.0, 90.0, 3 * 86.5),   # 02 EA-50: (2 x 1 x 20 + 2 x 2 x 30) x 1.50
-    ("full.yaml", 720.0, 150.0, 6 * 86.5),   # 02 EA-50: (3 x 2 x 20 + 4 x 3 x 30) x 1.50
+    ("full.yaml", 450.0, 150.0, 6 * 86.5),   # 02 EA-50: (3 x 2 x 20 + 2 x 3 x 30) x 1.50 (arms winner, base)
 ])
 def test_reserve_arithmetic(name, final, noise, rounds):
     cfg = _load(CONFIGS / name)
@@ -174,3 +174,17 @@ def test_setup_run_arithmetic():
     assert b1 + noise + round_ <= cfg["budget"]["run_usd"]
     assert caps["fresh"] == 0  # no fresh pass in a setup run
     assert stage_reserve(cfg, "canary", 3) <= caps["canary"]  # one part c canary: 3 tasks x 1 attempt, cap $8
+
+
+@pytest.mark.parametrize("name", ["config.yaml", "configs/pilot.yaml", "configs/full.yaml", "configs/setup.yaml"])
+def test_prompt_surface_keys(name):
+    """The prompt Evolver's keys (docs/PRDs/evolver-prompt/PLAN.md 4.2): every call in lead mode, c000 the lead base,
+    the prompt limits of G0.5, the faux lead smoke of G0.6, the two test arms; no rule-surface key."""
+    cfg = _load(CONFIGS.parent / name if name == "config.yaml" else CONFIGS / name.split("/", 1)[1])
+    assert cfg["eval"]["mode"] == "lead"
+    assert cfg["run"]["base_version"] == "decorum/evolver_prompt/versions/v001-lead-base"
+    assert cfg["limits"] == {"changed_lines": 120, "prompt_bytes": 6000}
+    assert cfg["stage0"]["smoke"] is True and cfg["stage0"]["gate_timeout_sec"] > 0
+    assert cfg["test"]["arms"] == ["winner", "base"] and cfg["test"]["optional_arms"] == []
+    assert "comparison_version" not in cfg["test"]
+

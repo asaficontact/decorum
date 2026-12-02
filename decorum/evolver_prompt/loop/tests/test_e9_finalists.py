@@ -1,6 +1,9 @@
 """Q-E9-1: `finalists.py` on fakes (07 section 3, E9; 02 sections 5.14, 5.15, 6.6, 7, 12; 05 XP-16 to XP-36).
 
-Pure parts (finalist choice, the winner rule, `delta_rules`, the command lines, the caps, the bootstrap and the
+On the prompt surface (docs/PRDs/evolver-prompt/PLAN.md 4.2) every VALIDATION and TEST call runs in lead mode and
+the test arms are the winner and the base; describe, comparison-rulebook and optional arms are refused.
+
+Pure parts (finalist choice, the winner rule, the arms, the command lines, the caps, the bootstrap and the
 best-of-N bound) are tested on hand-built inputs; the commands `finalists`, `test` and `report` on a run built on
 the E1 fakes, with the one fake backend scripted for the VALIDATION and TEST calls (`e9_support.backend_for`).
 """
@@ -14,14 +17,17 @@ from pathlib import Path
 import pytest
 
 from e1_support import config
-from e9_support import (RULE, Args, add_candidate, backend_for, lines, pattern, started, stop_rounds, stopped_run,
+from e9_support import (Args, add_candidate, backend_for, lines, pattern, started, stop_rounds, stopped_run,
                         write_attempts)
 from loop import evolve, finalists, hashes
 from loop.archive import Archive, read_json
 from loop.backend import Backend, EvalRequest
 
-W_RULE = "task.verify"  # added by the winner
-BUILTIN = "task.close"  # a built-in rule the winner changes
+LEAD = "playbook/lead.md"  # the one file a candidate of the prompt Evolver changes
+
+
+def _prompt(tag: str) -> str:
+    return f"# Lead playbook ({tag})\n\nDelegate separate files; have a tester subagent run the tests.\n"
 
 
 def _meta(cid: str, status: str = "flagged", parent: str | None = "c000") -> dict:
@@ -98,30 +104,27 @@ def test_validation_score_is_the_sum_of_rates_over_scored_attempts():
     assert score == Fraction(3, 2) and totals == [1, 1] and scored == 3
 
 
-def test_delta_rules_returns_exactly_the_added_and_changed_rule_keys(tmp_path):
-    base, winner = tmp_path / "base", tmp_path / "winner"
-    for d in (base, winner):
-        (d / "rules").mkdir(parents=True)
-    for key in ("task.close", "thread.post", "team.max", "member.idle"):
-        (base / "rules" / f"{key}.ts").write_text(f"// {key}\n")
-        (base / "rules" / f"{key}.test.ts").write_text(f"// test {key}\n")
-    (base / "rulebook.yaml").write_text("limits: {wall_clock_sec: 1800}\nforum: {team.max: 4}\n")
-    for p in base.rglob("*"):
-        if p.is_file():
-            (winner / p.relative_to(base)).write_text(p.read_text())
-    (winner / "rules" / "task.verify.ts").write_text("// added\n")            # added rule
-    (winner / "rules" / "task.close.ts").write_text("// changed built-in\n")  # changed built-in rule
-    (winner / "rules" / "thread.post.test.ts").write_text("// test only\n")   # a test file only: not a rule
-    (winner / "rules" / "member.idle.ts").unlink()                            # deleted: cannot be described
-    (winner / "rulebook.yaml").write_text("limits: {wall_clock_sec: 1800}\nforum: {team.max: 5}\n")  # a value
-    assert finalists.delta_rules(winner, base) == ["task.close", "task.verify"]
-    values_only = tmp_path / "values"
-    for p in base.rglob("*"):
-        if p.is_file():
-            (values_only / p.relative_to(base)).parent.mkdir(parents=True, exist_ok=True)
-            (values_only / p.relative_to(base)).write_text(p.read_text())
-    (values_only / "rulebook.yaml").write_text("forum: {team.max: 6}\n")
-    assert finalists.delta_rules(values_only, base) == []
+ARM_CFG = {"run": {"tier": "full"}, "test": {"attempts": 3, "arms": ["winner", "base"], "optional_arms": []}}
+
+
+def test_arms_are_winner_and_base_in_lead_mode():
+    """The test arms of the prompt surface: winner and base, lead mode, `all=enforce`; the base alone when the base
+    won (none in the pilot); a describe, comparison-rulebook or optional arm is refused with a clear message."""
+    assert finalists.arm_names(ARM_CFG, winner_is_base=False) == ["winner", "base"]
+    assert finalists.arm_names(ARM_CFG, winner_is_base=True) == ["base"]
+    assert finalists.arm_names({**ARM_CFG, "run": {"tier": "pilot"}}, winner_is_base=True) == []
+    w = finalists.arm_definition("winner", ARM_CFG, "c004")
+    assert (w["version"], w["mode"], w["rule_modes"], w["attempts"]) == ("candidates/c004/version", "lead",
+                                                                          {"all": "enforce"}, 3)
+    assert finalists.arm_definition("base", ARM_CFG, "c004")["version"] == "candidates/c000/version"
+    for bad in ({"arms": ["winner", "base", "winner-describe"]}, {"arms": ["winner", "c-hand"]},
+                {"optional_arms": ["single"]}, {"comparison_version": "c-hand"}):
+        cfg = {**ARM_CFG, "test": {**ARM_CFG["test"], **bad}}
+        with pytest.raises(finalists.FinalistsError, match="prompt Evolver") as e:
+            finalists.arm_names(cfg, winner_is_base=False)
+        assert e.value.code == 2
+    with pytest.raises(finalists.FinalistsError, match="lead mode"):
+        finalists.arm_definition("c-hand", ARM_CFG, "c004")
 
 
 # ------------------------------------------------------------------------------------- pure: XP-22, EA-41, EA-52
@@ -155,17 +158,14 @@ def test_command_lines_carry_the_flags_of_xp22():
                       concurrency_total=5, lock_path="/nonexistent", evaluate_sh=Path("evaluate.sh"))
     line = backend.command(_req())
     assert line[:3] == ["evaluate.sh", "R/candidates/c004/version", "decorum/evolver_prompt/splits/test-30.json"]
-    assert _flags(line) == {"--mode": ["forum"], "--rule-mode": ["all=enforce"], "--backend": ["local"],
+    assert _flags(line) == {"--mode": ["lead"], "--rule-mode": ["all=enforce"], "--backend": ["local"],
                             "--attempts": ["3"], "--concurrency": ["1"], "--retry-infra": ["1"],
                             "--no-manifest-write": [True], "--max-cost-usd": ["175.5000"],
                             "--out": ["R/finalists/test/winner"]}
-    describe = _req(out=Path("R/finalists/test/winner-describe"),
-                    rule_modes=(("task.close", "describe_only"), ("task.verify", "describe_only")))
-    assert _flags(backend.command(describe))["--rule-mode"] == ["task.close=describe_only",
-                                                                 "task.verify=describe_only"]
-    single = _req(version_dir=Path("decorum/versions/v000-base"), mode="single", attempts=1, resume=True)
-    flags = _flags(backend.command(single))
-    assert flags["--mode"] == ["single"] and flags["--rule-mode"] == ["all=enforce"] and flags["--resume"] == [True]
+    base = _req(version_dir=Path("R/candidates/c000/version"), out=Path("R/finalists/test/base"), attempts=1,
+                resume=True)
+    flags = _flags(backend.command(base))
+    assert flags["--mode"] == ["lead"] and flags["--rule-mode"] == ["all=enforce"] and flags["--resume"] == [True]
     assert flags["--attempts"] == ["1"]
     for flag in ("--tasks", "--abort-after-invalid", "--allow-unlocked"):
         assert flag not in flags
@@ -205,24 +205,13 @@ def test_best_of_n_bound_matches_a_hand_computed_case():
 
 # --------------------------------------------------------------------------------------- the commands on fakes
 
-def _three_flagged(env, *, winner_files=None):
-    """c001: stage 2 passed 20 but the fresh pass 15; c002 fresh 18 (adds task.verify, changes task.close, changes a
-    rulebook value); c003 fresh 17; c004 rejected."""
-    add_candidate(env, "c001", full=pattern(1, 20), fresh=pattern(1, 15),
-                  files={"rules/thread.post.ts": RULE.format(tag="c001")})
-    files = winner_files if winner_files is not None else {
-        f"rules/{W_RULE}.ts": RULE.format(tag="new"), f"rules/{W_RULE}.test.ts": "// test\n",
-        f"rules/{BUILTIN}.ts": RULE.format(tag="changed")}
-    add_candidate(env, "c002", full=pattern(1, 19), fresh=pattern(1, 18), files=files)
-    with open(env.run_dir / "candidates" / "c002" / "version" / "rulebook.yaml", "a") as f:
-        f.write("# a changed rulebook value\n")
-    meta_path = env.run_dir / "candidates" / "c002" / "meta.json"
-    meta = read_json(meta_path)
-    meta["version_sha256"] = hashes.hash_version(env.run_dir / "candidates" / "c002" / "version")
-    meta_path.write_text(json.dumps(meta))
-    add_candidate(env, "c003", full=pattern(1, 18), fresh=pattern(1, 17),
-                  files={"rules/team.max.ts": RULE.format(tag="c003")})
-    add_candidate(env, "c004", status="rejected", files={"rules/team.min.ts": RULE.format(tag="c004")})
+def _three_flagged(env):
+    """c001: stage 2 passed 20 but the fresh pass 15; c002 fresh 18; c003 fresh 17; c004 rejected. Each changes the
+    lead's prompt only."""
+    add_candidate(env, "c001", full=pattern(1, 20), fresh=pattern(1, 15), files={LEAD: _prompt("c001")})
+    add_candidate(env, "c002", full=pattern(1, 19), fresh=pattern(1, 18), files={LEAD: _prompt("c002")})
+    add_candidate(env, "c003", full=pattern(1, 18), fresh=pattern(1, 17), files={LEAD: _prompt("c003")})
+    add_candidate(env, "c004", status="rejected", files={LEAD: _prompt("c004")})
     stop_rounds(env)
 
 
@@ -240,10 +229,10 @@ def test_finalists_test_and_report_with_an_evolved_winner(tmp_path, monkeypatch,
     # the validation window: c002, c003 and c000, 2 passes each, every rule enforced, one window (EA-52)
     assert started(env, "validation") == ["c002", "c003", "c000"]
     assert sum(c["concurrency"] for c in backend.calls) <= 5
-    assert all(c["mode"] == "forum" and c["rule_modes"] == {"all": "enforce"} and c["attempts"] == 2
+    assert all(c["mode"] == "lead" and c["rule_modes"] == {"all": "enforce"} and c["attempts"] == 2
                for c in backend.calls)
     for line in lines(backend, "validation").values():
-        assert line[3:7] == ["--mode", "forum", "--rule-mode", "all=enforce"]
+        assert line[3:7] == ["--mode", "lead", "--rule-mode", "all=enforce"]
         assert line[line.index("--attempts") + 1] == "2"
         assert float(line[line.index("--max-cost-usd") + 1]) == 78.0  # min(78, left / finalists)
         assert "/finalists/validation/" in line[line.index("--out") + 1]
@@ -260,15 +249,14 @@ def test_finalists_test_and_report_with_an_evolved_winner(tmp_path, monkeypatch,
     assert set(plan) == {"schema_version", "tier", "finalists", "winner", "winner_is_base", "describe_rules", "arms",
                          "kernel_sha256", "harness_commit", "seed", "test"}
     assert plan["finalists"] == ["c002", "c003", "c000"] and plan["winner"] == "c002"
-    assert plan["describe_rules"] == [BUILTIN, W_RULE]
+    assert plan["describe_rules"] == []  # no describe arm on the prompt surface
     assert plan["test"] == {"started_at": None, "completed_at": None}
     names = [a["name"] for a in plan["arms"]]
-    assert sorted(names) == sorted(["winner", "base", "winner-describe", "c-hand"])
+    assert sorted(names) == ["base", "winner"]
     assert names == finalists.start_order(names, 20261201)
     arms = {a["name"]: a for a in plan["arms"]}
-    assert arms["winner-describe"]["rule_modes"] == {BUILTIN: "describe_only", W_RULE: "describe_only"}
-    assert arms["winner"]["version"] == arms["winner-describe"]["version"] == "candidates/c002/version"
-    assert arms["c-hand"]["version"] == "decorum/versions/c-hand"
+    assert arms["winner"]["version"] == "candidates/c002/version"
+    assert all(a["mode"] == "lead" and a["rule_modes"] == {"all": "enforce"} for a in plan["arms"])
     for a in plan["arms"]:
         assert set(a) == {"name", "version", "version_sha256", "mode", "rule_modes", "attempts", "concurrency",
                           "cap_usd", "out"}
@@ -276,21 +264,15 @@ def test_finalists_test_and_report_with_an_evolved_winner(tmp_path, monkeypatch,
         assert a["out"] == f"finalists/test/{a['name']}"
     assert "winner c002" in capsys.readouterr().out
 
-    test_backend = backend_for(env, outcomes={"winner": {"*": "111"}, "base": {"*": "100"},
-                                              "winner-describe": {"*": "110"}, "c-hand": {"*": "000"}})
+    test_backend = backend_for(env, outcomes={"winner": {"*": "111"}, "base": {"*": "100"}})
     assert finalists.cmd_test(Args(env.run_dir), backend=test_backend) == 0
     by_arm = lines(test_backend, "test")
     assert started(env, "test") == names  # started in the seeded order, one window
-    calls = {c["out"].rsplit("/", 1)[1]: c for c in test_backend.calls}
-    assert calls["winner-describe"]["rule_modes"] == {BUILTIN: "describe_only", W_RULE: "describe_only"}
-    results = read_json(env.run_dir / "finalists" / "test" / "winner-describe" / "results.json")
-    assert results["rule_mode"] == "per_rule" and results["rule_modes"] == calls["winner-describe"]["rule_modes"]
+    results = read_json(env.run_dir / "finalists" / "test" / "winner" / "results.json")
     assert [len(e["trials"]) for e in results["attempts"]] == [20, 20, 20]
-    describe_line = by_arm["winner-describe"]
-    modes = [describe_line[i + 1] for i, x in enumerate(describe_line) if x == "--rule-mode"]
-    assert modes == [f"{BUILTIN}=describe_only", f"{W_RULE}=describe_only"]  # one per key, no other rule mode
-    for name in ("winner", "base", "c-hand"):
+    for name in ("winner", "base"):
         assert [by_arm[name][i + 1] for i, x in enumerate(by_arm[name]) if x == "--rule-mode"] == ["all=enforce"]
+        assert by_arm[name][by_arm[name].index("--mode") + 1] == "lead"
     for line in by_arm.values():
         assert line[line.index("--attempts") + 1] == "3"
         assert float(line[line.index("--max-cost-usd") + 1]) == 175.5
@@ -299,7 +281,7 @@ def test_finalists_test_and_report_with_an_evolved_winner(tmp_path, monkeypatch,
     assert plan["test"]["started_at"] and plan["test"]["completed_at"]
     assert env.state()["phase"] == "test"
     fps = [fp for fp in env.fingerprints() if fp["out"].startswith("finalists/")]
-    assert len(fps) == 7 and {fp["bucket"] for fp in fps} == {"validation", "test"}
+    assert len(fps) == 5 and {fp["bucket"] for fp in fps} == {"validation", "test"}
     spend = env.spend()
     assert {e["id"] for e in spend["entries"] if e["bucket"] == "test"} == {f"{n}:test:1" for n in names}
     # a second test is refused
@@ -307,7 +289,7 @@ def test_finalists_test_and_report_with_an_evolved_winner(tmp_path, monkeypatch,
 
     assert finalists.cmd_report(Args(env.run_dir)) == 0
     analysis = env.run_dir / "finalists" / "analysis"
-    for name in ("arms.csv", "paired.csv", "per_task.csv", "per_repository.csv", "oracle.csv", "rule_activity.csv",
+    for name in ("arms.csv", "paired.csv", "per_task.csv", "per_repository.csv", "oracle.csv", "behaviour_activity.csv",
                  "spend.csv", "validation.csv", "rounds.csv", "trajectory.csv", "lineage.csv", "mde.csv",
                  "deviations.csv", "changes.md", "conclusions.md", "breakeven.md", "verdict.json", "report.json",
                  "index.md", "splits.json", "noise.json", "simulation.json"):
@@ -329,26 +311,19 @@ def test_base_wins_validation_no_evolved_version_in_the_plan(tmp_path, monkeypat
     backend = backend_for(env, outcomes={"c002": {"*": "10"}, "c003": {"*": "01"}, "c000": {"*": "10"}})
     assert finalists.cmd_finalists(Args(env.run_dir), backend=backend) == 0
     out = capsys.readouterr().out
-    assert "did not produce a rulebook that beat the base on VALIDATION" in out and "base is final" in out
+    assert "did not produce a lead prompt that beat the base on VALIDATION" in out and "base is final" in out
     plan = read_json(env.run_dir / "finalists" / "plan.json")
     assert plan["winner"] == "c000" and plan["winner_is_base"] is True and plan["describe_rules"] == []
-    arms = {a["name"]: a for a in plan["arms"]}
-    assert set(arms) == {"base", "base-describe", "c-hand"}
-    assert arms["base-describe"]["rule_modes"] == {"all": "describe_only"}
-    for a in plan["arms"]:  # no evolved version in any role
-        assert a["version"] in ("candidates/c000/version", "decorum/versions/c-hand")
+    assert [a["name"] for a in plan["arms"]] == ["base"]
+    assert plan["arms"][0]["version"] == "candidates/c000/version"  # no evolved version in any role
     evolved = {"c001", "c002", "c003", "c004"}
     assert not evolved & {plan["winner"]} and not any(e in json.dumps(plan["arms"]) for e in evolved)
-    test_backend = backend_for(env, outcomes={"base": {"*": "110"}, "base-describe": {"*": "100"},
-                                              "c-hand": {"*": "100"}})
+    test_backend = backend_for(env, outcomes={"base": {"*": "110"}})
     assert finalists.cmd_test(Args(env.run_dir), backend=test_backend) == 0
-    line = lines(test_backend, "test")["base-describe"]
-    assert [line[i + 1] for i, x in enumerate(line) if x == "--rule-mode"] == ["all=describe_only"]
     assert finalists.cmd_report(Args(env.run_dir)) == 0
     report = read_json(env.run_dir / "finalists" / "analysis" / "report.json")
     assert report["verdict"]["verdict"] == "not supported"
-    assert report["comparisons"]["C1"]["status"] == "base_won"
-    assert report["comparisons"]["C2"]["a"] == "base" and report["comparisons"]["C3"]["b"] == "base-describe"
+    assert report["comparisons"]["C1"]["status"] == "base_won" and set(report["comparisons"]) == {"C1"}
     text = (env.run_dir / "finalists" / "analysis" / "conclusions.md").read_text()
     assert "no evolved version beat the base on VALIDATION" in text and "Validation selection is noisy" in text
 
@@ -368,7 +343,7 @@ def test_none_flagged_skips_validation(tmp_path, monkeypatch, capsys):
 
 PILOT = {"run": {"slug": "r1", "seed": 20261201, "kind": "main", "tier": "pilot"},
          "finalists": {"top_k": 1, "validation_passes": 1},
-         "test": {"attempts": 2, "arms": ["winner", "base"], "optional_arms": [], "comparison_version": "c-hand"}}
+         "test": {"attempts": 2, "arms": ["winner", "base"], "optional_arms": []}}
 
 
 def _pilot_budget(root):
@@ -410,23 +385,6 @@ def test_pilot_evolved_winner_two_arms_two_passes(tmp_path, monkeypatch):
     report = read_json(env.run_dir / "finalists" / "analysis" / "report.json")
     assert report["verdict"]["verdict"] == "not made"
     assert set(report["oracle"]["curve_pp"]) == {"1", "2"} or set(report["oracle"]["curve_pp"]) == {1, 2}
-
-
-def test_values_only_winner_has_no_describe_arm(tmp_path, monkeypatch):
-    env = stopped_run(tmp_path, monkeypatch)
-    _three_flagged(env, winner_files={})  # c002 changes a rulebook value only
-    assert finalists.cmd_finalists(Args(env.run_dir), backend=backend_for(
-        env, outcomes={"c002": {"*": "11"}, "c003": {"*": "10"}, "c000": {"*": "10"}})) == 0
-    plan = read_json(env.run_dir / "finalists" / "plan.json")
-    assert plan["winner"] == "c002" and plan["describe_rules"] == []
-    assert sorted(a["name"] for a in plan["arms"]) == ["base", "c-hand", "winner"]
-    assert finalists.cmd_test(Args(env.run_dir), backend=backend_for(
-        env, outcomes={"winner": {"*": "111"}, "base": {"*": "100"}, "c-hand": {"*": "000"}})) == 0
-    assert finalists.cmd_report(Args(env.run_dir)) == 0
-    report = read_json(env.run_dir / "finalists" / "analysis" / "report.json")
-    assert report["comparisons"]["C3"]["status"] == "not_testable"
-    assert report["verdict"]["verdict"] == "not supported"
-    assert "C3: not testable for this winner" in (env.run_dir / "finalists" / "analysis" / "conclusions.md").read_text()
 
 
 # ------------------------------------------------------------------------------------------------ refusals
@@ -599,16 +557,16 @@ def test_admission_refuses_when_money_left_is_below_the_reserve(tmp_path, monkey
 def test_caps_shrink_with_the_money_left(tmp_path, monkeypatch):
     env = stopped_run(tmp_path, monkeypatch)
     _three_flagged(env)
-    Archive(env.run_dir).update_state(run_cap_usd=800.0)  # 800 - 360 (the TEST share) = 440: 146.67 each > 78
+    Archive(env.run_dir).update_state(run_cap_usd=800.0)  # 800 - 270 (the TEST share) = 530: 176.67 each > 78
     backend = backend_for(env, outcomes={"c002": {"*": "11"}, "c003": {"*": "10"}, "c000": {"*": "10"}})
     assert finalists.cmd_finalists(Args(env.run_dir), backend=backend) == 0
     assert [c["max_cost_usd"] for c in backend.calls] == [78.0, 78.0, 78.0]
     plan = read_json(env.run_dir / "finalists" / "plan.json")
-    assert [a["cap_usd"] for a in plan["arms"]] == [175.5, 175.5, 175.5, 175.5]
-    Archive(env.run_dir).update_state(run_cap_usd=600.0)  # 600 / 4 arms = 150 each
+    assert [a["cap_usd"] for a in plan["arms"]] == [175.5, 175.5]
+    Archive(env.run_dir).update_state(run_cap_usd=300.0)  # 300 / 2 arms = 150 each
     tb = backend_for(env)
     assert finalists.cmd_test(Args(env.run_dir), backend=tb) == 0
-    assert [c["max_cost_usd"] for c in tb.calls] == [150.0] * 4
+    assert [c["max_cost_usd"] for c in tb.calls] == [150.0] * 2
 
 
 def test_a_crashed_call_is_resumed_once(tmp_path, monkeypatch):
@@ -630,7 +588,7 @@ def test_report_refuses_results_that_break_xp27(tmp_path, monkeypatch):
         env, outcomes={"c002": {"*": "11"}, "c000": {"*": "10"}})) == 0
     assert finalists.cmd_test(Args(env.run_dir), backend=backend_for(env)) == 0
     assert finalists.cmd_report(Args(env.run_dir)) == 0
-    path = env.run_dir / "finalists" / "test" / "c-hand" / "results.json"
+    path = env.run_dir / "finalists" / "test" / "winner" / "results.json"
     results = read_json(path)
     results["models"] = {"manager": "other/model", "member": "other/model"}
     path.write_text(json.dumps(results))
@@ -650,8 +608,8 @@ def test_test_refuses_an_arm_whose_version_changed(tmp_path, monkeypatch):
     _three_flagged(env)
     assert finalists.cmd_finalists(Args(env.run_dir), backend=backend_for(
         env, outcomes={"c002": {"*": "11"}, "c000": {"*": "10"}})) == 0
-    with open(env.tree / "decorum" / "versions" / "c-hand" / "rulebook.yaml", "a") as f:
-        f.write("# edited after the plan\n")
+    with open(env.run_dir / "candidates" / "c002" / "version" / LEAD, "a") as f:  # the winner's prompt
+        f.write("Edited after the plan.\n")
     tb = backend_for(env)
     assert finalists.cmd_test(Args(env.run_dir), backend=tb) == 2
     assert tb.calls == []
