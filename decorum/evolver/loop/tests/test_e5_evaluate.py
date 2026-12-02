@@ -21,6 +21,7 @@ from conftest import EVOLVER, FIXTURES, REPO_ROOT
 import collect
 from loop import hashes
 
+# A faux call records collect.FAUX_DEFAULTS (the contract fixtures' models), not the launcher's Luna/low.
 DEFAULT_MODELS = {"manager": "moonshotai/kimi-k3", "member": "moonshotai/kimi-k2.7-code"}
 DEFAULT_THINKING = {"manager": "max", "member": "high"}
 

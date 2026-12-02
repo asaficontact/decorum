@@ -199,7 +199,7 @@ def test_complete_cloud_lifecycle_isolates_verifier_and_preserves_attempt(tmp_pa
     assert client.peak == 1, "agent box is destroyed before the fresh verifier exists"
     assert (trial / "model.patch").read_bytes() == b"original solution patch\n"
     assert (trial / "agent/decorum/forum.jsonl").exists()
-    assert ("sb-1", {"allow": ["api.moonshot.ai"]}) in client.networks
+    assert ("sb-1", {"allow": ["api.openai.com"]}) in client.networks  # the default models: openai/gpt-6-luna
     assert ("sb-2", {"allow": ["*"]}) in client.networks
     assert all(remote.startswith(rp.REMOTE) for sb, remote in client.uploads if sb == "sb-1")
     assert any(remote.startswith("/tests/") for sb, remote in client.uploads if sb == "sb-2")
@@ -654,8 +654,8 @@ def test_no_management_key_is_injected_into_agent_or_verifier(tmp_path):
     tc = rp.read_json(trial / "config.json")
     tc["agent"]["kwargs"].pop("faux"); rp.save(trial / "config.json", tc)
     client = FakePrime()
-    run(job, {**env, "MOONSHOT_API_KEY": "model-key"}, client)
-    assert client.requests[0].secrets == {"MOONSHOT_API_KEY": "model-key"}
+    run(job, {**env, "OPENAI_API_KEY": "model-key"}, client)
+    assert client.requests[0].secrets == {"OPENAI_API_KEY": "model-key"}
     assert client.requests[1].secrets == {}
     assert all("PRIME_API_KEY" not in request.secrets for request in client.requests)
     assert all("model-key" not in str(kw) for _, _, kw in client.background)
@@ -779,9 +779,11 @@ def test_luna_models_file_is_uploaded_before_the_kernel_starts(tmp_path):
 
 def test_no_models_file_for_a_model_pi_already_knows(tmp_path):
     from decorum_pier import agent
-    job, env = plan(tmp_path, FAUX=None, MOONSHOT_API_KEY="model-key")
+    job, env = plan(tmp_path, FAUX=None, MOONSHOT_API_KEY="model-key", AUTHORITY_MODEL="moonshotai/kimi-k3",
+                    WORKER_MODEL="moonshotai/kimi-k2.7-code")
     client = FakePrime()
     run(job, env, client)
+    assert client.requests, "the trial ran"
     assert all(remote != agent.PI_MODELS_FILE for _, remote in client.uploads)
 
 

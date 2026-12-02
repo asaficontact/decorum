@@ -97,8 +97,8 @@ def test_q_e4_2_the_session_sees_only_the_allow_list(ws, tmp_path, key, monkeypa
 def test_q_e4_2_a_collision_with_a_trial_key_refuses_before_any_session(ws, tmp_path, key, monkeypatch, trial,
                                                                          worker):
     use_cli(monkeypatch, "record")
-    if worker:
-        monkeypatch.setenv("WORKER_MODEL", worker)
+    monkeypatch.setenv("AUTHORITY_MODEL", "moonshotai/kimi-k3")  # Kimi trials (the launcher default is Luna)
+    monkeypatch.setenv("WORKER_MODEL", worker or "moonshotai/kimi-k2.7-code")
     lt = launch(tmp_path, trial=trial)
     with pytest.raises(proposer.EnvironmentRefused):
         proposer.run(ws, support.config(), lt)

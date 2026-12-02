@@ -67,8 +67,8 @@ DEFAULT_CONFIG = EVOLVER / "loop" / "configs" / "pilot.yaml"
 SMOKE_SCENARIO = EVOLVER / "loop" / "fake" / "scenarios" / "explore_smoke.yaml"
 SCENARIO_ENV = "DECORUM_FAKE_SCENARIO"
 # The launcher's defaults (base_forum/scripts/run_baseline.sh, collect.LAUNCHER_DEFAULTS).
-DEFAULT_TRIALS = {"manager_model": "moonshotai/kimi-k3", "worker_model": "moonshotai/kimi-k2.7-code",
-                  "manager_thinking": "max", "worker_thinking": "high"}
+DEFAULT_TRIALS = {"manager_model": "openai/gpt-6-luna", "worker_model": "openai/gpt-6-luna",
+                  "manager_thinking": "low", "worker_thinking": "low"}
 # The provider -> key table of run_baseline.sh (its env-file check); proposer.PROVIDER_KEYS is preferred when it
 # knows the provider.
 LAUNCHER_KEYS = {"moonshotai": "MOONSHOT_API_KEY", "moonshotai-cn": "MOONSHOT_API_KEY",

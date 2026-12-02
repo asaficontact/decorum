@@ -51,6 +51,12 @@ def env(scenario: Path | None = None) -> dict:
     return e
 
 
+# The contract fixture trials ran Kimi at max/high; importing them needs these trial settings (the defaults are Luna
+# at low).
+KIMI_ARGS = ("--manager-model", "moonshotai/kimi-k3", "--worker-model", "moonshotai/kimi-k2.7-code",
+             "--manager-thinking", "max", "--worker-thinking", "high")
+
+
 def start_args(tree: Path, *extra: str, out: str = "explore-t1") -> list[str]:
     """The tests exercise the canary unless they ask for `--no-canary` (a new explore run's default is no canary)."""
     canary = [] if "--no-canary" in extra or "--canary" in extra else ["--canary"]
@@ -112,7 +118,7 @@ def make_job(root: Path, tree: Path, name: str = "base1-x", **kw) -> Path:
 def test_start_with_imported_base_runs_round_one_through_the_decision(tree, tmp_path):
     job = make_job(tmp_path / "jobs", tree)
     before = sorted(p.relative_to(job) for p in job.rglob("*"))
-    done = explore_proc("start", *start_args(tree, "--base-results", str(job)))
+    done = explore_proc("start", *start_args(tree, "--base-results", str(job), *KIMI_ARGS))
     assert done.returncode == 0, done.stderr
     run = run_dir(tree)
     cfg = yaml.safe_load((run / "config.yaml").read_text())
@@ -147,7 +153,7 @@ def test_imported_base_from_a_phase1_summary(tree, tmp_path):
     summary = tmp_path / "summary.md"
     summary.write_text("# base-1\n\n## Trial folders\n\n" + "\n".join(
         f"- {job}/instance_t{i}__abc" for i in range(len(TASKS))) + "\n")
-    done = explore_proc("start", *start_args(tree, "--base-results", str(summary), "--rounds", "0"))
+    done = explore_proc("start", *start_args(tree, "--base-results", str(summary), "--rounds", "0", *KIMI_ARGS))
     assert done.returncode == 0, done.stderr
     run = run_dir(tree)
     assert (run / "task_classes.json").is_file() and state(run)["round"] == 0
@@ -179,7 +185,7 @@ def test_imported_trials_of_other_models_are_refused(tree, tmp_path, capsys):
     assert "ran other models" in err and "moonshotai/kimi-k3" in err and "openai/gpt-6-luna" in err
     assert not run_dir(tree).exists()
     other = make_job(tmp_path / "jobs2", tree, models={"manager": "openai/gpt-6-luna"})
-    assert explore.main(["start", *start_args(tree, "--base-results", str(other))]) == 2
+    assert explore.main(["start", *start_args(tree, "--base-results", str(other), *KIMI_ARGS)]) == 2
     assert "ran other models" in capsys.readouterr().err and not run_dir(tree).exists()
 
 
@@ -187,7 +193,7 @@ def test_imported_trials_of_another_version_are_refused(tree, tmp_path, capsys):
     job = tmp_path / "jobs" / "j"
     for i, task in enumerate(TASKS):
         make_trial(job / f"t{i}", task, 1, "0" * 64)
-    assert explore.main(["start", *start_args(tree, "--base-results", str(job))]) == 2
+    assert explore.main(["start", *start_args(tree, "--base-results", str(job), *KIMI_ARGS)]) == 2
     assert "not v000-base" in capsys.readouterr().err and not run_dir(tree).exists()
 
 
@@ -258,7 +264,8 @@ def test_the_config_of_an_explore_run():
     args = explore.parser().parse_args(["start", "--version", "v000-base", "--dataset", "x", "--parallel", "6",
                                         "--trial-cost-usd", "2", "--rounds", "2", "--base-passes", "2"])
     cfg, warnings = explore.build_config(base, args, dataset, "base_forum/tasks/datasets/x.json", "20261201-223015")
-    assert warnings == [] and "allow_shared_trial_key" not in cfg["proposer"]
+    # the default trials (Luna) use the codex proposer's key: the shared-key flag is set, with a warning
+    assert len(warnings) == 1 and "OPENAI_API_KEY" in warnings[0] and cfg["proposer"]["allow_shared_trial_key"] is True
     assert cfg["run"]["kind"] == "explore" and cfg["run"]["slug"] == "fixture-20-12012230"
     assert cfg["trials"] == explore.DEFAULT_TRIALS and cfg["noise"]["passes"] == 2
     ev = cfg["eval"]
@@ -334,16 +341,17 @@ def test_smoke_both_scripts_end_to_end_on_the_fakes(tree, tmp_path):
 
 @pytest.mark.needs_phase1_jobs
 def test_phase1_base1_summary_imports_for_kimi_and_is_refused_for_luna():
-    """The real base-1 summary (read in place): one trial per hard-20 task, Kimi's models, v000-base; a Luna run
-    refuses them."""
+    """The real base-1 summary (read in place): one trial per hard-20 task, Kimi's models, v000-base; a run on the
+    default trials (Luna, low) refuses them."""
     dataset = explore.dataset_file.load(explore.replay.DEFAULT_DATASET)
     trials = explore.select_base_trials([str(explore.replay.DEFAULT_SUMMARY)], dataset.tasks, None)
     assert len(trials) == 20 and len({t.task for t in trials}) == 20
-    explore.check_trial_models(trials, explore.DEFAULT_TRIALS)
+    kimi = {"manager_model": "moonshotai/kimi-k3", "worker_model": "moonshotai/kimi-k2.7-code",
+            "manager_thinking": "max", "worker_thinking": "high"}
+    explore.check_trial_models(trials, kimi)
     explore.check_trial_version(trials, EVOLVER.parent / "versions" / "v000-base")
-    luna = {**explore.DEFAULT_TRIALS, "manager_model": "openai/gpt-6-luna", "worker_model": "openai/gpt-6-luna"}
     with pytest.raises(explore.ExploreError, match="ran other models"):
-        explore.check_trial_models(trials, luna)
+        explore.check_trial_models(trials, explore.DEFAULT_TRIALS)
 
 
 def _git_tree(tmp_path: Path) -> Path:
