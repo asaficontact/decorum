@@ -1,6 +1,6 @@
-"""Q-E7-2 (setup check part (a), 05 section 5, EA-9) and the free parts of Q-E7-3, Q-E7-6 and Q-E8-5: the command
-structure, the preconditions and refusals of parts (b1), (b2) and (c), and their paid boundary, on the fake backend
-and the fake proposer."""
+"""Q-E7-2 (setup check part (a), 05 section 5, EA-9) and the free parts of Q-E7-3 and Q-E7-6: the command structure,
+the preconditions and refusals of parts (b1) and (b2), and their paid boundary, on the fake backend and the fake
+proposer. Part (c), the comparison rulebooks' canaries, is refused by the prompt Evolver (it has none)."""
 
 from __future__ import annotations
 
@@ -71,11 +71,10 @@ def test_part_a_records_a_failure(tmp_path, monkeypatch, capsys):
 
 
 @pytest.mark.parametrize("part, needs", [
-    ("b1", ["the tag phase1-m6a does not exist", "decorum/evolver/check.sh is missing",
-            "decorum/evolver/new_version.sh is missing", "setup-check part (a) is not recorded",
-            "the dry-run task text"]),
-    ("b2", ["the tag phase1-m6a", "check.sh", "part (a) is not recorded", "part (b1) is not recorded"]),
-    ("c", ["the tag phase1-m6a", "check.sh", "no comparison rulebook under decorum/versions/"]),
+    ("b1", ["the tag phase1-m6a does not exist", "decorum/evolver/new_version.sh is missing",
+            "setup-check part (a) is not recorded", "the dry-run task text"]),
+    ("b2", ["the tag phase1-m6a", "new_version.sh", "part (a) is not recorded", "part (b1) is not recorded"]),
+    ("c", ["part (c) is refused by the prompt Evolver", "comparison rulebooks"]),
 ])
 def test_paid_parts_refuse_without_their_preconditions(tmp_path, monkeypatch, capsys, part, needs):
     """Exit 2 before anything, naming every missing precondition; nothing recorded, nothing spent."""
@@ -85,6 +84,7 @@ def test_paid_parts_refuse_without_their_preconditions(tmp_path, monkeypatch, ca
     err = capsys.readouterr().err
     for need in needs:
         assert need in err, (need, err)
+    assert "check.sh" not in err  # stage 0 runs the faux lead smoke, never phase 1's check.sh
     assert env.spend() == spend and not (env.run_dir / order_gate.SETUP_RECORD).exists()
 
 
@@ -105,15 +105,13 @@ def test_paid_parts_need_the_proposer_placeholders_filled(tmp_path, monkeypatch,
     assert setup_check._placeholders(cfg) == []
 
 
-@pytest.mark.parametrize("part", ["b1", "b2", "c"])
+@pytest.mark.parametrize("part", ["b1", "b2"])
 def test_paid_parts_stop_at_the_paid_boundary(tmp_path, monkeypatch, capsys, part):
     """With every precondition met, `--max-cost-usd 0` exits 3 before any session or call: nothing spent, no file
     of the part written, nothing recorded."""
     env = setup_env(tmp_path, monkeypatch)
     _ready(env)
     record(env.tree, "b1")
-    if part == "c":
-        shutil.copytree(env.tree / "decorum" / "versions" / "v000-base", env.tree / "decorum" / "versions" / "c-hand")
     spend, state = env.spend(), env.state()
     assert cli(env, "setup-check", "--part", part, "--max-cost-usd", "0") == evolve.CAP
     assert "nothing was started" in capsys.readouterr().err
@@ -132,8 +130,8 @@ def test_the_money_left_is_a_boundary_too(tmp_path, monkeypatch, capsys):
 
 
 def test_b1_on_the_fakes_runs_the_dry_run_and_records_it(tmp_path, monkeypatch, capsys):
-    """(b1) end to end on the fakes: the dry-run task rendered as TASK.md, `v001-example` from `v000-base`, the
-    fake session (good patch), the host's gate, one trial on one task of setup-3; files under host/dry-run/, costs
+    """(b1) end to end on the fakes: the dry-run task rendered as TASK.md, `v002-example` from the lead base, the
+    fake session (good patch), the host's faux lead smoke, one trial on one task of setup-3; files under host/dry-run/, costs
     in the setup run's ledger as `dry-run` entries, no candidate created; a second (b1) refuses to repeat it."""
     env = setup_env(tmp_path, monkeypatch)
     _ready(env)
@@ -142,13 +140,13 @@ def test_b1_on_the_fakes_runs_the_dry_run_and_records_it(tmp_path, monkeypatch, 
     checks = {c["check"]: c for c in entry["checks"]}
     dry = env.run_dir / "host" / "dry-run"
     task = (dry / "TASK.md").read_text()
-    assert "{" not in task.split("## Your workspace")[0] and "v001-example" in task and "45 minutes" in task
-    assert checks["new_version.sh made v001-example from v000-base"]["pass"]
+    assert "{" not in task.split("## Your workspace")[0] and "v002-example" in task and "45 minutes" in task
+    assert checks["new_version.sh made v002-example from v001-lead-base"]["pass"]
     assert checks["the session ran inside its timeout"]["pass"]
-    assert checks["the host's full check.sh exits 0 after at most one repair turn"]["pass"]
+    assert checks["stage 0's faux lead smoke exits 0 after at most one repair turn"]["pass"]
     assert checks["no change outside the child folder and out/"]["pass"]
-    assert any(c.startswith("one trial of v001-example") and checks[c]["pass"] for c in checks)
-    assert (dry / "v001-example" / "manifest.json").is_file() and (dry / "eval" / "trial-1" / "results.json").is_file()
+    assert any(c.startswith("one trial of v002-example") and checks[c]["pass"] for c in checks)
+    assert (dry / "v002-example" / "manifest.json").is_file() and (dry / "eval" / "trial-1" / "results.json").is_file()
     ids = [e["id"] for e in env.spend()["entries"]]
     assert ids == ["dry-run:proposer:1", "dry-run:canary:1"]
     assert sorted(p.name for p in (env.run_dir / "candidates").iterdir()) == ["c000"]
@@ -167,7 +165,7 @@ def test_dry_run_task_text_is_the_part_after_the_rule(repo_root):
     assert "{child_version}" in text and "Notes for folding it in" not in text
     cfg = {"proposer": {"timeout_sec": 2700}}
     rendered = setup_check.render_dry_run_task(repo_root, cfg)
-    assert "{" not in rendered and "45 minutes" in rendered and "repo/decorum/versions/v001-example/" in rendered
+    assert "{" not in rendered and "45 minutes" in rendered and "repo/decorum/versions/v002-example/" in rendered
 
 
 def test_without_part_runs_a_then_stops_at_the_first_failure(tmp_path, monkeypatch, capsys):
@@ -217,18 +215,15 @@ def test_b2_on_the_fakes_noise_one_round_kill_during_the_canary(tmp_path, monkey
     assert env.state()["hold"] is None and env.spend()["total_usd"] <= 60
 
 
-def test_c_on_the_fakes_runs_each_comparison_canary(tmp_path, monkeypatch):
-    """(c) on the fakes: check.sh and one 3-task canary call per comparison rulebook, charged beside the cap as
-    `<rulebook>:canary:1`; the record holds each rulebook's hash version."""
-    from loop import hashes
-
+def test_c_is_refused_by_the_prompt_evolver(tmp_path, monkeypatch, capsys):
+    """(c) canaries comparison rulebooks, which the prompt Evolver does not have: refused with exit 2, nothing
+    recorded, nothing spent, even with every other precondition met and a c-hand folder present."""
     env = setup_env(tmp_path, monkeypatch)
     _ready(env)
-    hand = env.tree / "decorum" / "versions" / "c-hand"
-    shutil.copytree(env.tree / "decorum" / "versions" / "v000-base", hand)
-    assert cli(env, "setup-check", "--part", "c") == evolve.OK
-    entry = _record(env)["parts"]["c"]
-    assert entry["passed"] is True and entry["hash_version"] == {"c-hand": hashes.hash_version(hand)}
-    assert [e["id"] for e in env.spend()["entries"]] == ["c-hand:canary:1"]
-    results = read_json(env.run_dir / "host" / "comparison" / "c-hand" / "canary-1" / "results.json")
-    assert len(results["attempts"][0]["trials"]) == 3
+    shutil.copytree(env.tree / "decorum" / "versions" / "v000-base", env.tree / "decorum" / "versions" / "c-hand")
+    spend = env.spend()
+    assert cli(env, "setup-check", "--part", "c") == evolve.ENV
+    assert "part (c) is refused by the prompt Evolver" in capsys.readouterr().err
+    assert env.spend() == spend and "c" not in _record(env)["parts"]  # `_ready` recorded (a) only
+    assert setup_check.preconditions(env.tree, {}, "c") == [setup_check.PART_C_REFUSED]
+

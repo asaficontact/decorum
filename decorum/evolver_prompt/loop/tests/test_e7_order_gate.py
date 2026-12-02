@@ -111,8 +111,8 @@ def _fail(capsys) -> str:
 
 def test_q_e7_8_order_gates_noise_then_rounds(tmp_path, monkeypatch, capsys):
     """Q-E7-8: with part (a) recorded, the tag and signature 1, `noise` starts; with any one of them missing it
-    exits 2 naming it. `run` refuses a round until (b1) and (b2) are recorded, the comparison-rulebook hash is in
-    the pre-registration and signature 2 is present, and starts after that."""
+    exits 2 naming it. `run` refuses a round until (b1) and (b2) are recorded and signature 2 is present, and starts
+    after that (the prompt Evolver plans no comparison rulebook: winner and base, lead mode)."""
     monkeypatch.setenv(order_gate.FORCE_ENV, "1")
     env = Env(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 1}))
     tree = env.tree
@@ -137,11 +137,11 @@ def test_q_e7_8_order_gates_noise_then_rounds(tmp_path, monkeypatch, capsys):
     assert cli(env, "noise") == evolve.OK
     assert (env.run_dir / "task_classes.json").exists()
 
-    # the rounds: b1, b2, the comparison hash and signature 2, each missing in turn
+    # the rounds: b1, b2 and signature 2, each missing in turn
     assert cli(env, "run") == evolve.ENV
     err = _fail(capsys)
     assert "part (b1) is not recorded" in err and "part (b2) is not recorded" in err
-    assert "comparison rulebook c-hand" in err and "no signature-2 block" not in err  # the template has the block
+    assert "comparison rulebook" not in err and "no signature-2 block" not in err  # the template has the block
     assert "signature-2: signed_by is empty" in err
     record(tree, "b1")
     record(tree, "b2", backend="local")  # a pass on another backend proves nothing for this run
@@ -150,51 +150,26 @@ def test_q_e7_8_order_gates_noise_then_rounds(tmp_path, monkeypatch, capsys):
     assert cli(env, "run") == evolve.ENV and "part (b2) passed at kernel aaaaaaaaaaaa, not at the kernel" in \
         _fail(capsys)
     record(tree, "b2")
-    folder = env.tree / "decorum" / "versions" / "c-hand"
-    shutil.copytree(env.tree / "decorum" / "versions" / "v000-base", folder)
-    hand = f"c-hand: `{hashes.hash_version(folder)}` frozen 2026-11-21; check.sh passed 2026-11-21"
-    preregistration(tree, sig1=sig1(tree), sig2=sig2(tree), extra_lines=())
-    assert cli(env, "run") == evolve.ENV and "comparison rulebook c-hand" in _fail(capsys)
-    preregistration(tree, sig1=sig1(tree), sig2=sig2(tree), extra_lines=(hand,))
-    assert cli(env, "run") == evolve.ENV and "setup-check part (c) is not recorded" in _fail(capsys)
-    record(tree, "c", hash_version={"c-hand": HEX})
-    assert cli(env, "run") == evolve.ENV and "part (c) did not canary c-hand at its present hash" in _fail(capsys)
-    record(tree, "c", hash_version={"c-hand": hashes.hash_version(folder)})
-    preregistration(tree, sig1=sig1(tree), extra_lines=(hand,))
+    preregistration(tree, sig1=sig1(tree), extra_lines=())
     assert cli(env, "run") == evolve.ENV and "signature-2: signed_by is empty" in _fail(capsys)
     assert not (env.run_dir / "candidates" / "c001").exists() and env.state()["round"] == 0
 
-    preregistration(tree, sig1=sig1(tree), sig2=sig2(tree), extra_lines=(hand,))
+    preregistration(tree, sig1=sig1(tree), sig2=sig2(tree), extra_lines=())
     assert cli(env, "run") == evolve.OK
     assert env.state()["round"] == 1 and (env.run_dir / "candidates" / "c001" / "decision.json").exists()
 
 
-def test_q_e7_8_a_comparison_rulebook_needs_its_folder_hash_line_and_canary(tmp_path):
+def test_q_e7_8_a_comparison_rulebook_in_the_plan_is_refused(tmp_path):
+    """The prompt Evolver has no comparison rulebook (docs/PRDs/evolver-prompt/PLAN.md 4.2): a plan that names one
+    (an arm or `test.comparison_version`) is refused with a clear message, whatever its folder, hash line or
+    canary; the plan of winner and base needs nothing."""
     env = Env(tmp_path)
-    folder = env.tree / "decorum" / "versions" / "c-hand"
-    cfg = {"backend": "fake", "test": {"arms": ["c-hand"], "optional_arms": [], "comparison_version": "c-hand"}}
-    preregistration(env.tree, extra_lines=(f"- c-hand: `{HEX}` frozen 2026-11-21",))
-    record(env.tree, "c", hash_version={"c-hand": HEX})
-    assert order_gate.comparison_problems(env.tree, cfg) == [  # no folder: any dated hex line used to pass
-        "decorum/versions/c-hand is missing, so the hash of the comparison rulebook c-hand cannot be checked "
-        "(05 XP-42)"]
-    shutil.copytree(env.tree / "decorum" / "versions" / "v000-base", folder)
-    actual = hashes.hash_version(folder)
-    assert order_gate.comparison_problems(env.tree, cfg) == [
-        "the hash of c-hand in preregistration.md differs from decorum/versions/c-hand",
-        "setup-check part (c) did not canary c-hand at its present hash (05 XP-42)"]
-    preregistration(env.tree, extra_lines=(f"- c-hand: `{actual}` frozen 2026-11-21",))
-    record(env.tree, "c", hash_version={"c-hand": actual})
-    assert order_gate.comparison_problems(env.tree, cfg) == []
-    record(env.tree, "c", passed=False)
-    assert order_gate.comparison_problems(env.tree, cfg)[0].startswith("setup-check part (c) is recorded as failed")
-    record(env.tree, "c", hash_version={"c-hand": actual})
-    preregistration(env.tree, extra_lines=(f"- c-hand: `{actual}` (no date)",))
-    assert "no dated hash line" in order_gate.comparison_problems(env.tree, cfg)[0]
-    pilot = {"backend": "fake", "test": {"arms": ["winner", "base"], "optional_arms": []}}
-    shutil.rmtree(folder)
-    (env.tree / "decorum" / "evolver_prompt" / "runs").joinpath("setup", "host", "setup-check.json").unlink()
-    assert order_gate.comparison_problems(env.tree, pilot) == []  # the pilot plans no comparison arm
+    for cfg in ({"test": {"arms": ["winner", "base", "c-hand"], "optional_arms": [], "comparison_version": "c-hand"}},
+                {"test": {"arms": ["winner", "base"], "optional_arms": ["c-star"]}},
+                {"test": {"arms": ["winner", "base"], "optional_arms": [], "comparison_version": "c-hand"}}):
+        (problem,) = order_gate.comparison_problems(env.tree, {"backend": "fake", **cfg})
+        assert "comparison rulebooks belong to the rules Evolver" in problem and "winner and the base" in problem
+    assert order_gate.comparison_problems(env.tree, {"test": {"arms": ["winner", "base"], "optional_arms": []}}) == []
 
 
 def test_q_e7_8_a_free_main_run_is_not_gated_without_the_switch(tmp_path, monkeypatch):
