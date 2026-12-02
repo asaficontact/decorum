@@ -1,5 +1,11 @@
 """`loop/replay.py`: replay phase 1's base-1 benchmark trials into one Evolver proposer round (`try-proposer.sh`).
 
+REFUSED BY THE PROMPT EVOLVER (docs/PRDs/evolver-prompt/PLAN.md 4.2): phase 1's base-1 trials are forum trials, and
+the prompt Evolver's base pass runs in lead mode, so they cannot stand for its noise run; `run_replay` (and so
+`try-proposer.sh`) exits 2 with `REFUSED`. The generic pieces stay for their callers: `version_diff`, `check_image`,
+the Codex defaults, `ReplayBackend` (a stand-in backend over given trial folders) and `select_trials`.
+The rest of this text describes the rules Evolver's replay, kept as it was.
+
 The test the owner asked for: is the Evolver set up properly end to end on real data? Phase 1 already ran `v000-base`
 once on the October hard-20 set (`base1-hard20-results.md`: 20 tasks, one kept trial each, in four Pier jobs). This
 module treats those 20 trials as the noise run of a fresh run whose EVOLVE split is that dataset, then runs round 1
@@ -375,8 +381,14 @@ def check_image(image: str, binary: str) -> None:
                           f"docker build -t {image} decorum/evolver_prompt/loop/container")
 
 
+REFUSED = ("try-proposer.sh is refused by the prompt Evolver: it replays phase 1's base-1 forum trials as the noise "
+           "run, and the prompt Evolver's base runs in lead mode (eval.mode lead), so forum trials cannot stand for "
+           "it. For a free end-to-end proof use evolve-start.sh --backend fake --proposer fake (or --backend faux)")
+
+
 def run_replay(args: argparse.Namespace) -> Path:
-    if args.proposer == "codex" and not codex_supported():
+    raise ReplayError(REFUSED)
+    if args.proposer == "codex" and not codex_supported():  # noqa: the rules Evolver's replay, unreachable here
         raise ReplayError("this checkout's loop/proposer.py has no Codex CLI support (evolver/proposer-codex is not "
                           "merged): --proposer codex would start the Claude CLI")
     swepro = task_text_root(args)

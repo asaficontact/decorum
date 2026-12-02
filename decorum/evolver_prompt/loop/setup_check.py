@@ -15,13 +15,14 @@ attempt, `history` every attempt. The order gates of `noise` and `run` read it (
 - Part (b1), paid: the agent's dry run (E-12): one real session in the real exported workspace (E4's
   `workspace.create`, the dry run's own id) with the dry-run task
   (`docs/PRDs/status/handover/dry-run-task.md`), `v001-example` made from `v000-base` by `new_version.sh`, the
-  host's full `check.sh` (at most one repair turn), one real trial on one task of `setup-3`. Files under
+  host's stage 0 smoke (the free faux lead trial of the child; at most one repair turn), one real trial on one task
+  of `setup-3`. Files under
   `runs/setup/host/dry-run/`; costs in the setup run's ledger (candidate `dry-run`); not a candidate.
 - Part (b2), paid: the 2-pass noise run on `setup-3` and one round through the normal loop (`run_noise`,
   `run_rounds`); the setup run skips the fresh pass (02 section 4) and its `stop.max_rounds` is 1.
-- Part (c), paid: for each comparison rulebook under `decorum/versions/` (`c-hand`, `c-star`, `c-open`), the full
-  `check.sh` and one `evaluate.sh` call on 3 EVOLVE tasks (the tasks of `setup-3`), 1 attempt each (05 XP-42),
-  entered in the setup run's ledger beside its cap (candidate = the rulebook's name, bucket `canary`).
+- Part (c) is refused by the prompt Evolver: it canaries the comparison rulebooks (`c-hand`, `c-star`, `c-open`),
+  forum versions of the rules Evolver; the prompt Evolver tests only the winner and the base, in lead mode
+  (docs/PRDs/evolver-prompt/PLAN.md 4.2).
 
 Without `--part`: a, b1, b2 in order, stopping at the first failure (EA-9).
 
@@ -47,6 +48,7 @@ from pathlib import Path
 import yaml
 
 from loop import digest, hashes, order_gate, paths
+from loop import select as selection
 from loop.archive import money, read_json, utc_now, write_json_atomic, write_text_atomic
 
 EVOLVER = paths.OWN
@@ -57,19 +59,19 @@ LOOP_FIXTURES = LOOP / "tests" / "fixtures"
 SCENARIOS = LOOP / "fake" / "scenarios"
 SETUP_CONFIG = LOOP / "configs" / "setup.yaml"
 DRY_RUN_TASK = Path("docs/PRDs/status/handover/dry-run-task.md")
-DRY_RUN_PARENT, DRY_RUN_CHILD = "v000-base", "v001-example"
+DRY_RUN_PARENT, DRY_RUN_CHILD = "v001-lead-base", "v002-example"  # the parent: c000's version name (the lead base)
+LEAD_BASE = "v001-lead-base"
+PART_C_REFUSED = ("part (c) is refused by the prompt Evolver: it canaries the comparison rulebooks (c-hand, c-star, "
+                  "c-open), forum versions of the rules Evolver; the prompt Evolver tests only the winner and the "
+                  "base, in lead mode (docs/PRDs/evolver-prompt/PLAN.md 4.2)")
 DRY_RUN_ID = "dry-run"  # the dry run's "candidate" in the ledger: it is not a candidate of the archive
-COMPARISON_RULEBOOKS = ("c-hand", "c-star", "c-open")
 SETUP_SECTIONS = ("run", "datasets", "noise", "stop", "budget")  # the keys 02 section 5.1 prints for the setup run
 BAD_VOIDS = ("void:workspace_failed", "void:proposer_failed", "void:evidence_modified")  # 05 section 5 (b2)
 OK, FAILED, ENV, CAP, HOLD = 0, 1, 2, 3, 4
 SCENARIO_ENV = "DECORUM_FAKE_SCENARIO"
 # The stage of each rejection code of 03 section 9 (stage 2's conditions and stage 3's are decided in `decide`, so the
 # decision's `stage` does not tell them apart; the code does).
-REJECT_STAGE = {**{c: 0 for c in ("no_change", "missing_output", "outside_child", "forbidden_file",
-                                  "too_many_rule_files", "too_many_rulebook_keys", "too_many_lines", "gate_failed",
-                                  "gate_timeout", "leak_task_id", "leak_repo_name", "leak_task_text",
-                                  "check_plan_invalid", "proposal_incomplete")},
+REJECT_STAGE = {**{c: 0 for c in selection.STAGE0_CODES},
                 "canary_rule_error": 1, "canary_no_activation": 1, "full_rule_errors": 2, "below_parent_mean": 2,
                 "no_qualifying_fix": 2, "too_many_losses": 2, "fix_not_repeated": 3, "loss_repeated": 3}
 SIX_ROUNDS_OUTCOMES = {"c001": "flagged", "c002": "rejected:leak_task_id", "c003": "rejected:canary_no_activation",
@@ -158,13 +160,14 @@ class FakeTree:
         evolver = paths.shared(self.tree)  # phase 1's files, shared with the rules Evolver
         (evolver / "contracts").mkdir(parents=True)  # what a workspace exports at the lock commit (02 EA-47)
         (evolver / "contracts" / "cli.md").write_text("# CLI contracts (stand-in of setup-check part (a))\n")
-        for script in ("check.sh", "new_version.sh"):
+        for script in ("check.sh", "new_version.sh"):  # check.sh: exported to workspaces, never run by stage 0
             shutil.copy2(LOOP_FIXTURES / "e4" / script, evolver / script)
         splits = paths.splits(self.tree)  # this clone's own
         splits.mkdir(parents=True)
         for name in ("evolve-20", "validation-20", "test-30"):
             shutil.copy(LOOP_FIXTURES / "datasets" / "fixture-20.json", splits / f"{name}.json")
         shutil.copytree(CONTRACT_FIXTURES / "v000-base", decorum / "versions" / "v000-base")
+        make_lead_base(decorum / "versions" / "v000-base", paths.own(self.tree) / "versions" / LEAD_BASE)
         git = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
         ident = ["-c", "user.name=setup-check", "-c", "user.email=setup-check@example.invalid",
                  "-c", "commit.gpgsign=false"]
@@ -237,13 +240,31 @@ class FakeTree:
         return read_json(path) if path.is_file() else None
 
 
+LEAD_PROMPT = ("# Lead playbook (stand-in of setup-check part (a))\n\nPlan the work, delegate separate files to "
+               "subagents, and have one subagent run the tests before you finish.\n")
+
+
+def make_lead_base(v000: Path, dest: Path) -> Path:
+    """A lead base like `decorum/evolver_prompt/versions/v001-lead-base` (PLAN.md 4.4): `v000` copied, plus
+    `playbook/lead.md`; the manifest names `v000` as parent and one change of component `prompt`."""
+    shutil.copytree(v000, dest)
+    (dest / "playbook").mkdir(exist_ok=True)
+    (dest / "playbook" / "lead.md").write_text(LEAD_PROMPT, encoding="utf-8")
+    manifest = read_json(dest / "manifest.json")
+    manifest.update(name=dest.name, parent=v000.name, parent_sha256=hashes.hash_version(v000), scores=[],
+                    changes=[{"component": "prompt", "key": "playbook/lead.md", "what": "the base lead prompt",
+                              "why": "lead mode reads playbook/lead.md"}])
+    (dest / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return dest
+
+
 def _base_scenario(tasks: list[str]) -> dict:
     """The base never passes the first two tasks and always passes the others; a child passes everything with the
     plan's signature (task.verify refuse at task.close), as the E1 tests' default scenario."""
     activation = {"rule": "task.verify", "hook": "task.close", "effect": "refuse", "count": 1}
     return {"seed": 7, "label": "faux",
             "versions": {"*": {"activation": activation},
-                         "v000-base": {"activation": {**activation, "count": 0},
+                         LEAD_BASE: {"activation": {**activation, "count": 0},
                                        "tasks": {t: {"rewards": [0, 0, 0, 0, 0]} for t in tasks[:2]}}}}
 
 
@@ -403,17 +424,15 @@ def printed_setup_sections() -> dict:
     return {k: printed.get(k) for k in SETUP_SECTIONS}
 
 
-def comparison_rulebooks(tree: Path) -> list[str]:
-    return [n for n in COMPARISON_RULEBOOKS if (tree / "decorum" / "versions" / n).is_dir()]
-
-
 def preconditions(tree: Path, cfg: dict, part: str) -> list[str]:
     """What part `part` (b1, b2 or c) needs before it may spend anything; empty when everything holds."""
+    if part == "c":
+        return [PART_C_REFUSED]
     problems = order_gate.tag_problems(tree)
-    evolver = paths.shared(tree)  # phase 1's gate scripts and kernel.lock, shared with the rules Evolver
-    for script in ("check.sh", "new_version.sh"):
+    evolver = paths.shared(tree)  # phase 1's new_version.sh and kernel.lock, shared with the rules Evolver
+    for script in ("new_version.sh",):  # stage 0 runs no check.sh (the faux lead smoke instead)
         if not (evolver / script).is_file() or not os.access(evolver / script, os.X_OK):
-            problems.append(f"{paths.SHARED_REL}/{script} is missing or not executable (the real gate arrives with "
+            problems.append(f"{paths.SHARED_REL}/{script} is missing or not executable (it arrives with "
                             f"{order_gate.TAG})")
     if not (evolver / "kernel.lock").is_file():
         problems.append(f"{paths.KERNEL_LOCK_REL} is missing")
@@ -436,8 +455,6 @@ def preconditions(tree: Path, cfg: dict, part: str) -> list[str]:
             if differ:
                 problems.append(f"the setup run's {', '.join(differ)} differ from loop/configs/setup.yaml "
                                 "(02 section 5.1)")
-    if part == "c" and not comparison_rulebooks(tree):
-        problems.append("no comparison rulebook under decorum/versions/ (c-hand, c-star, c-open; 05 XP-42)")
     split = paths.splits(tree) / f"{(cfg.get('datasets') or {}).get('evolve')}.json"
     if not split.is_file():
         problems.append(f"the setup dataset {split.relative_to(tree)} is missing")
@@ -469,7 +486,7 @@ def _admit(part: str, need: float, left: float, ceiling: float | None) -> float:
 
 # ============================================================================================ paid parts
 def _host_copy(ctx, folder: Path, version: Path, parent: Path | None) -> Path:
-    """The host's own copy of a version for the full `check.sh` (EA-54), with its parent beside it."""
+    """The host's own copy of a version for stage 0's smoke (EA-54), with its parent beside it."""
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
     shutil.copytree(version, folder / version.name)
@@ -627,7 +644,7 @@ def part_b1(ctx, ceiling: float | None) -> list[dict]:
             checks.append(_check("the child folder can be archived", False, str(e)))
             return checks
         gate = _gate(ctx, dry / "check-2", child, DRY_RUN_CHILD, parent)
-    checks.append(_check("the host's full check.sh exits 0 after at most one repair turn", gate.exit_code == 0,
+    checks.append(_check("stage 0's faux lead smoke exits 0 after at most one repair turn", gate.exit_code == 0,
                          f"exit {gate.exit_code} after {turns} turn(s)"))
     guard = workspace.diff_guard(ws, before)
     write_json_atomic(dry / "diff-guard.json", guard)
@@ -730,37 +747,15 @@ def b2_checks(ctx, code: int) -> list[dict]:
 
 
 def part_c(ctx, ceiling: float | None) -> tuple[list[dict], dict]:
-    """The comparison canaries (05 XP-42; 07 Q-E8-5): `check.sh`, then 3 EVOLVE tasks, 1 attempt each."""
-    tree, cfg = ctx.tree, ctx.config
-    names = comparison_rulebooks(tree)
-    tasks = tuple(ctx.dataset["tasks"][:3])
-    canary_cap = cfg["budget"]["stage_caps_usd"]["canary"]
-    need = reserve(cfg, "c", len(tasks), len(names))
-    limit = _admit("c", need, money(canary_cap * len(names)), ceiling)  # beside the run cap (EA-9)
-    checks, frozen = [], {}
-    for name in names:
-        version = tree / "decorum" / "versions" / name
-        frozen[name] = hashes.hash_version(version)
-        where = ctx.archive.host_dir / "comparison" / name
-        copy_dir = where / "version" / name
-        shutil.rmtree(copy_dir, ignore_errors=True)
-        shutil.copytree(version, copy_dir)
-        parent_name = read_json(version / "manifest.json").get("parent")
-        parent = tree / "decorum" / "versions" / parent_name if parent_name else None
-        gate = _gate(ctx, where / "check", version, name, parent if parent and parent.is_dir() else None)
-        checks.append(_check(f"{name}: check.sh exits 0", gate.exit_code == 0, f"exit {gate.exit_code}"))
-        if gate.exit_code != 0:
-            continue
-        cap = money(min(canary_cap, limit / len(names)))
-        result = _evaluate(ctx, name, copy_dir, where / "canary-1", tasks, cap)
-        checks += _trial_checks(result, len(tasks), f"{name}: canary on {len(tasks)} EVOLVE tasks")
-    return checks, frozen
+    """The comparison canaries of the rules Evolver (05 XP-42): refused on the prompt surface."""
+    raise SetupCheckError(ENV, PART_C_REFUSED)
 
 
 # ================================================================================================ command
 def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--part", choices=("a", "b1", "b2", "c"),
-                        help="one part; without it a, b1, b2 in order, stopping at the first failure")
+                        help="one part; without it a, b1, b2 in order, stopping at the first failure (c is refused: "
+                             "the prompt Evolver has no comparison rulebooks)")
     parser.add_argument("--max-cost-usd", type=float, dest="max_cost_usd",
                         help="a ceiling for the paid parts; below the part's planned reserve it exits 3 before "
                              "anything starts")
