@@ -11,11 +11,13 @@ function the fake backend uses):
 
 | Fake trial | Rewards-file entry |
 |---|---|
-| valid, reward r, activation overrides A, cost c | `{"reward": r, "activation": A, "cost_usd": c}` (empty members left out) |
-| rule error (`rule_error_on`, outcome `E`) | `"rule_error"` |
+| valid, reward r, no activation, cost c | `{"reward": r, "cost_usd": c}` (empty members left out) |
+| the rule-error knob (`rule_error_on`, outcome `E`): a valid failed lead trial | `{"reward": 0}` |
 | infra_invalid on every run (`infra_error_on` times >= runs, outcome `I`) | `"infra_error"` |
 | infra_invalid on its first run only, then reward 1 with no override and no cost | `"infra_error_once"` |
 
+The fake's trials are lead trials (PLAN.md 4.2): a behaviour activation (spawns, commands) has no rewards-file form,
+since the faux activation override sets rule counts only (cli.md 6.2), so a trial with one raises `NotEquivalent`.
 A knob the rewards file cannot say (a crash, a hang, bad results, scripted models, a null or non-zero cost on a
 rule or infra error, an infra error followed by a failed or overridden run, no trial at all) raises
 `NotEquivalent`: such a call has no faux twin. The scenario's `label` must be `faux`, the faux backend's own.
@@ -59,17 +61,21 @@ def entry_of(plan: TrialPlan, where: str) -> object:
         raise NotEquivalent(f"{where}: no trial (outcome '-')")
     if plan.cost is None:
         raise NotEquivalent(f"{where}: a null cost (zero_cost_on)")
-    if plan.rule_error or plan.infra:
+    if plan.rule_error:  # a lead trial is never rule_invalid: the fake makes it a valid failed trial
         if plan.cost:
-            raise NotEquivalent(f"{where}: a rule or infra error with a cost ({plan.cost})")
-        return "rule_error" if plan.rule_error else "infra_error"
+            raise NotEquivalent(f"{where}: a failed trial (rule-error knob) with a cost ({plan.cost})")
+        return {"reward": 0}
+    if plan.infra:
+        if plan.cost:
+            raise NotEquivalent(f"{where}: an infra error with a cost ({plan.cost})")
+        return "infra_error"
     if plan.infra_times:
         if plan.infra_times == 1 and plan.reward == 1 and not plan.activations and not plan.cost:
             return "infra_error_once"
         raise NotEquivalent(f"{where}: an infra error followed by a run other than a plain pass")
-    entry: dict = {"reward": plan.reward}
     if plan.activations:
-        entry["activation"] = [dict(a) for a in plan.activations]
+        raise NotEquivalent(f"{where}: a behaviour activation {plan.activations} (no faux form)")
+    entry: dict = {"reward": plan.reward}
     if plan.cost:
         entry["cost_usd"] = plan.cost
     return entry

@@ -19,12 +19,11 @@ scenarios:
     # fix-2 of a fix-2 parent is a real fix and not a no-op.
     candidate_task_map: {sf-01: sf-02, sf-02: sf-03, fl-01: fl-02}
 
-# The simulated proposer and plan (SIM-1). The expected decision occurs on a treatment task in a candidate trial
-# with probability signature_rate (independently per trial) and never under the parent, so CP-7 holds.
+# The simulated proposer and plan (SIM-1). The expected behaviour (a spawn of the generation's own role, sim-<child>)
+# occurs on a treatment task in a candidate trial with probability signature_rate (independently per trial) and
+# never under the parent, so CP-7 holds.
 plan:
   form: appearance          # appearance (min_count 1) | removal (max_count 0)
-  hook: task.close
-  effect: refuse
   signature_rate: 1.0
 
 # gates.* of config.yaml (03 section 5).

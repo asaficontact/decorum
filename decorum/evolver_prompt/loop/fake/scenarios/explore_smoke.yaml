@@ -1,16 +1,16 @@
 # The free smoke scenario of loop/explore.py (`evolve-start.sh --backend fake --proposer fake`; used when
 # DECORUM_FAKE_SCENARIO is not set). On the fixture-20 dataset (loop/tests/fixtures/datasets/fixture-20.json, task text
 # in loop/tests/fixtures/swebench-pro) the base never passes the first two tasks and always passes the others; every
-# child passes every task and shows the decision its check_plan.json expects (task.verify refuses at task.close), so
+# child passes every task and shows the behaviour its check_plan.json expects (the lead spawns a tester), so
 # with the real gates a round of the fake proposer's `good` patch is flagged. On another dataset the base passes
 # everything and the run starts no round (05 XP-13). No model, no Docker, no money.
 seed: 7
 label: faux
 versions:
   "*":
-    activation: {rule: task.verify, hook: task.close, effect: refuse, count: 1}
-  v000-base:
-    activation: {rule: task.verify, hook: task.close, effect: refuse, count: 0}
+    activation: {metric: spawns, role: tester, count: 1}
+  v001-lead-base:
+    activation: {metric: spawns, role: tester, count: 0}
     tasks:
       instance_fixture__alpha-1111111111111111111111111111111111111111-v0000000000000000000000000000000000000000: {rewards: [0, 0, 0, 0, 0]}
       instance_fixture__beta-2222222222222222222222222222222222222222-v0000000000000000000000000000000000000000: {rewards: [0, 0, 0, 0, 0]}

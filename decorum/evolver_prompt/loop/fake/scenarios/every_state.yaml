@@ -1,16 +1,17 @@
 # Q-E1-4 (07): one flagged round that visits every state, decided by the real gates: the proposer's first turn
-# is oversize (fail_then_repair), so stage 0 finds too_many_rule_files and the repair turn applies the good patch;
-# every always-task sentinel of the parent is a rule error, so the drift trigger fires (flips), the hold
+# is oversize (fail_then_repair), so the stage 0 prompt check finds playbook/lead.md too large and the repair turn
+# applies the good patch; every always-task sentinel of the parent fails (the rule-error knob: in lead mode a valid
+# failed trial), so the drift trigger fires (flips), the hold
 # sentinel_drift is set and the parent is re-run; the confirmation call re-runs the two qualifying fixes; the fresh
-# pass runs. Every child shows the plan's signature (task.verify refuse at task.close) on every task.
+# pass runs. Every child shows the plan's signature (one tester spawn) on every task.
 seed: 7
 label: local
 cost_usd: 1.0
 versions:
   "*":
-    activation: {rule: task.verify, hook: task.close, effect: refuse, count: 1}
-  v000-base:  # the contract fixture's summary shows task.verify refuse 1 at task.close; the base shows 0 (CP-7)
-    activation: {rule: task.verify, hook: task.close, effect: refuse, count: 0}
+    activation: {metric: spawns, role: tester, count: 1}
+  v001-lead-base:  # the lead base (PLAN.md 4.4); the lead fixture spawns no tester, the base shows 0 (CP-7)
+    activation: {metric: spawns, role: tester, count: 0}
     tasks:
       instance_fixture__alpha-1111111111111111111111111111111111111111-v0000000000000000000000000000000000000000: {rewards: [0, 0, 0, 0, 0]}
       instance_fixture__beta-2222222222222222222222222222222222222222-v0000000000000000000000000000000000000000: {rewards: [0, 0, 0, 0, 0]}

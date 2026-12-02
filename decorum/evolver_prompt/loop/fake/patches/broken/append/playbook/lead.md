@@ -1,0 +1,1 @@
+- Use up to {{ max_subagents }} testers when the change spans several files.

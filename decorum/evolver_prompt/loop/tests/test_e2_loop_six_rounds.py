@@ -16,6 +16,7 @@ from loop import select as selection
 from loop.archive import Archive
 from six_rounds_support import OUTCOMES, head, six_rounds
 
+TRACE_READERS = {"gates", "behaviour"}  # read trial folders (summary.json, sessions/), read-only
 FORBIDDEN = {"time", "datetime", "random", "secrets", "uuid", "socket", "ssl", "http", "urllib", "requests", "os",
              "io", "pathlib", "shutil", "subprocess", "tempfile", "glob", "fcntl"}
 
@@ -111,7 +112,8 @@ def _loop_imports(tree: ast.AST) -> tuple[set[str], set[str]]:
 def test_q_e2_14_gates_and_select_are_pure(module):
     """EA-8, transitively over the loop modules they import: no clock, network, random or file module is imported
     and no file is opened, except in leak.py's corpus loaders (and dataset_file, which only they use), which the
-    pure modules never call."""
+    pure modules never call. The prompt Evolver's gates count behaviour signatures in trial folders (PLAN.md 4.3):
+    `gates` and `behaviour` may import `pathlib` to read `summary.json` and the session files, nothing else."""
     seen, todo = set(), [module]
     while todo:
         name = todo.pop()
@@ -131,5 +133,6 @@ def test_q_e2_14_gates_and_select_are_pure(module):
             used = {x.attr for x in ast.walk(node) if isinstance(x, ast.Attribute)
                     and isinstance(x.value, ast.Name) and x.value.id == "leak"}
             assert not used & CORPUS_LOADERS, (name, used)
-        assert not imported & FORBIDDEN, (name, imported & FORBIDDEN)
-    assert seen <= {"gates", "select", "leak"}, seen
+        allowed = {"pathlib"} if name in TRACE_READERS else set()
+        assert not imported & (FORBIDDEN - allowed), (name, imported & (FORBIDDEN - allowed))
+    assert seen <= {"gates", "select", "leak", "behaviour"}, seen

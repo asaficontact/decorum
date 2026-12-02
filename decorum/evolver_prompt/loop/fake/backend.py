@@ -1,13 +1,16 @@
 """`FakeBackend`: the one fake backend (02 section 6.5; 06 WE1.4).
 
-It implements `Backend` inside the host process, with no Docker and no model. Per trial it copies a contract
-fixture trial folder (`trial-decisions/`, or `trial-rule-error/` for a rule error; an infra error has no
-`summary.json`), patches it so the trial, its task and `results.json` agree (as `contracts/cli.md` section 6.1
-says for faux), and rewrites a `results.json` that passes the frozen schema after every trial. It honours
+It implements `Backend` inside the host process, with no Docker and no model. Per trial it copies the lead-mode
+fixture trial `loop/tests/fixtures/trial-lead/` (the kernel's faux lead: three spawns, one of them a fork of `sub-1`,
+one follow-up; an infra error has no `summary.json`), patches it so the trial, its task and `results.json` agree (as
+`contracts/cli.md` section 6.1 says for faux), writes the scenario's behaviour activations into it (`activate`
+below), and rewrites a `results.json` that passes the frozen schema after every trial. Every trial is a lead trial
+(`summary.json` `mode: lead`); a lead trial is never `rule_invalid`, so the rule-error knobs (`rule_error_on`, outcome
+`E`) give a valid failed trial (reward 0, no activation), the closest infra-free failure. It honours
 `--tasks`, `--max-cost-usd`, `--abort-after-invalid`, `--retry-infra` and `--resume` as `cli.md` section 5.4
 defines them, and appends fingerprint lines like the real backend. It runs `--attempts N` (attempt k of every task
-as job `attempt-<k>`, cli.md 5.4) and records the call's `--mode` and `--rule-mode` entries in `results.json` and
-`summary.json` (cli.md 5.2) and in `calls`, so the VALIDATION and TEST calls of `finalists.py` run on it.
+as job `attempt-<k>`, cli.md 5.4) and records the call's `--mode` and `--rule-mode` entries in `results.json`
+(cli.md 5.2) and in `calls`, so the VALIDATION and TEST calls of `finalists.py` run on it.
 
 Three ways to run the same class:
 
@@ -29,21 +32,25 @@ import hashlib
 import json
 import os
 import random
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from loop import hashes, paths
+from loop import behaviour, hashes, paths
 from loop.archive import call_number, read_json, utc_now, write_json_atomic
 from loop.backend import Backend, CheckResult, EvalRequest, EvalResult, Progress, check_results
 from loop.fake.scenario import Scenario
 
 EVOLVER = paths.OWN
 FIXTURES = paths.contracts() / "fixtures"  # shared (phase 1's contract fixtures)
+TRIAL_LEAD = EVOLVER / "loop" / "tests" / "fixtures" / "trial-lead"  # the faux lead's trial (PLAN.md 2.6)
+FAUX_MODELS = {"manager": "manager", "member": "member"}  # the fixture's faux model ids, by role
 MODELS = {"manager": "moonshotai/kimi-k3", "member": "moonshotai/kimi-k2.7-code"}
 THINKING = {"manager": "max", "member": "high"}
 DURATION_SEC = 570.0
@@ -72,7 +79,8 @@ class FakeBackend(Backend):
         self._failures: dict[Path, int] = {}  # memory mode: out -> runs that ended failed
         self.calls: list[dict] = []  # every launched call: out, mode, rule_modes, attempts, command (for tests)
         self._calls = 0  # memory mode: calls fingerprinted
-        self._fixture_summaries: dict[str, dict] = {}
+        self._fixture: dict | None = None
+        self._pending: dict[str, list[dict]] = {}  # trial_dir -> activations still to write into its sessions
 
     # ------------------------------------------------------------------------------------------ a call
     def _launch(self, req: EvalRequest, on_progress: Progress | None) -> tuple[int | None, bool]:
@@ -181,27 +189,32 @@ class FakeBackend(Backend):
                          infra_reason="no_summary", rule_errors=None, end_reason=None, duration_sec=None,
                          grade_source=None)
             return trial, None
-        if rule_error:
-            trial.update(reward=0, outcome="invalid", valid=False, validity="rule_invalid", rule_errors=1)
-        elif reward == 0:
+        if rule_error:  # a lead trial is never rule_invalid: the knob gives a valid failed trial
+            trial.update(reward=0)
+        if trial["reward"] == 0:
             trial["outcome"] = "failed"
-        summary = copy.deepcopy(self._fixture_summary("trial-rule-error" if rule_error else "trial-decisions"))
-        summary["version"].update(name=version, sha256=version_sha)
-        summary["kernel"]["sha256"] = self.kernel_sha256
-        summary["cost_usd"] = cost
-        rule_mode, rule_modes = _rule_mode(req)
-        summary.update(mode=req.mode, rule_mode=rule_mode, rule_modes=rule_modes)
-        # As on faux (cli.md 6.2): an activation override is written into a valid trial's summary only; a rule error
-        # is the fixture's rule error (06 WE6.6, parity of fake and faux).
-        for activation in plan.activations if not rule_error else []:
-            _activate(summary, activation)
+        summary = copy.deepcopy(self._fixture_summary())
+        for key, value in (("version", {"name": version, "sha256": version_sha}),
+                           ("kernel", {"sha256": self.kernel_sha256})):
+            if isinstance(summary.get(key), dict):  # the legacy summary of a lead trial has neither
+                summary[key].update(value)
+        summary.update(cost_usd=cost, mode="lead")
+        # The activations of a valid trial (none for the rule-error knob, as before): the summary part here, the
+        # session part when the trial folder is written (memory mode keeps no sessions).
+        activations = [] if rule_error else plan.activations
+        for activation in activations:
+            activate_summary(summary, activation)
+        if activations and not self.memory:
+            self._pending[trial["trial_dir"]] = activations
+        elif any(a.get("metric") == "commands" for a in activations):
+            raise ValueError("a commands activation needs the session files: memory mode keeps none")
         return trial, summary
 
     # ------------------------------------------------------------------------------- files or memory
     def _skeleton(self, req: EvalRequest, version: str, version_sha: str) -> dict:
         dataset = json.loads(req.dataset.read_text(encoding="utf-8"))
         models = dict(self.scenario.call(req.out).get("models") or MODELS)  # the call knob `models` overrides
-        if req.mode != "forum":
+        if req.mode == "single":
             models["member"] = None  # cli.md 5.7: null only in --mode single
         results = {"schema_version": 1, "complete": False, "stopped": None, "unlocked": False, "version": version,
                    "version_sha256": version_sha, "kernel_sha256": self.kernel_sha256,
@@ -293,9 +306,10 @@ class FakeBackend(Backend):
         final = Path(trial["trial_dir"]).parents[1]
         folder = final.with_name(f".{final.name}.tmp")
         shutil.rmtree(folder, ignore_errors=True)
-        source = FIXTURES / ("trial-rule-error" if trial["validity"] == "rule_invalid" else "trial-decisions")
-        shutil.copytree(source, folder)
+        shutil.copytree(TRIAL_LEAD, folder)
         decorum = folder / "agent" / "decorum"
+        for session in decorum.glob("sessions/*/*.jsonl"):
+            _real_models(session)
         result = read_json(folder / "result.json")
         result["task_name"] = trial["task"]
         result["agent_result"] = {"cost_usd": trial["cost_usd"]}
@@ -309,6 +323,8 @@ class FakeBackend(Backend):
             (folder / "verifier" / "reward.json").unlink()
         else:
             write_json_atomic(decorum / "summary.json", summary)
+            for activation in self._pending.pop(trial["trial_dir"], []):
+                activate_sessions(decorum, summary, activation)
             reward = read_json(folder / "verifier" / "reward.json")
             reward["reward"] = trial["reward"]
             write_json_atomic(folder / "verifier" / "reward.json", reward)
@@ -336,10 +352,15 @@ class FakeBackend(Backend):
         else:
             (out / "results.json").unlink()
 
-    def _fixture_summary(self, name: str) -> dict:
-        if name not in self._fixture_summaries:
-            self._fixture_summaries[name] = read_json(FIXTURES / name / "agent" / "decorum" / "summary.json")
-        return self._fixture_summaries[name]
+    def _fixture_summary(self) -> dict:
+        """The lead fixture's `summary.json` with the models `results.json` names (not the faux ids)."""
+        if self._fixture is None:
+            summary = read_json(TRIAL_LEAD / "agent" / "decorum" / "summary.json")
+            summary["models"].update(authority=MODELS["manager"], worker=MODELS["member"])
+            for agent in summary["agents"]:
+                agent["model"] = MODELS["manager"] if agent["name"] == "lead" else MODELS["member"]
+            self._fixture = summary
+        return self._fixture
 
     def _relative(self, out: Path) -> str:
         if self.run_dir is not None and out.is_relative_to(self.run_dir):
@@ -392,8 +413,8 @@ class FakeBackend(Backend):
 
 
 class FakeCommands:
-    """`check.sh` and `new_version.sh` behind their frozen contracts (`cli.md` sections 2 and 3): the scenario's
-    `check` and `new_version` knobs. Only `FakeBackend` (`backend: fake`) uses them; every real backend runs phase 1's
+    """The stage 0 gate (in the prompt Evolver the faux lead smoke, G0.6; phase 1's `check.sh` contract for its
+    records) and `new_version.sh` (`cli.md` sections 2 and 3): the scenario's `check` and `new_version` knobs. Only `FakeBackend` (`backend: fake`) uses them; every real backend runs phase 1's
     scripts (`loop.backend.ScriptCommands`, 06 WE7.1). With no scenario every gate passes and every child is made."""
 
     def __init__(self, scenario: Scenario | None, kernel_sha256: str):
@@ -450,7 +471,7 @@ class TrialPlan:
 
     n: int                  # the call number of the out folder `<stage>-<n>`
     code: str | None        # the call's `outcomes` character, if scripted
-    rule_error: bool
+    rule_error: bool        # the rule-error knob: a valid failed trial in lead mode
     infra_times: int        # runs of the trial that are infra_invalid before a valid one
     runs: int               # runs made: 1 for a rule error, else min(infra_times, retry_infra) + 1
     infra: bool             # still infra_invalid after its runs
@@ -505,24 +526,207 @@ def _dataset_tasks(dataset: Path) -> list[str]:
 
 
 def _activations(task_knob: dict | list | None, call: dict, task: str, n: int, attempt: int = 1) -> list[dict]:
-    """The activation overrides of one trial (02 section 6.5: per version, task and attempt). A version or task
-    `activation` is one override for every trial, or a list with one entry (or null) per call `<stage>-<n>`; a
-    call's `activation_on: [[task, attempt index, {rule, hook, effect, count}]]` is applied after it."""
+    """The behaviour activations of one trial (02 section 6.5: per version, task and attempt; their form is
+    `activate_summary`'s). A version or task `activation` is one activation for every trial, or a list with one
+    entry (or null) per call `<stage>-<n>`; a call's `activation_on: [[task, attempt index, activation]]` is applied
+    after it."""
     if isinstance(task_knob, list):
         task_knob = task_knob[n - 1] if n <= len(task_knob) else None
     found = [task_knob] if task_knob else []
     return found + [a for t, i, a in call.get("activation_on") or [] if (t, i) == (task, attempt)]
 
 
-def _activate(summary: dict, activation: dict) -> None:
-    """Set `rules.<rule>.by_hook.<hook>.<effect>` to `count`, as the faux activation override does (cli.md 6.2)."""
-    rule = summary["rules"].setdefault(activation["rule"], {"enforcement": "prevented", "chars": 0,
-                                                            "max_handler_ms": 0, "errors": 0,
-                                                            "probe_evaluations": 0, "by_hook": {}})
-    hook = rule["by_hook"].setdefault(activation["hook"], {
-        "evaluations": activation["count"], "allow": 0, "refuse": 0, "defer": 0, "notify": 0, "route": 0,
-        "errors": 0})
-    hook[activation["effect"]] = activation["count"]
+def _matches_spawn(record: dict, activation: dict) -> bool:
+    """A spawn record the signature `{metric: spawns, role?, fork?}` of `activation` counts (loop/behaviour.py)."""
+    role, fork = activation.get("role"), activation.get("fork")
+    if role is not None and (record.get("role") or "general") != role:
+        return False
+    return fork is None or (record.get("fork_of") is not None) == bool(fork)
+
+
+def _check_activation(activation: dict) -> None:
+    metric, n = activation.get("metric"), activation.get("count")
+    if metric not in ("spawns", "commands") or not isinstance(n, int) or isinstance(n, bool) or n < 0:
+        raise ValueError(f"an activation is {{metric: spawns|commands, ..., count: n >= 0}}, not {activation!r}")
+    if metric == "commands" and not activation.get("command"):
+        raise ValueError(f"a commands activation names the `command` it adds: {activation!r}")
+    if activation.get("scope", "all") not in behaviour.SCOPES:
+        raise ValueError(f"activation scope must be one of {', '.join(behaviour.SCOPES)}: {activation!r}")
+
+
+def activate_summary(summary: dict, activation: dict) -> None:
+    """The `summary.json` part of one behaviour activation (02 section 6.5, PLAN.md 4.2 `fake/`), with SET semantics
+    like the rules fake's override: afterwards the trial's `behaviour.count` of the activation's signature is
+    exactly `count`.
+
+    - `{metric: spawns, role: <role|general>, fork: <bool, optional>, count: n}`: the accepted spawns the signature
+      counts are dropped from `lead.subagents` (and `agents`), then n records `{name: sub-<next>, role (null for
+      general), fork_of: "lead" when fork is true else null, tasks: 1, status: done, cost_usd: 0}` are appended;
+      `lead.spawns` is the new number of records.
+    - `{metric: commands, ...}` changes the sessions only (`activate_sessions`)."""
+    _check_activation(activation)
+    if activation["metric"] != "spawns":
+        return
+    lead = summary["lead"]
+    dropped = {s["name"] for s in lead["subagents"] if _matches_spawn(s, activation)}
+    kept = [s for s in lead["subagents"] if s["name"] not in dropped]
+    numbers = [int(s["name"].split("-")[1]) for s in lead["subagents"]] or [0]
+    role = activation.get("role")
+    added = [{"name": f"sub-{max(numbers) + i}", "role": None if role in (None, "general") else role,
+              "fork_of": "lead" if activation.get("fork") else None, "tasks": 1, "status": "done", "cost_usd": 0.0}
+             for i in range(1, activation["count"] + 1)]
+    lead["subagents"] = kept + added
+    lead["spawns"] = len(lead["subagents"])
+    agents = [a for a in summary.get("agents", []) if a["name"] not in dropped]
+    model = next((a["model"] for a in agents if a["name"] != "lead"), MODELS["member"])
+    for record in added:
+        agents.append({"name": record["name"], "role": "subagent", "model": model, "thinking": THINKING["member"],
+                       "cwd": summary.get("repo"), "branch": None, "session_file": None,
+                       "usage": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "costUsd": 0.0,
+                                 "llmCalls": 1, "compactions": 0}, "assignment": None, "errors": []})
+    summary["agents"] = agents
+
+
+def activate_sessions(decorum: Path, summary: dict, activation: dict) -> None:
+    """The session part of one activation, in a written trial folder (`decorum` holds `summary.json` and
+    `sessions/`); `summary` is the summary already written there, which this may complete and rewrite.
+
+    - spawns: each subagent of `lead.subagents` without a session folder gets one (a session of its task and a
+      one-line report) and a `spawn_subagent` call in the lead's session; a `sessions/sub-N/` whose subagent was
+      dropped is removed.
+    - `{metric: commands, command: <text>, pattern: <regex, default the command itself>, scope: lead|subagents|all
+      (default all), count: n}`: the bash calls in scope whose command matches `pattern` are removed (with their
+      results), then n bash calls of `command` are appended to the lead's session (scope lead or all) or to the
+      first subagent's (scope subagents). With a `pattern` the plan's own, `behaviour.count` is then n."""
+    sessions = decorum / "sessions"
+    if activation["metric"] == "spawns":
+        names = {s["name"] for s in summary["lead"]["subagents"]}
+        for folder in sorted(sessions.iterdir()):
+            if behaviour.SUBAGENT_RE.match(folder.name) and folder.name not in names:
+                shutil.rmtree(folder)
+        for record in summary["lead"]["subagents"]:
+            if not (sessions / record["name"]).is_dir():
+                task = f"Run the checks for part {record['name']} of the change, then report."
+                args = {"task": task, **({"role": record["role"]} if record["role"] else {}),
+                        **({"fork": record["fork_of"]} if record["fork_of"] else {})}
+                _append_calls(_session_file(sessions, "lead"), [("spawn_subagent", args)], MODELS["manager"])
+                path = _new_session(sessions, record["name"], task)
+                for agent in summary["agents"]:
+                    if agent["name"] == record["name"]:
+                        agent["session_file"] = str(path.relative_to(decorum))
+        write_json_atomic(decorum / "summary.json", summary)
+        return
+    scope = activation.get("scope", "all")
+    rx = re.compile(activation.get("pattern") or re.escape(activation["command"]))
+    for folder in sorted(sessions.iterdir()):
+        if behaviour._in_scope(folder.name, scope):
+            _drop_calls(_session_file(sessions, folder.name), rx)
+    if scope == "subagents":
+        subs = sorted((f.name for f in sessions.iterdir() if behaviour.SUBAGENT_RE.match(f.name)),
+                      key=lambda n: int(n.split("-")[1]))
+        if not subs:
+            raise ValueError("a commands activation in scope subagents needs a subagent")
+        target, model = subs[0], MODELS["member"]
+    else:
+        target, model = "lead", MODELS["manager"]
+    calls = [("bash", {"command": activation["command"]})] * activation["count"]
+    _append_calls(_session_file(sessions, target), calls, model)
+
+
+def _session_file(sessions: Path, agent: str) -> Path:
+    files = sorted((sessions / agent).glob("*.jsonl"))
+    if len(files) != 1:
+        raise ValueError(f"{sessions / agent}: one session file expected, found {len(files)}")
+    return files[0]
+
+
+def _lines(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def _write_lines(path: Path, entries: list[dict]) -> None:
+    path.write_text("".join(json.dumps(e, separators=(",", ":")) + "\n" for e in entries), encoding="utf-8")
+
+
+def _entry_id(path: Path, n: int) -> str:
+    return hashlib.sha256(f"{path.name}|{n}".encode()).hexdigest()[:8]
+
+
+def _append_calls(path: Path, calls: list[tuple[str, dict]], model: str) -> None:
+    """Append, per call, a pi assistant message with one toolCall and its toolResult (session line shape)."""
+    entries = _lines(path)
+    provider, name = model.split("/", 1)
+    for tool, args in calls:
+        parent = entries[-1].get("id") if entries else None
+        call_id = f"tool:fake:{_entry_id(path, len(entries))}"
+        stamp = entries[-1].get("timestamp") if entries else "2026-12-02T00:00:00.000Z"
+        entries.append({"type": "message", "id": _entry_id(path, len(entries)), "parentId": parent,
+                        "timestamp": stamp, "message": {
+                            "role": "assistant", "content": [{"type": "toolCall", "id": call_id, "name": tool,
+                                                              "arguments": args}],
+                            "provider": provider, "model": name, "stopReason": "toolUse"}})
+        entries.append({"type": "message", "id": _entry_id(path, len(entries)), "parentId": entries[-1]["id"],
+                        "timestamp": stamp, "message": {
+                            "role": "toolResult", "toolCallId": call_id, "toolName": tool,
+                            "content": [{"type": "text", "text": "ok"}], "isError": False}})
+    _write_lines(path, entries)
+
+
+def _drop_calls(path: Path, rx: re.Pattern) -> None:
+    """Remove the bash toolCalls whose command matches `rx`, their results, and messages left empty."""
+    dropped: set[str] = set()
+    out = []
+    for entry in _lines(path):
+        msg = entry.get("message") if entry.get("type") == "message" else None
+        if isinstance(msg, dict) and msg.get("role") == "assistant" and isinstance(msg.get("content"), list):
+            keep = []
+            for part in msg["content"]:
+                if isinstance(part, dict) and part.get("type") == "toolCall" and part.get("name") == "bash" \
+                        and rx.search(str((part.get("arguments") or {}).get("command", ""))):
+                    dropped.add(part.get("id"))
+                else:
+                    keep.append(part)
+            if not keep:
+                continue
+            msg["content"] = keep
+        elif isinstance(msg, dict) and msg.get("role") == "toolResult" and msg.get("toolCallId") in dropped:
+            continue
+        out.append(entry)
+    _write_lines(path, out)
+
+
+def _new_session(sessions: Path, name: str, task: str) -> Path:
+    """A subagent session in the pi shape: header, model, the task, a one-line report."""
+    folder = sessions / name
+    folder.mkdir()
+    sid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"fake-subagent/{name}"))  # no path in it: runs stay byte-identical
+    path = folder / f"2026-12-02T00-00-00-000Z_{sid}.jsonl"
+    provider, model = MODELS["member"].split("/", 1)
+    stamp = "2026-12-02T00:00:00.000Z"
+    _write_lines(path, [
+        {"type": "session", "version": 3, "id": sid, "timestamp": stamp, "cwd": "/tmp/fixture/repo"},
+        {"type": "model_change", "id": "m0", "parentId": None, "timestamp": stamp, "provider": provider,
+         "modelId": model},
+        {"type": "message", "id": "u0", "parentId": "m0", "timestamp": stamp,
+         "message": {"role": "user", "content": [{"type": "text", "text": task}]}},
+        {"type": "message", "id": "a0", "parentId": "u0", "timestamp": stamp,
+         "message": {"role": "assistant", "content": [{"type": "text", "text": f"{name}: done."}],
+                     "provider": provider, "model": model, "stopReason": "stop"}}])
+    return path
+
+
+def _real_models(path: Path) -> None:
+    """Give a copied fixture session the model ids `results.json` names (`faux/manager` -> MODELS["manager"]), so
+    the fingerprint's returned models agree with the requested ones (EA-46)."""
+    by_faux = {FAUX_MODELS[role]: MODELS[role] for role in MODELS}
+    entries = _lines(path)
+    for entry in entries:
+        msg = entry.get("message") if entry.get("type") == "message" else None
+        if isinstance(msg, dict) and msg.get("role") == "assistant" and msg.get("model") in by_faux:
+            msg["provider"], msg["model"] = by_faux[msg["model"]].split("/", 1)
+        if entry.get("type") == "model_change" and entry.get("modelId") in by_faux:
+            entry["provider"], entry["modelId"] = by_faux[entry["modelId"]].split("/", 1)
+    _write_lines(path, entries)
 
 
 def _summarise(results: dict) -> None:

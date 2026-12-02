@@ -1,13 +1,8 @@
-# Four new rule files and more than 400 changed lines (04 section 13): the good patch plus task.scope,
-# task.reopen and task.handoff, all four turned on.
+# The good patch plus a 430-line checklist: playbook/lead.md over the prompt_bytes limit (6000) and more
+# than 400 changed lines (04 section 13; PLAN.md 4.2 gates.py).
 base: good
-rulebook: {task.scope: "on", task.reopen: "on", task.handoff: "on"}
 changes:
-  - {component: rule, key: task.verify, what: "Added rule task.verify.", why: "Tasks closed without tests."}
-  - {component: rulebook, key: task.verify, what: "Added forum.task.verify: test_run.", why: "Turns it on."}
-  - {component: rule, key: task.scope, what: "Added rule task.scope.", why: "Tasks closed on generated files."}
-  - {component: rulebook, key: task.scope, what: "Added forum.task.scope: on.", why: "Turns it on."}
-  - {component: rule, key: task.reopen, what: "Added rule task.reopen.", why: "Tasks closed on housekeeping."}
-  - {component: rulebook, key: task.reopen, what: "Added forum.task.reopen: on.", why: "Turns it on."}
-  - {component: rule, key: task.handoff, what: "Added rule task.handoff.", why: "Tasks closed on shared paths."}
-  - {component: rulebook, key: task.handoff, what: "Added forum.task.handoff: on.", why: "Turns it on."}
+  - component: prompt
+    key: playbook/lead.md
+    what: "Appended the tester section and a 430-line checklist of habits."
+    why: "The lead finished without anyone running the tests that cover the change."

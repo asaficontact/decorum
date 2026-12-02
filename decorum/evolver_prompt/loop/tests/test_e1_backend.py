@@ -118,17 +118,18 @@ def test_q_e1_7_exit_3_max_cost_voids_with_budget(tmp_path, monkeypatch):
 
 
 def test_q_e1_7_exit_3_too_many_invalid_is_collected_for_the_gate(tmp_path, monkeypatch):
-    """Q-E1-7, EA-17: exit 3 with `stopped: too_many_invalid`: what finished is collected and the gate decides
-    (G2.4: more than 3 rule-invalid trials, rejected:full_rule_errors); the full pass carried --abort-after-invalid 3."""
-    rule_errors = [[t, 1] for t in TASKS[2:6]]
-    scen = scenario(calls={"host/c001/eval/full-1": {"rule_error_on": rule_errors}})
+    """Q-E1-7, EA-17: exit 3 with `stopped: too_many_invalid`: what finished is collected for the gate. A lead trial
+    is never rule_invalid, so the invalid trials are infra errors (each run twice: --retry-infra 1); the full pass
+    carried --abort-after-invalid 3."""
+    infra = [[t, 1, 2] for t in TASKS[2:6]]
+    scen = scenario(calls={"host/c001/eval/full-1": {"infra_error_on": infra}})
     env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 1}), scen)
     assert env.evolve("run") == 0
     full = next(c for c in env.calls() if c["out"] == "host/c001/eval/full-1")
     assert full["status"] == "too_many_invalid" and "--abort-after-invalid 3" in full["command"]
     attempts = [a for a in Archive(env.run_dir).attempts("c001") if a["stage"] == "full"]
-    assert len(attempts) == 6 and sum(a["validity"] == "rule_invalid" for a in attempts) == 4
-    assert env.decision("c001")["outcome"] == "rejected:full_rule_errors"
+    assert len(attempts) == 6 and sum(a["validity"] == "infra_invalid" for a in attempts) == 4
+    assert not any(a["validity"] == "rule_invalid" for a in attempts)
 
 
 def stand_in_evaluate_sh(tmp_path: Path, monkeypatch, knobs: dict) -> Path:
@@ -219,16 +220,17 @@ def test_q_e1_7_stage_2_window_respects_the_total_concurrency(tmp_path):
 
 def test_q_e1_7_memory_mode_is_the_same_fake(tmp_path):
     """WE1.4, 02 section 6.5: the fake backend's memory mode (the simulation's) gives the same results as its file
-    mode, writes no file, and keeps each trial's summary.json; its results.json validates against the schema."""
+    mode, writes no file, and keeps each trial's summary.json (a lead trial's); its results.json validates against
+    the schema."""
     version = FIXTURES / "v900-fixture"
     scen = Scenario({"seed": 3, "versions": {"*": {"p_pass": 0.5, "activation": {
-        "rule": "task.verify", "hook": "task.close", "effect": "refuse", "count": 2}}},
+        "metric": "spawns", "role": "tester", "count": 2}}},
         "calls": {"out": {"rule_error_on": [[TASKS[1], 1]]}}})
     sha = hashes.hash_version(version)
     memory = FakeBackend(scen, None, memory=True, kernel_sha256=KERNEL).evaluate(
-        EvalRequest(version, DATASET_2, tmp_path / "memory" / "out", "full", "c001", 4, 45.0, sha))
+        EvalRequest(version, DATASET_2, tmp_path / "memory" / "out", "full", "c001", 4, 45.0, sha, mode="lead"))
     on_disk = FakeBackend(scen, tmp_path, kernel_sha256=KERNEL).evaluate(
-        EvalRequest(version, DATASET_2, tmp_path / "disk" / "out", "full", "c001", 4, 45.0, sha))
+        EvalRequest(version, DATASET_2, tmp_path / "disk" / "out", "full", "c001", 4, 45.0, sha, mode="lead"))
     assert [e.message for r in (memory, on_disk) for e in VALIDATOR.iter_errors(r.results)] == []
 
     def comparable(results):
@@ -236,8 +238,16 @@ def test_q_e1_7_memory_mode_is_the_same_fake(tmp_path):
         return {k: v for k, v in results.items() if k != "attempts"}, trials
 
     assert comparable(memory.results) == comparable(on_disk.results)
-    assert memory.summaries[(1, TASKS[0])]["rules"]["task.verify"]["by_hook"]["task.close"]["refuse"] == 2
-    assert memory.summaries[(1, TASKS[1])]["validity"] == "rule_invalid"
+    assert memory.results["mode"] == "lead" and memory.summaries[(1, TASKS[0])]["mode"] == "lead"
+    roles = [s["role"] for s in memory.summaries[(1, TASKS[0])]["lead"]["subagents"]]
+    assert roles == [None, None, None, "tester", "tester"]
+    second = next(t for t in memory.results["attempts"][0]["trials"] if t["task"] == TASKS[1])
+    assert (second["outcome"], second["validity"]) == ("failed", "valid")  # the rule-error knob, in lead mode
+    assert "tester" not in [s["role"] for s in memory.summaries[(1, TASKS[1])]["lead"]["subagents"]]
     trial_dir = Path(on_disk.results["attempts"][0]["trials"][0]["trial_dir"])
-    assert read_json(trial_dir / "summary.json") == memory.summaries[(1, TASKS[0])]
+    on_disk_summary = read_json(trial_dir / "summary.json")
+    for summary in (on_disk_summary, memory.summaries[(1, TASKS[0])]):  # the session paths of the added spawns
+        for agent in summary["agents"]:
+            agent["session_file"] = None
+    assert on_disk_summary == memory.summaries[(1, TASKS[0])]
     assert not (tmp_path / "memory").exists()

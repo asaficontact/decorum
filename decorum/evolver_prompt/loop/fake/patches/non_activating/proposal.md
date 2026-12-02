@@ -1,27 +1,28 @@
 ## Evidence
 
-The parent never passed __TREATMENT_1__; in each of its traces on that task a member closed its task without a
-test run (forum.jsonl, task_closed with no bash test call before it). 
+The parent never passed __TREATMENT_1__; in each of its traces on that task the lead finished after its subagents
+reported their edits, with no test command run by anyone (the delegation table and the commands per subagent).
 
 ## Diagnosis
 
-Members close tasks on their own word. The manager does not check, so an untested change ends the trial.
+The lead takes the implementers' reports on their word. Nobody runs the tests, so an untested change ends the trial.
 
 ## Change
 
-Add rule task.verify (rules/task.verify.ts and its test), leaving forum.task.verify at off.
+Append a section "Review before you finish" to playbook/lead.md: spawn a fresh reviewer subagent to read
+the diff against the issue before finishing.
 
 ## Expected effect
 
-On the treatment tasks task.verify refuses at least one task.close; closes after a passing test still succeed.
-If the refusal never shows, or tasks the parent always passed start to fail, the hypothesis is wrong.
+On the treatment tasks the lead spawns at least one subagent with role reviewer (summary.json lead.subagents).
+If no reviewer is spawned, or tasks the parent always passed start to fail, the hypothesis is wrong.
 
 ## Risk controls
 
-A member passes the rule by running any recognised test command that succeeds; the refusal names what to do.
-The manager's own close is never refused, so a task can always be closed.
+The tester only runs tests and reports; it edits nothing, so it cannot collide with the implementers' files. The
+lead still decides when the task is done; one tester per round of checks keeps the cost small.
 
 ## Generic justification
 
-Running the tests that cover a change before closing it helps on any repository that has tests; the rule assumes
-only that a task's owner can run them.
+Running the tests that cover a change before finishing helps on any repository that has tests; the prompt assumes
+only that the project can run them.

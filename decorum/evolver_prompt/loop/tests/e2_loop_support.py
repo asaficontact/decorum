@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import copy
 
-from e1_support import ACTIVATION, BASE_SCENARIO, NEVER, NO_ACTIVATION, TASKS, Env, config, scenario
+from e1_support import ACTIVATION, BASE_SCENARIO, BASE_VERSION, EXPECTED, NEVER, NO_ACTIVATION, TASKS, Env, config, \
+    scenario
 from loop import select as selection
 
 ALWAYS = TASKS[2:]
@@ -28,7 +29,8 @@ def scen(versions: dict | None = None, **overrides) -> dict:
 
 
 def all_always_flip() -> dict:
-    """Every always-task sentinel of every round is a rule error: the drift trigger `flips` fires."""
+    """Every always-task sentinel of every round is a rule error (in lead mode a valid failed trial, the fake's
+    rule-error knob): the drift trigger `flips` fires."""
     return {"eval/sentinel-1": {"rule_error_on": [[t, 1] for t in ALWAYS]}}
 
 
@@ -52,5 +54,5 @@ def template(root, max_rounds: int = 1, data: dict | None = None, **cfg) -> Env:
     return env
 
 
-__all__ = ["ACTIVATION", "ALWAYS", "NEVER", "NO_ACTIVATION", "TASKS", "all_always_flip", "scen", "sentinel_picks",
-           "template"]
+__all__ = ["ACTIVATION", "ALWAYS", "BASE_VERSION", "EXPECTED", "NEVER", "NO_ACTIVATION", "TASKS", "all_always_flip",
+           "scen", "sentinel_picks", "template"]
