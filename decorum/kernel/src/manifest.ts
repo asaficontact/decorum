@@ -26,7 +26,7 @@ export const VERSION_FOLDER_ENTRIES = {
 export const SUPPORTED_API_VERSIONS: readonly number[] = [API_VERSION];
 
 export interface ManifestChange {
-	component: "rule" | "rulebook" | "thread_type";
+	component: "rule" | "rulebook" | "thread_type" | "prompt";
 	key: string;
 	what: string;
 	why: string;
@@ -81,8 +81,8 @@ function keyProblems(o: Record<string, unknown>, keys: readonly string[], where:
 function changeProblems(c: unknown, where: string): string[] {
 	if (!isObject(c)) return [`${where}: must be an object`];
 	const out = keyProblems(c, CHANGE_KEYS, where);
-	if ("component" in c && !["rule", "rulebook", "thread_type"].includes(c.component as string))
-		out.push(`${where}.component: must be rule, rulebook or thread_type`);
+	if ("component" in c && !["rule", "rulebook", "thread_type", "prompt"].includes(c.component as string))
+		out.push(`${where}.component: must be rule, rulebook, thread_type or prompt`);
 	for (const k of ["key", "what", "why"]) if (k in c && !(isString(c[k]) && c[k].length >= 1)) out.push(`${where}.${k}: must be a non-empty string`);
 	return out;
 }

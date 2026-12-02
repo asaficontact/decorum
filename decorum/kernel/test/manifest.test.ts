@@ -52,6 +52,8 @@ test("the fixture manifests of the contract parse", () => {
 		assert.equal(m.name, name);
 	}
 	assert.deepEqual(manifestProblems(child({ scores: [score()], changes: [{ component: "rule", key: "k", what: "w", why: "y" }] })), []);
+	// lead mode (Evolver_prompt): a change to the lead's prompt file
+	assert.deepEqual(manifestProblems(child({ changes: [{ component: "prompt", key: "playbook/lead.md", what: "w", why: "y" }] })), []);
 	assert.deepEqual(manifestProblems(child({ name: "c-hand", parent: "v000-base" })), [], "a comparison rulebook is a version name");
 	assert.deepEqual(manifestProblems(child({ created_at: "2026-12-02T10:00:00.123Z", scores: [score({ mean: null, pass_rates: [null] })] })), []);
 });
@@ -75,7 +77,7 @@ test("every schema violation is named", () => {
 		[child({ kernel_sha256: SHA.slice(1) }), /kernel_sha256/],
 		[child({ summary: null }), /summary/],
 		[child({ changes: {} }), /changes: must be a list/],
-		[child({ changes: [{ component: "prompt", key: "k", what: "w", why: "y" }] }), /changes\[0\]\.component/],
+		[child({ changes: [{ component: "playbook", key: "k", what: "w", why: "y" }] }), /changes\[0\]\.component: must be rule, rulebook, thread_type or prompt/],
 		[child({ changes: [{ component: "rule", key: "", what: "w", why: "y" }] }), /changes\[0\]\.key/],
 		[child({ changes: [{ component: "rule", key: "k", what: "w" }] }), /changes\[0\]: missing "why"/],
 		[child({ scores: [score({ dataset: "x@123" })] }), /scores\[0\]\.dataset/],
