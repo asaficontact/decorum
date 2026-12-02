@@ -559,6 +559,44 @@ def test_prime_new_modes_preserve_the_requested_agent_class(tmp_path,mode,class_
     assert rp.read_json(next(job.glob("*/result.json")))["exception_info"] is None
 
 
+def test_prime_lead_mode_runs_decorum_lead_with_the_lead_and_subagent_models(tmp_path):
+    """Evolver_prompt PLAN 3: MODE=lead launches DecorumLead with both models, MAX_WORKERS caps the subagents."""
+    import shutil
+    job, env = plan(tmp_path, MIN_WORKERS=None, MAX_WORKERS="5", MAX_LIVE_WORKERS="3", MODE="lead")
+    cfg = rp.read_json(job / "config.json")
+    ag = cfg["agents"][0]
+    assert ag["import_path"] == "decorum_pier:DecorumLead"
+    assert ag["kwargs"]["max_workers"] == "5" and ag["kwargs"]["max_live_workers"] == "3"
+    assert "min_workers" not in ag["kwargs"] and "workers" not in ag["kwargs"]
+    assert cfg["decorum"]["mode"] == "lead" and cfg["decorum"]["models"]["member"] == ag["kwargs"]["worker_model"]
+    assert cfg["decorum"]["overrides"] == {"forum.team.max": 5, "forum.team.max_live": 3}
+    client = FakePrime(); run(job, env, client)
+    command = client.background[0][1]
+    assert "--mode lead " in command and "--set forum.team.max=5" in command and "--set forum.team.max_live=3" in command
+    assert rp.read_json(next(job.glob("*/result.json")))["exception_info"] is None
+    shutil.rmtree(job)
+    # with real models: the lead on AUTHORITY_MODEL, its subagents on WORKER_MODEL
+    from decorum_pier import agent
+    ag = rp.agent_config({"MODE": "lead", "AUTHORITY_MODEL": "moonshotai/kimi-k3", "WORKER_MODEL": "moonshotai/kimi-k2.7-code",
+                          "AUTHORITY_THINKING": "high", "WORKER_THINKING": "low"}, agent.VERSIONS_DIR / "v000-base", [])
+    assert ag["model_name"] == "moonshotai/kimi-k3"
+    assert (ag["kwargs"]["worker_model"], ag["kwargs"]["authority_thinking"], ag["kwargs"]["worker_thinking"]) == (
+        "moonshotai/kimi-k2.7-code", "high", "low")
+    import decorum_pier
+    adapter = decorum_pier.DecorumLead(logs_dir=tmp_path, model_name=ag["model_name"], **ag["kwargs"])
+    assert "--authority-model moonshotai/kimi-k3 --worker-model moonshotai/kimi-k2.7-code" in adapter._command()
+
+
+@pytest.mark.parametrize("changes,message", [
+    ({"MIN_WORKERS": "2"}, "MIN_WORKERS: lead mode has no minimum"),
+    ({"MIN_WORKERS": None, "RULE_MODE": "all=describe_only"}, "rule_mode: lead mode loads no rule"),
+])
+def test_prime_lead_mode_refusals(tmp_path, changes, message):
+    with pytest.raises(ValueError, match=message):
+        plan(tmp_path, MODE="lead", **changes)
+    assert not (tmp_path / "jobs/prime-test").exists()
+
+
 def test_binary_log_collector_handles_large_utf8_files_and_symlinks(tmp_path):
     import subprocess
     remote = tmp_path / "remote"

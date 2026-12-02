@@ -18,9 +18,10 @@ Settings (environment variables, the names of run_baseline.sh; decorum/evolver/c
   TASKS, N_TASKS        a TSV task list (first column) and its first N tasks, instead of DATASET
   CONCURRENCY [2]       trials at once, 1 to PRIME_MAX_CONCURRENCY
   RULE_MODE             space-separated all=enforce | all=describe_only | <rule-key>=describe_only
-  MODE [forum]          forum | single | vote | peer-review
+  MODE [forum]          forum | single | vote | peer-review | lead
   AUTHORITY_MODEL, WORKER_MODEL, AUTHORITY_THINKING, WORKER_THINKING   the manager's and the members' models
-  MIN_WORKERS, MAX_WORKERS, MAX_LIVE_WORKERS, BUDGET_USD, WORKERS, AGGREGATOR_RESERVE   as run_baseline.sh
+  MIN_WORKERS, MAX_WORKERS, MAX_LIVE_WORKERS, BUDGET_USD, WORKERS, AGGREGATOR_RESERVE   as run_baseline.sh (lead
+                        mode: MAX_WORKERS caps the subagents, and MIN_WORKERS is an error)
   JOBS_DIR [base_forum/jobs], JOB_NAME [prime-<UTC time>]   the job folder, which must not exist yet
   DRY_RUN               check everything, print the job and plan lines, exit 0; no job folder, no Prime call
   SWEPRO_DIR [base_forum/.swebench-pro]   the SWE-bench Pro task folders (v2/tasks)
@@ -82,7 +83,8 @@ CHUNK = 512 * 1024
 MAX_CONCURRENCY = 30
 MAX_CONCURRENCY_LIMIT = 256
 DEFAULT_VERSION = "v000-base"
-AGENT_CLASSES = {"forum": "DecorumForum", "single": "DecorumSingle", "vote": "DecorumVote", "peer-review": "DecorumPeerReview"}
+AGENT_CLASSES = {"forum": "DecorumForum", "single": "DecorumSingle", "vote": "DecorumVote", "peer-review": "DecorumPeerReview",
+                 "lead": "DecorumLead"}
 # The stop file (cli.md 7.5) and the wait after a trial ends before a later start checks it.
 STOP_FILE = "STOP"
 STOP_SETTLE_SEC = 10.0
@@ -247,7 +249,7 @@ def agent_config(e, version, rule_entries):
     """The agent config: the adapter class and kwargs, as run_baseline.sh passes them to Pier (--ak)."""
     mode = e.get("MODE", "forum")
     if mode not in AGENT_CLASSES:
-        raise ValueError("MODE must be forum, single, vote or peer-review")
+        raise ValueError("MODE must be forum, single, vote, peer-review or lead")
     kw = {"version": str(version),
           "worker_model": e.get("WORKER_MODEL", "moonshotai/kimi-k2.7-code"),
           "authority_thinking": e.get("AUTHORITY_THINKING", "max"),
@@ -256,6 +258,11 @@ def agent_config(e, version, rule_entries):
     keys = ["BUDGET_USD"]
     if mode == "forum":
         keys += ["MIN_WORKERS", "MAX_WORKERS"]
+    if mode == "lead":
+        # the lead may spawn up to MAX_WORKERS subagents; nothing makes it start any
+        if e.get("MIN_WORKERS"):
+            raise ValueError("MIN_WORKERS: lead mode has no minimum of subagents (MAX_WORKERS caps them)")
+        keys += ["MAX_WORKERS"]
     if mode != "single":
         keys += ["MAX_LIVE_WORKERS"]
     if mode in ("vote", "peer-review"):
@@ -299,7 +306,7 @@ def prepare(e, oracle=False):
     version_name = agent.version_name(version_dir)
     mode = e.get("MODE", "forum")
     if mode not in AGENT_CLASSES:
-        raise ValueError("MODE must be forum, single, vote or peer-review")
+        raise ValueError("MODE must be forum, single, vote, peer-review or lead")
     rule_entries = agent.parse_rule_mode(e.get("RULE_MODE") or "", mode, version_dir)
     dataset = selected_dataset(e)
     dataset_ref = None
