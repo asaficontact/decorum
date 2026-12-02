@@ -467,7 +467,8 @@ launched together need `PRIME_MAX_CONCURRENCY=160` in both. When Prime throttles
 the import backs off and retries, and the job's `result.json` counts the events as `image_throttles`. `--oracle` checks the tasks
 themselves before a paid screen: a normal job over `DATASET` / `TASK_IDS` whose trials run no agent and call no model.
 Each grades its task's reference patch (`solution/gold_patch.diff`, saved as the trial's `model.patch`) in a fresh
-verifier sandbox, with the same patch apply and grading as an agent's trial; `config.json` names the agent `oracle`
+verifier sandbox, graded as an agent's trial is; like the task's own `solve.sh`, a reference patch that `git apply`
+refuses is applied with `patch --fuzz=5 -p1` (the method is recorded as `verifier_apply.method`); `config.json` names the agent `oracle`
 and `result.json` has `"oracle": true`. Only `PRIME_API_KEY` is needed; `DRY_RUN=1` prints the plan without a Prime
 call. A task whose reference patch does not score 1 points at the pipeline or the task's environment, not at an agent.
 Image imports, the shared cache, the stop file and the abort cleanup work as in any job, so an oracle job also fills

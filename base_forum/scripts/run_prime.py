@@ -592,10 +592,15 @@ IMPORT_BACKOFF_MAX_SEC = 120.0
 
 
 def throttled(exc):
-    """Prime refusing work for now (HTTP 429, too many builds, rate limit), not a real failure."""
+    """Prime refusing work for now: HTTP 429, or a Prime API error saying too many builds, rate limit or throttled.
+    Never a local error (an OSError such as "too many open files")."""
+    from prime_sandboxes import APIError
+    if isinstance(exc, OSError):
+        return False
     text = str(exc)
-    return getattr(exc, "status_code", None) == 429 or bool(re.match(r"HTTP 429\b", text)) or \
-        bool(re.search(r"too many|rate.?limit|throttl", text, re.I))
+    if getattr(exc, "status_code", None) == 429 or re.match(r"HTTP 429\b", text):
+        return True
+    return isinstance(exc, APIError) and bool(re.search(r"too many|rate.?limit|throttl", text, re.I))
 
 
 def image_builds(e):
@@ -1000,6 +1005,16 @@ class Coordinator:
             raise RuntimeError(f"Prime image preparation failed {IMAGE_IMPORT_ATTEMPTS} times for {source}: build "
                                f"{record['build_id']} {record['status']}: {record['error_message'] or 'no message'}")
 
+    async def retrying(self, call, attempts=DELETE_ATTEMPTS):
+        """await call(), retried with backoff on a transient API failure (429, 5xx, connection)."""
+        for attempt in range(attempts):
+            try:
+                return await call()
+            except Exception as exc:
+                if not transient(exc) or attempt == attempts - 1:
+                    raise
+                await asyncio.sleep(min(MONITOR_BACKOFF_MAX_SEC, 2 ** attempt) if self.poll else 0)
+
     async def image_room(self, cache, prefix):
         """Reclaim only our unused, reproducible cache images under the cache lock. Never an image a live pin holds
         (any process, any JOBS_DIR)."""
@@ -1013,12 +1028,13 @@ class Coordinator:
         # Include live sandboxes outside this coordinator before deleting anything.
         page = 1
         while True:
-            fleet = await self.client.list(team_id=self.cfg["prime"].get("team_id"), exclude_terminated=True, per_page=100, page=page)
+            fleet = await self.retrying(lambda: self.client.list(team_id=self.cfg["prime"].get("team_id"),
+                                                                 exclude_terminated=True, per_page=100, page=page))
             protected.update(s.docker_image for s in fleet.sandboxes)
             if page * 100 >= fleet.total:
                 break
             page += 1
-        listing = await self.images.list(team_id=self.cfg["prime"].get("team_id"), limit=100)
+        listing = await self.retrying(lambda: self.images.list(team_id=self.cfg["prime"].get("team_id"), limit=100))
         rows = {r.display_ref: r for r in listing.data}
         # Pending imports consume slots too, before an artifact appears in the API.
         reserved = {v["image"] for k, v in cache.items() if k.startswith(prefix)}
@@ -1323,7 +1339,23 @@ class Coordinator:
         await self.checked(sandbox, f"cd /app && git apply --binary {excludes} {remote}")
         return {"excluded": excluded, "identical": identical, "allowlisted": allowlisted}
 
-    async def run_verifier(self, folder, state, task, tc, image, patch):
+    async def apply_gold(self, sandbox):
+        """An oracle trial's apply, as the task's own solution/solve.sh does it: `git apply --binary`, else
+        `patch --fuzz=5 -p1` (checked with --dry-run first, so a failed attempt changes nothing; git apply is
+        all-or-nothing). Returns the apply record with the method used."""
+        remote = "/tmp/decorum-model.patch"
+        r = await self.client.execute_command(sandbox, f"cd /app && git apply --binary {remote}", timeout=300, user="root")
+        if not r.exit_code:
+            return {"method": "git apply", "excluded": [], "identical": [], "allowlisted": []}
+        fuzz = f"patch --batch --forward --fuzz=5 -p1 -i {remote}"
+        p = await self.client.execute_command(sandbox, f"cd /app && {fuzz} --dry-run && {fuzz}", timeout=300, user="root")
+        if p.exit_code:
+            raise RuntimeError(f"the reference patch applies neither with git apply ({(r.stderr or '')[-600:]}) nor "
+                               f"with patch --fuzz=5 ({((p.stdout or '') + (p.stderr or ''))[-600:]})")
+        return {"method": "patch --fuzz=5", "excluded": [], "identical": [], "allowlisted": [],
+                "git_apply_error": (r.stderr or "")[-600:]}
+
+    async def run_verifier(self, folder, state, task, tc, image, patch, oracle=False):
         """The clean verifier of one patch: a fresh sandbox with the network open and no keys, the patch applied
         (apply_patch), the task's tests run; logs in <folder>/verifier, state in <folder>/prime.json. Returns the
         apply record."""
@@ -1336,7 +1368,7 @@ class Coordinator:
             # baseline in that case instead of failing git apply on an empty diff.
             applied = {"excluded": [], "identical": [], "allowlisted": []}
             if Path(patch).stat().st_size:
-                applied = await self.apply_patch(sandbox, patch)
+                applied = await (self.apply_gold(sandbox) if oracle else self.apply_patch(sandbox, patch))
             state["verifier_apply"] = applied
             save(folder / "prime.json", state)
             await self.upload_tree(sandbox, task / "tests", "/tests")
@@ -1477,7 +1509,7 @@ class Coordinator:
             async with self.grades:
                 self.check_cancel()
                 phase("verifying")
-                applied = await self.run_verifier(trial, state, task, tc, image, trial / "model.patch")
+                applied = await self.run_verifier(trial, state, task, tc, image, trial / "model.patch", oracle=oracle)
                 result["verifier_apply"] = applied
                 result["verifier"] = {k: state["jobs"]["verifier"][k] for k in ["started_at", "finished_at"]}
                 reward, counts = verified_reward(task, trial / "verifier")

@@ -2020,3 +2020,75 @@ def test_two_jobs_in_different_jobs_dirs_share_the_live_sandbox_limit(tmp_path):
     assert client.peak <= 3 and len(client.requests) == 12
     assert (Path(env["PRIME_IMAGE_CACHE"]).parent / ".prime-capacity.lock").exists()
     assert len(list(job_a.glob("*/result.json"))) == len(list(job_b.glob("*/result.json"))) == 3
+
+
+def fuzzy_gold(tmp_path):
+    """A repository and a reference patch whose first context line no longer matches: git apply refuses it,
+    patch --fuzz=5 applies it (as the task's solve.sh would)."""
+    repo = tmp_path / "repo"
+    git = git_repo(repo)
+    lines = [f"line {i}\n" for i in range(1, 11)]
+    (repo / "a.txt").write_text("".join(lines))
+    git("add", "-A"); git("commit", "-qm", "base")
+    patch = tmp_path / "gold_patch.diff"
+    patch.write_text("diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -2,7 +2,7 @@\n"
+                     " line 2\n line 3\n line 4\n-line 5\n+line five\n line 6\n line 7\n line 8\n")
+    (repo / "a.txt").write_text("".join(lines).replace("line 2\n", "line two\n"))
+    git("commit", "-qam", "drift")
+    return repo, patch
+
+
+def test_oracle_apply_falls_back_to_patch_with_fuzz_on_a_real_repository(tmp_path):
+    repo, patch = fuzzy_gold(tmp_path)
+    job, env = plan(tmp_path)
+    c = rp.Coordinator(job, LocalGit(repo, patch), None, env)
+    applied = asyncio.run(c.apply_gold("sandbox"))
+    assert applied["method"] == "patch --fuzz=5" and applied["git_apply_error"]
+    assert "line five" in (repo / "a.txt").read_text() and "line two" in (repo / "a.txt").read_text()
+    with pytest.raises(RuntimeError, match="already exists|patch failed|corrupt|Reversed"):
+        asyncio.run(c.apply_patch("sandbox", patch))  # an agent's patch keeps the strict apply
+
+
+def test_a_gold_patch_that_needs_fuzz_grades_1_in_oracle_mode(tmp_path):
+    env = oracle_env(tmp_path, n=1)
+    job = rp.create_plan(env, oracle=True)
+    client = FakePrime()
+    original = client.execute_command
+    async def strict_git(sandbox, command, **kw):
+        if command.startswith("cd /app && git apply --binary /tmp"):
+            client.commands.append(command)
+            return CommandResponse(stdout="", stderr="error: patch failed: a.txt:2\n", exit_code=1)
+        return await original(sandbox, command, **kw)
+    client.execute_command = strict_git
+    assert run(job, env, client) == 0
+    trial = visible_trials(job)[0]
+    assert any("patch --batch --forward --fuzz=5 -p1" in c for c in client.commands)
+    result = rp.read_json(trial / "result.json")
+    assert result["verifier_result"]["rewards"]["reward"] == 1 and result["verifier_apply"]["method"] == "patch --fuzz=5"
+    assert rp.read_json(trial / "prime.json")["verifier_apply"]["method"] == "patch --fuzz=5"
+
+
+def test_image_room_retries_a_throttled_listing(tmp_path, monkeypatch):
+    from prime_sandboxes import APIError
+    job, env, images, client, unused, other = eviction_setup(tmp_path, monkeypatch)
+    real_fleet, real_images, fails = client.list, images.list, {"fleet": 2, "images": 1}
+    async def fleet(**kw):
+        if fails["fleet"]:
+            fails["fleet"] -= 1
+            raise APIError("HTTP 503: unavailable")
+        return await real_fleet(**kw)
+    async def listing(**kw):
+        if fails["images"]:
+            fails["images"] -= 1
+            raise APIError("HTTP 429: slow down")
+        return await real_images(**kw)
+    client.list, images.list = fleet, listing
+    image = asyncio.run(rp.Coordinator(job, client, images, env, poll=0).image("ghcr.io/org/new:tag"))
+    assert image.endswith(":v1") and fails == {"fleet": 0, "images": 0} and len(images.deleted) == 1
+
+
+def test_throttled_is_only_a_prime_api_refusal():
+    from prime_sandboxes import APIError
+    assert rp.throttled(APIError("HTTP 429: Too Many Requests")) and rp.throttled(APIError("too many concurrent builds"))
+    assert not rp.throttled(OSError(24, "Too many open files")) and not rp.throttled(RuntimeError("too many retries"))
+    assert not rp.throttled(APIError("HTTP 500: server error"))
