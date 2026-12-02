@@ -1,37 +1,34 @@
-"""Q-E2-8: the canary and its activation gate from `summary.json` fixtures (G1.1 to G1.5); and the pure stage 2
-functions the loop calls for Q-E2-9, Q-E2-10 and Q-E2-19: early abort (G2.4, G2.5), the sentinel split and
-record (SENT-2, SENT-3), and the drift trigger (G2.6)."""
+"""Q-E2-8: the canary and its activation gate on lead trial folders (G1.1 to G1.5; the behaviour signature of
+docs/PRDs/evolver-prompt/PLAN.md 4.3); and the pure stage 2 functions the loop calls for Q-E2-9, Q-E2-10 and
+Q-E2-19: early abort (G2.4, G2.5), the sentinel split and record (SENT-2, SENT-3), and the drift trigger (G2.6)."""
 
 from __future__ import annotations
 
-import json
+import shutil
 from fractions import Fraction
+from pathlib import Path
 
 import pytest
 
-from conftest import LOOP_FIXTURES
-from e2_helpers import PLAN, att, pattern
+from e2_helpers import PLAN, REMOVAL_EXPECTED, att, pattern, summ
 from loop import gates
 from loop import select as selection
 
-VARIANTS = LOOP_FIXTURES / "summary-variants"
+LEAD_TRIAL = Path(__file__).resolve().parent / "fixtures" / "trial-lead" / "agent" / "decorum"
+
+
+def trial(spawns: int | None = 0, validity: str = "valid", rule_errors: int = 0) -> tuple[str, Path | None]:
+    """(validity, trial folder) of one canary trial: `spawns` tester spawns; an infra trial has no folder."""
+    return validity, None if validity == "infra_invalid" else summ(spawns, rule_errors=rule_errors)
+
+
 _LETTER = {"valid": None, "rule_invalid": "E", "infra_invalid": "I"}
 
 
-def variant(name: str, refuse: int | None = None) -> dict:
-    s = json.loads((VARIANTS / f"{name}.json").read_text())
-    if refuse is not None:
-        s["rules"]["task.verify"]["by_hook"]["task.close"]["refuse"] = refuse
-    return s
-
-
-def canary(summaries: dict[str, dict], passed: frozenset[str] = frozenset(), **kw) -> gates.Trials:
-    """Canary trials of t1, t2 (treatment) and p (preservation); validity comes from each summary."""
-    attempts = [att("c004", t, "canary", _LETTER[s["validity"]] or ("P" if t in passed else "F"))
-                for t, s in summaries.items()]
-    for a, s in zip(attempts, summaries.values(), strict=True):
-        a["rule_errors"] = s.get("rule_errors", 0)
-    return gates.Trials(attempts, summaries, **kw)
+def canary(specs: dict[str, tuple[str, Path | None]], passed: frozenset[str] = frozenset(), **kw) -> gates.Trials:
+    """Canary trials of t1, t2 (treatment) and p (preservation); validity and folder from each spec."""
+    attempts = [att("c004", t, "canary", _LETTER[v] or ("P" if t in passed else "F")) for t, (v, _) in specs.items()]
+    return gates.Trials(attempts, {t: folder for t, (_, folder) in specs.items()}, **kw)
 
 
 def plan(**expected) -> dict:
@@ -39,61 +36,79 @@ def plan(**expected) -> dict:
     return {**PLAN, "treatment_tasks": ["t1", "t2"], "expected": exp}
 
 
-REMOVAL = plan(min_count=None, max_count=0)
+REMOVAL = {**plan(), "expected": REMOVAL_EXPECTED}
 
 
 def test_q_e2_8_example_passes():
-    """Q-E2-8: the example of `03` section 4: counts 2 and 0 (t2 has no `task.close` entry: 0); both trials
-    failed their tasks, which does not block; the call is `--tasks t1,t2,p --attempts 1`."""
-    r = gates.canary_gate(canary({"t1": variant("task-verify-refuse-1", 2), "t2": variant("task-verify-no-hook-entry"),
-                                  "p": variant("task-verify-refuse-0")}), plan())
+    """Q-E2-8: the example of `03` section 4: counts 2 and 0 (t2's lead spawned no tester); both trials failed
+    their tasks, which does not block; the call is `--tasks t1,t2,p --attempts 1`."""
+    r = gates.canary_gate(canary({"t1": trial(2), "t2": trial(None), "p": trial(0)}), plan())
     assert (r.outcome, r.activation, r.form, r.findings) == (None, {"t1": 2, "t2": 0}, "appearance", [])
     assert gates.canary_tasks(["t1", "t2"], "p") == ["t1", "t2", "p"]
 
 
 def test_q_e2_8_no_treatment_task_at_min_count():
-    """Q-E2-8: no treatment task reaches `min_count` 3 (counts 1 and 0): `rejected:canary_no_activation`."""
-    r = gates.canary_gate(canary({"t1": variant("task-verify-refuse-1"), "t2": variant("task-verify-refuse-0"),
-                                  "p": variant("task-verify-refuse-3")}), plan(min_count=3))
+    """Q-E2-8: no treatment task reaches `min_count` 3 (counts 1 and 0): `rejected:canary_no_activation`; the
+    finding names the signature and the counts."""
+    r = gates.canary_gate(canary({"t1": trial(1), "t2": trial(0), "p": trial(3)}), plan(min_count=3))
     assert r.outcome == "rejected:canary_no_activation" and r.activation == {"t1": 1, "t2": 0}
     assert [f.id for f in r.findings] == ["G1.5"]
-    assert gates.canary_gate(canary({"t1": variant("task-verify-refuse-3"), "t2": variant("task-verify-refuse-0"),
-                                     "p": variant("task-verify-refuse-0")}), plan(min_count=3)).outcome is None
+    assert r.findings[0].message.startswith("spawns (role tester) counts t1 1, t2 0")
+    assert gates.canary_gate(canary({"t1": trial(3), "t2": trial(0), "p": trial(0)}), plan(min_count=3)).outcome is None
 
 
-@pytest.mark.parametrize("t1, t2, outcome", [
-    ("task-verify-refuse-0", "task-verify-refuse-1", None),
-    ("task-verify-refuse-1", "task-verify-refuse-3", "rejected:canary_no_activation"),
-])
+@pytest.mark.parametrize("t1, t2, outcome", [(0, 1, None), (1, 3, "rejected:canary_no_activation")])
 def test_q_e2_8_removal_form(t1, t2, outcome):
-    """Q-E2-8: a removal plan holds on a treatment task whose count is 0 and fails where the refusal still
+    """Q-E2-8: a removal plan holds on a treatment task whose count is 0 and fails where the behaviour still
     occurs on every treatment task."""
-    r = gates.canary_gate(canary({"t1": variant(t1), "t2": variant(t2), "p": variant("task-verify-refuse-0")}),
-                          REMOVAL)
+    r = gates.canary_gate(canary({"t1": trial(t1), "t2": trial(t2), "p": trial(0)}), REMOVAL)
     assert (r.outcome, r.form) == (outcome, "removal")
 
 
 def test_q_e2_8_rule_error_rejects_first_and_infra_voids():
     """Q-E2-8: a rule error rejects (`canary_rule_error`) and is checked before infra; an infra trial voids
-    (`canary_infra`) even with activation elsewhere; an infra-broken call voids."""
-    both = canary({"t1": variant("rule-error"), "t2": variant("infra-signal"), "p": variant("task-verify-refuse-1")})
+    (`canary_infra`) even with activation elsewhere; an infra-broken call voids. (Lead mode loads no rule, so a
+    rule error is the kernel's report of one; G1.3 is unchanged.)"""
+    both = canary({"t1": trial(0, "rule_invalid", 1), "t2": trial(validity="infra_invalid"), "p": trial(1)})
     r = gates.canary_gate(both, plan())
     assert r.outcome == "rejected:canary_rule_error" and [f.id for f in r.findings] == ["G1.3"]
-    infra = canary({"t1": variant("task-verify-refuse-3"), "t2": variant("infra-signal"),
-                    "p": variant("task-verify-refuse-0")})
+    infra = canary({"t1": trial(3), "t2": trial(validity="infra_invalid"), "p": trial(0)})
     assert gates.canary_gate(infra, plan()).outcome == "void:canary_infra"
-    valid = {"t1": variant("task-verify-refuse-1"), "t2": variant("task-verify-refuse-0"),
-             "p": variant("task-verify-refuse-0")}
+    valid = {"t1": trial(1), "t2": trial(0), "p": trial(0)}
     assert gates.canary_gate(canary(valid, broken=True), plan()).outcome == "void:canary_infra"
-    errors = variant("task-verify-refuse-1")
-    errors["rule_errors"] = 1   # summary rule_errors > 0 on a valid trial also rejects (G1.3)
+    errors = trial(1, rule_errors=1)  # summary rule_errors > 0 on a valid trial also rejects (G1.3)
     assert gates.canary_gate(canary({**valid, "p": errors}), plan()).outcome == "rejected:canary_rule_error"
 
 
-def test_q_e2_8_signature_of_a_trial_without_summary():
+def test_q_e2_8_signature_of_a_trial_without_summary(tmp_path):
     """A trial with no `summary.json` counts 0 and shows no signature in either form."""
     assert gates.activation(None, PLAN["expected"]) == 0
     assert not gates.signature(None, PLAN["expected"]) and not gates.signature(None, REMOVAL["expected"])
+    assert not gates.signature(tmp_path, REMOVAL["expected"])  # an empty folder: no summary.json
+
+
+def test_q_e2_8_the_lead_fixture_trial():
+    """The kernel's faux lead trial: 3 spawns (one a fork of sub-1), the lead ran `cat`; the gates count the
+    signature from its summary and sessions."""
+    assert gates.activation(LEAD_TRIAL, {"metric": "spawns", "min_count": 1}) == 3
+    assert gates.signature(LEAD_TRIAL, {"metric": "spawns", "fork": True, "min_count": 1})
+    assert gates.signature(LEAD_TRIAL, {"metric": "commands", "pattern": r"\bcat\b", "scope": "lead", "min_count": 1})
+    assert not gates.signature(LEAD_TRIAL, {"metric": "spawns", "role": "tester", "min_count": 1})
+    assert gates.describe({"metric": "commands", "pattern": "x", "min_count": 1}) == "commands /x/ (all)"
+    assert gates.describe({"metric": "spawns", "fork": False, "min_count": 1}) == "spawns (fresh)"
+
+
+def test_q_e2_8_canary_reads_the_trial_folder(tmp_path):
+    """G1.5 counts what the trial folder holds: a copy of the lead fixture with a tester spawn activates a plan
+    that the original does not."""
+    import json
+    copy = tmp_path / "t"
+    shutil.copytree(LEAD_TRIAL, copy)
+    s = json.loads((copy / "summary.json").read_text())
+    s["lead"]["subagents"][0]["role"] = "tester"
+    (copy / "summary.json").write_text(json.dumps(s))
+    r = gates.canary_gate(canary({"t1": ("valid", LEAD_TRIAL), "t2": ("valid", copy), "p": trial(0)}), plan())
+    assert r.outcome is None and r.activation == {"t1": 0, "t2": 1}
 
 
 # ------------------------------------------------------------------------------------------ G2.4, G2.5 (Q-E2-10)

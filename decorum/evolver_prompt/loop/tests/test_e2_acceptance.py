@@ -7,7 +7,7 @@ from fractions import Fraction
 
 import pytest
 
-from e2_helpers import ALWAYS, PLAN, TASKS, att, base_noise, full, inputs, sentinels, summ, trials
+from e2_helpers import ALWAYS, PLAN, REMOVAL_EXPECTED, TASKS, att, base_noise, full, inputs, sentinels, summ, trials
 from loop import gates
 from loop import select as selection
 
@@ -15,8 +15,8 @@ EX1 = {"flipt-a1", "ol-j9", "fl-1", "fl-2", "fl-3"} | set(ALWAYS) - {"vuls-c3"} 
 EX12 = {"flipt-a1", "fl-1", "fl-2", "fl-3", "qute-h8"} | set(ALWAYS) - {"gin-e5", "vuls-c3"}
 
 
-def confirm(results: dict[str, str], refusals: dict[str, int] | None = None) -> gates.Trials:
-    return trials("c004", "confirm", results, refusals)
+def confirm(results: dict[str, str], spawns: dict[str, int] | None = None) -> gates.Trials:
+    return trials("c004", "confirm", results, spawns)
 
 
 def record(pairing: gates.Pairing, mean: Fraction) -> dict:
@@ -40,7 +40,7 @@ def test_q_e2_11_parent_of_the_worked_examples():
 def test_q_e2_11_example_1_flagged_and_confirm_tasks():
     """Q-E2-11 example 1: flagged; `ol-j9` is a fix but not qualifying and is not re-run; the confirmation call
     is `--tasks flipt-a1,vuls-c3`."""
-    f = full(EX1, refusals={"flipt-a1": 2})
+    f = full(EX1, spawns={"flipt-a1": 2})
     d = gates.decide(inputs(f, confirm=confirm({"flipt-a1": "P", "vuls-c3": "P"}, {"flipt-a1": 1})))
     assert d["outcome"] == "flagged" and d["stage"] == "decide"
     assert d["full"]["total"] == 15 and d["full"]["parent_mean_on_scored"] == 13.8
@@ -53,19 +53,19 @@ def test_q_e2_11_example_1_flagged_and_confirm_tasks():
                                                              "retry_tasks": []}
 
 
-@pytest.mark.parametrize("example, confirm_results, refusals, outcome", [
+@pytest.mark.parametrize("example, confirm_results, spawns, outcome", [
     (2, {"flipt-a1": "F", "vuls-c3": "P"}, {}, "rejected:fix_not_repeated"),
     (3, {"flipt-a1": "P", "vuls-c3": "F"}, {"flipt-a1": 1}, "rejected:loss_repeated"),
     (11, {"flipt-a1": "P", "vuls-c3": "P"}, {"flipt-a1": 0}, "rejected:fix_not_repeated"),
 ])
-def test_q_e2_11_examples_2_3_11_confirmation(example, confirm_results, refusals, outcome):
+def test_q_e2_11_examples_2_3_11_confirmation(example, confirm_results, spawns, outcome):
     """Q-E2-11 examples 2, 3 and 11 (a pass without the signature does not repeat the fix)."""
-    d = gates.decide(inputs(full(EX1, refusals={"flipt-a1": 2}), confirm=confirm(confirm_results, refusals)))
+    d = gates.decide(inputs(full(EX1, spawns={"flipt-a1": 2}), confirm=confirm(confirm_results, spawns)))
     assert d["outcome"] == outcome, example
     assert d["qualifying_fixes"] == ["flipt-a1"] and d["lost"] == ["vuls-c3"]
 
 
-@pytest.mark.parametrize("example, passed, refusals, outcome, failing, total, qualifying, lost", [
+@pytest.mark.parametrize("example, passed, spawns, outcome, failing, total, qualifying, lost", [
     (4, {"flipt-a1", "fl-1"} | set(ALWAYS), {"flipt-a1": 2}, "rejected:below_parent_mean", "c1", 13,
      ["flipt-a1"], []),
     (5, {"ol-j9", "tele-k1", "fl-1", "fl-2"} | set(ALWAYS), {}, "rejected:no_qualifying_fix", "c2", 15, [], []),
@@ -73,11 +73,11 @@ def test_q_e2_11_examples_2_3_11_confirmation(example, confirm_results, refusals
     (7, {"flipt-a1", "fl-1", "fl-2", "fl-3", "qute-h8"} | set(ALWAYS) - {"vuls-c3", "ansible-d4"}, {"flipt-a1": 1},
      "rejected:too_many_losses", "c3", 14, ["flipt-a1"], ["ansible-d4", "vuls-c3"]),
 ])
-def test_q_e2_11_examples_4_to_7_no_confirmation(example, passed, refusals, outcome, failing, total, qualifying,
+def test_q_e2_11_examples_4_to_7_no_confirmation(example, passed, spawns, outcome, failing, total, qualifying,
                                                   lost):
     """Q-E2-11 examples 4 to 7: the first failing condition decides, later ones are not evaluated, and no
     confirmation call is bought (`meta.confirm.skipped`)."""
-    f = full(passed, refusals=refusals)
+    f = full(passed, spawns=spawns)
     d = gates.decide(inputs(f))
     assert d["outcome"] == outcome and d["confirm"] == {} and d["conditions"]["c4"]["pass"] is None, example
     assert d["full"]["total"] == total and d["qualifying_fixes"] == qualifying and sorted(d["lost"]) == lost
@@ -91,7 +91,7 @@ def test_q_e2_11_examples_4_to_7_no_confirmation(example, passed, refusals, outc
 def test_q_e2_11_example_8_unscored_confirmation_voids():
     """Q-E2-11 example 8: 14 >= 13.8 - 0.75 = 13.05 on 19 scored tasks; the fix's confirmation trial stays
     unscored after its one retry: `void:confirm_infra`."""
-    f = full({"flipt-a1", "fl-1", "fl-2"} | set(ALWAYS), infra={"qute-h8"}, refusals={"flipt-a1": 1})
+    f = full({"flipt-a1", "fl-1", "fl-2"} | set(ALWAYS), infra={"qute-h8"}, spawns={"flipt-a1": 1})
     first = confirm({"flipt-a1": "I"})
     assert gates.retry_tasks(first, ["flipt-a1"]) == ["flipt-a1"]
     d = gates.decide(inputs(f, confirm=first, confirm_retry=confirm({"flipt-a1": "I"})))
@@ -109,7 +109,7 @@ def test_q_e2_11_example_9_drift_rerun():
                  else "F", n=6, for_candidate="c004") for t in sorted({a["task"] for a in base_noise()})]
     assert sum(a["pass"] for a in rerun) == 11
     extra = sentinels(always={"vuls-c3": "F", "ansible-d4": "F", "al-01": "P"}) + rerun
-    d = gates.decide(inputs(full(EX1, refusals={"flipt-a1": 2}), parent_extra=extra))
+    d = gates.decide(inputs(full(EX1, spawns={"flipt-a1": 2}), parent_extra=extra))
     assert d["sentinel"]["trigger"] == "flips" and d["sentinel"]["flips"] == ["ansible-d4", "vuls-c3"]
     assert selection.score(base_noise() + extra, [a["task"] for a in rerun]) == Fraction(40, 3)
     assert d["parent"]["passes"] == 6 and d["full"]["parent_mean_on_scored"] == pytest.approx(13.3333333)
@@ -122,7 +122,7 @@ def test_q_e2_11_example_10_treatment_sentinel_pass():
     """Q-E2-11 example 10: the parent passes `flipt-a1` in its treatment sentinel, so it is flaky in the
     D-snapshot and not a fix (SENT-3)."""
     extra = sentinels(treatment={"flipt-a1": "P", "nodebb-b2": "F"})
-    d = gates.decide(inputs(full(EX1, refusals={"flipt-a1": 2}), parent_extra=extra))
+    d = gates.decide(inputs(full(EX1, spawns={"flipt-a1": 2}), parent_extra=extra))
     assert d["sentinel"]["treatment_passes"] == ["flipt-a1"] and "flipt-a1" in d["parent"]["flaky"]
     assert d["fixes"] == ["ol-j9"] and d["outcome"] == "rejected:no_qualifying_fix"
 
@@ -131,7 +131,7 @@ def test_q_e2_11_example_10_treatment_sentinel_pass():
 def test_q_e2_11_examples_12_13_late_loss(gin, outcome):
     """Q-E2-11 examples 12 and 13: the always-passed `gin-e5` is unscored in the full pass (mean 12.8 on 19
     tasks) and re-run in the confirmation call; a fail there is a late loss, making 2 losses."""
-    f = full(EX12, infra={"gin-e5"}, refusals={"flipt-a1": 1})
+    f = full(EX12, infra={"gin-e5"}, spawns={"flipt-a1": 1})
     d = gates.decide(inputs(f, confirm=confirm({"flipt-a1": "P", "vuls-c3": "P", "gin-e5": gin}, {"flipt-a1": 1})))
     assert d["full"]["total"] == 14 and d["full"]["parent_mean_on_scored"] == 12.8
     assert list(d["confirm"]) == ["flipt-a1", "vuls-c3", "gin-e5"]
@@ -151,7 +151,7 @@ def test_q_e2_11_fresh_pass_scores_not_stage2():
 
 # ------------------------------------------------------------------------------------- ACC-4: the nine combinations
 
-# Two qualifying fixes q1, q2 (result, refusals shown) set a; one stage 2 loss l sets b.
+# Two qualifying fixes q1, q2 (result, tester spawns shown) set a; one stage 2 loss l sets b.
 A_CASES = {True: {"q1": ("P", 1), "q2": ("F", 0)}, False: {"q1": ("P", 0), "q2": ("F", 0)},
            None: {"q1": ("I", 0), "q2": ("P", 0)}}
 B_CASES = {True: "P", False: "F", None: "I"}
@@ -175,15 +175,14 @@ def test_q_e2_11_acc4_truth_table(a, b):
 
 
 def test_q_e2_21_signature_decides_whether_the_fix_repeats():
-    """Q-E2-21: a fix repeats only if its confirmation trial passed with the expected signature: 0 refusals is
-    `fix_not_repeated`, 2 refusals is flagged; for a removal plan the refusal coming back is
-    `fix_not_repeated`."""
-    f = full(EX1, refusals={"flipt-a1": 2})
+    """Q-E2-21: a fix repeats only if its confirmation trial passed with the expected signature: 0 tester spawns
+    is `fix_not_repeated`, 2 are flagged; for a removal plan the spawn coming back is `fix_not_repeated`."""
+    f = full(EX1, spawns={"flipt-a1": 2})
     for n, outcome in ((0, "rejected:fix_not_repeated"), (2, "flagged")):
         d = gates.decide(inputs(f, confirm=confirm({"flipt-a1": "P", "vuls-c3": "P"}, {"flipt-a1": n})))
         assert d["outcome"] == outcome and d["confirm_signature"] == {"flipt-a1": n >= 1}
-    removal = {**PLAN, "expected": {"rule": "task.verify", "hook": "task.close", "effect": "refuse", "max_count": 0}}
-    f = full(EX1, refusals={"flipt-a1": 0})
+    removal = {**PLAN, "expected": REMOVAL_EXPECTED}
+    f = full(EX1, spawns={"flipt-a1": 0})
     back = gates.decide(inputs(f, plan=removal, confirm=confirm({"flipt-a1": "P", "vuls-c3": "P"}, {"flipt-a1": 1})))
     assert back["qualifying_fixes"] == ["flipt-a1"] and back["confirm_signature"] == {"flipt-a1": False}
     assert back["outcome"] == "rejected:fix_not_repeated"
@@ -193,7 +192,7 @@ def test_q_e2_21_confirm_tasks_retry_and_unscored():
     """Q-E2-21: the confirmation tasks are the qualifying fixes, the lost tasks and the always-passed tasks the
     full pass left unscored; an unscored trial is retried once and the retry counts; still unscored voids;
     a re-run always task that fails counts as a loss."""
-    f = full(EX12, infra={"gin-e5"}, refusals={"flipt-a1": 1})
+    f = full(EX12, infra={"gin-e5"}, spawns={"flipt-a1": 1})
     pairing = gates.pair(f, selection.classes(base_noise() + sentinels(), [], f.by_task()), PLAN)
     meta_confirm = record(pairing, Fraction(64, 5))
     assert meta_confirm == {"tasks": ["flipt-a1", "vuls-c3", "gin-e5"], "skipped": False, "retry_tasks": []}
@@ -216,7 +215,7 @@ def test_q_e2_21_broken_retry_call_maps_its_tasks_to_unscored(confirm1, outcome)
     """Q-E2-21 / G3.2, G3.3: an infra-broken retry call (`confirm-2`) maps its tasks to unscored and ACC-4
     decides on the other trials: the fix repeated with the signature and the re-run always task unscored is
     flagged; a lost task that failed again is `loss_repeated`; only a still-open answer voids."""
-    f = full(EX12, infra={"gin-e5"}, refusals={"flipt-a1": 1})
+    f = full(EX12, infra={"gin-e5"}, spawns={"flipt-a1": 1})
     first = confirm(confirm1, {"flipt-a1": 1})
     retry = trials("c004", "confirm", {t: "P" for t in gates.retry_tasks(first, list(confirm1))}, {"flipt-a1": 1},
                    broken=True)
@@ -228,7 +227,7 @@ def test_q_e2_21_broken_retry_call_maps_its_tasks_to_unscored(confirm1, outcome)
 def test_q_e2_21_broken_first_call_voids_and_missing_confirm_is_an_error():
     """G3.2: an infra-broken first confirmation call is `void:confirm_infra`; deciding without the confirmation
     trials when ACC-1 to ACC-3 hold is a usage error."""
-    f = full(EX1, refusals={"flipt-a1": 2})
+    f = full(EX1, spawns={"flipt-a1": 2})
     assert gates.decide(inputs(f, confirm=gates.Trials([], broken=True)))["outcome"] == "void:confirm_infra"
     with pytest.raises(ValueError, match="confirmation trials"):
         gates.decide(inputs(f))

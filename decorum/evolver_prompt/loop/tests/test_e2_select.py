@@ -145,7 +145,7 @@ def test_q_e2_2_example_of_section_2():
     s = select(scores, kids)
     assert (s.parent, s.reason) == ("c007", "top_stalled")
     assert s.record() == {"top": "c002", "stalled": ["c002"], "exhausted": [], "reason": "top_stalled"}
-    for c006 in ("void:infra_broken", "rejected:gate_failed"):
+    for c006 in ("void:infra_broken", "rejected:smoke_failed"):
         s = select(scores, {**kids, "c002": [("c004", "rejected:below_parent_mean"), ("c006", c006)]})
         assert (s.parent, s.reason, s.stalled) == ("c002", "top", []), c006
 
@@ -163,7 +163,7 @@ def test_q_e2_2_ties_fewest_children_then_lowest_id():
     ([("c010", "rejected:below_parent_mean"), ("c011", "flagged"), ("c012", "rejected:too_many_losses")], False),
     ([("c010", "rejected:below_parent_mean"), ("c011", "void:infra_broken"), ("c012", "rejected:loss_repeated")],
      True),
-    ([("c010", "rejected:below_parent_mean"), ("c011", "rejected:no_change"), ("c012", "rejected:gate_failed")],
+    ([("c010", "rejected:below_parent_mean"), ("c011", "rejected:no_change"), ("c012", "rejected:smoke_failed")],
      False),
     ([("c010", "rejected:check_plan_invalid"), ("c011", "rejected:canary_rule_error"),
       ("c012", "rejected:full_rule_errors")], True),
@@ -295,12 +295,14 @@ def test_q_e2_1_unscored_fresh_trial_falls_back():
 
 def test_q_e2_14_gates_and_select_touch_no_file():
     """Q-E2-14 (static part): `gates.py` and `select.py` import no clock, network, random or file-system module
-    and call no `open`."""
+    and call no `open`. On the prompt surface `gates.py` reads trial folders (a behaviour signature is counted in
+    `summary.json` and the sessions, `behaviour.py`), so it may import `pathlib`, and nothing else of the list."""
     banned = {"os", "pathlib", "io", "shutil", "tempfile", "glob", "fileinput", "time", "datetime", "random",
               "socket", "urllib", "http", "subprocess"}
     for name in ("gates.py", "select.py"):
+        banned_here = banned - {"pathlib"} if name == "gates.py" else banned
         tree = ast.parse((EVOLVER / "loop" / name).read_text())
         imported = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
         imported |= {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
-        assert not imported & banned, (name, imported & banned)
+        assert not imported & banned_here, (name, imported & banned_here)
         assert not [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "open"]
