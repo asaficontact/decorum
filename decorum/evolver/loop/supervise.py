@@ -16,6 +16,11 @@ ended (accepted, rejected or void all count). After each call it reads the run f
 - the hold `noise_health` (the base's health checks; owner decision: it does not stop the overnight run): released
   once with `--release-hold` (logged with its detail), then the run goes on.
 
+With `--then-finalists`, once the rounds end (N rounds ended, or the K-rejections stop; not after a crash limit, a
+refusal, a budget stop, a hold or another stop) it runs the run's finalists (`evolve-finalists.sh`,
+`loop/explore_finalists.py`, in its own process) and logs it (`finalists` lines); `--skip-credit-check` is passed on.
+The supervisor's exit code is then the finalists' when they fail.
+
 Flags given once (`--release-hold`, `--retest`) go to the first call only; the settings flags (`--full-attempts`,
 `--canary`, `--no-canary`) and `--skip-credit-check` go to every call; `--budget-usd X` goes to the calls while the
 cap is below X. Each event is one timestamped line in `<run>/host/explore/supervisor.log`, printed the same. One
@@ -41,6 +46,8 @@ from loop import evolve, explore
 from loop.archive import Archive
 
 EXPLORE_PY = Path(__file__).resolve().parent / "explore.py"
+FINALISTS_PY = Path(__file__).resolve().parent / "explore_finalists.py"
+FINALISTS_AFTER = ("rounds", "no_progress")  # how the supervisor ended: the finalists follow only these
 DEFAULT_STOP_AFTER_REJECTIONS = 4
 DEFAULT_MAX_RESUMES = 3
 LOG_NAME = "supervisor.log"
@@ -54,10 +61,16 @@ def run_continue(argv: list[str]) -> int:
     return subprocess.run([sys.executable, str(EXPLORE_PY), "continue", *argv]).returncode
 
 
+def run_finalists(argv: list[str]) -> int:
+    """`explore_finalists.py` (`evolve-finalists.sh`) in its own process; its exit code. Tests may replace it."""
+    return subprocess.run([sys.executable, str(FINALISTS_PY), *argv]).returncode
+
+
 class Supervisor:
     def __init__(self, run_dir: Path, rounds: int, stop_after: int, max_resumes: int, flags: argparse.Namespace):
         self.run_dir, self.rounds, self.stop_after, self.max_resumes = run_dir, rounds, stop_after, max_resumes
         self.flags = flags
+        self.ended_by: str | None = None  # "rounds", "no_progress" or None (any other stop)
         self.log_path = explore.explore_dir(run_dir) / LOG_NAME
 
     # ---------------------------------------------------------------------------------------------- reading
@@ -113,6 +126,24 @@ class Supervisor:
                     "supervisor again with --release-hold)")
         return f"look at the run ({hold['detail']}), then clear it with {cont} --release-hold \"<reason>\""
 
+    def then_finalists(self, code: int) -> int:
+        """`--then-finalists`: after the rounds ended (N rounds or the K-rejections stop), the finalists; otherwise
+        nothing (logged). Returns the supervisor's exit code: the finalists' when they fail, else `code`."""
+        if self.ended_by not in FINALISTS_AFTER:
+            self.say("finalists", f"not started: the supervisor stopped before the rounds ended (exit {code}); run "
+                                  f"evolve-finalists.sh --run {self.run_dir} when the run is done")
+            return code
+        argv = ["--run", str(self.run_dir)] + (["--skip-credit-check"] if self.flags.skip_credit_check else [])
+        self.say("finalists", "evolve-finalists.sh " + " ".join(argv))
+        fcode = run_finalists(argv)
+        result = self.run_dir / "finalists" / "finalists.md"
+        if fcode == evolve.OK:
+            self.say("finalists", f"done (exit 0); {result}")
+            return code
+        self.say("finalists", f"stopped with exit {fcode} (1 a call broke: run it again; 2 refused; 3 budget: "
+                              f"--budget-usd X); evolve-finalists.sh --run {self.run_dir} resumes it")
+        return fcode
+
     def loop(self) -> int:
         start = self.ended()
         seen = {r["id"] for r in start}
@@ -125,6 +156,7 @@ class Supervisor:
             ended = self.ended()
             if len(ended) >= target:
                 self.say("done", f"{self.rounds} round(s) ended; report {self.run_dir / 'report' / 'summary.md'}")
+                self.ended_by = "rounds"
                 return evolve.OK
             if explore.lock_held(self.run_dir):
                 self.say("stop", "another process holds the run lock (a round is running elsewhere): nothing was "
@@ -176,6 +208,7 @@ class Supervisor:
             if len(seen) < target and misses >= self.stop_after:
                 self.say("stop", f"{misses} round(s) in a row ended without an accepted child "
                                  f"(--stop-after-rejections {self.stop_after})")
+                self.ended_by = "no_progress"
                 return evolve.OK
             if code == evolve.OK and new and st["current"] is None:
                 continue
@@ -209,6 +242,10 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--skip-credit-check", action="store_true")
     p.add_argument("--release-hold", metavar="REASON", help="passed to the first call")
     p.add_argument("--retest", metavar="cNNN", help="passed to the first call")
+    p.add_argument("--then-finalists", action="store_true",
+                   help="after the rounds end (N rounds ended, or the --stop-after-rejections stop; not after a crash "
+                        "limit, a refusal, a budget stop or a hold), run the finalists (evolve-finalists.sh): the top "
+                        "3 accepted versions on VALIDATION, the winner on TEST (paid)")
     return p
 
 
@@ -240,7 +277,9 @@ def main(argv: list[str] | None = None) -> int:
             except BlockingIOError as e:
                 raise explore.ExploreError(f"{run_dir.name}: another evolve-supervise.sh is running this run") from e
             try:
-                return Supervisor(run_dir, args.rounds, args.stop_after_rejections, args.max_resumes, args).loop()
+                sup = Supervisor(run_dir, args.rounds, args.stop_after_rejections, args.max_resumes, args)
+                code = sup.loop()
+                return sup.then_finalists(code) if args.then_finalists else code
             finally:
                 fcntl.flock(handle, fcntl.LOCK_UN)
     except evolve.Exit as e:

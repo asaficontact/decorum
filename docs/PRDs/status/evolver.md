@@ -197,6 +197,26 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
   run stop or a hold (it releases `noise_health` once, logged); one supervisor per run, never beside the run lock;
   `host/explore/supervisor.log`. (6) The three scripts export `PRIME_MAX_CONCURRENCY` (default 150, a set value
   kept; run_prime caps at 30 otherwise) and print it on Prime. Tests: `test_explore_overnight.py` (15).
+- 2026-12-02: owner decision, explore runs only: the **finalists** step, `evolve-finalists.sh`
+  (`loop/explore_finalists.py`). The protocol was agreed with phase 1 and is shared with the prompt arm
+  (`handover/finalists-protocol.md`).
+  - Picks: the top 3 accepted versions by EVOLVE score (the run's own score), c000 excluded; ties go to the lower
+    id.
+  - VALIDATION (validation-20): 3 x 2 one-pass calls in one window.
+  - The winner: the best validation pass rate (passed / valid); ties go to the EVOLVE score, then the lower id.
+  - TEST (test-30): the winner once, 2 one-pass calls in one window.
+  - Both stages run with phase 1's TEST-baseline settings: the run's trial models, the run's backend and
+    `BUDGET_USD=3` in the launcher environment. That is how the baselines got `limits.usd_per_trial=3`
+    (`run_prime.py` `agent_config`). The 2880 s wall clock is run_prime's own.
+  - Outputs, all under `<run>/finalists/` and never in `candidates/`: `test_trials.csv` (phase 1's 17 columns,
+    condition `rules-evolved`, `cls`/`repo`/`language` joined from `results/baseline/test_baselines_trials.csv`),
+    `finalists.json`, `finalists.md`, and the out folders.
+  - Spend is kept in its own ledger (`finalists.json` `spend`, not `spend.json`), and `evolve.py audit` checks it
+    for explore runs.
+  - Resumable; refused while the run lock is held or a round is in progress; `--dry-run` spends nothing.
+  - `evolve-supervise.sh --then-finalists` runs the step after N rounds or the K-rejections stop, and not after a
+    crash limit, a refusal, a budget stop or a hold.
+  - Tests: `test_explore_finalists.py` (19).
 
 ## Decisions made where the docs are silent
 

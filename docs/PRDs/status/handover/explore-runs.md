@@ -326,6 +326,96 @@ round costs about (40 + 5) trials plus the proposer session (at most `--proposer
 before each round refuses a round the cap cannot cover and names the `--budget-usd` to give (pass it to the
 supervisor). `start` with `--rounds 10` instead of step 2 also runs the rounds, but stops at the first crash or hold.
 
+## Finalists: `evolve-finalists.sh`
+
+After the rounds, the run's best versions are checked on held-out tasks. The protocol, the output formats and the
+`finalists.json` fields are shared with the prompt arm: `docs/PRDs/status/handover/finalists-protocol.md`. The code is
+`decorum/evolver/loop/explore_finalists.py`.
+
+The steps:
+
+1. **Picks.** The 3 accepted (flagged) versions with the highest EVOLVE scores (the run's own score), c000 excluded.
+   Ties go to the lower candidate id (the earlier round). With none, there is no winner: that is written and the
+   step exits 0.
+2. **VALIDATION** (`decorum/evolver/splits/validation-20.json`). Each pick runs 2 passes as 2 one-pass calls, and
+   all 6 calls start together in one window (`Backend.evaluate_window`), every trial of a call at once: 120 trials.
+3. **The winner** is the pick with the best validation pass rate (passed / valid graded trials over both passes).
+   Ties go to the higher EVOLVE score, then the lower candidate id.
+4. **TEST** (`decorum/evolver/splits/test-30.json`). The winner runs once: 2 one-pass calls in one window, 60 trials.
+   The settings are those of phase 1's TEST baselines: the run's trial models (Luna low/low), the run's backend
+   (Prime), and **`BUDGET_USD=3`** in each `evaluate.sh` call's environment. The launcher turns that into the
+   trials' `limits.usd_per_trial=3` override (`run_prime.py` `agent_config`; the baselines' `config.json` shows
+   `budget_usd: "3"`, and their `summary.json` shows `rulebook_overrides`). The VALIDATION calls run with the same
+   settings. The 2880 s wall clock is `run_prime.py`'s own (the task timeout less 120 s).
+5. **Outputs** go to `<run>/finalists/`:
+   - the `evaluate.sh` out folders `validation/<cNNN>/pass-<n>/` and `test/<cNNN>/pass-<n>/`;
+   - `test_trials.csv`, with phase 1's 17 columns and condition `rules-evolved`;
+   - `finalists.json` and `finalists.md`.
+
+   Nothing enters `candidates/`, so the proposer never sees these trials.
+
+```sh
+# what it would do: the picks, their scores and the exact evaluate.sh commands; spends nothing (works while a round runs)
+/Users/tawab/Projects/decorum/decorum/evolver/evolve-finalists.sh --run /Users/tawab/Projects/decorum/decorum/evolver/runs/explore-<stamp> --dry-run
+
+# run it (paid), or resume it after a kill; once done, running it again prints the result
+/Users/tawab/Projects/decorum/decorum/evolver/evolve-finalists.sh --run /Users/tawab/Projects/decorum/decorum/evolver/runs/explore-<stamp>
+
+# overnight: the rounds, then the finalists automatically
+/Users/tawab/Projects/decorum/decorum/evolver/evolve-supervise.sh --run /Users/tawab/Projects/decorum/decorum/evolver/runs/explore-<stamp> \
+    --rounds 10 --full-attempts 2 --then-finalists
+```
+
+The flags:
+
+- `--dry-run`
+- `--skip-credit-check`: skips the credit check of the trial models, which otherwise runs before each paid stage.
+- `--parallel P`: the trials at once per call. The default is every task of the split.
+- `--budget-usd X`: the finalists' total cap (see Money).
+- `--validation-dataset PATH` and `--test-dataset PATH`: other split files.
+
+The wrapper exports `PRIME_MAX_CONCURRENCY` (default 150), because the VALIDATION window starts 120 sandboxes.
+
+Refusals and resumes:
+
+- **Refused (exit 2)** while another process holds the run lock or a round is in progress. The step holds the run
+  lock while it runs, so no round starts meanwhile.
+- **Resumable.** `finalists.json` `stage` says what is done. After a kill, a call with a `results.json` resumes with
+  `--resume`, and a finished call is read, not run again. A call that crashes gets one `--resume`; if it is still
+  broken, the step exits 1, and running it again resumes it.
+- **Picks are frozen** when the step starts.
+- **Exit codes:** 0 done or no winner, 1 a call is still broken, 2 refused, 3 budget.
+
+**`--then-finalists`** (`evolve-supervise.sh`) runs the finalists after the supervisor's rounds end:
+
+- It runs them when N rounds ended, or when the `--stop-after-rejections` stop came.
+- It does not run them after a crash limit, a refusal, a budget stop, a hold or another stop of the run (no
+  never-passed task, a `STOP` file). Then it logs `finalists: not started`; run `evolve-finalists.sh` by hand.
+- It logs `finalists` lines in `supervisor.log`. When the finalists fail, the supervisor exits with their code.
+- An already running supervisor (started before this change) cannot take the flag: run `evolve-finalists.sh` by hand
+  after it ends.
+
+**Money:**
+
+- Each call's `--max-cost-usd` is its trials x the run's assumed trial cost (`--trial-cost-usd`) x 1.5, like the
+  stage caps.
+- `--budget-usd` caps the finalists' total. The default is every planned call's cap. A stage the budget cannot
+  cover is refused with exit 3, naming the `--budget-usd` to give.
+- The spend is kept in `finalists.json` `spend`, the finalists' own ledger, never in the run's `spend.json`. The
+  run's cap and its round accounting stay as they were. `evolve.py audit` checks that ledger against the
+  finalists' `results.json` files, and the run's audit still passes.
+- Fingerprint lines go to `finalists/fingerprints.jsonl`.
+
+**Costs and time with Luna low** (phase 1's forum TEST baselines: $0.044 a trial; agent time median 5 min, p90
+12 min, at most 40 min; wall clock cap 48 min):
+
+| Stage | Trials | Cost | Time |
+|---|---|---|---|
+| VALIDATION (3 picks x 2 x 20) | 120 | about $6 | about 40 to 50 min (one window, as long as its slowest trial plus grading) |
+| TEST (2 x 30) | 60 | about $3 | about 40 to 50 min |
+
+The whole step takes about 1.5 to 2 h. The default budget is larger, because it is a cap at the assumed trial cost.
+
 ## Your working checkout
 
 You can keep working in the checkout while a run goes on. Stage 0 runs phase 1's gate (`check.sh`) on a clean copy
