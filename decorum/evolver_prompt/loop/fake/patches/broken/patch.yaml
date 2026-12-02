@@ -1,0 +1,2 @@
+# The good patch with a task.verify whose task.close handler throws (04 section 13).
+base: good

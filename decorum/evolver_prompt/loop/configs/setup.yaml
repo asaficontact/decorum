@@ -1,0 +1,47 @@
+# The setup run's configuration (`evolve.py setup-check`, parts b1 and b2, later part c; 05 section 5; 06 WE7.3,
+# WE7.6, WE8.5). 02-architecture.md section 5.1 prints its changed keys and says "keys not shown keep the values of
+# the main run's configuration"; this file is that configuration written out whole, so it can be passed to init as
+# it is: `evolve.py init --run setup --config decorum/evolver/loop/configs/setup.yaml`.
+#
+# Taken from 02 section 5.1 (the printed setup block): run, datasets, noise, stop, budget. Everything else has the
+# value of loop/config.yaml (loop/tests/test_e8_configs.py checks this). The one key-set difference from
+# loop/config.yaml is the one 02 prints: datasets names no validation or test dataset (finalists and test are refused
+# in a setup run, EA-40). budget.stage_caps_usd keeps validation_arm and test_arm (keys not shown), which a setup run
+# never uses.
+run: { slug: setup, seed: 20261201, kind: setup, tier: full }   # as printed in 02 section 5.1, also under the pilot
+datasets: { evolve: setup-3 }                   # 3 EVOLVE tasks (2 expected to fail, 1 to pass); no validation or test dataset
+# The main run's backend under P1-N1 (Prime deferred): the setup check runs on the same host and backend as the run.
+backend: local
+eval: { concurrency_full: 4, concurrency_sentinel: 1, concurrency_small: 3,
+        concurrency_total: 5,
+        retry_infra: 1, abort_after_invalid: 3, trial_margin_sec: 600,
+        fallback_trial_cost_usd: 1.50, lock_path: ~/.decorum/evaluate.lock }
+proposer: { kind: claude_code,                  # claude_code (a real CLI session, proposer.py) | fake
+            cli: codex,                         # claude | codex: the coding-agent CLI (owner decision O-6)
+            model: gpt-6.2-sol, key_env: OPENAI_API_KEY, timeout_sec: 2700, repair_timeout_sec: 900,
+            prices: { gpt-6.2-sol: { input: 4.00, output: 15.00, cache_read: 0.20, cache_write: 10.00 } },
+                                                # USD per million tokens; OpenAI's long-context standard-tier rates
+                                                # (12-hour cache write), an upper bound for every request
+            fallback_cost_usd: 10.00,           # also each session's cost cap (the live cost guard)
+            max_usd_per_min: 10.00,             # the time bound of a session whose usage cannot be read (02 EA-23)
+            isolation_level: container,         # (b2) must record isolation_level: container (05 section 5)
+            isolation_accepted: false,
+            container_image: <image>, api_host: api.openai.com }
+limits: { rule_files: 3, rulebook_keys: 5, changed_lines: 400 }
+gates: { sentinels_treatment: 2, sentinels_always: 3,
+         drift_flips: 2, drift_rate_min: 0.80, drift_rate_trials: 9,
+         stall_children: 2, stall_window_tasks: 1.0, min_attempts_for_class: 2,
+         leak_span_tokens: 8, leak_allow_tokens: [] }
+budget: { run_usd: 60,                          # hard cap of parts b1 and b2 (part c: EA-9); raise-cap is refused in a setup run
+          rounds_usd: 40,
+          stage_caps_usd: { canary: 8, full: 8, sentinel: 8, parent_rerun: 8, confirm: 8, fresh: 0, noise: 12,
+                            validation_arm: 78, test_arm: 175.5 } }   # the last two: unused in a setup run
+stop: { max_full_passes: 1, max_rounds: 1 }
+noise: { passes: 2 }                            # 2 one-pass calls, 6 trials
+finalists: { top_k: 2, validation_passes: 2 }   # unused: finalists is refused in a setup run
+test: { attempts: 3, arms: [winner, base, winner-describe, c-hand],   # unused: test is refused in a setup run
+        optional_arms: [],
+        comparison_version: c-hand }
+stats: { bootstrap_resamples: 10000, ci_level: 0.95 }
+workspace: { root: ~/decorum-evolver-work, keep: false }
+stage0: { gate_timeout_sec: 1800 }

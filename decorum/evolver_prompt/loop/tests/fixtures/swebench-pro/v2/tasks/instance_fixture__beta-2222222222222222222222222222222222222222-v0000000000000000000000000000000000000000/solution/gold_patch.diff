@@ -1,0 +1,22 @@
+diff --git a/src/beta/list.go b/src/beta/list.go
+--- a/src/beta/list.go
++++ b/src/beta/list.go
+@@ -1,6 +1,13 @@
+ header
+-old line 0
+-old line 1
+-old line 2
+-old line 3
+-old line 4
++new line 0
++new line 1
++new line 2
++new line 3
++new line 4
++new line 5
++new line 6
++new line 7
++new line 8
++new line 9
++new line 10
++new line 11

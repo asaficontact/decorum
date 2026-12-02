@@ -1,0 +1,2 @@
+{"type":"thread.started","thread_id":"019b0000-0000-7000-8000-000000000003"}
+{"type":"turn.completed","usage":{"input_tokens":1000000,"cached_input_tokens":0,"output_tokens":100000,"reasoning_output_tokens":400000,"total_tokens":1500000}}

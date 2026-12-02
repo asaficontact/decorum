@@ -1,0 +1,19 @@
+diff --git a/src/epsilon/list.go b/src/epsilon/list.go
+--- a/src/epsilon/list.go
++++ b/src/epsilon/list.go
+@@ -1,5 +1,11 @@
+ header
+-old line 0
+-old line 1
+-old line 2
+-old line 3
++new line 0
++new line 1
++new line 2
++new line 3
++new line 4
++new line 5
++new line 6
++new line 7
++new line 8
++new line 9

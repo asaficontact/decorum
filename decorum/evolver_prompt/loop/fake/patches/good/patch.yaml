@@ -1,0 +1,11 @@
+# The worked example of phase 1 07 section 6 (04 section 13, EP-37): rule task.verify and its test, turned on.
+rulebook: {task.verify: test_run}
+changes:
+  - component: rule
+    key: task.verify
+    what: "Added rule file task.verify.ts with its test: a task closes only after its owner ran a test command that succeeded while working on it."
+    why: "Members closed tasks without running the tests that cover them."
+  - component: rulebook
+    key: task.verify
+    what: "Added forum.task.verify: test_run."
+    why: "Turns the added rule on; its default (off) is a no-op."

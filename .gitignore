@@ -20,6 +20,13 @@ decorum/evolver/results/*
 !decorum/evolver/splits/.gitkeep
 !decorum/evolver/runs/.gitkeep
 !decorum/evolver/results/.gitkeep
+# The prompt Evolver clone (docs/PRDs/evolver-prompt/PLAN.md 4.1): the same three folders.
+decorum/evolver_prompt/splits/*
+decorum/evolver_prompt/runs/*
+decorum/evolver_prompt/results/*
+!decorum/evolver_prompt/splits/.gitkeep
+!decorum/evolver_prompt/runs/.gitkeep
+!decorum/evolver_prompt/results/.gitkeep
 # Python and Node caches
 __pycache__/
 .pytest_cache/
