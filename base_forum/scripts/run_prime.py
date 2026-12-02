@@ -110,7 +110,21 @@ DEFAULT_IMAGE_CACHE = Path.home() / ".cache" / "decorum" / "prime-images.json"
 # its process is gone (same host) or its heartbeat is older than PIN_STALE_SEC.
 PIN_REFRESH_SEC = 60.0
 PIN_STALE_SEC = 900.0
-IMAGE_IMPORT_ATTEMPTS = 2  # a build that ends FAILED or CANCELLED is imported once more before the trial fails
+IMAGE_IMPORT_ATTEMPTS = 2
+# Sandbox admission (the live-sandbox limit, PRIME_MAX_CONCURRENCY, shared by every coordinator of this user): each
+# coordinator's broker collects create requests for ADMIT_WINDOW_SEC, then, under the per-user capacity lock, counts the
+# live "decorum" sandboxes once (one listing call) and the unexpired reservations of every coordinator in the ledger
+# beside the image cache, and grants what is free. A reservation covers a create until its sandbox id is recorded; it
+# expires after RESERVATION_TTL_SEC unless its holder renews it, or when its process is gone. Granted creates run at
+# most PARALLEL_CREATES at once, outside the lock.
+ADMIT_WINDOW_SEC = 0.5
+RESERVATION_TTL_SEC = 120.0
+RENEW_SEC = RESERVATION_TTL_SEC / 4  # a holder renews its in-flight reservations at least this often
+# A created sandbox stays reserved until a listing shows it (a listing may lag a create), or until this grace period
+# after its id was recorded; once visible it is counted by the listing alone.
+VISIBILITY_GRACE_SEC = 60.0
+FLEET_PAGE = 100
+PARALLEL_CREATES = 32  # a build that ends FAILED or CANCELLED is imported once more before the trial fails
 TASK_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 # Binary chunks avoid corrupting UTF-8 when a stream splits a code point. Pull
@@ -782,6 +796,18 @@ class Coordinator:
         self.abort_listing = None
         self.worker_tasks = []
         self.pending_creates = set()  # sandbox creates in flight (shielded: their id is always recorded)
+        # Sandbox admission: requests waiting for a grant, reservations held and released, the broker task.
+        self.admissions = []
+        self.held = set()
+        self.releases = set()   # reservations whose create failed: dropped
+        self.recorded = {}      # reservation -> sandbox id created: kept until a listing shows the sandbox
+        self.admit_rounds = 0
+        # The admission clock (ledger expiry, wall time) and sleep, injectable for deterministic tests.
+        self.clock = time.time
+        self.sleep = asyncio.sleep
+        self.broker_task = None
+        self.admit_window = ADMIT_WINDOW_SEC if poll else 0  # poll=0: the tests' immediate mode
+        self.creates = asyncio.Semaphore(PARALLEL_CREATES)
         # How long the Prime API may stay unreachable while a trial is polled, before the trial is given up.
         self.monitor_patience = MONITOR_PATIENCE_SEC
         # PRIME_KEEP_ON_INTERRUPT=1: a trial given up that way keeps its sandboxes and no result.json, for --resume.
@@ -812,7 +838,7 @@ class Coordinator:
                 except BlockingIOError:
                     if until is not None and time.monotonic() > until:
                         raise TimeoutError(f"{path} stayed locked") from None
-                    await asyncio.sleep(self.poll or 0.01)
+                    await self.sleep(min(self.poll, 0.05) or 0.01)  # a local lock: held briefly, retried soon
             try:
                 yield
             finally:
@@ -1133,28 +1159,24 @@ class Coordinator:
                 timeout_minutes=120, secrets=secrets or {}, labels=labels,
                 team_id=self.cfg["prime"].get("team_id"), region=self.cfg["prime"].get("region"),
                 idempotency_key=hashlib.sha256(key.encode()).hexdigest())
-            while True:
-                # One lock for every coordinator of this user (any JOBS_DIR): the check counts every live sandbox
-                # labelled "decorum" on the account, so jobs launched together share PRIME_MAX_CONCURRENCY.
-                async with self.lease(self.image_cache.with_name(".prime-capacity.lock")):
-                    fleet = await self.client.list(team_id=self.cfg["prime"].get("team_id"),
-                                                   labels=["decorum"], exclude_terminated=True, per_page=100)
-                    if fleet.total < self.max_concurrency:
-                        # The billing window for the owner's cost estimate: create request to confirmed delete.
-                        requested = now()
-                        # Shielded: an abort cancelling this trial never loses the id of a sandbox being created;
-                        # the done callback records it, and the abort cleanup waits for it.
-                        create = asyncio.ensure_future(self.client.create(request))
-                        self.pending_creates.add(create)
-                        def created(task, trial=trial, state=state, role=role, requested=requested, spec=spec):
-                            self.pending_creates.discard(task)
-                            if not task.cancelled() and task.exception() is None:
-                                self.record_created(trial, state, role, task.result().id, image, requested, spec, resources)
-                        create.add_done_callback(created)
-                        sb = await asyncio.shield(create)
-                        self.record_created(trial, state, role, sb.id, image, requested, spec, resources)
-                        break
-                await asyncio.sleep(self.poll)
+            # A grant from the broker (the account-wide live-sandbox limit), then the create, in parallel with others.
+            rid = await self.admit()
+            async with self.creates:
+                # The billing window for the owner's cost estimate: create request to confirmed delete.
+                requested = now()
+                # Shielded: an abort cancelling this trial never loses the id of a sandbox being created; the done
+                # callback records it (and releases the reservation), and the abort cleanup waits for it.
+                create = asyncio.ensure_future(self.client.create(request))
+                self.pending_creates.add(create)
+                def created(task, trial=trial, state=state, role=role, requested=requested, spec=spec, rid=rid):
+                    self.pending_creates.discard(task)
+                    ok = not task.cancelled() and task.exception() is None
+                    if ok:
+                        self.record_created(trial, state, role, task.result().id, image, requested, spec, resources)
+                    self.release(rid, task.result().id if ok else None)
+                create.add_done_callback(created)
+                sb = await asyncio.shield(create)
+                self.record_created(trial, state, role, sb.id, image, requested, spec, resources)
         item = state["sandboxes"][role]
         await self.client.wait_for_creation(item["id"])
         if not item.get("ready_at"):
@@ -1162,6 +1184,160 @@ class Coordinator:
         item["last_seen_at"] = now()
         save(trial / "prime.json", state)
         return item["id"]
+
+    # ---------- sandbox admission ----------
+
+    def capacity_lock(self):
+        return self.image_cache.with_name(".prime-capacity.lock")
+
+    def ledger_file(self):
+        return self.image_cache.with_name("prime-capacity.json")
+
+    def kick(self):
+        if (self.broker_task is None or self.broker_task.done()) and not self.aborted:
+            self.broker_task = asyncio.ensure_future(self.broker())
+
+    async def admit(self):
+        """Wait for the broker to grant one sandbox create; returns the reservation id."""
+        if self.aborted:
+            raise asyncio.CancelledError()
+        grant = asyncio.get_running_loop().create_future()
+        self.admissions.append(grant)
+        self.kick()
+        return await grant
+
+    def release(self, rid, sandbox_id=None):
+        """The create a reservation covered is over. A failed create's reservation is dropped in the broker's next
+        round; a created sandbox's stays counted until a listing shows the sandbox (or VISIBILITY_GRACE_SEC)."""
+        if rid in self.held:
+            self.held.discard(rid)
+            if sandbox_id:
+                self.recorded[rid] = sandbox_id
+            else:
+                self.releases.add(rid)
+            self.kick()
+
+    async def broker(self):
+        """Admission rounds while requests wait, reservations change or creates are still in flight (renewal only:
+        a grant queued behind the create semaphore, or a create the SDK keeps retrying, must not outlive its
+        reservation's expiry); a round's failure fails the waiting requests."""
+        while self.admissions or self.releases or self.recorded or self.held:
+            if not (self.admissions or self.releases or self.recorded):
+                # only creates in flight: renew every RENEW_SEC, but wake at once for new work
+                waited, step = 0.0, self.admit_window or 0.01
+                while waited < RENEW_SEC and self.held and not (self.admissions or self.releases or self.recorded):
+                    await self.sleep(self.admit_window)
+                    waited += step
+                if not (self.held or self.admissions or self.releases or self.recorded):
+                    break
+            else:
+                await self.sleep(self.admit_window)
+            try:
+                await self.admit_round()
+            except Exception as exc:
+                for grant in self.admissions:
+                    if not grant.done():
+                        grant.set_exception(exc)
+                self.admissions = []
+            if self.admissions and not self.releases and not self.recorded:
+                # nothing free: look again soon (another coordinator's sandboxes may just have been recorded)
+                await self.sleep(max(self.admit_window, min(self.poll, 1.0)))
+
+    def live_reservations(self, ledger, clock=None):
+        """The reservations that still count: a create in flight until it expires (renewed by its holder) or its
+        process is gone; a created sandbox until VISIBILITY_GRACE_SEC after its id was recorded."""
+        clock = self.clock() if clock is None else clock
+        host = socket.gethostname()
+        def holds(v):
+            if not isinstance(v, dict):
+                return False
+            if v.get("sandbox"):
+                return clock - float(v.get("recorded_at") or 0) < VISIBILITY_GRACE_SEC
+            return float(v.get("expires") or 0) > clock and (v.get("host") != host or pid_alive(v.get("pid")))
+        return {k: v for k, v in ledger.items() if holds(v)}
+
+    async def live_fleet(self):
+        """(live count, live ids) of the "decorum" sandboxes on the account: the listing's total, and its ids."""
+        ids, page = set(), 1
+        while True:
+            fleet = await self.retrying(lambda: self.client.list(
+                team_id=self.cfg["prime"].get("team_id"), labels=["decorum"], exclude_terminated=True,
+                per_page=FLEET_PAGE, page=page))
+            rows = list(getattr(fleet, "sandboxes", None) or [])
+            ids |= {sb.id for sb in rows}
+            if len(rows) < FLEET_PAGE or len(ids) >= int(fleet.total):
+                return int(fleet.total), ids
+            page += 1
+
+    async def admit_round(self):
+        """One round, under the capacity lock: drop failed creates' reservations, mark created ones with their
+        sandbox id, renew the in-flight ones, and if requests wait, list the fleet once: a created sandbox the listing
+        shows leaves the ledger (the listing counts it now), and up to max - live - every coordinator's remaining
+        reservations are granted."""
+        self.admit_rounds += 1
+        grants = []
+        async with self.lease(self.capacity_lock(), cancellable=False):
+            clock = self.clock()
+            ledger = self.live_reservations(read_json(self.ledger_file()) or {}, clock)
+            released, self.releases = self.releases, set()
+            for rid in released:
+                ledger.pop(rid, None)
+            recorded, self.recorded = self.recorded, {}
+            for rid, sandbox_id in recorded.items():
+                if rid in ledger:
+                    ledger[rid].update(sandbox=sandbox_id, recorded_at=clock)
+            for rid in self.held:
+                if rid in ledger:
+                    ledger[rid]["expires"] = clock + RESERVATION_TTL_SEC
+            if any(not g.done() for g in self.admissions) and not self.aborted:
+                total, visible = await self.live_fleet()
+                clock = self.clock()
+                ledger = {k: v for k, v in self.live_reservations(ledger, clock).items() if v.get("sandbox") not in visible}
+                waiting = [g for g in self.admissions if not g.done()]
+                free = self.max_concurrency - total - len(ledger)
+                for grant in waiting[:max(0, free)]:
+                    rid = uuid.uuid4().hex
+                    ledger[rid] = {"pid": os.getpid(), "host": socket.gethostname(), "job": str(self.job),
+                                   "expires": clock + RESERVATION_TTL_SEC}
+                    self.held.add(rid)
+                    grants.append((grant, rid))
+            save(self.ledger_file(), ledger)
+        granted = {id(g) for g, _ in grants}
+        self.admissions = [g for g in self.admissions if not g.done() and id(g) not in granted]
+        for grant, rid in grants:
+            grant.set_result(rid)
+
+    async def drop_reservations(self, timeout=5):
+        """Remove every reservation of this coordinator from the ledger (the end of a run, an abort). Best effort:
+        a reservation left behind expires."""
+        self.held.clear()
+        self.releases.clear()
+        self.recorded.clear()
+        try:
+            async with self.lease(self.capacity_lock(), cancellable=False, timeout=timeout):
+                ledger = read_json(self.ledger_file()) or {}
+                mine = {k for k, v in ledger.items() if isinstance(v, dict) and v.get("pid") == os.getpid()
+                        and v.get("host") == socket.gethostname() and v.get("job") == str(self.job)}
+                if mine:
+                    save(self.ledger_file(), {k: v for k, v in ledger.items() if k not in mine})
+        except (OSError, TimeoutError):
+            pass
+
+    async def end_admission(self):
+        """The end of a run or a regrade: the broker stops and this coordinator's reservations leave the ledger."""
+        if self.broker_task is None:
+            return
+        self.stop_admission()
+        await asyncio.gather(self.broker_task, return_exceptions=True)
+        await self.drop_reservations()
+
+    def stop_admission(self):
+        """An abort: no further grant; waiting requests are cancelled. Creates already granted stay shielded."""
+        for grant in self.admissions:
+            grant.cancel()
+        self.admissions = []
+        if self.broker_task is not None:
+            self.broker_task.cancel()
 
     async def delete(self, trial, state, role, reason=None):
         item = state["sandboxes"].get(role)
@@ -1281,6 +1457,20 @@ class Coordinator:
             await self.client.upload_file(sandbox, PI_MODELS_FILE, str(local))
             await self.checked(sandbox, f"chmod a+r {PI_MODELS_FILE}")
         return True
+
+    async def render_prompts(self, trial, runtime_dir):
+        """agent/decorum/prompts/: each agent's exact system prompt, rebuilt on the host by render_prompts.mjs (the
+        job's .runtime kernel and version) and written only where it hashes to summary.json's system_prompt_sha256,
+        with prompts/index.json. Run in the trial's cleanup, once its sandboxes are deleted: it reads only local files
+        (the last sync of agent/decorum is done), so no sandbox bills while it runs. Capped at a minute
+        (render_prompt_files). Best effort: never raised, never fails the trial (no summary.json: left alone)."""
+        if not (trial / "agent/decorum/summary.json").exists():
+            return
+        try:
+            from decorum_pier.agent import render_prompt_files
+            await asyncio.to_thread(render_prompt_files, trial, runtime_dir / "version")
+        except Exception as exc:
+            print(f"run_prime: {trial.name}: prompts not rendered ({self.redact(str(exc), limit=200)})", file=sys.stderr)
 
     async def record_final_diff(self, trial, state, sandbox, adapter, kernel):
         """agent/final.diff and agent/final_diff.json, written in the sandbox by the adapter's own command (so the
@@ -1588,6 +1778,12 @@ class Coordinator:
                     # The abort landed during cleanup: the result is still written; the abort cleanup deletes what
                     # is left.
                     late = cancel
+                if late is None and not (aborted or self.aborted):
+                    # The sandboxes are gone (nothing bills while it runs): agent/decorum/prompts from local files.
+                    try:
+                        await self.render_prompts(trial, runtime_dir)
+                    except asyncio.CancelledError as cancel:
+                        late = cancel
                 for role, field in [("agent", "agent_execution"), ("verifier", "verifier")]:
                     timing = state["jobs"].get(role, {})
                     if timing.get("finished_at"):
@@ -1702,6 +1898,7 @@ class Coordinator:
             keeper.cancel()
             await asyncio.gather(keeper, return_exceptions=True)
             await self.unpin()
+            await self.end_admission()
         if self.aborted:
             record = await self.abort_cleanup()
             print(f"aborted by {self.aborted}: {sum(record['sandboxes'].values())} of {len(record['sandboxes'])} "
@@ -1739,6 +1936,7 @@ class Coordinator:
                 team_id=self.cfg["prime"].get("team_id"), labels=[self.job_label()], exclude_terminated=True, per_page=100))
         for task in self.worker_tasks:
             task.cancel()
+        self.stop_admission()
         keeper = getattr(self, "pin_keeper_task", None)
         if keeper is not None:  # its refresh can hold build_lock for up to 30 s; the abort cleanup must not wait on it
             keeper.cancel()
@@ -1792,6 +1990,7 @@ class Coordinator:
         record["sandboxes"] = {item["id"]: bool(item.get("deleted")) for _, st in self.started_sandboxes()
                                for item in (st.get("sandboxes") or {}).values() if item.get("id")}
         record["sandboxes"].update({x["id"]: True for x in record["strays"]})
+        await self.drop_reservations(timeout=min(1.0, self.left()))
         return record
 
     def stop_requested(self):
@@ -1947,6 +2146,7 @@ class Coordinator:
                 await asyncio.gather(monitor, keeper, return_exceptions=True)
                 if not (self.monitoring_interrupted and self.keep_on_interrupt):
                     await self.unpin()  # a kept sandbox keeps its pin until this process is gone
+                await self.end_admission()
                 heartbeat(exited=True)
 
 
@@ -1990,7 +2190,19 @@ def verified_reward(task, verifier):
     required = groups["fail_to_pass"] | groups["pass_to_pass"]
     output = json.loads((verifier / "output.json").read_text())
     tests = output["tests"]
-    if not required or not tests:
+    if not required:
+        raise RuntimeError("Verifier produced no usable test results; no solution grade assigned")
+    if not tests:
+        # The task's own grader (tests/test.sh) ran to its verdict, wrote reward 0 and printed "RESULT: FAILED" with
+        # every required test missing: the solution broke the build or the test run. That is a graded failure, as in
+        # Scale's swe_bench_pro_eval.py (resolved only if all required tests PASSED). Anything short of that verdict
+        # (no reward file, no RESULT line) is still an infrastructure fault.
+        stdout = verifier / "test-stdout.txt"
+        reward_file = verifier / "reward.txt"
+        text = stdout.read_text(errors="replace") if stdout.is_file() else ""
+        if reward_file.is_file() and reward_file.read_text().strip() in ("0", "0.0") and "RESULT: FAILED" in text:
+            return 0.0, {"f2p_total": len(groups["fail_to_pass"]), "f2p_passed": 0,
+                         "p2p_total": len(groups["pass_to_pass"]), "p2p_passed": 0, "no_test_results": True}
         raise RuntimeError("Verifier produced no usable test results; no solution grade assigned")
     passed = {t["name"] for t in tests if t["status"] == "PASSED"}
     failed = {t["name"] for t in tests if t["status"] != "PASSED"}
