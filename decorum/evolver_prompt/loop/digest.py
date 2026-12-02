@@ -30,7 +30,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import NamedTuple
 
-from loop import behaviour, dataset_file
+from loop import behaviour, dataset_file, grading
 from loop.atomic import fsync_dir, fsync_file, write_text_atomic as _write_atomic
 from loop.render_session import clip, split_lines
 
@@ -367,6 +367,11 @@ def _write_bytes(path: Path, text: str) -> None:
         fsync_file(f)
 
 
+# Not ported from the rules Evolver (PR #50): the verified system prompts (`prompts/<agent>.md`). Phase 1's
+# `render_prompts.mjs` renders and verifies forum-mode prompts only (a lead trial is `not_forum`), and the lead's
+# prompt is the frozen frame plus the version's own `playbook/lead.md`, which the proposer already has.
+
+
 class Written(NamedTuple):
     """A new attempt folder and the warnings met while writing it (for `evolve.log`)."""
 
@@ -380,9 +385,9 @@ def write_attempt(trial: Mapping, dest: Path, stage: str, n: int, *, call: Call,
 
     `dest` is the candidate folder `candidates/<cNNN>` (for a sentinel or drift re-run attempt: the parent's).
     `trial["trial_dir"]` must be absolute. Copies only `summary.json` and each agent's one session file (as
-    `session_rel(agent)`: `sessions/lead/lead.jsonl`, `sessions/sub-1/sub-1.jsonl`, ...), scrubbed (EP-43), never
-    anything of `verifier/`; writes `attempt.json`, `trial.md` and, when there are
-    sessions or the adapter's `final.diff` (`FINAL_DIFF`), `changes.md` (04 section 6.5). The folder is built
+    `session_rel(agent)`: `sessions/lead/lead.jsonl`, `sessions/sub-1/sub-1.jsonl`, ...), scrubbed (EP-43), never a
+    raw file of `verifier/`; writes `attempt.json`, `trial.md`, `tests.md` (the grading result, `grading.py`) and,
+    when there are sessions or the adapter's `final.diff` (`FINAL_DIFF`), `changes.md` (04 section 6.5). The folder is built
     as `attempt-<n>.tmp/`, every file and the folder flushed to disk, and renamed when complete (EA-10); a
     finished folder is never rewritten (EP-16). Idempotency on `attempt.json` `source` is the caller's
     (`archive.add_attempts`, EA-14). Returns the attempt folder and the warnings, which are also logged.
@@ -405,7 +410,8 @@ def write_attempt(trial: Mapping, dest: Path, stage: str, n: int, *, call: Call,
     changes = (reconstruct_changes(trace.sessions, _trial_start(trace.summary), final_diff,
                                    _fork_starts(trace.summary, trace.sessions))
                if trace.sessions or final_diff else None)
-    trial_md = _trial_md(record, trace, trial_dir, warnings, changes)
+    tests = grading.read_result(trial_dir.parents[1], lambda text: scrub_paths(text, prefixes))
+    trial_md = _trial_md(record, trace, trial_dir, warnings, changes, Extra(grading.trial_section(tests)))
     write_task_md(task, task_dir, call.dataset)
     tmp = task_dir / f"attempt-{n}.tmp"
     if tmp.exists():
@@ -418,6 +424,7 @@ def write_attempt(trial: Mapping, dest: Path, stage: str, n: int, *, call: Call,
             _write_bytes(tmp / session_rel(agent), text)
         _write_bytes(tmp / "attempt.json", _json_text(record))
         _write_bytes(tmp / "trial.md", trial_md)
+        _write_bytes(tmp / grading.TESTS_MD, grading.render_tests_md(record, tests))
         if changes is not None:
             _write_bytes(tmp / "changes.md", render_changes(record, changes))
         for agent in trace.sessions:
@@ -433,24 +440,32 @@ def write_attempt(trial: Mapping, dest: Path, stage: str, n: int, *, call: Call,
     return Written(final, warnings)
 
 
+class Extra(NamedTuple):
+    """What trial.md shows besides the trace: the `## Test result` section (`grading.trial_section`). The rules
+    Evolver's system prompts line is not ported (see the note above `Written`)."""
+
+    test_section: list[str]
+
+
 def _trial_md(record: Mapping, trace: _Trace, trial_dir: Path, warnings: list[str],
-              changes: Changes | None = None) -> str:
+              changes: Changes | None = None, extra: Extra | None = None) -> str:
     """`trial.md` of a new attempt. A trace that is missing, unreadable or does not render gets the short form, so
     one bad trace never blocks collection (EA-19); a trace of another mode is an error (EP-17)."""
     absent = [n for n, t in (("summary.json", trace.summary_text), ("sessions/", trace.sessions or None))
               if t is None and n not in trace.unreadable]
+    tail = "" if extra is None else "\n".join(["", *extra.test_section, ""])
     if trace.unreadable or absent:
         why = [f"{' and '.join(absent)} missing"] if absent else []
         why += [f"{' and '.join(trace.unreadable)} not readable"] if trace.unreadable else []
-        return render_untraced(record, f"No usable kernel output: {'; '.join(why)}")
+        return render_untraced(record, f"No usable kernel output: {'; '.join(why)}") + tail
     try:
-        return render_trial(record, None, trace.summary, trace.sessions, changes)
+        return render_trial(record, None, trace.summary, trace.sessions, changes, extra)
     except TraceSchemaError:
         raise
     except (ValueError, KeyError, TypeError, IndexError, AttributeError) as e:
         _warn(warnings, f"the trace does not render ({type(e).__name__}: {e}); trial.md has the short form: "
                         f"{trial_dir}")
-        return render_untraced(record, "The trace does not render (see summary.json and the sessions)")
+        return render_untraced(record, "The trace does not render (see summary.json and the sessions)") + tail
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -458,10 +473,10 @@ def _trial_md(record: Mapping, trace: _Trace, trial_dir: Path, warnings: list[st
 #
 # Phase 1 records no diff at trial end (its commit policy is `leave`), so the change is rebuilt from the copied session
 # files only: the agents' `edit` and `write` calls and the `git diff` outputs they printed. Nothing else of the trial
-# folder is read (04 section 10): no `verifier/`, no grading file. The diff phase 1's adapter writes at kernel end,
-# before the verifier (`<trial>/agent/final.diff`, `git diff --binary <base_sha>` of the repository, untracked files
-# included, with `final_diff.json` beside it), is used instead when present. It is optional and best effort (trials
-# before it have none): its absence is normal.
+# folder is read here (the grading logs are read by `grading.py`, for tests.md). The diff phase 1's adapter writes at
+# kernel end, before the verifier (`<trial>/agent/final.diff`, `git diff --binary <base_sha>` of the repository,
+# untracked files included, with `final_diff.json` beside it), is used instead when present. It is optional and best
+# effort (trials before it have none): its absence is normal.
 
 FINAL_DIFF = "../final.diff"  # the hook, relative to trial_dir (`<trial>/agent/decorum/`): preferred when present
 FINAL_DIFF_META = "../final_diff.json"  # written last; truncated, gitlinks and kernel (ok/failed/cancelled) are caveats
@@ -1390,11 +1405,11 @@ def _session_order(agents: Iterable[str]) -> list[str]:
 
 
 def render_trial(attempt: Mapping, forum_jsonl: str | None, summary: Mapping, sessions: Mapping[str, str],
-                 changes: Changes | None = None) -> str:
+                 changes: Changes | None = None, extra: Extra | None = None) -> str:
     """`trial.md` of a lead-mode trial from the content of `attempt.json`, the copied `summary.json` and the copied
     session files by agent name; with `changes` (written to changes.md beside it), a short `## Final change`
-    section before `## Files`. `forum_jsonl` is not read (lead mode writes no rule trace; the parameter keeps the
-    rules Evolver's signature). Sections: Signals, Delegation, Lead timeline, Subagents, End, Final change, Files.
+    section before `## Files`; with `extra`, the `## Test result` section after the status line. `forum_jsonl` is
+    not read (lead mode writes no rule trace; the parameter keeps the rules Evolver's signature). Sections: Signals, Delegation, Lead timeline, Subagents, End, Final change, Files.
     A summary of another mode raises `TraceSchemaError`. Same inputs, same bytes (EP-18)."""
     if summary.get("mode") != "lead" or not isinstance(summary.get("lead"), Mapping):
         raise TraceSchemaError("render_trial renders lead-mode traces only (summary.json mode lead with a lead member)")
@@ -1404,7 +1419,8 @@ def render_trial(attempt: Mapping, forum_jsonl: str | None, summary: Mapping, se
         start = min((it.at for s in parsed.values() for it in s.items if it.at), default=None)
     status = f"{_status_line(attempt)} · mode lead · rulebook {(summary.get('rulebook') or {}).get('name', '-')}"
     files = " · ".join(["summary.json", *(f"{session_rel(a)} ({parsed[a].lines} lines)" for a in parsed),
-                        *(["changes.md"] if changes is not None else [])])
+                        *(["changes.md"] if changes is not None else []),
+                        *([grading.TESTS_MD] if extra else [])])
     folder = f"evidence/candidates/{attempt['candidate']}/tasks/{attempt['task']}/attempt-{attempt['attempt']}"
     records = {str(s.get("name")): s for s in _subagents(summary)}
     not_done = [f"{n} ({s.get('status')})" for n, s in records.items() if s.get("status") != "done"]
@@ -1418,6 +1434,7 @@ def render_trial(attempt: Mapping, forum_jsonl: str | None, summary: Mapping, se
         sub_lines = [line for a in subs for line in (*_subagent_section(a, records.get(a), parsed[a], small), "")]
         return "\n".join([
             _heading(attempt), status + (f" · reduced: {reduced}" if reduced else ""), "",
+            *([*extra.test_section, ""] if extra else []),
             "## Signals", _lead_signals(attempt, summary, parsed), "",
             "## Delegation", *_delegation(summary, parsed), "",
             "## Lead timeline",
@@ -1917,7 +1934,7 @@ RUN_REQUIRED = ("state.json", "spend.json", "history.md")  # 07 Q-E3-1
 CANDIDATE_ENTRIES = {"version", "proposal.md", "check_plan.json", "meta.json", "decision.json", "stage0", "tasks"}
 NOT_IN_BASE = {"proposal.md", "check_plan.json", "stage0"}  # EA-4
 VERSION_ENTRIES = {"rulebook.yaml", "rules", "playbook", "team", "manifest.json"}  # V-1
-ATTEMPT_FILES = {"attempt.json", "trial.md", "summary.json", "changes.md"}  # and sessions/
+ATTEMPT_FILES = {"attempt.json", "trial.md", "summary.json", "changes.md", grading.TESTS_MD}  # and sessions/
 
 
 def check_layout(run_dir: Path) -> list[str]:

@@ -129,7 +129,7 @@ def test_q_e3_1_layout_is_exact(run):
     for folder in folders:
         names = {p.name for p in folder.iterdir()}
         assert {"attempt.json", "trial.md"} <= names <= {"attempt.json", "trial.md", "summary.json", "forum.jsonl",
-                                                          "sessions", "changes.md"}
+                                                          "sessions", "changes.md", "tests.md"}
         if "summary.json" in names:
             sessions = {p.name: p for p in (folder / "sessions").iterdir()}  # sessions/<agent>/<agent>.jsonl
             assert "lead" in sessions and all([f.name for f in d.iterdir()] == [f"{n}.jsonl"] for n, d in sessions.items())
@@ -244,7 +244,7 @@ def test_q_e3_2_attempts_through_add_attempts(tmp_path, monkeypatch):
     assert len(written) == 4
     for folder in written:
         assert {p.name for p in folder.iterdir()} <= {"attempt.json", "trial.md", "summary.json", "forum.jsonl",
-                                                      "sessions", "changes.md"}
+                                                      "sessions", "changes.md", "tests.md"}
         for path in folder.rglob("*"):
             if path.is_file():
                 text = path.read_text(errors="replace")

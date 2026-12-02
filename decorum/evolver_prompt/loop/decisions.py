@@ -20,7 +20,7 @@ from collections import Counter, defaultdict
 from fractions import Fraction
 from pathlib import Path
 
-from loop import behaviour, dataset_file, digest, gates, leak
+from loop import behaviour, dataset_file, digest, gates, grading, leak
 from loop import select as selection
 from loop.archive import Archive, read_json, write_text_atomic
 from loop.backend import read_results
@@ -262,13 +262,29 @@ class GateDecisions:
         return gates.Trials(mine, {t: (a.folder if a.traced else None) for t, a in folders.items()}, broken, stopped)
 
     def corpus(self) -> leak.Corpus:
-        """G0.7: the task text of every split the run names (EVOLVE alone in a setup run), loaded once."""
+        """G0.7: the task text of every split the run names (EVOLVE alone in a setup run), loaded once, with the
+        grading output in the evidence as it stands now (`grading_material`), read again on every call."""
         if self._corpus is None:
-            gate_cfg = self.cfg["gates"]
-            self._corpus = leak.load_corpus({k: dataset_file.resolve(self.tree, v)
-                                             for k, v in self.cfg["datasets"].items()},
-                                            span=gate_cfg["leak_span_tokens"], allow=gate_cfg["leak_allow_tokens"])
-        return self._corpus
+            self._corpus = self.task_corpus()
+        return leak.with_grading(self._corpus, self.grading_material())
+
+    def task_corpus(self) -> leak.Corpus:
+        gate_cfg = self.cfg["gates"]
+        return leak.load_corpus({k: dataset_file.resolve(self.tree, v) for k, v in self.cfg["datasets"].items()},
+                                span=gate_cfg["leak_span_tokens"], allow=gate_cfg["leak_allow_tokens"])
+
+    def grading_material(self) -> dict[str, tuple[list[str], list[str]]]:
+        """Per task, the failing test names and failure excerpt lines of every `tests.md` in the archive (all
+        candidates, all attempts): what a proposer can read in its evidence."""
+        material: dict[str, tuple[list[str], list[str]]] = {}
+        for path in sorted(self.archive.candidates_dir.glob(f"c*/tasks/*/attempt-*/{grading.TESTS_MD}")):
+            if path.is_symlink() or not path.is_file():
+                continue
+            names, lines = grading.leak_material(path.read_text(encoding="utf-8", errors="replace"))
+            task_names, task_lines = material.setdefault(path.parents[1].name, ([], []))
+            task_names += names
+            task_lines += lines
+        return material
 
     def parent_traces(self, parent: str) -> dict[str, list[tuple[str, Path]]]:
         """CP-7: the parent's own traced attempts, as (attempt label, attempt folder) per task."""
