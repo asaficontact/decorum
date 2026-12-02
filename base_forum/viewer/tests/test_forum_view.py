@@ -540,6 +540,33 @@ def test_trials_are_grouped_into_runs_with_benchmark_status_and_counts(
     assert done["cost_usd"] == 1.0 and done["name"] is None
 
 
+def test_a_lead_mode_job_is_listed_and_its_trials_open(jobs: Path) -> None:
+    """Evolver_prompt PLAN 3: a DecorumLead job (sessions lead, sub-1, ...; summary mode lead) lists and opens
+    without error. The viewer has no lead label yet (its mode reads as forum); only tolerance is pinned here."""
+    job = "deepswe-lead-v000-base-1"
+    make_job(jobs, job, "/x/.deep-swe/tasks", ["a-one", "a-two"], agent="decorum_pier:DecorumLead")
+    live = make_trial(jobs, job, "a-one", agent="decorum_pier:DecorumLead")
+    dec = live / "agent" / "decorum"
+    (dec / "sessions" / "authority").rmdir()
+    now = time.time()
+    for name in ("lead", "sub-1"):
+        append(dec / "sessions" / name / "s.jsonl", {"type": "session", "timestamp": iso(now)},
+               assistant(now, ("c1", "bash", {"command": "ls"})), result(now, "c1", "ok"))
+    append(dec / "forum.jsonl", {"seq": 1, "at": iso(now), "kind": "note", "agent": "runtime", "text": "x"})
+    done = make_trial(jobs, job, "a-two", agent="decorum_pier:DecorumLead")
+    finish(done, 1.0)
+    (done / "agent" / "decorum" / "summary.json").write_text(json.dumps(
+        {"cost_usd": 0.5, "duration_sec": 30, "mode": "lead",
+         "lead": {"max_subagents": 6, "max_live": 4, "spawns": 1, "messages": 0, "subagents": []}}))
+    store = fv.Store([jobs])
+    [run] = store.runs()
+    assert (run["job"], run["status"], run["counts"]["running"], run["counts"]["passed"]) == (job, "running", 1, 1)
+    names = [a["name"] for a in store.detail(job, live.name, 0)["agents"]]
+    assert "lead" in names and "sub-1" in names
+    assert store.detail(job, done.name, 0) is not None
+    assert store.teams(job) is not None and store.insights(None) is not None
+
+
 def test_a_crashed_run_is_stopped_not_running_forever(jobs: Path) -> None:
     job = make_job(jobs, "j", "/x/deep-swe/tasks", ["a-one", "a-two"])
     finish(make_trial(jobs, "j", "a-one"), 1.0)
