@@ -41,6 +41,9 @@ from loop import dataset_file, hashes, paths
 EVOLVER = paths.OWN  # this clone's folder (runs, results); phase 1's shared files are paths.SHARED
 TREE = paths.TREE
 FIXTURES = paths.contracts(TREE) / "fixtures"
+# The lead-mode fixture replay: the kernel's faux lead trial (PLAN.md 2.6), a lead trace (`summary.json` `lead`, the
+# sessions of the lead and its subagents) the loop can read, where the contract fixtures hold forum trials only.
+LEAD_FIXTURE = EVOLVER / "loop" / "tests" / "fixtures" / "trial-lead"
 HOOKS = tuple(json.loads((paths.contracts(TREE) / "hook-effects.json").read_text())["hooks"])
 
 USAGE = ("usage: evaluate.sh <version> <dataset> [--attempts n] [--tasks id,id,...|@file] "
@@ -836,14 +839,18 @@ def apply_activation(summary: dict, activation: list) -> None:
 def write_faux_trial(job_dir: Path, task: str, spec: FauxSpec, call: Call, log: Log | None = None) -> Path:
     """Write the trial of `task` into the job folder (cli.md 6.1); the folder appears whole.
 
-    The folder is a copy of a fixture trial (`trial-rule-error/` for a `"rule_error"` entry). With the kernel's
+    The folder is a copy of a fixture trial (`trial-rule-error/` for a `"rule_error"` entry; under `--mode lead` the
+    lead fixture `LEAD_FIXTURE`, whose summary keeps its `lead` record and gets the call's models). With the kernel's
     scripted trial (`call.faux_trial == "kernel"`) a valid entry's `agent/decorum/` is instead the trace of the
     kernel's `--faux smoke` trial of the version, so the version's rules really run; a `"rule_error"` entry stays the
     fixture's rule error and an infra entry has no summary either way (cli.md 6.2: rewards-file semantics unchanged).
     """
     name = f"{task[:32]}__{secrets.token_hex(4)[:7]}"
     tmp = job_dir / f".{name}.tmp"
-    shutil.copytree(FIXTURES / ("trial-rule-error" if spec.kind == "rule_error" else "trial-decisions"), tmp)
+    if call.mode == "lead" and spec.kind != "rule_error":
+        shutil.copytree(LEAD_FIXTURE, tmp)
+    else:
+        shutil.copytree(FIXTURES / ("trial-rule-error" if spec.kind == "rule_error" else "trial-decisions"), tmp)
     scripted = call.faux_trial == "kernel" and spec.kind == "valid"
     if scripted:
         shutil.rmtree(tmp / "agent" / "decorum")
@@ -880,6 +887,11 @@ def write_faux_trial(job_dir: Path, task: str, spec: FauxSpec, call: Call, log: 
             summary["kernel"]["sha256"] = call.kernel_sha256
             summary.update(mode=call.mode, rule_mode=call.rule_mode, rule_modes=call.rule_modes, cost_usd=spec.cost_usd)
             apply_activation(summary, spec.activation)
+        elif call.mode == "lead" and isinstance(summary.get("lead"), dict):  # the lead fixture: a lead trace
+            summary["cost_usd"] = spec.cost_usd
+            summary["models"] = {"authority": call.models["manager"], "worker": call.models["member"],
+                                 "authority_thinking": call.thinking["manager"],
+                                 "worker_thinking": call.thinking["member"]}
         else:
             summary = comparison_summary(summary, call, spec.cost_usd)
         if summary is not None:

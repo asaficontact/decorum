@@ -148,6 +148,8 @@ def make_tree(root: Path, *, faux: bool = False, kernel: bool = False) -> Path:
             shutil.copy2(EVOLVER / f, own / f)
         for f in ("__init__.py", "hashes.py", "dataset_file.py", "paths.py", "behaviour.py"):
             shutil.copy2(EVOLVER / "loop" / f, own / "loop" / f)
+        # the lead-mode fixture replay of the faux backend (collect.py LEAD_FIXTURE)
+        shutil.copytree(LOOP_FIXTURES / "trial-lead", own / "loop" / "tests" / "fixtures" / "trial-lead")
     else:
         (evolver / "contracts").mkdir()
         (evolver / "contracts" / "cli.md").write_text("# CLI contracts (stand-in of the loop tests)\n")
