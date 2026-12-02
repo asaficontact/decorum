@@ -1,0 +1,17 @@
+{
+	"max_subagents": 6,
+	"max_live": 4,
+	"roles": [
+		{
+			"name": "implementer",
+			"when_to_use": "A requirement needs code written or changed.",
+			"tools": "inherit"
+		},
+		{
+			"name": "reviewer",
+			"when_to_use": "A finished change should be read by someone who did not write it.",
+			"tools": "no_edit"
+		}
+	],
+	"playbook": "# How to lead this task\n\nYou own the result."
+}
