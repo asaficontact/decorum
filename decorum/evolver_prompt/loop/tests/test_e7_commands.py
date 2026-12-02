@@ -1,6 +1,8 @@
-"""WE7.1 without the real scripts: how `backend.ScriptCommands` runs `check.sh` and `new_version.sh` (02 sections 6.1,
-6.2; `contracts/cli.md` sections 2, 3) and that every real backend uses it while only `backend: fake` keeps the fakes.
-The scripts here are small stand-ins written by the test; the real ones are exercised in `test_e7_real_gate.py`."""
+"""WE7.1 without the real kernel: how `backend.ScriptCommands` runs stage 0's faux lead smoke (the prompt Evolver
+runs no check.sh; docs/PRDs/evolver-prompt/PLAN.md 4.2) and phase 1's `new_version.sh` (02 section 6.1;
+`contracts/cli.md` section 2), and that every real backend uses it while only `backend: fake` keeps the fakes. The
+node binary and the scripts here are small stand-ins written by the test; the real kernel's faux lead smoke is
+exercised in `test_e7_real_gate.py`."""
 
 from __future__ import annotations
 
@@ -12,74 +14,102 @@ from loop import evolve
 from loop.backend import EvaluateShBackend, ScriptCommands
 from loop.fake.backend import FakeBackend, FakeCommands
 
-RECORD = {"step": "manifest", "status": "pass", "code": None, "message": None, "file": None, "line": None,
-          "key": None, "seconds": 0}
 
-
-def _tree(root: Path, check_body: str, new_version_body: str = "exit 0\n") -> Path:
-    """A tree whose `check.sh` and `new_version.sh` are shell stand-ins (`$@` logged to `<root>/argv-<name>`)."""
+def _tree(root: Path, new_version_body: str = "exit 0\n") -> Path:
+    """A tree with a `new_version.sh` shell stand-in (`$@` logged to `<root>/argv-new_version.sh`) and kernel
+    packages."""
     evolver = root / "tree" / "decorum" / "evolver"
     evolver.mkdir(parents=True)
     (root / "tree" / "decorum" / "versions").mkdir()
     (root / "tree" / "decorum" / "kernel" / "node_modules").mkdir(parents=True)
-    for name, body in (("check.sh", check_body), ("new_version.sh", new_version_body)):
-        script = evolver / name
-        script.write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "$PWD" "$TMPDIR" "$DECORUM_NODE_MODULES" "$@" '
-                          f'> "{root}/argv-{name}"\n{body}')
-        script.chmod(0o755)
+    script = evolver / "new_version.sh"
+    script.write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "$PWD" "$TMPDIR" "$DECORUM_NODE_MODULES" "$@" '
+                      f'> "{root}/argv-new_version.sh"\n{new_version_body}')
+    script.chmod(0o755)
     return root / "tree"
 
 
-def _write_result(records: list[dict]) -> str:
-    return (f"out=''; while [ $# -gt 0 ]; do [ \"$1\" = --out ] && out=\"$2\"; shift; done\n"
-            f"printf '%s' '{json.dumps(records)}' > \"$out/check-result.json\"\n")
+def _node(root: Path, summary: dict | None, exit_code: int = 0, body: str = "") -> str:
+    """A stand-in node: logs its cwd, environment and arguments, then writes `summary` to `<--out>/summary.json`."""
+    script = root / "fake-node"
+    text = json.dumps(summary) if summary is not None else ""
+    script.write_text(
+        "#!/usr/bin/env bash\n"
+        f'printf "%s\\n" "$PWD" "$TMPDIR" "$DECORUM_NODE_MODULES" "$GIT_CONFIG_GLOBAL" "$PI_TELEMETRY" "$@" '
+        f'> "{root}/argv-node"\n'
+        'out=""; repo=""; while [ $# -gt 0 ]; do case "$1" in --out) out="$2";; --repo) repo="$2";; esac; shift; done\n'
+        f'git -C "$repo" log --oneline > "{root}/repo-log" 2>&1\n'
+        f'{body}mkdir -p "$out"\n'
+        + (f"printf '%s' '{text}' > \"$out/summary.json\"\n" if summary is not None else "")
+        + f"echo smoke-ran\nexit {exit_code}\n")
+    script.chmod(0o755)
+    return str(script)
 
 
-def test_host_check_command_environment_records_and_log(tmp_path):
-    tree = _tree(tmp_path, _write_result([RECORD, {**RECORD, "step": "type_check", "status": "fail",
-                                                   "code": "type_error"}]) + "echo FAIL type_check\nexit 1\n")
+VALID = {"mode": "lead", "valid": True, "validity": "valid", "infra_reason": None, "lead": {"spawns": 3}}
+
+
+def test_smoke_command_environment_records_and_log(tmp_path):
+    """The smoke runs `node <tree>/decorum/kernel/src/main.ts run --version-dir <child> ... --mode lead --faux smoke`
+    in the tree, on a scratch git repository (one commit) with a private git configuration; a valid summary is exit
+    0 with one `lead_smoke` record, also written to `check-result.json`; the scratch folder is removed."""
+    tree = _tree(tmp_path)
     host_try = tmp_path / "run" / "host" / "c001" / "stage0" / "try-1"
     (host_try / "v001-r1").mkdir(parents=True)
-    result = ScriptCommands(tree).check(host_try / "v001-r1", host_try, {"TMPDIR": str(host_try / "tmp")})
-    assert (result.exit_code, result.timed_out) == (1, False)
-    assert [r["step"] for r in result.records] == ["manifest", "type_check"]
-    cwd, tmpdir, packages, *argv = (tmp_path / "argv-check.sh").read_text().splitlines()
-    assert argv == [str(host_try / "v001-r1"), "--out", str(host_try)]  # no --real-smoke, no --workspace
-    assert Path(cwd).resolve() == tree.resolve() and tmpdir == str(host_try / "tmp")
+    commands = ScriptCommands(tree, node=_node(tmp_path, VALID))
+    result = commands.check(host_try / "v001-r1", host_try, {"TMPDIR": str(host_try / "tmp")})
+    assert (result.exit_code, result.timed_out) == (0, False)
+    assert [(r["step"], r["status"]) for r in result.records] == [("lead_smoke", "pass")]
+    assert "3 spawns" in result.records[0]["message"]
+    assert json.loads((host_try / "check-result.json").read_text()) == result.records
+    cwd, tmpdir, packages, gitconfig, telemetry, *argv = (tmp_path / "argv-node").read_text().splitlines()
+    assert argv[:4] == [str(tree.resolve() / "decorum" / "kernel" / "src" / "main.ts"), "run", "--version-dir",
+                        str((host_try / "v001-r1").resolve())]
+    assert argv[-4:] == ["--mode", "lead", "--faux", "smoke"] and "--instruction" in argv
+    assert argv[argv.index("--out") + 1] == str(host_try / "trial")
+    assert Path(cwd).resolve() == tree.resolve() and tmpdir == str(host_try / "tmp") and telemetry == "0"
     assert packages == str(tree.resolve() / "decorum" / "kernel" / "node_modules")
-    assert "FAIL type_check" in (host_try / "stdout.log").read_text()
+    assert gitconfig.startswith(str(host_try / "smoke-scratch"))
+    assert len((tmp_path / "repo-log").read_text().splitlines()) == 1  # a scratch repository with one commit
+    assert not (host_try / "smoke-scratch").exists() and (host_try / "trial" / "summary.json").is_file()
+    assert "smoke-ran" in (host_try / "stdout.log").read_text()
 
 
-def test_workspace_check_runs_the_exported_copys_script_from_the_workspace_root(tmp_path):
-    main = _tree(tmp_path / "main", _write_result([RECORD]))
-    ws_repo = _tree(tmp_path / "ws", _write_result([RECORD]))  # <ws>/tree stands for <ws>/repo
-    child = ws_repo / "decorum" / "versions" / "v001-r1"
-    child.mkdir()
-    out = tmp_path / "ws" / "out" / "check"
-    result = ScriptCommands(main).check(child, out, {"TMPDIR": str(tmp_path / "ws" / "tmp")}, workspace=True)
-    assert result.exit_code == 0 and result.records == [RECORD]
-    assert not (tmp_path / "main" / "argv-check.sh").exists()  # the workspace's own check.sh ran
-    cwd, _, packages, *argv = (tmp_path / "ws" / "argv-check.sh").read_text().splitlines()
-    assert argv == [str(child.resolve()), "--out", str(out.resolve()), "--workspace"]
-    assert Path(cwd).resolve() == (tmp_path / "ws").resolve()
-    assert packages == str(main.resolve() / "decorum" / "kernel" / "node_modules")  # the workspace has none
-
-
-def test_a_pass_without_a_readable_check_result_is_exit_2_and_a_timeout_is_timed_out(tmp_path):
-    tree = _tree(tmp_path, "exit 0\n")
+def test_a_failed_or_invalid_smoke_is_exit_1_and_a_timeout_is_timed_out(tmp_path):
+    """A kernel exit other than 0, or an invalid or missing summary, is exit 1 with one failed record; a smoke past
+    `gate_timeout_sec` is timed out with no records."""
+    tree = _tree(tmp_path)
     out = tmp_path / "out"
     (out / "v").mkdir(parents=True)
-    result = ScriptCommands(tree).check(out / "v", out, {})
-    assert (result.exit_code, result.records) == (2, [])  # cli.md 3.2 broken: run once more, then the run stops
-    assert "without a readable check-result.json" in (out / "stdout.log").read_text()
-    (tree / "decorum" / "evolver" / "check.sh").write_text("#!/usr/bin/env bash\nexec sleep 30\n")
-    slow = ScriptCommands(tree, gate_timeout_sec=0.5, term_grace_sec=1).check(out / "v", out, {})
+    crashed = ScriptCommands(tree, node=_node(tmp_path, VALID, exit_code=2)).check(out / "v", out, {})
+    assert crashed.exit_code == 1 and crashed.records[0]["code"] == "kernel_exit"
+    assert "the kernel exited 2" in crashed.records[0]["message"]
+    invalid = {**VALID, "valid": False, "validity": "infra_invalid", "infra_reason": "kernel_crash"}
+    bad = ScriptCommands(tree, node=_node(tmp_path, invalid)).check(out / "v", out, {})
+    assert bad.exit_code == 1 and bad.records[0]["code"] == "invalid_trial" and "kernel_crash" in \
+        bad.records[0]["message"]
+    missing = ScriptCommands(tree, node=_node(tmp_path, None)).check(out / "v", out, {})
+    assert missing.exit_code == 1 and "no readable summary.json" in missing.records[0]["message"]
+    slow = ScriptCommands(tree, node=_node(tmp_path, VALID, body="exec sleep 30\n"), gate_timeout_sec=0.5,
+                          term_grace_sec=1).check(out / "v", out, {})
     assert (slow.exit_code, slow.timed_out, slow.records) == (None, True, [])
 
 
+def test_the_workspace_flag_changes_nothing_and_check_sh_is_never_run(tmp_path):
+    """`workspace=True` (kept for the interface) runs the same smoke; phase 1's check.sh is not run at all."""
+    tree = _tree(tmp_path)
+    check_sh = tree / "decorum" / "evolver" / "check.sh"
+    check_sh.write_text(f'#!/usr/bin/env bash\ntouch "{tmp_path}/check-ran"\nexit 0\n')
+    check_sh.chmod(0o755)
+    out = tmp_path / "out"
+    (out / "v").mkdir(parents=True)
+    result = ScriptCommands(tree, node=_node(tmp_path, VALID)).check(out / "v", out, {}, workspace=True)
+    assert result.exit_code == 0 and not (tmp_path / "check-ran").exists()
+
+
 def test_new_version_uses_the_script_of_the_tree_dest_belongs_to(tmp_path):
-    main = _tree(tmp_path / "main", "exit 0\n", "exit 0\n")
-    ws_repo = _tree(tmp_path / "ws", "exit 0\n", "echo made\nexit 2\n")
+    main = _tree(tmp_path / "main", "exit 0\n")
+    ws_repo = _tree(tmp_path / "ws", "echo made\nexit 2\n")
     commands = ScriptCommands(main, log_dir=tmp_path / "logs")
     dest = ws_repo / "decorum" / "versions"
     assert commands.new_version("v000-base", "v001-r1", dest, ws_repo) == 2

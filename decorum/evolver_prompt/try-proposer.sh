@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # try-proposer.sh: replay phase 1's base-1 hard-20 trials into ONE Evolver proposer round, through the Evolver's own
-# code (collect.py, digest.py, workspace.py, proposer.run, phase 1's new_version.sh and check.sh); see loop/replay.py.
+# code (collect.py, digest.py, workspace.py, proposer.run, phase 1's new_version.sh); see loop/replay.py.
+#
+# REFUSED in the prompt Evolver (exit 2): phase 1's trials are forum trials and this Evolver's base runs in lead mode.
+# For a free end-to-end proof: decorum/evolver_prompt/evolve-start.sh --backend fake --proposer fake.
 #
 #   decorum/evolver_prompt/try-proposer.sh [--proposer fake|stub-container|claude|codex] [--config f] [--max-cost-usd 10]
 #                                   [--timeout-sec 900] [--model id] [--key-env NAME] [--image decorum-proposer-prompt:latest]
@@ -16,7 +19,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 TREE="$(cd "$HERE/../.." && pwd -P)"
 
-# node >= 22.18 (check.sh, main.ts): DECORUM_NODE, else PATH, else the newest nvm node that qualifies.
+# node >= 22.18 (main.ts): DECORUM_NODE, else PATH, else the newest nvm node that qualifies.
 node_ok() { node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=18)?0:1)' 2>/dev/null; }
 [ -n "${DECORUM_NODE:-}" ] && PATH="$(dirname "$DECORUM_NODE"):$PATH"
 if ! node_ok; then

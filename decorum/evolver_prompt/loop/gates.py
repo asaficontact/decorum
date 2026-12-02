@@ -1,9 +1,16 @@
-"""Stage 0 to stage 3: the gates and the acceptance rule (`03` sections 3 to 7; `02` section 3).
+"""Stage 0 to stage 3: the gates and the acceptance rule (`03` sections 3 to 7; `02` section 3), on the prompt
+surface (docs/PRDs/evolver-prompt/PLAN.md sections 4.2, 4.3).
 
-Pure: no clock, no network, no random source, no file access, no backend call. Version folders come in as
-in-memory file maps (`version_dir.read_version`). Attempts are `attempt.json` contents (`02` section 5.6) and
-summaries are `summary.json` contents (TR-5), as plain dicts. Classes and scores come from `select.py`; exact
-fractions throughout.
+The prompt Evolver changes one file of a version, the lead's system prompt `playbook/lead.md` (and `manifest.json`).
+Stage 0 checks that change without phase 1's `check.sh`: the prompt check (G0.5 size, G0.6 the file itself and the
+manifest's change entry) and, when the host ran one, a free faux lead smoke of the child (`GateRun`, G0.6). A check
+plan's `expected` is a behaviour signature (`loop/behaviour.py`): the gates count it in a trial folder (the folder
+holding `summary.json` and `sessions/`).
+
+No clock, no network, no random source, no backend call. Version folders come in as in-memory file maps
+(`version_dir.read_version`). Attempts are `attempt.json` contents (`02` section 5.6) as plain dicts; trials are
+trial folders (`Path`, or None for a trial with none), which `behaviour.py` reads. Classes and scores come from
+`select.py`; exact fractions throughout.
 """
 
 from __future__ import annotations
@@ -13,28 +20,27 @@ import json
 import re
 from dataclasses import dataclass, field
 from fractions import Fraction
+from pathlib import Path
 from typing import Iterable, Mapping, NamedTuple, Sequence
 
-import yaml
-
-from loop import leak
+from loop import behaviour, leak
 from loop import select as selection
 
 Attempt = Mapping[str, object]
-Summary = Mapping[str, object]
+Trial = Path  # a trial folder: summary.json and sessions/ (a trial's agent/decorum/, or an attempt folder)
 Files = Mapping[str, bytes]  # path relative to the version folder -> bytes
 
 APPEARANCE, REMOVAL = "appearance", "removal"
-APPEARANCE_EFFECTS = ("refuse", "defer", "notify", "route")
-REMOVAL_EFFECTS = ("refuse", "defer")
 PLAN_KEYS = {"treatment_tasks", "expected", "rationale", "expected_effect"}
 PROPOSAL_HEADINGS = ("Evidence", "Diagnosis", "Change", "Expected effect", "Risk controls",
                      "Generic justification")
 TEXT_MAX_CHARS = 2000
-RULEBOOK = "rulebook.yaml"
-_RULE_FILE = re.compile(r"rules/[^/]+\.ts")  # a rule file or its test, directly inside rules/
-_ALLOWED_IN_CHILD = re.compile(r"rulebook\.yaml|manifest\.json|rules/[^/]+\.ts")
-_MISSING = object()  # an absent value: a key not in a mapping, or a plan that is absent or does not parse
+PROMPT = "playbook/lead.md"
+MANIFEST = "manifest.json"
+PROMPT_COMPONENT = "prompt"
+TEMPLATE_SYNTAX = ("{{", "{%", "{#")  # the frame is a Jinja template; lead.md is appended verbatim and never rendered
+_ALLOWED_IN_CHILD = re.compile(r"playbook/lead\.md|manifest\.json")
+_MISSING = object()  # an absent value: a plan that is absent or does not parse
 
 
 # ---------------------------------------------------------------------------------------------------- findings
@@ -66,48 +72,69 @@ def first_in_g0_order(findings: Iterable[Finding]) -> list[Finding]:
     return sorted(findings, key=lambda f: selection.STAGE0_CODES.index(f.code))
 
 
-# ------------------------------------------------------------------------------------ summary counts (section 3)
+# ---------------------------------------------------------------------------- behaviour counts (section 3; 4.3)
 
 
 def form(expected: Mapping) -> str:
-    """The plan's form, told apart by the count key `expected` carries (P2)."""
-    return APPEARANCE if "min_count" in expected else REMOVAL
+    """The plan's form, told apart by the count key `expected` carries (P2): `behaviour.form`."""
+    return behaviour.form(expected)
 
 
-def activation(summary: Summary | None, expected: Mapping) -> int:
-    """count(summary, expected): `rules[rule].by_hook[hook][effect]`, a missing key (or summary) being 0."""
-    node: object = summary or {}
-    for key in ("rules", expected["rule"], "by_hook", expected["hook"], expected["effect"]):
-        node = node.get(key, {}) if isinstance(node, Mapping) else {}
-    return node if isinstance(node, int) else 0
+def _summary(trial: Trial | None) -> dict | None:
+    """A trial folder's `summary.json` as a mapping, or None when there is none that parses."""
+    if trial is None:
+        return None
+    try:
+        data = json.loads((Path(trial) / "summary.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
 
 
-def signature(summary: Summary | None, expected: Mapping) -> bool:
-    """The expected decision signature: count >= min_count (appearance) or count <= max_count, 0 (removal).
+def activation(trial: Trial | None, expected: Mapping) -> int:
+    """count(trial, expected): the behaviour signature's count in one trial folder (`behaviour.count`); 0 for a
+    missing trial."""
+    return behaviour.count(None if trial is None else Path(trial), expected)
+
+
+def signature(trial: Trial | None, expected: Mapping) -> bool:
+    """The expected behaviour signature: count >= min_count (appearance) or count 0 (removal), `behaviour.holds`.
     A trial with no `summary.json` shows no signature in either form."""
-    if summary is None:
+    if _summary(trial) is None:
         return False
-    n = activation(summary, expected)
-    return n >= expected["min_count"] if form(expected) == APPEARANCE else n <= expected["max_count"]
+    return behaviour.holds(Path(trial), expected)
+
+
+def describe(expected: Mapping) -> str:
+    """A behaviour signature in a sentence: `spawns (role tester, fresh)`, `commands /\\bpytest\\b/ (subagents)`."""
+    if expected.get("metric") == "spawns":
+        parts = [f"role {expected['role']}"] if "role" in expected else []
+        if "fork" in expected:
+            parts.append("forks" if expected["fork"] else "fresh")
+        return "spawns" + (f" ({', '.join(parts)})" if parts else "")
+    return f"commands /{expected.get('pattern')}/ ({expected.get('scope', 'all')})"
 
 
 # ----------------------------------------------------------------------------------------------- stage 0 inputs
 
 class Limits(NamedTuple):
-    """`config.yaml` `limits` (G0.5)."""
+    """`config.yaml` `limits` (G0.5): lines changed in `playbook/lead.md`, and its size in bytes."""
 
-    rule_files: int = 3
-    rulebook_keys: int = 5
-    changed_lines: int = 400
+    changed_lines: int = 120
+    prompt_bytes: int = 6000
 
 
 class GateRun(NamedTuple):
-    """The host's full `check.sh` run (G0.6): its exit code, whether it ran past `stage0.gate_timeout_sec`,
-    and the records of its `check-result.json`."""
+    """The host's faux lead smoke of the child (G0.6; `backend.ScriptCommands.check`): its exit code, whether it ran
+    past `stage0.gate_timeout_sec`, and its records. A run with the smoke turned off (`stage0.smoke: false`) passes
+    `GateRun(0, False, [])`."""
 
     exit_code: int | None
     timed_out: bool
     records: Sequence[Mapping]
+
+
+NO_SMOKE = GateRun(0, False, ())
 
 
 @dataclass(frozen=True)
@@ -116,8 +143,8 @@ class Stage0Inputs:
     `out/check_plan.json` (None when absent). `changed_paths` is the diff of the workspace's `repo/` against
     the baseline commit, tracked and untracked, relative to `repo/`; None when that commit no longer exists.
     `classes` is the parent's S-snapshot (pooled, CLS-6); `parent_traces` maps each task to the parent's own
-    traced attempts on it as (attempt label, summary) pairs (CP-7); `hook_effects` is `loop/hook_effects.json`
-    `hooks`."""
+    traced attempts on it as (attempt label, trial folder) pairs (CP-7); `gate` is the faux lead smoke (or
+    `NO_SMOKE`)."""
 
     try_number: int
     child_name: str
@@ -128,12 +155,11 @@ class Stage0Inputs:
     child_files: Files
     parent_sha256: str
     child_sha256: str
-    gate: GateRun
     corpus: leak.Corpus
     classes: Mapping[str, str]
     evolve_tasks: Sequence[str]
-    parent_traces: Mapping[str, Sequence[tuple[str, Summary]]]
-    hook_effects: Mapping[str, Sequence[str]]
+    parent_traces: Mapping[str, Sequence[tuple[str, Trial]]]
+    gate: GateRun = NO_SMOKE
     limits: Limits = Limits()
 
 
@@ -159,13 +185,14 @@ def stage0(inputs: Stage0Inputs) -> Stage0Result:
     findings += forbidden_files(inputs.parent_files, inputs.child_files)                             # G0.4
     size = measure_size(inputs.parent_files, inputs.child_files)                                     # G0.5
     findings += size_findings(size, inputs.limits)
-    findings += gate_findings(inputs.gate)                                                           # G0.6
+    findings += prompt_findings(inputs.child_files)                                                  # G0.6
+    findings += smoke_findings(inputs.gate)
     findings += leak_scan(inputs.parent_files, inputs.child_files, inputs.corpus)                    # G0.7
     plan_form = None
     if plan is not _MISSING:                                                                         # G0.8
         cp = validate_check_plan(plan, classes=inputs.classes, evolve_tasks=inputs.evolve_tasks,
                                  parent_files=inputs.parent_files, child_files=inputs.child_files,
-                                 parent_traces=inputs.parent_traces, hook_effects=inputs.hook_effects)
+                                 parent_traces=inputs.parent_traces)
         findings += cp
         plan_form = None if cp else form(plan["expected"])
     if inputs.proposal:                                                                              # G0.9
@@ -177,7 +204,7 @@ def stage0(inputs: Stage0Inputs) -> Stage0Result:
 
 
 def check_result(gate_records: Sequence[Mapping], findings: Sequence[Finding]) -> list[dict]:
-    """`stage0/check-result.json`: the gate's records, then one record per Evolver finding."""
+    """`stage0/check-result.json`: the smoke's records, then one record per Evolver finding."""
     return [dict(r) for r in gate_records] + [f.record() for f in findings]
 
 
@@ -206,18 +233,13 @@ def outside_child(changed_paths: Sequence[str] | None, child_name: str) -> list[
 
 
 def forbidden_files(parent: Files, child: Files) -> list[Finding]:
-    """G0.4: inside the child only rulebook.yaml, rules/*.ts, rules/*.test.ts and manifest.json may differ."""
-    return [Finding("G0.4", "forbidden_file", f"{p}: only rulebook.yaml, rules/*.ts and manifest.json may change",
-                    file=p)
+    """G0.4: inside the child only playbook/lead.md and manifest.json may differ."""
+    return [Finding("G0.4", "forbidden_file", f"{p}: only {PROMPT} and {MANIFEST} may change", file=p)
             for p in sorted(parent.keys() | child.keys())
             if parent.get(p) != child.get(p) and not _ALLOWED_IN_CHILD.fullmatch(p)]
 
 
 # --------------------------------------------------------------------------------------------- G0.5 size limits
-
-
-def _is_rule(path: str) -> bool:
-    return bool(_RULE_FILE.fullmatch(path)) and not path.endswith(".test.ts")
 
 
 def _lines(data: bytes) -> list[str]:
@@ -228,114 +250,90 @@ def _opcodes(old: bytes, new: bytes) -> list[tuple[str, int, int, int, int]]:
     return difflib.SequenceMatcher(None, _lines(old), _lines(new), autojunk=False).get_opcodes()
 
 
-def _rulebook(data: bytes | None) -> dict | None:
-    """The parsed rulebook, or None when it is absent or is not a YAML mapping (the gate's steps 4 and 6 fail
-    such a version, G0.6)."""
-    try:
-        parsed = yaml.safe_load(data.decode("utf-8")) if data else None
-    except (UnicodeDecodeError, yaml.YAMLError):
-        return None
-    return parsed if isinstance(parsed, dict) else None
-
-
-def _section(rulebook: Mapping, name: str) -> dict:
-    value = rulebook.get(name)
-    return value if isinstance(value, dict) else {}
-
-
-def _canonical(value: object) -> object:
-    """A form of a parsed YAML value in which `1` and `true` (equal in Python) differ."""
-    if isinstance(value, dict):
-        return "map", sorted((repr(k), _canonical(v)) for k, v in value.items())
-    if isinstance(value, list):
-        return "list", [_canonical(v) for v in value]
-    return type(value).__name__, repr(value)
-
-
-def _differs(a: object, b: object) -> bool:
-    if a is _MISSING or b is _MISSING:
-        return a is not b
-    return _canonical(a) != _canonical(b)
-
-
-def _changed_entries(old: Mapping, new: Mapping, prefix: str) -> list[str]:
-    return [f"{prefix}{k}" for k in sorted(old.keys() | new.keys(), key=str)
-            if _differs(old.get(k, _MISSING), new.get(k, _MISSING))]
-
-
-def rulebook_changes(parent: bytes | None, child: bytes | None) -> list[str]:
-    """The changed rulebook entries of G0.5: `forum.<key>`; `thread_types.<type>` for a type added or removed
-    (it counts 1); `thread_types.<type>.<key>` inside a type present in both. A rulebook that does not parse
-    adds no entry."""
-    old, new = _rulebook(parent), _rulebook(child)
-    if old is None or new is None:
-        return []
-    out = _changed_entries(_section(old, "forum"), _section(new, "forum"), "forum.")
-    old_types, new_types = _section(old, "thread_types"), _section(new, "thread_types")
-    for t in sorted(old_types.keys() | new_types.keys(), key=str):
-        if t in old_types and t in new_types:
-            a, b = old_types[t], new_types[t]
-            out += _changed_entries(a if isinstance(a, dict) else {}, b if isinstance(b, dict) else {},
-                                    f"thread_types.{t}.")
-        else:
-            out.append(f"thread_types.{t}")
-    return out
-
-
 def measure_size(parent: Files, child: Files) -> dict:
-    """G0.5: `{ rule_files, rulebook_keys, changed_lines }` (`meta.size`)."""
-    rule_files = [p for p in sorted(parent.keys() | child.keys())
-                  if _is_rule(p) and parent.get(p) != child.get(p)]
-    changed_lines = 0
-    for p in [RULEBOOK, *rule_files]:
-        for tag, i1, i2, j1, j2 in _opcodes(parent.get(p, b""), child.get(p, b"")):
-            if tag != "equal":
-                changed_lines += (i2 - i1) + (j2 - j1)
-    return {"rule_files": len(rule_files),
-            "rulebook_keys": len(rulebook_changes(parent.get(RULEBOOK), child.get(RULEBOOK))),
-            "changed_lines": changed_lines}
+    """G0.5: `{ changed_lines, prompt_bytes }` (`meta.size`): the lines removed plus the lines added in
+    `playbook/lead.md` (a new file adds all its lines), and the child's `playbook/lead.md` in bytes."""
+    changed_lines = sum((i2 - i1) + (j2 - j1)
+                        for tag, i1, i2, j1, j2 in _opcodes(parent.get(PROMPT, b""), child.get(PROMPT, b""))
+                        if tag != "equal")
+    return {"changed_lines": changed_lines, "prompt_bytes": len(child.get(PROMPT, b""))}
 
 
 def size_findings(size: Mapping[str, int], limits: Limits) -> list[Finding]:
-    checks = (("rule_files", "too_many_rule_files", "rule files changed"),
-              ("rulebook_keys", "too_many_rulebook_keys", "rulebook keys changed"),
-              ("changed_lines", "too_many_lines", "lines changed in rulebook.yaml and rules/*.ts"))
-    return [Finding("G0.5", code, f"{size[key]} {what}; the limit is {getattr(limits, key)}")
+    checks = (("changed_lines", "too_many_lines", f"lines changed in {PROMPT}"),
+              ("prompt_bytes", "prompt_too_large", f"bytes in {PROMPT}"))
+    return [Finding("G0.5", code, f"{size[key]} {what}; the limit is {getattr(limits, key)}", file=PROMPT)
             for key, code, what in checks if size[key] > getattr(limits, key)]
 
 
-# ------------------------------------------------------------------------------------------ G0.6 the full gate
+# --------------------------------------------------------------------------- G0.6 the prompt check and the smoke
 
 
-def gate_findings(gate: GateRun) -> list[Finding]:
-    """G0.6: the host's `check.sh` must exit 0 in time; its failed steps are copied into the findings: the message is
-    `<step>: <message>`, followed by ` [<code>]` when the gate's record has a code (`type_error`, `test_failed`,
-    `step_timeout`, ...; `cli.md` section 3.1), with the record's file, line and key."""
+def _manifest_changes(data: bytes | None) -> list | None:
+    """The `changes` list of a `manifest.json`, or None when it is absent, does not parse or has none."""
+    try:
+        manifest = json.loads(data.decode("utf-8")) if data else None
+    except (UnicodeDecodeError, ValueError):
+        return None
+    changes = manifest.get("changes") if isinstance(manifest, dict) else None
+    return changes if isinstance(changes, list) else None
+
+
+def prompt_findings(child: Files) -> list[Finding]:
+    """G0.6, the prompt check: the child's `playbook/lead.md` exists, is UTF-8 and holds no template syntax (`{{`,
+    `{%`, `{#`: it is appended to the rendered frame verbatim, so a template tag would reach the lead as text), and
+    the child's `manifest.json` names the change (an entry with component `prompt` and key `playbook/lead.md`)."""
+    out = []
+    data = child.get(PROMPT)
+    if data is None:
+        out.append(Finding("G0.6", "prompt_invalid", f"the child has no {PROMPT}", file=PROMPT))
+    else:
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError as e:
+            out.append(Finding("G0.6", "prompt_invalid", f"{PROMPT} is not UTF-8: {e}", file=PROMPT))
+        else:
+            for n, line in enumerate(text.splitlines(), start=1):
+                tags = [t for t in TEMPLATE_SYNTAX if t in line]
+                if tags:
+                    out.append(Finding("G0.6", "prompt_invalid",
+                                       f"{PROMPT} line {n}: template syntax {' '.join(tags)}; the prompt is used "
+                                       "verbatim and must hold none", file=PROMPT, line=n))
+    changes = _manifest_changes(child.get(MANIFEST))
+    if changes is None:
+        out.append(Finding("G0.6", "prompt_invalid", f"{MANIFEST} is missing, does not parse or has no changes list",
+                           file=MANIFEST))
+    elif not any(isinstance(c, dict) and c.get("component") == PROMPT_COMPONENT and c.get("key") == PROMPT
+                 for c in changes):
+        out.append(Finding("G0.6", "prompt_invalid", f"{MANIFEST} names no change with component "
+                                                     f"{PROMPT_COMPONENT!r} and key {PROMPT!r}", file=MANIFEST))
+    return out
+
+
+def smoke_findings(gate: GateRun) -> list[Finding]:
+    """G0.6, the faux lead smoke: the kernel's `--mode lead --faux smoke` trial of the child must exit 0 with a valid
+    summary in time; its failed records are copied into the findings (`<step>: <message>`)."""
     if gate.timed_out:
-        return [Finding("G0.6", "gate_timeout", "check.sh ran past stage0.gate_timeout_sec")]
+        return [Finding("G0.6", "smoke_timeout", "the faux lead smoke ran past stage0.gate_timeout_sec")]
     if gate.exit_code == 0:
         return []
-    def message(r: Mapping) -> str:
-        return f"{r['step']}: {r['message']}" + (f" [{r['code']}]" if r.get("code") else "")
-
-    failed = [Finding("G0.6", "gate_failed", message(r), file=r.get("file"), line=r.get("line"), key=r.get("key"))
+    failed = [Finding("G0.6", "smoke_failed", f"{r['step']}: {r['message']}" + (f" [{r['code']}]" if r.get("code")
+                                                                                 else ""),
+                      file=r.get("file"), line=r.get("line"), key=r.get("key"))
               for r in gate.records if r.get("status") == "fail"]
-    return failed or [Finding("G0.6", "gate_failed", f"check.sh exited {gate.exit_code}")]
+    return failed or [Finding("G0.6", "smoke_failed", f"the faux lead smoke exited {gate.exit_code}")]
 
 
 # ---------------------------------------------------------------------------------------------- G0.7 leak scan
 
 
 def added_hunks(parent: Files, child: Files) -> list[leak.Hunk]:
-    """The lines the child adds relative to the parent in rulebook.yaml and every rules/*.ts, tests included
-    (a new file adds all its lines)."""
-    hunks = []
-    for p in sorted(child):
-        if (p == RULEBOOK or _RULE_FILE.fullmatch(p)) and parent.get(p) != child[p]:
-            new = _lines(child[p])
-            hunks += [leak.Hunk(p, j1 + 1, new[j1:j2])
-                      for tag, _, _, j1, j2 in _opcodes(parent.get(p, b""), child[p]) if tag in ("insert", "replace")]
-    return hunks
+    """The lines the child adds relative to the parent in `playbook/lead.md` (a new file adds all its lines)."""
+    if PROMPT not in child or parent.get(PROMPT) == child[PROMPT]:
+        return []
+    new = _lines(child[PROMPT])
+    return [leak.Hunk(PROMPT, j1 + 1, new[j1:j2])
+            for tag, _, _, j1, j2 in _opcodes(parent.get(PROMPT, b""), child[PROMPT]) if tag in ("insert", "replace")]
 
 
 def leak_scan(parent: Files, child: Files, corpus: leak.Corpus) -> list[Finding]:
@@ -352,76 +350,22 @@ def _cp(detail: str, message: str) -> Finding:
 
 
 def _shape(plan: object) -> str | None:
-    """CP-1: why the plan does not have the shape of `02` section 5.4, or None."""
+    """CP-1: why the plan does not have the shape of `02` section 5.4, or None. `expected`'s own members are
+    CP-5's (`behaviour.problems`)."""
     if not isinstance(plan, dict) or set(plan) != PLAN_KEYS:
         return f"the plan must be a JSON object with exactly the keys {sorted(PLAN_KEYS)}"
     tasks, expected = plan["treatment_tasks"], plan["expected"]
     if not isinstance(tasks, list) or not all(isinstance(t, str) for t in tasks):
         return "treatment_tasks must be a list of task ids"
     if not isinstance(expected, dict):
-        return "expected must be an object"
-    counts = set(expected) & {"min_count", "max_count"}
-    if set(expected) - counts != {"rule", "hook", "effect"} or len(counts) != 1:
-        return "expected must have exactly rule, hook, effect and one of min_count, max_count"
-    if not all(isinstance(expected[k], str) for k in ("rule", "hook", "effect")):
-        return "expected.rule, expected.hook and expected.effect must be strings"
+        return "expected must be an object (a behaviour signature)"
     return None
 
 
-def _rule_value_changed(parent: Files, child: Files, rule: str) -> bool:
-    """CP-4: the key's value differs under `forum` or under any thread type."""
-    old, new = _rulebook(parent.get(RULEBOOK)) or {}, _rulebook(child.get(RULEBOOK)) or {}
-    if _differs(_section(old, "forum").get(rule, _MISSING), _section(new, "forum").get(rule, _MISSING)):
-        return True
-    old_types, new_types = _section(old, "thread_types"), _section(new, "thread_types")
-    for t in old_types.keys() | new_types.keys():
-        a, b = old_types.get(t), new_types.get(t)
-        if _differs(a.get(rule, _MISSING) if isinstance(a, dict) else _MISSING,
-                    b.get(rule, _MISSING) if isinstance(b, dict) else _MISSING):
-            return True
-    return False
-
-
-def _quotes(source: bytes | None, hook: str) -> bool:
-    """The hook appears as a quoted string ('...', "..." or `...`) in a rule file."""
-    pattern = r"(['\"`])" + re.escape(hook) + r"\1"
-    return source is not None and re.search(pattern, source.decode("utf-8", errors="replace")) is not None
-
-
-def _expected_findings(expected: Mapping, rule_file: str, parent: Files, child: Files,
-                       hook_effects: Mapping[str, Sequence[str]]) -> list[Finding]:
-    """CP-5."""
-    out = []
-    hook, effect, plan_form = expected["hook"], expected["effect"], form(expected)
-    source, whose = (child.get(rule_file), "child") if plan_form == APPEARANCE else (parent.get(rule_file), "parent")
-    if hook not in hook_effects:
-        out.append(_cp("expected", f"{hook!r} is not one of the {len(hook_effects)} hooks"))
-    elif (source is not None or plan_form == REMOVAL) and not _quotes(source, hook):
-        out.append(_cp("expected", f"the hook {hook!r} does not appear as a quoted string in the {whose}'s "
-                                   f"{rule_file}"))
-    permitted = APPEARANCE_EFFECTS if plan_form == APPEARANCE else REMOVAL_EFFECTS
-    if effect == "allow":
-        out.append(_cp("expected", "allow is not a permitted effect: an allow proves nothing about a change; "
-                                   "a change that loosens a rule uses the removal form"))
-    elif effect not in permitted:
-        out.append(_cp("expected", f"effect {effect!r} is not permitted in the {plan_form} form "
-                                   f"(permitted: {', '.join(permitted)})"))
-    elif hook in hook_effects and effect not in hook_effects[hook]:
-        out.append(_cp("expected", f"the hook {hook!r} does not accept {effect!r} "
-                                   f"(it accepts {', '.join(hook_effects[hook])})"))
-    if plan_form == APPEARANCE:
-        n = expected["min_count"]
-        if type(n) is not int or n < 1:
-            out.append(_cp("expected", f"min_count must be an integer >= 1, not {n!r}"))
-    elif type(expected["max_count"]) is not int or expected["max_count"] != 0:
-        out.append(_cp("expected", f"max_count must be 0, not {expected['max_count']!r}"))
-    return out
-
-
 def _new_against_parent(expected: Mapping, tasks: Sequence[str],
-                        parent_traces: Mapping[str, Sequence[tuple[str, Summary]]]) -> list[Finding]:
+                        parent_traces: Mapping[str, Sequence[tuple[str, Trial]]]) -> list[Finding]:
     """CP-7: every treatment task has a traced attempt of the parent itself, and in each of them the expected
-    decision is below `min_count` (appearance) or occurs at least once (removal)."""
+    behaviour is below `min_count` (appearance) or occurs at least once (removal)."""
     out = []
     appearance = form(expected) == APPEARANCE
     for t in tasks:
@@ -429,21 +373,20 @@ def _new_against_parent(expected: Mapping, tasks: Sequence[str],
         if not traces:
             out.append(_cp("expected_vs_parent", f"task {t}: the parent has no traced attempt of its own on it, "
                                                  "so its count cannot be shown"))
-        for label, summary in traces:
-            n = activation(summary, expected)
+        for label, trial in traces:
+            n = activation(trial, expected)
             if appearance and n >= expected["min_count"]:
                 out.append(_cp("expected_vs_parent", f"task {t}, parent attempt {label}: count {n} already "
                                                      f"reaches min_count {expected['min_count']}"))
             elif not appearance and n < 1:
                 out.append(_cp("expected_vs_parent", f"task {t}, parent attempt {label}: count {n}; a removal "
-                                                     "needs the decision in every traced parent attempt"))
+                                                     "needs the behaviour in every traced parent attempt"))
     return out
 
 
 def validate_check_plan(plan: object, *, classes: Mapping[str, str], evolve_tasks: Sequence[str],
                         parent_files: Files, child_files: Files,
-                        parent_traces: Mapping[str, Sequence[tuple[str, Summary]]],
-                        hook_effects: Mapping[str, Sequence[str]]) -> list[Finding]:
+                        parent_traces: Mapping[str, Sequence[tuple[str, Trial]]]) -> list[Finding]:
     """CP-1 to CP-7 (G0.8). `classes` is the parent's S-snapshot (pooled never, CLS-6)."""
     problem = _shape(plan)                                                                           # CP-1
     if problem:
@@ -462,17 +405,11 @@ def validate_check_plan(plan: object, *, classes: Mapping[str, str], evolve_task
     out += [_cp("treatment_not_never", f"task {t} is {classes.get(t, selection.UNKNOWN)} for the parent, "  # CP-3
                                        "not never-passed (pooled over the parent and its ancestors)")
             for t in distinct if t in evolve and classes.get(t) != selection.NEVER]
-    rule_file = f"rules/{expected['rule']}.ts"                                                       # CP-4
-    if not _is_rule(rule_file):
-        out.append(_cp("rule_not_changed", f"{expected['rule']!r} is not a rule key: a rule file is rules/<key>.ts, "
-                                           "never a *.test.ts"))
-    elif rule_file not in child_files:
-        out.append(_cp("rule_not_changed", f"the child has no rule file {rule_file}"))
-    elif (child_files[rule_file] == parent_files.get(rule_file)
-          and not _rule_value_changed(parent_files, child_files, expected["rule"])):
-        out.append(_cp("rule_not_changed", f"the candidate changed neither {rule_file} nor the value of "
-                                           f"{expected['rule']}"))
-    expected_problems = _expected_findings(expected, rule_file, parent_files, child_files, hook_effects)  # CP-5
+    if PROMPT not in child_files:                                                                    # CP-4
+        out.append(_cp("prompt_not_changed", f"the child has no {PROMPT}"))
+    elif child_files[PROMPT] == parent_files.get(PROMPT):
+        out.append(_cp("prompt_not_changed", f"the candidate did not change {PROMPT}"))
+    expected_problems = [_cp("expected", p) for p in behaviour.problems(expected)]                   # CP-5
     out += expected_problems
     for key in ("rationale", "expected_effect"):                                                     # CP-6
         text = plan[key]
@@ -516,12 +453,12 @@ def proposal_findings(proposal: bytes) -> list[Finding]:
 
 @dataclass(frozen=True)
 class Trials:
-    """The trials of one `evaluate.sh` call: attempt dicts (one per task), each task's `summary.json` (None
-    when the trial folder has none), whether the call was infra-broken (`02` EA-17) and, for a full pass,
-    whether it stopped with `too_many_invalid`."""
+    """The trials of one `evaluate.sh` call: attempt dicts (one per task), each task's trial folder
+    (`summary.json` and `sessions/`; None when the attempt is untraced), whether the call was infra-broken (`02`
+    EA-17) and, for a full pass, whether it stopped with `too_many_invalid`."""
 
     attempts: Sequence[Attempt]
-    summaries: Mapping[str, Summary | None] = field(default_factory=dict)
+    folders: Mapping[str, Trial | None] = field(default_factory=dict)
     broken: bool = False
     stopped: bool = False
 
@@ -545,7 +482,7 @@ def canary_tasks(treatment: Sequence[str], preservation: str) -> list[str]:
 def canary_gate(trials: Trials, plan: Mapping) -> CanaryResult:
     """G1.2 to G1.5, in that order. Task pass or fail does not block."""
     expected, treatment = plan["expected"], plan["treatment_tasks"]
-    counts = {t: activation(trials.summaries.get(t), expected) for t in treatment}
+    counts = {t: activation(trials.folders.get(t), expected) for t in treatment}
     plan_form = form(expected)
 
     def result(outcome: str | None, findings: list[Finding]) -> CanaryResult:
@@ -554,28 +491,28 @@ def canary_gate(trials: Trials, plan: Mapping) -> CanaryResult:
     if trials.broken:                                                                                # G1.2
         return result("void:canary_infra", [Finding("G1.2", "canary_infra", "the canary call was infra-broken")])
     rule_errors = [Finding("G1.3", "canary_rule_error", f"task {a['task']}: validity {a['validity']}, "    # G1.3
-                                                        f"rule_errors {_rule_errors(a, trials.summaries)}")
+                                                        f"rule_errors {_rule_errors(a, trials.folders)}")
                    for a in trials.attempts
-                   if a["validity"] == "rule_invalid" or _rule_errors(a, trials.summaries) > 0]
+                   if a["validity"] == "rule_invalid" or _rule_errors(a, trials.folders) > 0]
     if rule_errors:
         return result("rejected:canary_rule_error", rule_errors)
     infra = [Finding("G1.4", "canary_infra", f"task {a['task']}: infra_invalid after its retry")       # G1.4
              for a in trials.attempts if a["validity"] == "infra_invalid"]
     if infra:
         return result("void:canary_infra", infra)
-    if not any(signature(trials.summaries.get(t), expected) for t in treatment):                    # G1.5
+    if not any(signature(trials.folders.get(t), expected) for t in treatment):                      # G1.5
         bound = (f">= min_count {expected['min_count']}" if plan_form == APPEARANCE
-                 else f"<= max_count {expected['max_count']}")
+                 else f"of {expected['max_count']}")
         shown = ", ".join(f"{t} {n}" for t, n in counts.items())
         return result("rejected:canary_no_activation",
                       [Finding("G1.5", "canary_no_activation",
-                               f"{expected['rule']} / {expected['hook']} / {expected['effect']} counts {shown}; "
+                               f"{describe(expected)} counts {shown}; "
                                f"the {plan_form} form needs a count {bound} on a treatment task")])
     return result(None, [])
 
 
-def _rule_errors(attempt: Attempt, summaries: Mapping[str, Summary | None]) -> int:
-    summary = summaries.get(attempt["task"]) or {}
+def _rule_errors(attempt: Attempt, folders: Mapping[str, Trial | None]) -> int:
+    summary = _summary(folders.get(attempt["task"])) or {}
     return max(int(attempt.get("rule_errors") or 0), int(summary.get("rule_errors") or 0))
 
 
@@ -670,7 +607,7 @@ def pair(full: Trials, parent_classes: Mapping[str, str], plan: Mapping) -> Pair
         infra_invalid=sorted(t for t, a in by_task.items() if a["validity"] == "infra_invalid"),
         fixes=fixes,
         qualifying_fixes=[t for t in fixes if t in plan["treatment_tasks"]
-                          and signature(full.summaries.get(t), plan["expected"])],
+                          and signature(full.folders.get(t), plan["expected"])],
         lost=[t for t in scored if parent_classes.get(t) == selection.ALWAYS and t not in passed],
         unscored_always=sorted(t for t, c in parent_classes.items() if c == selection.ALWAYS and t not in scored))
 
@@ -717,15 +654,15 @@ def retry_tasks(first: Trials, tasks: Sequence[str]) -> list[str]:
 
 
 def confirm_trials(tasks: Sequence[str], first: Trials,
-                   retry: Trials | None) -> dict[str, tuple[str, Summary | None]]:
-    """G3.3: each confirmation task -> (pass | fail | unscored, the summary of the trial that counts); a task
+                   retry: Trials | None) -> dict[str, tuple[str, Trial | None]]:
+    """G3.3: each confirmation task -> (pass | fail | unscored, the trial folder that counts); a task
     retried in `confirm-2` takes its retry trial. An infra-broken retry call maps its tasks to `unscored`
     (they were unscored after the first call), and ACC-4 decides on what there is."""
     usable = retry if retry is not None and not retry.broken else None
     out = {}
     for t in tasks:
         trials = usable if usable is not None and t in usable.by_task() else first
-        out[t] = (_status(trials.by_task().get(t)), trials.summaries.get(t))
+        out[t] = (_status(trials.by_task().get(t)), trials.folders.get(t))
     return out
 
 
@@ -736,7 +673,7 @@ class Acc4(NamedTuple):
     loss_repeats: list[str]
 
 
-def acc4(qualifying: Sequence[str], lost2: Sequence[str], results: Mapping[str, tuple[str, Summary | None]],
+def acc4(qualifying: Sequence[str], lost2: Sequence[str], results: Mapping[str, tuple[str, Trial | None]],
          expected: Mapping) -> Acc4:
     """G3.4: a and b of ACC-4 in true, false or unknown, from the confirmation results of `confirm_trials`."""
     repeats = [t for t in qualifying if results[t][0] == "pass" and signature(results[t][1], expected)]
@@ -872,7 +809,7 @@ def decide(inputs: DecisionInputs) -> dict:
                confirm_signature={t: None if results[t][0] == "unscored" else signature(results[t][1], expected)
                                   for t in pairing.qualifying_fixes})
     outcome = "rejected:too_many_losses" if len(lost) > 1 else acc4_outcome(a, b)
-    rule = f"{expected['rule']} {expected['effect']}"
+    rule = describe(expected)
     return done(outcome, "decide",
                 f"{head}; qualifying fix(es) {', '.join(pairing.qualifying_fixes)} ({rule}), repeated with the "
                 f"signature: {', '.join(fix_repeats) or 'none'}; {len(lost)} loss(es) ({len(late)} late), "

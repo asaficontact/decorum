@@ -7,13 +7,14 @@
 # proposer placeholder, proposer.container_image (owner decision O-6 set the rest). If versions of the pilot were promoted under slug r1, change run.slug first: init refuses a
 # slug whose versions exist (EA-33).
 run: { slug: r1, seed: 20261201, kind: main,
-       tier: full }
+       tier: full, base_version: decorum/evolver_prompt/versions/v001-lead-base }
 datasets: { evolve: evolve-20, validation: validation-20, test: test-30 }   # dataset files under decorum/evolver_prompt/splits/
 # 06 WE8.1 plans `backend: prime`. Prime is deferred (phase 1 notice P1-N1): paid runs go through
 # `evaluate.sh --backend local` on one host (about 210 run hours for the full protocol instead of about 65,
 # 06 section 10). Switching back is this one line: `backend: prime` (and eval.concurrency_total about 10).
 backend: local
-eval: { concurrency_full: 4, concurrency_sentinel: 1, concurrency_small: 3,
+eval: { mode: lead,                             # --mode of every call: the lead's prompt evolves (PLAN.md 4.2)
+        concurrency_full: 4, concurrency_sentinel: 1, concurrency_small: 3,
         concurrency_total: 5,
         retry_infra: 1, abort_after_invalid: 3, trial_margin_sec: 600,
         fallback_trial_cost_usd: 1.50, lock_path: ~/.decorum/evaluate.lock }
@@ -28,7 +29,7 @@ proposer: { kind: claude_code,                  # claude_code (a real CLI sessio
             isolation_level: container,         # paid rounds require container (02 EA-48)
             isolation_accepted: false,          # true only with the owner's line in preregistration.md
             container_image: <image>, api_host: api.openai.com }
-limits: { rule_files: 3, rulebook_keys: 5, changed_lines: 400 }
+limits: { changed_lines: 120, prompt_bytes: 6000 }   # G0.5: lines changed in, and size of, playbook/lead.md
 gates: { sentinels_treatment: 2, sentinels_always: 3,
          drift_flips: 2, drift_rate_min: 0.80, drift_rate_trials: 9,
          stall_children: 2, stall_window_tasks: 1.0, min_attempts_for_class: 2,
@@ -40,9 +41,8 @@ budget: { run_usd: 1400,                        # hard cap; the plan is about 1,
 stop: { max_full_passes: 6, max_rounds: 12 }
 noise: { passes: 5 }                            # 5 separate one-pass calls (EA-49)
 finalists: { top_k: 2, validation_passes: 2 }
-test: { attempts: 3, arms: [winner, base, winner-describe, c-hand],
-        optional_arms: [],                      # any of c-star, c-open, single; 1 attempt per task each
-        comparison_version: c-hand }
+test: { attempts: 3, arms: [winner, base],      # the prompt surface: winner and base, lead mode only
+        optional_arms: [] }
 stats: { bootstrap_resamples: 10000, ci_level: 0.95 }
 workspace: { root: ~/decorum-evolver-prompt-work, keep: false }
-stage0: { gate_timeout_sec: 1800 }
+stage0: { smoke: true, gate_timeout_sec: 600 }   # G0.6: the free faux lead smoke of the child (no check.sh)

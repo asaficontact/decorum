@@ -9,6 +9,7 @@ is checked against the schema; the kernel-hash and launcher cases run evaluate.s
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import jsonschema
@@ -221,6 +222,74 @@ def test_q_e5_1_single_mode_writes_a_comparison_summary(faux, tmp_path, monkeypa
         validator.validate(s)
         assert "schema_version" not in s and "rule_errors" not in s and s["models"]["worker"] is None
         assert (t["outcome"], t["rule_errors"]) == ("passed", 0)
+
+
+@pytest.mark.parametrize("source", ["fixture", "kernel"])
+def test_lead_mode_is_scored_as_a_comparison_mode(faux, tmp_path, monkeypatch, source):
+    """`--mode lead` (docs/PRDs/evolver-prompt/PLAN.md 4.2): accepted and recorded; TR-7 validity, no rule loaded
+    (`rule_errors` 0), the manager model for the lead and the member model for its subagents (both recorded); the
+    fixture trial or, when node can run the kernel, its faux lead trial (`--faux smoke --mode lead`)."""
+    monkeypatch.delenv("DECORUM_FAUX_REWARDS")
+    if source == "kernel" and collect.kernel_trial_unavailable() is not None:
+        source = "fixture"  # this host's node cannot run the kernel: the fixture path is the one there is
+    monkeypatch.setenv(collect.FAUX_TRIAL_ENV, source)
+    assert faux(copy_version(tmp_path, "v000-base"), "--mode", "lead", "--no-manifest-write") == 0
+    r = faux.results()
+    assert r["mode"] == "lead" and r["rule_mode"] == "enforce" and r["rule_modes"] == {}
+    assert r["models"] == DEFAULT_MODELS and r["thinking"] == DEFAULT_THINKING  # member: the subagents' model
+    for t in r["attempts"][0]["trials"]:
+        assert (t["outcome"], t["validity"], t["rule_errors"]) == ("passed", "valid", 0)
+        s = load(Path(t["trial_dir"]) / "summary.json")
+        assert s["mode"] == "lead" and s["valid"] is True
+
+
+@pytest.mark.parametrize("flags", [["--rule-mode", "task.verify=describe_only"], ["--rule-mode", "all=describe_only"]])
+def test_lead_mode_accepts_only_all_enforce(faux, tmp_path, flags):
+    assert faux(copy_version(tmp_path), "--mode", "lead", *flags) == 2
+    assert not (tmp_path / "out").exists()
+
+
+def test_rule_error_entries_on_lead_mode_exit_2(faux, tmp_path):
+    assert faux(copy_version(tmp_path), "--mode", "lead") == 2  # the v900 entries hold "rule_error" and an override
+
+
+def test_the_leads_session_is_relabelled_with_the_manager_model(tmp_path):
+    """The faux lead's sessions: `sessions/lead/` answers with the manager model, `sessions/sub-N/` with the member
+    model (as the forum's manager and members)."""
+    decorum = tmp_path / "decorum"
+    shutil.copytree(Path(__file__).resolve().parent / "fixtures" / "trial-lead" / "agent" / "decorum", decorum)
+    call = type("Call", (), {"models": {"manager": "p/lead-model", "member": "p/sub-model"}})()
+    collect.relabel_sessions(decorum, call)
+    from loop.backend import trial_models
+    lead = {f"{m}" for m in trial_models_of(decorum / "sessions" / "lead")}
+    subs = {f"{m}" for d in ("sub-1", "sub-2", "sub-3") for m in trial_models_of(decorum / "sessions" / d)}
+    assert lead == {"p/lead-model"} and subs == {"p/sub-model"}
+    assert trial_models(decorum) == {"p/lead-model", "p/sub-model"}
+
+
+def trial_models_of(folder: Path) -> set[str]:
+    out = set()
+    for f in folder.glob("*.jsonl"):
+        for line in f.read_text().splitlines():
+            m = json.loads(line).get("message") or {}
+            if m.get("role") == "assistant":
+                out.add(f"{m.get('provider')}/{m.get('model')}")
+    return out
+
+
+def test_a_bare_version_name_falls_back_to_the_clones_versions(tmp_path, monkeypatch):
+    """`evaluate.sh v001-lead-base ...`: a bare name not under decorum/versions is looked up in this clone's own
+    `versions/` (the lead base, PLAN.md 4.4)."""
+    monkeypatch.setattr(collect, "EVOLVER", tmp_path / "clone")
+    copy = copy_version(tmp_path / "clone", "v000-base")
+    lead = copy.with_name("v001-lead-base")
+    copy.rename(lead)
+    manifest = load(lead / "manifest.json")
+    manifest["name"] = "v001-lead-base"
+    (lead / "manifest.json").write_text(json.dumps(manifest))
+    folder, name, _ = collect.resolve_version("v001-lead-base")
+    assert folder == lead.resolve() and name == "v001-lead-base"
+    assert "lead" in collect.MODES and "lead" in collect.USAGE
 
 
 def test_q_e5_1_faux_summaries_validate_against_trace_schema_2(faux, tmp_path, monkeypatch):

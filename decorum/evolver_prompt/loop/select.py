@@ -20,12 +20,14 @@ ALWAYS, NEVER, FLAKY, UNKNOWN = "always", "never", "flaky", "unknown"
 SNAPSHOT_KEYS = (NEVER, ALWAYS, FLAKY, UNKNOWN)  # key order of meta.s_snapshot and decision.parent
 BASE = "c000"
 
-# `03` section 9: the `rejected:` codes a round can raise at stage 0, in the order of that section (no_change
-# first: it ends the round at once). A child rejected with one of these never counts toward a stall (P12).
+# `03` section 9 on the prompt surface (docs/PRDs/evolver-prompt/PLAN.md 4.2): the `rejected:` codes a round can
+# raise at stage 0, in G0 order (no_change first: it ends the round at once). G0.5 is the size of playbook/lead.md
+# (too_many_lines, prompt_too_large), G0.6 the prompt check (prompt_invalid) and the faux lead smoke (smoke_failed,
+# smoke_timeout); no check.sh. A child rejected with one of these never counts toward a stall (P12).
 STAGE0_CODES = (
-    "no_change", "missing_output", "outside_child", "forbidden_file", "too_many_rule_files",
-    "too_many_rulebook_keys", "too_many_lines", "gate_failed", "gate_timeout", "leak_task_id", "leak_repo_name",
-    "leak_task_text", "check_plan_invalid", "proposal_incomplete",
+    "no_change", "missing_output", "outside_child", "forbidden_file", "too_many_lines", "prompt_too_large",
+    "prompt_invalid", "smoke_failed", "smoke_timeout", "leak_task_id", "leak_repo_name", "leak_task_text",
+    "check_plan_invalid", "proposal_incomplete",
 )
 
 Attempt = Mapping[str, object]

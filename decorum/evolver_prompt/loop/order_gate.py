@@ -2,8 +2,9 @@
 
 `evolve.py noise` on a main run may start only when three things hold: setup-check part (a) is recorded as passed,
 the tag `phase1-m6a` is an ancestor of HEAD (the kernel is locked), and `preregistration.md` carries signature 1.
-A round (`evolve.py run`) needs, besides, parts (b1) and (b2) recorded as passed, the hash lines of the comparison
-rulebooks the run's test plans, and signature 2. The host checks; without them the command exits 2.
+A round (`evolve.py run`) needs, besides, parts (b1) and (b2) recorded as passed and signature 2; a test plan that
+names a comparison rulebook is refused (the prompt Evolver has none: winner and base, lead mode). The host checks;
+without them the command exits 2.
 
 The gate reads, all in the run's own tree:
 
@@ -274,37 +275,15 @@ def comparison_versions(cfg: dict) -> list[str]:
 
 
 def comparison_problems(tree: Path, cfg: dict) -> list[str]:
-    """Each planned comparison rulebook (05 XP-42): its folder `decorum/versions/<name>` exists; its hash line in
-    `preregistration.md` (the last line naming it with a 64-hex hash and a date, as `finalists.freeze_check` reads
-    it) names the folder's `hash version`; and setup-check part (c), its canary, passed on that same hash, on this
-    run's backend and at the present lock. A plan without comparison arms (the pilot) needs none of this."""
-    from loop import finalists, hashes
-
+    """The prompt Evolver plans no comparison rulebook (its test arms are the winner and the base, in lead mode;
+    docs/PRDs/evolver-prompt/PLAN.md 4.2): a configuration that names one (05 XP-42's `c-hand`, `c-star`, `c-open`,
+    or `test.comparison_version`) is refused with a clear message. Nothing else is checked: there is no part (c)."""
     names = comparison_versions(cfg)
-    if not names:
-        return []
-    path = tree / PREREGISTRATION
-    if not path.is_file():
-        return [f"{PREREGISTRATION} is missing"]
-    text = path.read_text(encoding="utf-8", errors="replace")
-    problems = part_problems(tree, "c", cfg.get("backend"))
-    c_passed = not problems
-    canaried = (read_setup_record(tree)["parts"]["c"].get("hash_version") or {}) if c_passed else {}
-    for name in names:
-        folder = tree / "decorum" / "versions" / name
-        if not folder.is_dir():
-            problems.append(f"decorum/versions/{name} is missing, so the hash of the comparison rulebook {name} "
-                            "cannot be checked (05 XP-42)")
-            continue
-        actual = hashes.hash_version(folder)
-        recorded, day = finalists.recorded_hash(text, name)
-        if recorded is None or day is None:
-            problems.append(f"preregistration.md has no dated hash line for the comparison rulebook {name} (05 XP-42)")
-        elif recorded != actual:
-            problems.append(f"the hash of {name} in preregistration.md differs from decorum/versions/{name}")
-        if c_passed and canaried.get(name) != actual:
-            problems.append(f"setup-check part (c) did not canary {name} at its present hash (05 XP-42)")
-    return problems
+    if (cfg.get("test") or {}).get("comparison_version") and not names:
+        names = [str(cfg["test"]["comparison_version"])]
+    return [f"the run's test plans the comparison rulebook {name}: comparison rulebooks belong to the rules Evolver; "
+            "the prompt Evolver tests only the winner and the base (lead mode), so remove it from test.arms, "
+            "test.optional_arms and test.comparison_version" for name in names]
 
 
 # ------------------------------------------------------------------------------------------------- the gate

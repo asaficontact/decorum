@@ -1,9 +1,9 @@
-"""`loop/replay.py` (`try-proposer.sh`): phase 1's trials replayed into one proposer round through the loop's own code.
+"""`loop/replay.py` (`try-proposer.sh`): refused by the prompt Evolver (phase 1's trials are forum trials and its base
+runs in lead mode; docs/PRDs/evolver-prompt/PLAN.md 4.2); its generic pieces (`select_trials`, `build_config`) stay.
 
 Free. The trials are made at test time from the contract fixture `trial-decisions` (88 KB), one copy per task with its
-task id, reward and the `v000-base` hash set; nothing large is in git. The round test runs phase 1's real
-`new_version.sh` and `check.sh` (`needs_m6a`). The test of the real base-1 trials reads phase 1's job folders in place
-(`needs_phase1_jobs`: deselected when they are not on this machine) and copies nothing.
+task id, reward and the `v000-base` hash set; nothing large is in git. The test of the real base-1 trials reads phase
+1's job folders in place (`needs_phase1_jobs`: deselected when they are not on this machine) and copies nothing.
 """
 
 from __future__ import annotations
@@ -92,7 +92,7 @@ def test_select_trials_refuses_a_missing_task_and_a_wrong_job(tmp_path):
 
 def test_config_keeps_the_given_limits_and_sets_the_replay_values(tmp_path):
     base = replay.yaml.safe_load(replay.DEFAULT_CONFIG.read_text())
-    base["limits"] = {"rule_files": 3, "rulebook_keys": 5, "changed_lines": 400}
+    base["limits"] = {"changed_lines": 80, "prompt_bytes": 4000}
     dataset = dataset_file.load(LOOP_FIXTURES / "datasets" / "fixture-20.json")
     args = replay.parser().parse_args(["--max-cost-usd", "4", "--timeout-sec", "300"])
     cfg = replay.build_config(base, args, dataset)
@@ -107,68 +107,19 @@ def test_config_keeps_the_given_limits_and_sets_the_replay_values(tmp_path):
     assert codex["container_image"] == replay.DEFAULT_IMAGE and codex["isolation_level"] == "container"
 
 
-def test_codex_is_refused_until_the_proposer_module_supports_it(tmp_path):
-    args = replay.parser().parse_args(["--proposer", "codex", "--out", str(tmp_path / "runs" / "t1")])
-    if replay.codex_supported():  # evolver/proposer-codex merged: the configuration is checked above instead
-        assert replay.build_config(replay.yaml.safe_load(replay.DEFAULT_CONFIG.read_text()), args,
-                                   dataset_file.load(LOOP_FIXTURES / "datasets" / "fixture-20.json"))
-    else:
-        with pytest.raises(replay.ReplayError, match="no Codex CLI support"):
-            replay.run_replay(args)
-        assert not (tmp_path / "runs").exists()
-
-
-def test_two_trials_become_the_noise_run_and_the_report(tmp_path):
-    """Two tasks: the noise run is collected, the evidence written, and XP-13 starts no round (as in a real run)."""
+@pytest.mark.parametrize("proposer", ["fake", "stub-container", "codex"])
+def test_the_replay_is_refused_by_the_prompt_evolver(tmp_path, proposer):
+    """`try-proposer.sh` replays phase 1's forum trials as the noise run: the prompt Evolver refuses it (exit 2) with a
+    clear message, before anything is read or made."""
     tasks = FIXTURE_20["tasks"][:2]
     jobs, summary = make_phase1(tmp_path, {tasks[0]: 1, tasks[1]: 0})
-    before = sorted(p.relative_to(jobs) for p in jobs.rglob("*"))
-    report = replay.run_replay(args_for(tmp_path, jobs, summary, make_dataset(tmp_path / "pair-2.json", tasks)))
-    run = tmp_path / "runs" / "t1"
-    results = read_json(run / "host" / "c000" / "eval" / "noise-1" / "results.json")
-    assert results["complete"] and results["version_sha256"] == BASE_SHA and results["backend"] == "local"
-    assert sorted(t["outcome"] for t in results["attempts"][0]["trials"]) == ["failed", "passed"]
-    assert {Path(t["trial_dir"]).parents[1].parent.name for t in results["attempts"][0]["trials"]} == \
-        {"attempt-1", "attempt-1-resume-1"}
-    assert all(Path(t["trial_dir"]).is_relative_to(run) for t in results["attempts"][0]["trials"])
-    assert len(list((run / "candidates" / "c000" / "tasks").glob("*/attempt-1/trial.md"))) == 2
-    assert read_json(run / "task_classes.json")["counts"] == {"always": 1, "never": 1, "flaky": 0, "unknown": 0}
-    text = (report / "report.md").read_text()
-    assert "XP-13 remedy" in text and (report / "evidence-index.md").is_file()
-    assert sorted(p.relative_to(jobs) for p in jobs.rglob("*")) == before  # phase 1's folders untouched
-    assert not (run / "candidates" / "c001").exists()
-
-
-@pytest.mark.needs_m6a
-def test_one_round_with_the_fake_proposer_and_the_real_gate(tmp_path):
-    """Seven tasks (5 passed, 2 failed): round 1 runs select, propose (real workspace, real new_version.sh, the fake
-    session) and stage 0 (real check.sh), and stops before the canary."""
-    tasks = FIXTURE_20["tasks"][:7]
-    jobs, summary = make_phase1(tmp_path, {t: int(i >= 2) for i, t in enumerate(tasks)})
-    try:
-        _round(tmp_path, replay.run_replay(args_for(tmp_path, jobs, summary,
-                                                    make_dataset(tmp_path / "seven-7.json", tasks))))
-    finally:
-        workspace.remove_path(tmp_path / "ws")  # the kept workspace is read-only (EA-47 step 7)
-
-
-def _round(tmp_path: Path, report: Path) -> None:
-    run = tmp_path / "runs" / "t1"
-    meta = read_json(run / "candidates" / "c001" / "meta.json")
-    assert meta["version_name"] == "v001-replay"
-    assert set(meta["size"]) == {"rule_files", "rulebook_keys", "changed_lines"}
-    gate = read_json(run / "host" / "c001" / "stage0" / "try-1" / "check-result.json")
-    # check.sh's outside_change fails while this checkout has uncommitted files (the real gate, cli.md 3.1 step 3);
-    # every other step passes, and with a clean checkout stage 0 passes and the round stops before the canary.
-    assert gate and all(r["status"] in ("pass", "skip") for r in gate if r["step"] != "outside_change")
-    fails = [r for r in read_json(run / "candidates" / "c001" / "stage0" / "check-result.json") if r["status"] == "fail"]
-    assert all(r["step"] == "outside_change" or "outside_change" in r["message"] for r in fails)
-    assert meta["stage"] == ("repair" if fails else "canary")
-    assert read_json(run / "host" / "c001" / "proposer" / "result-1.json")["launch_failed"] is False
-    text = (report / "report.md").read_text()
-    assert ("stage 0 FAILED" if fails else "stage 0 PASSED") in text and "| changed_lines |" in text
-    assert "+  task.verify: test_run" in (report / "candidate.diff").read_text()
-    assert (tmp_path / "ws" / "t1" / "c001" / "evidence").is_dir()  # the workspace is kept
+    args = args_for(tmp_path, jobs, summary, make_dataset(tmp_path / "pair-2.json", tasks))
+    args.proposer = proposer
+    with pytest.raises(replay.ReplayError, match="refused by the prompt Evolver.*lead mode"):
+        replay.run_replay(args)
+    assert not (tmp_path / "runs").exists()
+    argv = ["--summary", str(summary), "--jobs-dir", str(jobs), "--out", str(tmp_path / "runs" / "t2")]
+    assert replay.main(argv) == 2 and not (tmp_path / "runs").exists()
 
 
 @pytest.mark.needs_phase1_jobs
