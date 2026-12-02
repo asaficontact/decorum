@@ -425,7 +425,7 @@ Pier retry infrastructure failures (not timeouts) during the run; it deletes the
 
 ## Prime Intellect (cloud)
 
-`scripts/run_prime.py` runs SWE-bench Pro V2 tasks on Prime Intellect sandboxes (1 to 30 tasks at once, no Docker on
+`scripts/run_prime.py` runs SWE-bench Pro V2 tasks on Prime Intellect sandboxes (up to `PRIME_MAX_CONCURRENCY` tasks at once, default 30, at most 256; no Docker on
 the coordinator): per task one agent sandbox, then a fresh verifier sandbox. It takes the settings of
 `run_baseline.sh` (`VERSION`, `DATASET`, `TASK_IDS`, `CONCURRENCY`, `RULE_MODE`, `MODE`, `JOBS_DIR`, `JOB_NAME`,
 `DRY_RUN`, the models and thinking levels, the worker and budget settings) and runs the same kernel command as the
@@ -456,7 +456,25 @@ VERSION=v000-base AUTHORITY_MODEL=openai/gpt-6-luna WORKER_MODEL=openai/gpt-6-lu
   base_forum/.venv-prime/bin/python base_forum/scripts/run_prime.py
 base_forum/.venv-prime/bin/python base_forum/scripts/run_prime.py --resume base_forum/jobs/<job>
 base_forum/.venv-prime/bin/python base_forum/scripts/run_prime.py --regrade base_forum/jobs/<job>/<trial> ...
+PRIME_MAX_CONCURRENCY=80 CONCURRENCY=80 DATASET=<dataset file> \
+  base_forum/.venv-prime/bin/python base_forum/scripts/run_prime.py --oracle
 ```
+
+`PRIME_MAX_CONCURRENCY` (default 30, 1 to 256) bounds `CONCURRENCY`, `PRIME_IMAGE_BUILDS` and the live-sandbox check
+before each create; a job records it, so a resume keeps it, and the `plan:` line shows it. The check counts every live
+sandbox labelled `decorum` on the account, under one lock per user, so it is a limit across jobs: two jobs of 80
+launched together need `PRIME_MAX_CONCURRENCY=160` in both. When Prime throttles imports (HTTP 429, too many builds),
+the import backs off and retries, and the job's `result.json` counts the events as `image_throttles`. `--oracle` checks the tasks
+themselves before a paid screen: a normal job over `DATASET` / `TASK_IDS` whose trials run no agent and call no model.
+Each grades its task's reference patch (`solution/gold_patch.diff`, saved as the trial's `model.patch`) in a fresh
+verifier sandbox, graded as an agent's trial is; like the task's own `solve.sh`, a reference patch that `git apply`
+refuses is applied with `patch --fuzz=5 -p1` (the method is recorded as `verifier_apply.method`); `config.json` names the agent `oracle`
+and `result.json` has `"oracle": true`. Only `PRIME_API_KEY` is needed; `DRY_RUN=1` prints the plan without a Prime
+call. A task whose reference patch does not score 1 points at the pipeline or the task's environment, not at an agent.
+Image imports, the shared cache, the stop file and the abort cleanup work as in any job, so an oracle job also fills
+the image cache. When Prime refuses an import with "Image limit exceeded", the runner names the account's image quota
+once on standard error and records it in the job's `result.json` as `image_quota`: with fewer image slots than the
+different task images you want live, trials wait for a slot.
 
 `--regrade` grades finished trials again from their saved `model.patch`, in a fresh verifier sandbox with no keys,
 without a new solution attempt; it writes `<trial>/regrade/` (`reward.json`, which readers take over the original,
