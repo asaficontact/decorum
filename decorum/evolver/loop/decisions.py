@@ -100,6 +100,30 @@ def proposer_inputs(archive: Archive, cid: str) -> dict:
                                                         {c: s for c, s in scores.items() if s is not None})}
 
 
+def sentinel_results(archive: Archive, cid: str, parent: str, start: dict) -> list[dict]:
+    """The parent's sentinel trials of `cid`'s round against the parent's classes at selection (`meta.s_snapshot`):
+    one `{task, kind, parent_class, result}` per sentinel task, `result` pass, fail, rule error, infra error or
+    none (no trial). An always sentinel that fails is a flip; a treatment sentinel that passes is the parent passing
+    a task it never passed. Recorded in `meta.sentinel.results` when the sentinels only monitor (explore runs)."""
+    snap = archive.get(cid)["s_snapshot"] or {}
+    classes = {t: c for c, tasks in snap.items() for t in tasks}
+    trials = {a["task"]: a for a in archive.attempts(parent)
+              if a["stage"] == "sentinel" and a["for_candidate"] == cid}
+
+    def result(a: dict | None) -> str:
+        if a is None:
+            return "none"
+        if a["validity"] == "rule_invalid":
+            return "rule error"
+        if not a["scored"]:
+            return "infra error"
+        return "pass" if selection.passed(a) else "fail"
+
+    kinds = [(t, "treatment") for t in start["sentinel_treatment"]] + [(t, "always") for t in start["sentinel_always"]]
+    return [{"task": t, "kind": k, "parent_class": classes.get(t, "unknown"), "result": result(trials.get(t))}
+            for t, k in kinds]
+
+
 def class_minimums(cfg: dict) -> tuple[int, int]:
     """05 XP-13: the never-passed and always-passed tasks the noise run must find before rounds start: 2 and 5; in an
     explore run (owner decision) 1 and `gates.sentinels_always`, so a base that solves most tasks still evolves
@@ -112,9 +136,13 @@ def class_minimums(cfg: dict) -> tuple[int, int]:
 def noise_health(archive: Archive, classes: dict[str, str]) -> dict:
     """The health checks of `05` XP-13 over `c000`'s noise attempts: `{ checks[], passed }`."""
     noise = [a for a in archive.attempts(selection.BASE) if a["stage"] == "noise"]
-    outs = sorted({a["source"]["out"] for a in noise})
-    infra = [Fraction(sum(not a["scored"] for a in noise if a["source"]["out"] == out),
-                      sum(a["source"]["out"] == out for a in noise)) for out in outs]
+    explore = own_full_score(archive)
+
+    def pass_of(a: dict) -> tuple[str, int]:  # a call; in an explore run (one base call) also its attempt index
+        return a["source"]["out"], int(a["source"].get("attempt_index") or 1) if explore else 1
+    outs = sorted({pass_of(a) for a in noise})
+    infra = [Fraction(sum(not a["scored"] for a in noise if pass_of(a) == out),
+                      sum(pass_of(a) == out for a in noise)) for out in outs]
     counts = {c: sum(v == c for v in classes.values()) for c in selection.SNAPSHOT_KEYS}
     costs = [Fraction(str(a["cost_usd"])) for a in noise]
     per_trial = float(sum(costs) / len(costs)) if costs else 0.0
@@ -138,7 +166,8 @@ def write_task_classes(archive: Archive) -> dict:
     health checks; then the rule-activity table of the noise run (WE3.6) for the hand-over. Returns the record."""
     noise = [a for a in archive.attempts(selection.BASE) if a["stage"] == "noise"]
     classes = selection.classes(noise, [], tasks_of(archive), min_attempts=min_attempts(archive))
-    path = digest.write_task_classes(archive.run_dir, classes, noise_health(archive, classes))
+    path = digest.write_task_classes(archive.run_dir, classes, noise_health(archive, classes),
+                                     by_attempt=own_full_score(archive))  # explore: one base call of N attempts
     digest.write_rule_activity(archive.run_dir, selection.BASE, rule_activity_path(archive.run_dir), stage="noise")
     return read_json(path)
 
@@ -393,6 +422,7 @@ class GateDecisions:
         parent = meta["parent"]
         records = _read_records(self.archive.candidates_dir / cid / "stage0" / "check-result.json")
         confirm = meta["confirm"] or {}
+        no_confirm = not (meta.get("round_shape") or {}).get("confirm", True)  # explore at N >= 2 (evolve.round_shape)
         return gates.decide(gates.DecisionInputs(
             id=cid, parent=parent, tasks=tasks_of(self.archive),
             parent_attempts=attempts(self.archive, parent, cut),
@@ -408,7 +438,7 @@ class GateDecisions:
             confirm_retry=self.trials(cid, cid, "confirm-2"),
             min_attempts=min_attempts(self.archive), abort_after_invalid=self.cfg["eval"]["abort_after_invalid"],
             own_full_score=bool(record.get("own_full_score")), full_attempts=settings["full_attempts"],
-            canary_skipped=not settings["canary"]))
+            canary_skipped=not settings["canary"], confirm_skipped=no_confirm))
 
     def score(self, cid: str) -> str:
         """SC-2 as `status` prints it, `*` when provisional."""
