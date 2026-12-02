@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from conftest import LOOP_FIXTURES
+from test_e4_workspace import prompt_source
 from fixtures.e4 import support
 from fixtures.e4.guard import REAL_PROCESS_TABLE, no_real_process_table  # noqa: F401
 from loop import proposer, workspace
@@ -27,7 +28,7 @@ ALLOW_LIST = {"PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR", "DECORUM_NODE_
 
 @pytest.fixture(scope="module")
 def source(tmp_path_factory) -> support.Source:
-    return support.make_source(tmp_path_factory.mktemp("source"))
+    return prompt_source(tmp_path_factory.mktemp("source"))
 
 
 @pytest.fixture
