@@ -803,7 +803,9 @@ class DecisionInputs:
     Explore runs only (owner decision): `own_full_score` makes a version's own full-pass attempts its score (SC-1
     with `own_full`: the parent's score and mean count its own full pass); `full_attempts` is N of the child's full
     pass (G2.4's invalid-trial limit is `abort_after_invalid` x N, as the call's own limit is); `canary_skipped`:
-    the round ran no canary (`--no-canary`), so G1 is not applied. The defaults are every main and setup run."""
+    the round ran no canary (`--no-canary`), so G1 is not applied; `confirm_skipped`: the round ran no confirmation
+    (an explore round started with `full_attempts` 2 or more, `evolve.round_shape`), so ACC-4 is not applied and the
+    decision judges the N attempts (ACC-1 to ACC-3 on them). The defaults are every main and setup run."""
 
     id: str
     parent: str
@@ -824,6 +826,7 @@ class DecisionInputs:
     own_full_score: bool = False
     full_attempts: int = 1
     canary_skipped: bool = False
+    confirm_skipped: bool = False
 
 
 def _num(x: Fraction | int) -> float | int:
@@ -898,6 +901,11 @@ def decide(inputs: DecisionInputs) -> dict:
                     f"{head}; {len(pairing.qualifying_fixes)} qualifying fix(es) of {len(pairing.fixes)} fix(es); "
                     f"{len(pairing.lost)} loss(es); no confirmation bought.")
 
+    if inputs.confirm_skipped:  # explore, N >= 2 attempts per task: the N attempts are the evidence, no ACC-4
+        conditions["c4"] = {"pass": None, "fix_repeats": [], "loss_repeats": [], "skipped": "no_confirmation"}
+        return done("flagged", "decide",
+                    f"{head}; qualifying fix(es) {', '.join(pairing.qualifying_fixes)}; {len(pairing.lost)} loss(es); "
+                    f"no confirmation stage at {inputs.full_attempts} attempts per task: judged on the N attempts.")
     if inputs.confirm is None:
         raise ValueError(f"{inputs.id}: ACC-1 to ACC-3 hold, so deciding needs the confirmation trials")
     if inputs.confirm.broken:
