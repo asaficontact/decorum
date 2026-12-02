@@ -1451,6 +1451,20 @@ class Coordinator:
             await self.checked(sandbox, f"chmod a+r {PI_MODELS_FILE}")
         return True
 
+    async def render_prompts(self, trial, runtime_dir):
+        """agent/decorum/prompts/: each agent's exact system prompt, rebuilt on the host by render_prompts.mjs (the
+        job's .runtime kernel and version) and written only where it hashes to summary.json's system_prompt_sha256,
+        with prompts/index.json. Run in the trial's cleanup, once its sandboxes are deleted: it reads only local files
+        (the last sync of agent/decorum is done), so no sandbox bills while it runs. Capped at a minute
+        (render_prompt_files). Best effort: never raised, never fails the trial (no summary.json: left alone)."""
+        if not (trial / "agent/decorum/summary.json").exists():
+            return
+        try:
+            from decorum_pier.agent import render_prompt_files
+            await asyncio.to_thread(render_prompt_files, trial, runtime_dir / "version")
+        except Exception as exc:
+            print(f"run_prime: {trial.name}: prompts not rendered ({self.redact(str(exc), limit=200)})", file=sys.stderr)
+
     async def record_final_diff(self, trial, state, sandbox, adapter, kernel):
         """agent/final.diff and agent/final_diff.json, written in the sandbox by the adapter's own command (so the
         format is the local one) and downloaded. Best effort: a failure is recorded in prime.json, never raised."""
@@ -1757,6 +1771,12 @@ class Coordinator:
                     # The abort landed during cleanup: the result is still written; the abort cleanup deletes what
                     # is left.
                     late = cancel
+                if late is None and not (aborted or self.aborted):
+                    # The sandboxes are gone (nothing bills while it runs): agent/decorum/prompts from local files.
+                    try:
+                        await self.render_prompts(trial, runtime_dir)
+                    except asyncio.CancelledError as cancel:
+                        late = cancel
                 for role, field in [("agent", "agent_execution"), ("verifier", "verifier")]:
                     timing = state["jobs"].get(role, {})
                     if timing.get("finished_at"):
