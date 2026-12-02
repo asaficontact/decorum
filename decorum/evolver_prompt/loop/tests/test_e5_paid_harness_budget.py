@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 import pytest
-from e5_support import (FIXTURE_2, TASK_A, TRIAL_DECISIONS_COST, copy_version, evaluate_sh, stub_calls, stub_env,
+from e5_support import (FIXTURE_2, TASK_A, TRIAL_LEAD_COST, copy_version, evaluate_sh, stub_calls, stub_env,
                         stub_tree, write_lock)
 
 from conftest import EVOLVER, LOOP_FIXTURES
@@ -74,13 +74,14 @@ FIXTURE_20 = LOOP_FIXTURES / "datasets" / "fixture-20.json"
 
 
 def one_trial_out(tmp_path: Path, *, locked: bool) -> Path:
-    """The out folder of a one-trial call, run locked (the stub tree gets a kernel.lock) or with --allow-unlocked."""
+    """The out folder of a one-trial lead-mode call (the paid harness's mode), run locked (the stub tree gets a
+    kernel.lock) or with --allow-unlocked."""
     tree = stub_tree(tmp_path / "t")
     if locked:
         write_lock(tree)
     out = tmp_path / "out"
     p = evaluate_sh(tree / "decorum" / "evolver_prompt" / "evaluate.sh", copy_version(tmp_path / "v"), FIXTURE_2, "--tasks",
-                    TASK_A, "--backend", "local", "--no-manifest-write", "--out", out,
+                    TASK_A, "--mode", "lead", "--backend", "local", "--no-manifest-write", "--out", out,
                     *([] if locked else ["--allow-unlocked"]), env=stub_env(tmp_path))
     assert p.returncode == 0, p.stderr
     return out
@@ -119,7 +120,7 @@ def test_q_e6_3_recheck_reads_the_out_folder_and_launches_nothing(tmp_path, lock
     p = recheck("Q-E6-3", out, report, "--dataset", str(FIXTURE_2))
     assert p.returncode == 0, p.stdout + p.stderr
     r = json.loads(report.read_text())
-    assert r["passed"] and r["recheck_of"] == str(out) and r["spend_usd"] == pytest.approx(TRIAL_DECISIONS_COST)
+    assert r["passed"] and r["recheck_of"] == str(out) and r["spend_usd"] == pytest.approx(TRIAL_LEAD_COST)
     want = {"unlocked_false", "archive_accepts_it"} if locked else {"unlocked_true", "archive_refuses_unlocked"}
     assert want <= set(r["criteria"]) and all(r["criteria"].values())
     assert ("without_flag_exit_2" in r["not_rechecked"]) is (not locked)

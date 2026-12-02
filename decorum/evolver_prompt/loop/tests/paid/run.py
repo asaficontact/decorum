@@ -17,7 +17,7 @@ cap, the spend with its estimated share, the isolation level, and pass or fail p
 
 The E6 tests (07 Q-E6-3 to Q-E6-5; EA-39) call `evaluate.sh` with `--allow-unlocked` only while no
 `decorum/evolver/kernel.lock` exists (until `phase1-m6a`); once it exists every call runs locked (a note is printed),
-and Q-E6-3 checks a locked trial instead of the refusal of an unlocked one. `--version` (default `v000-base`) and
+and Q-E6-3 checks a locked trial instead of the refusal of an unlocked one. `--version` (default `v001-lead-base`, run with `--mode lead`) and
 `--backend` (default `local`) choose what runs; the spend is the calls' own `summary.cost_usd`, and the test's cap
 holds across its calls: each call gets only what the earlier calls (on other out folders) left of it.
 
@@ -271,7 +271,8 @@ def _unlock_flags() -> list[str]:
 
 def _evaluate(args, *flags: str, timeout: float = 4 * 3600) -> subprocess.CompletedProcess:
     flags = [f for f in flags if f != "--allow-unlocked"] + (_unlock_flags() if "--allow-unlocked" in flags else [])
-    argv = [str(EVOLVER / "evaluate.sh"), args.version, *flags, "--backend", args.backend, "--no-manifest-write"]
+    argv = [str(EVOLVER / "evaluate.sh"), args.version, *flags, "--mode", "lead", "--backend", args.backend,
+            "--no-manifest-write"]  # the prompt Evolver's trials are lead trials (the archive reads no other)
     print("+", shlex.join(argv), flush=True)
     return subprocess.run(argv, text=True, capture_output=True, timeout=timeout)
 
@@ -429,7 +430,8 @@ def q_e6_3(args, report: dict) -> dict[str, bool]:
     if not locked:
         refused_out = _out("Q-E6-3", "without-flag") / "out"
         refused = subprocess.run([str(EVOLVER / "evaluate.sh"), args.version, dataset, "--attempts", "1",
-                                  "--max-cost-usd", budget.flag(refused_out), "--backend", args.backend,
+                                  "--max-cost-usd", budget.flag(refused_out), "--mode", "lead",
+                                  "--backend", args.backend,
                                   "--no-manifest-write", "--out", str(refused_out)],
                                  text=True, capture_output=True, timeout=4 * 3600)
     out = _out("Q-E6-3", "locked" if locked else "unlocked") / "out"
@@ -467,7 +469,8 @@ def q_e6_4(args, report: dict) -> dict[str, bool]:
     out = _out("Q-E6-4", "run") / "out"
     budget = Budget(args.max_cost_usd)
     argv = [str(EVOLVER / "evaluate.sh"), args.version, args.dataset, "--tasks", ",".join(tasks), "--attempts", "1",
-            "--concurrency", "3", *_unlock_flags(), "--backend", args.backend, "--no-manifest-write", "--out",
+            "--concurrency", "3", *_unlock_flags(), "--mode", "lead", "--backend", args.backend, "--no-manifest-write",
+            "--out",
             str(out)]
     first_argv = argv + ["--max-cost-usd", budget.flag(out)]
     print("+", shlex.join(first_argv), flush=True)
@@ -584,7 +587,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--keep", action="store_true", help="Q-E4-10: keep the scratch folder for inspection")
     ap.add_argument("--cli", default="codex", choices=("claude", "codex"), help="Q-E4-10: the CLI the stand-in plays")
     ap.add_argument("--timeout-sec", type=int, default=900, help="Q-E4-8: the session's time limit")
-    ap.add_argument("--version", default="v000-base", help="Q-E6-*: the version evaluated")
+    ap.add_argument("--version", default="v001-lead-base", help="Q-E6-*: the version evaluated (lead mode)")
     ap.add_argument("--backend", default="local", choices=("local", "prime"), help="Q-E6-*: the real backend")
     ap.add_argument("--dataset", help="Q-E6-3: default ansible-smoke; Q-E6-4, Q-E6-5: an EVOLVE dataset file")
     ap.add_argument("--recheck", metavar="OUT", help="Q-E6-3 to Q-E6-5: re-evaluate the criteria from this out "

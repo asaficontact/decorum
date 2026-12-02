@@ -4,7 +4,8 @@
 Installed into a stub tree (`e5_support.stub_tree`) as `base_forum/scripts/run_baseline.sh` and as
 `base_forum/scripts/run_prime.py`, it honours the six settings of contracts/cli.md 7.2 and `--resume <job>` of 7.4:
 it prints `job: <path>`, refuses an existing job folder, and writes one trial folder per task (a copy of a contract
-fixture trial whose summary names the tree's hashes, as a real trial would). Test knobs (environment):
+fixture trial whose summary names the tree's hashes, as a real trial would; with the setting MODE=lead the lead
+fixture trial `loop/tests/fixtures/trial-lead`, as the kernel's lead mode writes it). Test knobs (environment):
 
     STUB_CALLS   a file: one JSON line per invocation (script name, argv, the launcher settings it received and any
                  of BACKEND, TASKS, N_TASKS, RULEBOOK, PRIME_RESUME that reached it)
@@ -48,6 +49,7 @@ from pathlib import Path
 TREE = Path(__file__).resolve().parents[2]
 EVOLVER = TREE / "decorum" / "evolver_prompt"  # the clone's code; the contracts are the rules Evolver's (shared)
 FIXTURES = TREE / "decorum" / "evolver" / "contracts" / "fixtures"
+TRIAL_LEAD = EVOLVER / "loop" / "tests" / "fixtures" / "trial-lead"  # a lead-mode trial (summary `mode: lead`)
 SETTINGS = ("VERSION", "DATASET", "TASK_IDS", "CONCURRENCY", "RULE_MODE", "JOBS_DIR", "JOB_NAME", "MODE", "DRY_RUN")
 
 sys.path.insert(0, str(EVOLVER))
@@ -68,11 +70,20 @@ def rule_mode_of(entries: str, version_dir: str) -> tuple[str, dict]:
     return ("per_rule", per_rule) if per_rule else ("enforce", {})
 
 
+def lead_mode() -> bool:
+    return os.environ.get("MODE") == "lead"
+
+
+def trial_source() -> Path:
+    """The fixture trial a finished trial is copied from: the lead fixture under MODE=lead, else trial-decisions."""
+    return TRIAL_LEAD if lead_mode() else FIXTURES / "trial-decisions"
+
+
 def build_trial(job: Path, task: str, version_dir: str, rule_mode: str) -> Path:
     """A whole trial folder for `task` in a hidden temporary folder of the job."""
-    source = "trial-no-summary" if task in env_list("STUB_SANDBOX") else "trial-decisions"
+    source = FIXTURES / "trial-no-summary" if task in env_list("STUB_SANDBOX") else trial_source()
     trial = job / f".{task[:20]}.{os.urandom(4).hex()}.tmp"
-    shutil.copytree(FIXTURES / source, trial)
+    shutil.copytree(source, trial)
     for name in ("config.json", "result.json"):
         data = json.loads((trial / name).read_text())
         cfg = data if name == "config.json" else data["config"]
@@ -81,7 +92,7 @@ def build_trial(job: Path, task: str, version_dir: str, rule_mode: str) -> Path:
             data["task_name"] = task
         (trial / name).write_text(json.dumps(data))
     summary = trial / "agent" / "decorum" / "summary.json"
-    if summary.exists():
+    if summary.exists() and not lead_mode():  # a lead summary names no version, kernel or rule mode
         s = json.loads(summary.read_text())
         s["version"]["sha256"] = hashes.hash_version(version_dir)
         s["kernel"]["sha256"] = hashes.hash_kernel(TREE / "decorum")
@@ -108,7 +119,7 @@ def start_trial(job: Path, task: str) -> Path:
     """The trial folder as Pier makes it at the trial's start: config.json only."""
     trial = job / trial_name(task)
     trial.mkdir()
-    config = json.loads((FIXTURES / "trial-decisions" / "config.json").read_text())
+    config = json.loads((trial_source() / "config.json").read_text())
     config["task"]["path"] = f"/stub/tasks/{task}"
     (trial / "config.json").write_text(json.dumps(config))
     if os.environ.get("STUB_KERNEL_OUTPUT"):

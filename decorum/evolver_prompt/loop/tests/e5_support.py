@@ -25,6 +25,8 @@ FIXTURE_KERNEL = json.loads((FIXTURES / "kernel.lock").read_text())["kernel_sha2
 # the cost of the fixture trial trial-decisions, which the stub launcher copies for every trial it runs; the
 # collector reads it from that summary.json
 TRIAL_DECISIONS_COST = json.loads((FIXTURES / "trial-decisions/agent/decorum/summary.json").read_text())["cost_usd"]
+# the same for the lead fixture trial, which the stub launcher copies under the setting MODE=lead
+TRIAL_LEAD_COST = json.loads((LOOP_FIXTURES / "trial-lead/agent/decorum/summary.json").read_text())["cost_usd"]
 STUB = Path(__file__).resolve().parent / "fixtures" / "e5" / "stub_launcher.py"
 RESULTS_SCHEMA = json.loads((CONTRACTS / "results.schema.json").read_text())
 RESULTS_VALIDATOR = jsonschema.Draft202012Validator(RESULTS_SCHEMA)
@@ -101,6 +103,8 @@ def stub_tree(tmp: Path) -> Path:
         shutil.copy2(EVOLVER / "loop" / f, ev / "loop" / f)
     (tree / "decorum" / "evolver").mkdir(parents=True)
     (tree / "decorum" / "evolver" / "contracts").symlink_to(CONTRACTS)
+    (ev / "loop" / "tests" / "fixtures").mkdir(parents=True)  # the lead trial the stub copies under MODE=lead
+    (ev / "loop" / "tests" / "fixtures" / "trial-lead").symlink_to(LOOP_FIXTURES / "trial-lead")
     (tree / "decorum" / "kernel" / "src").mkdir(parents=True)
     (tree / "decorum" / "kernel" / "src" / "main.ts").write_text("// stub kernel of the E5 tests\n")
     scripts = tree / "base_forum" / "scripts"

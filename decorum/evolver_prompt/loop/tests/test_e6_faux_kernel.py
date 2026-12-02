@@ -3,7 +3,8 @@
 version's rule files really run). `needs_m4`: the scripted trial with `--rule-mode` is phase 1's W4.18 and K-7a.
 
 - A version whose rule throws under its set value gives `rule_invalid`.
-- A version whose rule refuses a close gives a `by_hook` refuse count, which the activation gate reads.
+- A lead-mode trial (`--mode lead`, the kernel's faux lead) gives the spawns the activation gate reads (the prompt
+  surface's behaviour signature, PLAN.md 4.3; the rules surface's `by_hook` refusal count is not read any more).
 - The version hash equals `main.ts hash version` (and the kernel hash `main.ts hash kernel`).
 - The rewards file's semantics are unchanged on the scripted trial (cli.md 6.2).
 
@@ -29,7 +30,8 @@ from loop.backend import _session_models
 pytestmark = pytest.mark.needs_m4
 
 CLOSE_RULE = "task.close"
-REFUSAL = {"rule": CLOSE_RULE, "hook": "task.close", "effect": "refuse", "min_count": 1}
+SPAWNS = {"metric": "spawns", "min_count": 1}  # the faux lead spawns subagents (PLAN.md 2.6)
+TESTER = {"metric": "spawns", "role": "tester", "min_count": 1}  # and none of role tester
 TRACE = load(EVOLVER.parent / "kernel" / "test" / "trace.schema.json")
 
 
@@ -47,7 +49,6 @@ def version_with(tmp: Path, change: tuple[str, str] | None = None, name: str = "
 
 THROWS = ('"task.close": (event, state, value) => {',
           '"task.close": (event, state, value) => {\n      if (value === "self") throw new Error("faux: throws under self");')
-REFUSES = ('if (event.actor.role === "member" && event.actor.name !== event.owner)', 'if (event.actor.role === "member")')
 
 
 @pytest.fixture
@@ -103,14 +104,14 @@ def test_q_e6_2_a_rule_that_throws_under_its_set_value_gives_rule_invalid(faux, 
     assert r["summary"]["invalid"] == 1 and r["summary"]["pass_rate_per_attempt"] == [0.0]
 
 
-def test_q_e6_2_a_rule_that_refuses_a_close_gives_a_by_hook_count_the_activation_gate_reads(faux, tmp_path):
-    base = faux(version_with(tmp_path / "base"), "--tasks", TASK_A, out="base")
-    refusing = faux(version_with(tmp_path / "refusing", REFUSES), "--tasks", TASK_A, out="refusing")
-    before, after = (trial_summary(x["attempts"][0]["trials"][0]) for x in (base, refusing))
-    assert gates.activation(before, REFUSAL) == 0 and not gates.signature(before, REFUSAL)
-    assert gates.activation(after, REFUSAL) >= 1 and gates.signature(after, REFUSAL)
-    assert refusing["attempts"][0]["trials"][0]["validity"] == "valid"
-    assert refusing["version_sha256"] == hashes.kernel_hash("version", tmp_path / "refusing" / "versions" / "v900-fixture")
+def test_q_e6_2_a_lead_trial_gives_the_spawns_the_activation_gate_reads(faux, tmp_path):
+    lead = faux(version_with(tmp_path, name="v000-base"), "--tasks", TASK_A, "--mode", "lead", out="lead")
+    trial = lead["attempts"][0]["trials"][0]
+    assert trial["validity"] == "valid" and trial_summary(trial)["mode"] == "lead"
+    folder = Path(trial["trial_dir"])
+    assert gates.activation(folder, SPAWNS) >= 1 and gates.signature(folder, SPAWNS)
+    assert gates.activation(folder, TESTER) == 0 and not gates.signature(folder, TESTER)
+    assert lead["version_sha256"] == hashes.kernel_hash("version", tmp_path / "versions" / "v000-base")
 
 
 def test_q_e6_2_the_rewards_file_semantics_are_unchanged_on_the_scripted_trial(faux, tmp_path, monkeypatch):
