@@ -539,6 +539,23 @@ def _record(status: str, message: str | None, code: str | None = None) -> dict:
             "key": None, "seconds": 0}
 
 
+# Node's own messages when the kernel cannot load at all: the host's environment, never the child's rulebook.
+ENVIRONMENT_FAILURE = re.compile(r"ERR_UNKNOWN_FILE_EXTENSION|ERR_MODULE_NOT_FOUND|Cannot find (package|module) |"
+                                 r"ERR_REQUIRE_ESM|SyntaxError: Unexpected token ':'|command not found|"
+                                 r"No such file or directory.*node")
+
+
+def _environment_failure(log: Path, start: int = 0) -> bool:
+    """Node's load error in this smoke's part of `stdout.log` (the file is appended to, from byte `start`)."""
+    try:
+        with open(log, "rb") as f:
+            f.seek(start)
+            text = f.read().decode("utf-8", errors="replace")
+    except OSError:
+        return False
+    return bool(ENVIRONMENT_FAILURE.search(text[-20000:]))
+
+
 class ScriptCommands:
     """The stage 0 smoke and phase 1's real `new_version.sh` (02 section 6.1; `contracts/cli.md` section 2; 06 WE4.8,
     WE7.1). `tree` is the main checkout (the run's tree).
@@ -605,6 +622,7 @@ class ScriptCommands:
             for args in (["init", "-q", "-b", "main"], ["add", "-A"], [*ident, "commit", "-q", "-m", "smoke"]):
                 if _git(args, repo).returncode != 0:
                     return self._result(out_dir, 2, [])
+            log_start = (out_dir / "stdout.log").stat().st_size if (out_dir / "stdout.log").exists() else 0
             exit_code, timed_out = run_process_group(self.smoke_command(version_dir, scratch, trial_dir),
                                                      log_path=out_dir / "stdout.log",
                                                      timeout_sec=self.gate_timeout_sec, poll_sec=60.0,
@@ -618,10 +636,11 @@ class ScriptCommands:
             summary = json.loads((trial_dir / "summary.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             summary = None
-        if exit_code != 0 and summary is None:
-            # The kernel never ran a trial (wrong node, a missing dependency): the host's environment, not the
-            # child; exit 2 stops the run instead of rejecting every candidate (review finding 2).
-            return self._result(out_dir, 2, [_record("fail", f"the kernel exited {exit_code} without a summary.json: "
+        if exit_code != 0 and summary is None and _environment_failure(out_dir / "stdout.log", log_start):
+            # The kernel could not even load (node too old for .ts, missing packages): the host's environment, not
+            # the child; exit 2 stops the run instead of rejecting every candidate (review finding 2). A child the
+            # kernel refuses (a broken rulebook) still exits 1 below and is rejected.
+            return self._result(out_dir, 2, [_record("fail", f"the kernel exited {exit_code} before it could load: "
                                                               "check node >= 22.18 (DECORUM_NODE) and the kernel's "
                                                               "node_modules (see stdout.log)", "environment")])
         if exit_code != 0:

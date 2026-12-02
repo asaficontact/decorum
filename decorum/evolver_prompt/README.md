@@ -67,3 +67,44 @@ Phase 1's files are not copied; the clone reads them from `decorum/evolver/`:
 - A fork's session file starts with a copy of its source's session, including the source's model entries; the fork
   itself runs on the member model (the evidence and `behaviour.py` skip the copied part).
 
+
+## The overnight run (Luna on Prime, the rules arm's settings)
+
+Run from the main checkout (`/Users/tawab/Projects/decorum`, where the Luna 70 splits and `results/baseline/` live;
+both are git-ignored). The settings are the rules arm's run: `evolve-20`, Luna at low for the lead and its subagents,
+two base passes as one call, two attempts per task each round, no canary, 10 rounds, caps of $0.30 per trial
+assumed and $300 for the run (caps, not charges; a Luna trial cost about $0.05 on TEST).
+
+```sh
+cd /Users/tawab/Projects/decorum
+
+# 1. the base: the run folder and two passes of the lead base on evolve-20 (40 trials at once); then read the cost
+#    per trial in <run>/report/summary.md
+decorum/evolver_prompt/evolve-start.sh --version v001-lead-base \
+    --dataset /Users/tawab/Projects/decorum/decorum/evolver/splits/evolve-20.json \
+    --lead-model openai/gpt-6-luna --subagent-model openai/gpt-6-luna \
+    --lead-thinking low --subagent-thinking low \
+    --backend prime --base-passes 2 --full-attempts 2 --rounds 0 \
+    --trial-cost-usd 0.30 --budget-usd 300
+
+# 2. overnight: 10 rounds, resumed after a crash, stopped after 4 rounds in a row without an accepted child; with
+#    --then-finalists, step 3 runs by itself when the rounds end normally
+decorum/evolver_prompt/evolve-supervise.sh --run decorum/evolver_prompt/runs/explore-<stamp> --rounds 10 \
+    --full-attempts 2 --then-finalists
+tail -f decorum/evolver_prompt/runs/explore-<stamp>/host/explore/supervisor.log
+
+# 3. (by itself with --then-finalists; else in the morning) VALIDATION of the top 3 accepted (2 passes on validation-20), the best once on TEST
+#    (2 passes on test-30, $3 per-trial cap as the baselines) with the lead base beside it; every pass its own
+#    one-attempt call, all at once; <run>/finalists/{finalists.json,test_trials.csv,report.md}, conditions
+#    prompt-evolved and prompt-base (the rules arm writes rules-evolved, same format)
+decorum/evolver_prompt/select-and-test.sh --run decorum/evolver_prompt/runs/explore-<stamp> --dry-run
+decorum/evolver_prompt/select-and-test.sh --run decorum/evolver_prompt/runs/explore-<stamp>
+open decorum/evolver_prompt/runs/explore-<stamp>/finalists/report.md
+```
+
+- The two arms share the host's evaluation lock (`~/.decorum/evaluate.lock`): with both overnight runs going, their
+  paid windows take turns (the proposer sessions still overlap). Expect about twice one arm's time.
+- A stop prints what to do: a budget stop (`--budget-usd X` on the supervisor or on `evolve-continue.sh --rounds 0`),
+  a hold (`--release-hold "<reason>"`), a refusal (keys, credits, Docker for the proposer).
+- `select-and-test.sh` can be run again after a kill (finished calls are kept, never repeated); its finalists and
+  passes are fixed once it starts; `--report` writes the report again. `--no-base-arm` drops the lead-base TEST arm.

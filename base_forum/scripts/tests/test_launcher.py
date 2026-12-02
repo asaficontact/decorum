@@ -520,8 +520,8 @@ def test_lead_mode_real_launch_records_the_lead_and_its_subagents_models(tmp_pat
     cfg = json.loads((tmp_path / "out/jobs/lead-1/config.json").read_text())
     d = cfg["decorum"]
     assert (d["mode"], d["rule_mode"], d["rule_modes"]) == ("lead", "enforce", {})
-    assert d["models"] == {"manager": "moonshotai/kimi-k3", "member": "moonshotai/kimi-k2.7-code"}
-    assert d["thinking"] == {"manager": "max", "member": "medium"}
+    assert d["models"] == {"manager": "openai/gpt-6-luna", "member": "openai/gpt-6-luna"}  # the defaults
+    assert d["thinking"] == {"manager": "low", "member": "medium"}
     assert d["overrides"] == {"forum.team.max": 4}
     assert cfg["agents"][0]["import_path"] == "decorum_pier:DecorumLead"
 

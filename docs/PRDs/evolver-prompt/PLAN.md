@@ -99,6 +99,8 @@ limits stop the lead and its subagents; the faux lead end to end. Update `cli.te
 - Relock: commit everything, run `decorum/evolver/lock_kernel.sh` (re-records forum goldens with
   `--keep-equivalent`, refuses if a pinned golden changed); commit the regenerated golden manifest, rerun; tag
   `phase1-m6a.3`. Version manifests' `kernel_sha256` re-stamped (`--relock-versions`).
+  Done 2026-12-02: kernel `575132d134dbe55a32f337b3cd51bf894e3bf5e5477d5ad5b7fbe2b5cbc3b4e2`, lock commit `1782da2`;
+  the kernel suite passed inside the relock (830/830) and the gate passed on v000-base, c-star and c-open.
 
 ## 3. Part A': launchers (not hash-locked)
 `base_forum/scripts/run_baseline.sh`, `run_prime.py`, `pier_adapter/decorum_pier/agent.py` (+ `__init__.py`,
@@ -165,3 +167,29 @@ plus `playbook/lead.md` (the base prompt); manifest: parent `v000-base`, its has
 
 Load discipline: targeted tests while iterating, `GOLDEN_PROCS=2`, one full suite per agent before handing back,
 no Docker image builds in parallel.
+
+## 6. After an explore run: select and test (owner decision, 2026-12-02)
+
+Explore runs have no VALIDATION or TEST split, so `evolve.py finalists` and `test` refuse them. `select-and-test.sh`
+(`loop/explore_select.py`) is the explore run's selection and test:
+
+1. Finalists: the top 3 accepted versions by EVOLVE score (an explore run's own full-pass score; ties: the older id).
+   The base is not a finalist: VALIDATION only chooses among the evolved versions.
+2. VALIDATION: each finalist 2 passes of `validation-20`, every pass its own one-attempt call (`contracts/cli.md`
+   runs a call's attempts one after another), all in one window. The winner is the highest validation score
+   (ties: the higher EVOLVE score, then the older id). Validation scores are selection data, not a result.
+3. TEST, once: the winner and the lead base `c000` (the prompt arm's unevolved control: lead mode has no TEST result
+   yet), 2 passes of `test-30`, one-attempt calls in one window, Luna at low and `limits.usd_per_trial` 3 (the
+   baselines' launch settings).
+4. Report: both arms beside the TEST baselines already run (`results/baseline/test_baselines_trials.csv`: forum
+   base-1, majority vote, peer review; not re-run), solve rate with a Wilson interval, hard and medium, cost per trial
+   and per solve, paired exact McNemar on (task, pass).
+
+Output, the same format as the rules arm's (agreed with the Evolver lead, 2026-12-02): `<run>/finalists/`
+`finalists.json` and `test_trials.csv` with phase 1's baseline columns, conditions `prompt-evolved` and
+`prompt-base` (the rules arm: `rules-evolved`), and `report.md`.
+
+Every call is the run's own `evaluate.sh` call (its backend, models, host lock, kernel) and is charged to the run's
+`spend.json` (buckets `validation`, `test`) under its cap. The selection is fixed in `finalists/finalists.json` once started;
+a killed command resumes without repeating finished calls. The commands of the overnight run: the README.
+

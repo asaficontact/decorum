@@ -96,14 +96,19 @@ def test_a_failed_or_invalid_smoke_is_exit_1_and_a_timeout_is_timed_out(tmp_path
 
 
 def test_a_kernel_that_never_ran_a_trial_is_an_environment_failure(tmp_path):
-    """A non-zero kernel exit with no summary.json (wrong node, missing dependencies) is the host's environment, not
-    the child: exit 2 (the run stops) with one `environment` record, never a rejection of the candidate."""
+    """A kernel that cannot load (node too old for .ts, missing packages: Node's own error in stdout.log) is the host's
+    environment, not the child: exit 2 (the run stops) with one `environment` record. A kernel that loads and exits
+    non-zero without a summary (it refused the child) is still exit 1."""
     tree = _tree(tmp_path)
     out = tmp_path / "out"
     (out / "v").mkdir(parents=True)
-    env = ScriptCommands(tree, node=_node(tmp_path, None, exit_code=1)).check(out / "v", out, {})
+    old_node = 'echo "TypeError [ERR_UNKNOWN_FILE_EXTENSION]: Unknown file extension \\".ts\\"" >&2\n'
+    env = ScriptCommands(tree, node=_node(tmp_path, None, exit_code=1, body=old_node + "exit 1\n")).check(out / "v",
+                                                                                                  out, {})
     assert env.exit_code == 2 and env.records[0]["code"] == "environment"
     assert "node >= 22.18" in env.records[0]["message"]
+    refused = ScriptCommands(tree, node=_node(tmp_path, None, exit_code=1)).check(out / "v", out, {})
+    assert refused.exit_code == 1, "a kernel that loads and refuses the child rejects it"
 
 
 def test_the_workspace_flag_changes_nothing_and_check_sh_is_never_run(tmp_path):

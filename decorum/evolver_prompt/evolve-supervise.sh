@@ -5,7 +5,7 @@
 #
 #   decorum/evolver_prompt/evolve-supervise.sh --run <run folder> --rounds N [--stop-after-rejections 4] [--max-resumes 3]
 #       [--budget-usd X] [--full-attempts N] [--no-canary | --canary] [--skip-credit-check]
-#       [--release-hold "<reason>"] [--retest cNNN]
+#       [--release-hold "<reason>"] [--retest cNNN] [--then-finalists]
 #
 # Paid like the run it continues. Writes <run>/host/explore/supervisor.log (one timestamped line per event).
 #

@@ -209,7 +209,30 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--skip-credit-check", action="store_true")
     p.add_argument("--release-hold", metavar="REASON", help="passed to the first call")
     p.add_argument("--retest", metavar="cNNN", help="passed to the first call")
+    p.add_argument("--then-finalists", action="store_true",
+                   help="when the rounds end normally (exit 0), run select-and-test.sh on the run (VALIDATION of the "
+                        "top 3 accepted, the winner and the lead base once on TEST; loop/explore_select.py)")
     return p
+
+
+SELECT_PY = Path(__file__).resolve().parent / "explore_select.py"
+
+
+def then_finalists(run_dir: Path) -> int:
+    """`--then-finalists`: select-and-test on the run, as its own process (it takes the run lock itself), logged in
+    the supervisor log; its exit code is the supervisor's."""
+    log = explore.explore_dir(run_dir) / "supervisor.log"
+
+    def note(text: str) -> None:
+        line = f"{datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')} finalists {text}"
+        with open(log, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+        print(f"supervisor {line}", flush=True)
+    note("start: select-and-test.sh (VALIDATION, then TEST)")
+    code = subprocess.run([sys.executable, str(SELECT_PY), "--run", str(run_dir)]).returncode
+    note(f"done: exit {code}" + (f"; report {run_dir / 'finalists' / 'report.md'}" if code == 0 else
+                                 "; run select-and-test.sh --run <run> again to resume"))
+    return code
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -240,9 +263,10 @@ def main(argv: list[str] | None = None) -> int:
             except BlockingIOError as e:
                 raise explore.ExploreError(f"{run_dir.name}: another evolve-supervise.sh is running this run") from e
             try:
-                return Supervisor(run_dir, args.rounds, args.stop_after_rejections, args.max_resumes, args).loop()
+                code = Supervisor(run_dir, args.rounds, args.stop_after_rejections, args.max_resumes, args).loop()
             finally:
                 fcntl.flock(handle, fcntl.LOCK_UN)
+        return then_finalists(run_dir) if args.then_finalists and code == evolve.OK else code
     except evolve.Exit as e:
         print(f"evolve-supervise: {e.message}", file=sys.stderr)
         return e.code

@@ -9,7 +9,7 @@ import yaml
 from conftest import EVOLVER
 from e1_support import Env, config
 from e7_support import cli, git, preregistration, record, sig1, tag
-from loop import preflight
+from loop import order_gate, preflight
 from loop.archive import read_json
 
 PILOT = yaml.safe_load((EVOLVER / "loop" / "configs" / "pilot.yaml").read_text())
@@ -66,7 +66,7 @@ def test_q_e8_1_everything_the_tree_can_show_passes(tmp_path, monkeypatch):
     st = env.state()
     preregistration(env.tree, sig1=sig1(env.tree), extra_lines=(
         "Fixed split seed string: decorum-e7-test-seed", f"guides_commit: {st['guides_commit']}"))
-    prereg = env.tree / "docs" / "PRDs" / "phase-2-evolver" / "preregistration.md"
+    prereg = env.tree / order_gate.PREREGISTRATION
     prereg.write_text(_fill(prereg.read_text()).replace("Tier: **pilot**", "Tier: **full**"))
     failed = [c for c in preflight.preflight(env.run_dir, env.tree) if c["pass"] is False]
     # only what a fake test configuration cannot be: one of loop/configs/*.yaml, with prices for its model
@@ -154,7 +154,7 @@ def test_q_e8_1_the_preregistration_items(tmp_path):
     assert items["preregistration.md records the owner's choice of tier, the run's own"]["pass"] is True
     assert items["the owner's decision if null false accept exceeded 15% (SIM-5)"]["pass"] is True
     assert items["the signatures and the deviation are the owner's own"]["pass"] is None
-    path = tree / "docs" / "PRDs" / "phase-2-evolver" / "preregistration.md"
+    path = tree / order_gate.PREREGISTRATION
     path.write_text(_fill(TEMPLATE.read_text()))
     items = _items(tree, pilot, sim_report=report)
     assert [k for k, c in items.items() if c["pass"] is False] == []
