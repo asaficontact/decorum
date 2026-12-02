@@ -210,9 +210,12 @@ class ClaudeCodeProposer:
 
     def __init__(self, cfg: dict):
         self.cfg = cfg
+        self.docker_error: str | None = None  # Docker's last error when the last probe found no usable Docker
 
     def measure_isolation(self, run_id: str) -> str:
-        return proposer_lib.probe_isolation(self.cfg, run_id)
+        level = proposer_lib.probe_isolation(self.cfg, run_id)
+        self.docker_error = proposer_lib.last_probe_problem() if level == "host_user" else None
+        return level
 
     def link_evidence(self, level: str) -> bool:
         return level != "host_user"
@@ -446,7 +449,8 @@ def isolation(ctx: Ctx, cid: str | None) -> str:
     written acceptance covers it (`proposer.isolation_accepted` and the line `isolation_level_accepted: <level>` in
     `preregistration.md`). Rounds on `fake` and `faux` labels are never refused."""
     level = ctx.proposer.measure_isolation(f"{ctx.run_dir.name}-{workspace.owner_key(ctx.run_dir)}")
-    reason = proposer_lib.isolation_refusal(level, ctx.config, ctx.backend.label, _preregistration(ctx.tree))
+    reason = proposer_lib.isolation_refusal(level, ctx.config, ctx.backend.label, _preregistration(ctx.tree),
+                                            getattr(ctx.proposer, "docker_error", None))
     if reason:
         ctx.log.event("isolation_refused", level="error", candidate=cid, isolation_level=level, reason=reason)
         raise Exit(ENV, f"refused before any paid call: {reason} (EA-48)")
