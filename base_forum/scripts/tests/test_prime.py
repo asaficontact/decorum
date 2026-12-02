@@ -2147,7 +2147,7 @@ class SlowPrime(FakePrime):
 
 
 def admission_jobs(tmp_path, n_jobs=2, max_live="160"):
-    job, env = plan(tmp_path, PRIME_MAX_CONCURRENCY=max_live)
+    job, env = plan(tmp_path, concurrency=min(3, int(max_live)), PRIME_MAX_CONCURRENCY=max_live)
     jobs = [job]
     for k in range(1, n_jobs):
         jobs.append(rp.create_plan({**env, "JOBS_DIR": str(tmp_path / f"other-{k}/jobs"), "JOB_NAME": f"pass-{k + 1}"}))
@@ -2270,3 +2270,32 @@ def test_an_abort_mid_batch_leaves_no_orphaned_sandbox(tmp_path, monkeypatch):
     assert client.active == 0 and client.inflight == 0
     ledger = rp.read_json(Path(env["PRIME_IMAGE_CACHE"]).with_name("prime-capacity.json")) or {}
     assert not ledger, "no reservation of the aborted coordinator is left"
+
+
+def test_a_create_stuck_past_the_reservation_expiry_is_never_granted_over(tmp_path):
+    jobs, env = admission_jobs(tmp_path, max_live="2")
+    client, clock = SlowPrime(), FakeClock()
+    a, b = coordinators(jobs, env, client, clock)
+    stuck = asyncio.Event()
+    real_create = SlowPrime.create
+    async def create(request):
+        if a.job.name in request.labels:
+            await stuck.wait()  # the SDK keeps retrying this create far past the 120 s expiry
+        return await real_create(client, request)
+    client.create = create
+    async def go():
+        held = asyncio.ensure_future(create_many([a], 1, hold_turns=5))  # deleted soon after it is finally created
+        while not a.held:
+            await asyncio.sleep(0)
+        began = clock.now
+        others = asyncio.ensure_future(create_many([b], 2))
+        while clock.now < began + 3 * rp.RESERVATION_TTL_SEC:  # brokers' sleeps move the fake clock on
+            await asyncio.sleep(0)
+        granted_to_b = len(client.requests)
+        stuck.set()
+        await asyncio.gather(held, others)
+        for c in (a, b):
+            await c.end_admission()
+        return granted_to_b
+    assert asyncio.run(go()) == 1, "the stuck create's reservation stays renewed: B gets 2 - 1"
+    assert len(client.requests) == 3, "B's second sandbox comes once A's is gone"

@@ -117,6 +117,7 @@ IMAGE_IMPORT_ATTEMPTS = 2
 # most PARALLEL_CREATES at once, outside the lock.
 ADMIT_WINDOW_SEC = 0.5
 RESERVATION_TTL_SEC = 120.0
+RENEW_SEC = RESERVATION_TTL_SEC / 4  # a holder renews its in-flight reservations at least this often
 # A created sandbox stays reserved until a listing shows it (a listing may lag a create), or until this grace period
 # after its id was recorded; once visible it is counted by the listing alone.
 VISIBILITY_GRACE_SEC = 60.0
@@ -830,7 +831,7 @@ class Coordinator:
                 except BlockingIOError:
                     if until is not None and time.monotonic() > until:
                         raise TimeoutError(f"{path} stayed locked") from None
-                    await asyncio.sleep(min(self.poll, 0.05) or 0.01)  # a local lock: held briefly, retried soon
+                    await self.sleep(min(self.poll, 0.05) or 0.01)  # a local lock: held briefly, retried soon
             try:
                 yield
             finally:
@@ -1210,9 +1211,20 @@ class Coordinator:
             self.kick()
 
     async def broker(self):
-        """Admission rounds while requests wait or reservations change; a round's failure fails the waiting requests."""
-        while self.admissions or self.releases or self.recorded:
-            await self.sleep(self.admit_window)
+        """Admission rounds while requests wait, reservations change or creates are still in flight (renewal only:
+        a grant queued behind the create semaphore, or a create the SDK keeps retrying, must not outlive its
+        reservation's expiry); a round's failure fails the waiting requests."""
+        while self.admissions or self.releases or self.recorded or self.held:
+            if not (self.admissions or self.releases or self.recorded):
+                # only creates in flight: renew every RENEW_SEC, but wake at once for new work
+                waited, step = 0.0, self.admit_window or 0.01
+                while waited < RENEW_SEC and self.held and not (self.admissions or self.releases or self.recorded):
+                    await self.sleep(self.admit_window)
+                    waited += step
+                if not (self.held or self.admissions or self.releases or self.recorded):
+                    break
+            else:
+                await self.sleep(self.admit_window)
             try:
                 await self.admit_round()
             except Exception as exc:

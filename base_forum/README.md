@@ -469,7 +469,9 @@ flight (the ledger `prime-capacity.json` beside the image cache), and grants wha
 32 at a time outside the lock. A created sandbox stays reserved until a listing shows it (a listing may lag a create),
 or for 60 seconds after its id was recorded, and is never counted twice once visible; a create's reservation expires
 after 120 seconds if its coordinator stops renewing it (a crash), or at once when its process is gone. 160 sandboxes
-come up in seconds, not in one listing per create (`base_forum/scripts/tests/bench_prime_admission.py` measures it). When Prime throttles imports (HTTP 429, too many builds),
+come up in seconds, not in one listing per create (`base_forum/scripts/tests/bench_prime_admission.py` measures it).
+The ledger and its lock are per host (beside the image cache in `~/.cache/decorum`): coordinators that share one
+`PRIME_MAX_CONCURRENCY` must run on the same host, or the limit can overshoot by the other host's creates in flight. When Prime throttles imports (HTTP 429, too many builds),
 the import backs off and retries, and the job's `result.json` counts the events as `image_throttles`. `--oracle` checks the tasks
 themselves before a paid screen: a normal job over `DATASET` / `TASK_IDS` whose trials run no agent and call no model.
 Each grades its task's reference patch (`solution/gold_patch.diff`, saved as the trial's `model.patch`) in a fresh
