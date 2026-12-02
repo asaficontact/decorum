@@ -926,10 +926,10 @@ def recorded_hash(text: str, version: str) -> tuple[str | None, str | None]:
 
 
 def frozen_version_dir(run: Run, version: str) -> Path:
-    """A frozen version's folder: `decorum/versions/<version>`, else this clone's `versions/<version>` (the lead
-    base, docs/PRDs/evolver-prompt/PLAN.md 4.4)."""
-    shared = run.tree / "decorum" / "versions" / version
-    return shared if shared.is_dir() else paths.own(run.tree) / "versions" / version
+    """A frozen version's folder: this clone's `versions/<version>` (the lead base and its promoted children,
+    docs/PRDs/evolver-prompt/PLAN.md 4.4), else `decorum/versions/<version>`."""
+    own = paths.own(run.tree) / "versions" / version
+    return own if own.is_dir() else run.tree / "decorum" / "versions" / version
 
 
 def freeze_check(run: Run, preregistration: str, baseline_results: str,

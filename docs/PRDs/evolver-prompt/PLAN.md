@@ -44,7 +44,8 @@ Owner decisions:
   workspace, like forum's default); model/thinking = the member's; tools = `AGENT_TOOLS_DEFAULT`, or the read-only
   set when the role card says `tools: no_edit`; no spawn tools (one level deep). System prompt = the rendered frame
   `decorum/prompts/subagent.md.j2` (you are a subagent of the lead; do the task; end with a concise report) + the
-  role card text (if a role was given) + `playbook/member.md` verbatim.
+  role card text (if a role was given). `playbook/member.md` is not included: it is the forum's (threads,
+  `close_task`, `@manager`), which subagents do not have.
 
 ### 2.3 Tools (custom tools, `tools/lead.ts`)
 `spawn_subagent`

@@ -69,8 +69,8 @@ It has one of two forms:
 
 Choose a signature that is **falsifiable and reliable**: it should follow from your change on nearly every run of
 the treatment tasks, and be absent without it. "At least one spawn" is useless when the parent already spawns in
-every trial; "a tester subagent" or "the lead reruns the tests after the last edit" can be good when the parent never
-does it. Check it on the parent's trials with the count command in the README before writing the plan.
+every trial; "a tester subagent" or "at least one test command run by a subagent" can be good when the parent never
+does it. A signature counts; it cannot express order ("after the last edit"). Check it on the parent's trials with the count command in the README before writing the plan.
 
 ## Before you finish
 

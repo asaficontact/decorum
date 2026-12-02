@@ -38,7 +38,7 @@ from pathlib import Path
 
 from loop import paths
 
-PREREGISTRATION = Path("docs/PRDs/phase-2-evolver/preregistration.md")
+PREREGISTRATION = Path("docs/PRDs/evolver-prompt/preregistration.md")  # the prompt arm's own (review finding 4)
 SPLITS_LOCK = Path(paths.SPLITS_LOCK_REL)  # own
 KERNEL_LOCK = Path(paths.KERNEL_LOCK_REL)  # shared with the rules Evolver
 SETUP_RUN = "setup"  # 05 section 5: the setup check's run folder is runs/setup

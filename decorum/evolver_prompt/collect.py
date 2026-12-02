@@ -311,10 +311,14 @@ class Call:
 
 def resolve_version(arg: str) -> tuple[Path, str, list[str]]:
     """The version folder, its name (cli.md 1.2) and its rule keys (the `rules/<key>.ts` files). A bare name is a
-    folder of `decorum/versions/`, else of this clone's own `versions/` (the lead base, PLAN.md 4.4)."""
-    folder = Path(arg) if "/" in arg else TREE / "decorum" / "versions" / arg
-    if "/" not in arg and not folder.is_dir() and (EVOLVER / "versions" / arg).is_dir():
-        folder = EVOLVER / "versions" / arg
+    folder of this clone's own `versions/` (the lead base and its promoted children, PLAN.md 4.4), else of
+    `decorum/versions/`; a bare name present in both is refused, so a rules version never stands in silently."""
+    folder = Path(arg)
+    if "/" not in arg:
+        own, shared = EVOLVER / "versions" / arg, TREE / "decorum" / "versions" / arg
+        if own.is_dir() and shared.is_dir():
+            raise UsageError(f"version {arg} exists both in {own.parent} and in {shared.parent}: give its path")
+        folder = own if own.is_dir() else shared
     folder = folder.resolve()
     if not folder.is_dir():
         raise UsageError(f"no version folder at {folder}")

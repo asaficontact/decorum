@@ -135,11 +135,14 @@ def dataset_value(tree: Path, path: Path) -> str:
 def resolve_version(tree: Path, value: str) -> Path:
     """`--version`: a version folder name under `decorum/versions/` or this clone's `versions/` (the lead base), or
     the path of a version folder (relative to the tree or not)."""
-    candidates = [tree / "decorum" / "versions" / value, tree / paths.OWN_REL / "versions" / value] \
+    candidates = [tree / paths.OWN_REL / "versions" / value, tree / "decorum" / "versions" / value] \
         if "/" not in value else []
     candidates += [Path(value).expanduser(), tree / value]
     for candidate in candidates:
         if (candidate / "manifest.json").is_file() and (candidate / "rulebook.yaml").is_file():
+            if not (candidate / "playbook" / "lead.md").is_file():
+                raise ExploreError(f"--version {value}: {candidate} has no playbook/lead.md; the prompt Evolver "
+                                   "evolves a lead prompt (start from v001-lead-base)")
             return candidate.resolve()
     raise ExploreError(f"--version {value}: no version folder (manifest.json and rulebook.yaml) under "
                        f"decorum/versions/ or at that path")

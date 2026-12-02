@@ -28,6 +28,7 @@ METRICS = ("spawns", "commands")
 SCOPES = ("lead", "subagents", "all")
 LEAD = "lead"
 SUBAGENT_RE = re.compile(r"^sub-[0-9]+$")
+MAX_PATTERN = 200  # a short pattern keeps a proposer's regular expression cheap to run on the host
 
 
 class SignatureError(ValueError):
@@ -64,6 +65,8 @@ def problems(expected: object) -> list[str]:
         pattern = expected.get("pattern")
         if not isinstance(pattern, str) or not pattern:
             out.append("expected.pattern must be a non-empty regular expression")
+        elif len(pattern) > MAX_PATTERN:
+            out.append(f"expected.pattern is longer than {MAX_PATTERN} characters")
         else:
             try:
                 re.compile(pattern)

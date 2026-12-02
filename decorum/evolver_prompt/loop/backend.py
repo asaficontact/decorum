@@ -618,6 +618,12 @@ class ScriptCommands:
             summary = json.loads((trial_dir / "summary.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             summary = None
+        if exit_code != 0 and summary is None:
+            # The kernel never ran a trial (wrong node, a missing dependency): the host's environment, not the
+            # child; exit 2 stops the run instead of rejecting every candidate (review finding 2).
+            return self._result(out_dir, 2, [_record("fail", f"the kernel exited {exit_code} without a summary.json: "
+                                                              "check node >= 22.18 (DECORUM_NODE) and the kernel's "
+                                                              "node_modules (see stdout.log)", "environment")])
         if exit_code != 0:
             return self._result(out_dir, 1, [_record("fail", f"the kernel exited {exit_code} (see stdout.log)",
                                                      "kernel_exit")])

@@ -53,3 +53,17 @@ Phase 1's files are not copied; the clone reads them from `decorum/evolver/`:
 
 `base_forum/scripts/test_all.sh evolver-prompt` runs `decorum/evolver_prompt/loop/tests` in its own pytest process
 (the package is also named `loop`), with the same markers as the `evolver` suite.
+
+## Shared with the rules Evolver, on purpose
+
+- `decorum/evolver/kernel.lock`, `contracts/` and `new_version.sh`: one kernel and one set of contracts for both arms.
+- The host evaluation lock `~/.decorum/evaluate.lock`: one evaluation at a time on the machine.
+- Hook requests are filed in `decorum/evolver/hook-requests/`, and `promote` commits on the branch the run's checkout
+  is on (by default `evolver/main`, as the rules arm does); promoted prompt versions go to
+  `decorum/evolver_prompt/versions/`, never to `decorum/versions/`.
+- A main (protocol) run reads its own pre-registration, `docs/PRDs/evolver-prompt/preregistration.md` (not created
+  yet: explore runs do not need it). A bare version name resolves to this clone's `versions/` first; a name present
+  in both folders is refused.
+- A fork's session file starts with a copy of its source's session, including the source's model entries; the fork
+  itself runs on the member model (the evidence and `behaviour.py` skip the copied part).
+
