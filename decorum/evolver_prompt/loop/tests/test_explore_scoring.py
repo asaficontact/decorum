@@ -232,7 +232,9 @@ def test_admission_and_caps_count_n_times_the_trials():
     ctx = SimpleNamespace(dataset={"tasks": TASKS})
     assert evolve._planned(ctx, evolve.CallSpec("full", 1, "c001", None, 4, 6, attempts=2)) == 40
     assert evolve._planned(ctx, evolve.CallSpec("full", 1, "c001", None, 4, 3)) == 20
-    assert explore.round_trials(cfg, 20, 2, canary=False) == 40 + explore.sentinels(cfg) + 3
+    # no confirmation at N >= 2 (the overnight round shape); at N = 1 the confirmation's 3 trials count
+    assert explore.round_trials(cfg, 20, 2, canary=False) == 40 + explore.sentinels(cfg)
+    assert explore.round_trials(cfg, 20, 1, canary=False) == 20 + explore.sentinels(cfg) + 3
     assert explore.round_trials(cfg, 20) == 3 + 20 + explore.sentinels(cfg) + 3  # no fresh pass
 
 

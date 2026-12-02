@@ -76,7 +76,9 @@ LAUNCHER_KEYS = {"moonshotai": "MOONSHOT_API_KEY", "moonshotai-cn": "MOONSHOT_AP
                  "anthropic": "ANTHROPIC_API_KEY", "fireworks": "FIREWORKS_API_KEY", "together": "TOGETHER_API_KEY"}
 DEFAULT_TRIAL_COST_USD = 1.65  # Kimi K3 + K2.7-code forum trials of base-1 (phase 1); unknown for other models
 DEFAULT_PROPOSER_CAP_USD = 10.0
-DEFAULT_PARALLEL = 4
+DEFAULT_PARALLEL = 4  # --backend local: this host runs the trials (Docker); more froze the Mac
+MAX_DEFAULT_PARALLEL = 100  # --backend prime or fake: the default is tasks x full attempts, at most this
+PRIME_CONCURRENCY_ENV = "PRIME_MAX_CONCURRENCY"  # run_prime.py's own cap (30 when unset); the scripts export 150
 CAP_MARGIN = 1.5  # a stage cap is its planned trials x the trial cost x this margin
 CANARY_TRIALS = 3  # two treatment tasks and one preservation task (PRES-1, G1.1)
 CONFIRM_TRIALS = 3  # at most the treatment tasks again plus a retry (G3.1); an upper bound for the estimate
@@ -170,9 +172,21 @@ def sentinels(cfg: dict) -> int:
 
 def round_trials(cfg: dict, n_tasks: int, full_attempts: int = 1, canary: bool = True) -> int:
     """The trials one round can run up to RECORD when it goes the whole way: canary (unless `--no-canary`), full
-    pass (`full_attempts` x the tasks), parent sentinels and confirmation. An explore run has no fresh pass (a
-    flagged child is scored on its own full pass); a drift re-run of the parent is not counted."""
-    return (CANARY_TRIALS if canary else 0) + n_tasks * full_attempts + sentinels(cfg) + CONFIRM_TRIALS
+    pass (`full_attempts` x the tasks), parent sentinels and the confirmation (at `full_attempts` 1 only: with N >= 2
+    the decision judges the N attempts). An explore run has no fresh pass (a flagged child is scored on its own full
+    pass) and no drift re-run of the parent (its sentinels only monitor)."""
+    confirm = evolve.explore_round_shape({"full_attempts": full_attempts})["confirm"]
+    return (CANARY_TRIALS if canary else 0) + n_tasks * full_attempts + sentinels(cfg) + \
+        (CONFIRM_TRIALS if confirm else 0)
+
+
+def default_parallel(backend: str, n_tasks: int, full_attempts: int, base_passes: int) -> int:
+    """`--parallel` when not given: on Prime (and the fake) every trial of the largest call at once, the tasks x
+    the larger of `--full-attempts` and the base passes run here, at most `MAX_DEFAULT_PARALLEL`; on this host
+    (`local`) `DEFAULT_PARALLEL`."""
+    if backend == "local":
+        return DEFAULT_PARALLEL
+    return max(1, min(MAX_DEFAULT_PARALLEL, n_tasks * max(full_attempts, base_passes)))
 
 
 def default_budget(cfg: dict, n_tasks: int, rounds: int, base_trials: int, full_attempts: int = 1,
@@ -223,10 +237,12 @@ def build_config(base: dict, args: argparse.Namespace, dataset: dataset_file.Dat
     cfg["trials"] = {"manager_model": args.manager_model, "worker_model": args.worker_model,
                      "manager_thinking": args.manager_thinking, "worker_thinking": args.worker_thinking}
     cfg["noise"] = {**cfg["noise"], "passes": passes}
-    full = int(args.parallel)
+    full = int(args.parallel) if args.parallel is not None else \
+        default_parallel(args.backend, n, int(args.full_attempts), 0 if args.base_results else passes)
     ev = cfg["eval"]
-    ev.update(concurrency_full=full, concurrency_sentinel=1, concurrency_small=min(full, CANARY_TRIALS),
-              concurrency_total=full + 1, fallback_trial_cost_usd=float(args.trial_cost_usd))
+    # the parent's sentinels run all at once beside the full pass (they only monitor, owner decision 2026-12-02)
+    ev.update(concurrency_full=full, concurrency_sentinel=sentinels(cfg), concurrency_small=min(full, CANARY_TRIALS),
+              concurrency_total=full + sentinels(cfg), fallback_trial_cost_usd=float(args.trial_cost_usd))
     if args.workspace_root:
         cfg["workspace"] = {**cfg["workspace"], "root": str(Path(args.workspace_root).expanduser())}
     p = cfg["proposer"]
@@ -566,6 +582,28 @@ def say_settings(run_dir: Path, settings: dict, changed: bool) -> None:
           "on its own full pass (no fresh pass)", flush=True)
 
 
+def say_parallel(cfg: dict, n_tasks: int, settings: dict, default: bool) -> None:
+    """Print the trials at once of a full pass against what a whole round's full pass holds (tasks x N), and on
+    Prime the `PRIME_MAX_CONCURRENCY` in force (run_prime.py's cap; every run_prime process on this host shares
+    one admission ledger, so all should use the same value)."""
+    p, want = cfg["eval"]["concurrency_full"], n_tasks * settings["full_attempts"]
+    line = (f"parallel: {p} trial(s) at once in a full pass{' (the default)' if default else ''}, plus "
+            f"{cfg['eval']['concurrency_sentinel']} sentinel(s) beside it")
+    if cfg["backend"] != "local" and p < want:
+        line += f"; a full pass of {n_tasks} tasks x {settings['full_attempts']} attempt(s) has {want} trials: " \
+                f"--parallel {want} starts them all at once"
+    print(line, flush=True)
+    if cfg["backend"] == "prime":
+        value = os.environ.get(PRIME_CONCURRENCY_ENV)
+        print(f"{PRIME_CONCURRENCY_ENV}={value if value else 'unset (run_prime.py caps at 30)'}: Prime sandboxes "
+              "at once for every run_prime process on this host (they share ~/.cache/decorum/prime-capacity.json)",
+              flush=True)
+        total = cfg["eval"]["concurrency_total"]
+        if value and value.isdigit() and int(value) < total:
+            print(f"warning: {PRIME_CONCURRENCY_ENV}={value} is below the {total} trials a full-pass window starts: "
+                  "they queue", flush=True)
+
+
 def lock_held(run_dir: Path) -> bool:
     """Whether another process holds the run lock (`evolve._run_lock`): a round is running right now."""
     import fcntl
@@ -606,7 +644,7 @@ def cmd_start(args: argparse.Namespace) -> int:
         raise ExploreError(BASE_RESULTS_REFUSED)
     if args.base_results and args.base_passes != 1:
         raise ExploreError("--base-results imports one base pass; --base-passes applies to a base run for real")
-    if args.rounds < 0 or args.base_passes < 1 or args.parallel < 1:
+    if args.rounds < 0 or args.base_passes < 1 or (args.parallel is not None and args.parallel < 1):
         raise ExploreError("--rounds is 0 or more; --base-passes and --parallel are 1 or more")
     for flag in ("trial_cost_usd", "proposer_cap_usd"):
         if not getattr(args, flag) > 0:
@@ -647,7 +685,8 @@ def cmd_start(args: argparse.Namespace) -> int:
         "trials": [{"task": t.task, "source": str(t.source), "job": t.job, "replay_job": t.replay_job}
                    for t in trials or []],
         "version": str(version_dir), "dataset": str(dataset_path), "trial_cost_usd": args.trial_cost_usd,
-        "budget_default": args.budget_usd is None})
+        "budget_default": args.budget_usd is None,
+        "base_call": "one"})  # the base passes run as one call of --attempts passes (evolve.noise_one_call)
     settings = explore_settings.write(run_dir, reason="evolve-start.sh", full_attempts=args.full_attempts,
                                       canary=not args.no_canary)
     print(f"run: {run_dir}\n  dataset {dataset.ref} ({len(dataset.tasks)} tasks), c000 = {version_dir.name}, "
@@ -656,6 +695,7 @@ def cmd_start(args: argparse.Namespace) -> int:
           f"proposer {cfg['proposer'].get('cli', 'fake') if cfg['proposer']['kind'] != 'fake' else 'fake'} "
           f"{cfg['proposer']['model']}, cap ${cfg['budget']['run_usd']:.2f}", flush=True)
     say_settings(run_dir, settings, False)
+    say_parallel(cfg, len(dataset.tasks), settings, args.parallel is None)
     code = finish_base(run_dir)
     if code == evolve.OK and args.rounds > 0:
         code = run_rounds(run_dir, args.rounds, credit_check=not args.skip_credit_check)
@@ -676,7 +716,8 @@ def require_round_budget(run_dir: Path, cfg: dict, settings: dict, rounds: int, 
     n_tasks = len(dataset_file.load(dataset_file.resolve(evolve._tree(run_dir), cfg["datasets"]["evolve"])).tasks)
     trial = float(cfg["eval"]["fallback_trial_cost_usd"])
     # the loop's own reserve for a round (EA-22), so this check and its admission always agree
-    needed = new * evolve.round_reserve(cfg, n_tasks, settings["full_attempts"], settings["canary"])
+    needed = new * evolve.round_reserve(cfg, n_tasks, settings["full_attempts"], settings["canary"],
+                                        evolve.explore_round_shape(settings)["confirm"])
     spend = archive.spend()  # as evolve.money_left(rounds=True)
     left = min(float(st["run_cap_usd"]) - spend["total_usd"] - spend["reserved_final_usd"],
                float(cfg["budget"]["rounds_usd"]) - archive.spent(evolve.ROUND_BUCKETS))
@@ -710,6 +751,8 @@ def cmd_continue(args: argparse.Namespace) -> int:
     settings = explore_settings.write(run_dir, reason="evolve-continue.sh", full_attempts=args.full_attempts,
                                       canary=args.canary)
     say_settings(run_dir, settings, settings != before)
+    if cfg["backend"] == "prime":
+        say_parallel(cfg, len(archive.state()["dataset"]["tasks"]), settings, False)
     if lock_held(run_dir):
         if args.rounds == 0 and not (args.budget_usd is not None or args.release_hold or args.retest):
             print("another process is running this run: the settings apply from its next round", flush=True)
@@ -968,7 +1011,15 @@ def round_report(view: RunView, meta: dict) -> tuple[str, str]:
                       f"{len(f.get('scored') or [])} scored tasks; rule errors {len(f.get('rule_invalid') or [])}, "
                       f"infra errors {len(f.get('infra_invalid') or [])}"]
     sent = meta.get("sentinel")
-    if sent:
+    if sent and sent.get("monitor_only"):
+        results = sent.get("results") or []
+        L.append(f"- {sentinel_text(sent)} (the parent's sentinels only monitor in an explore run: a drift trigger "
+                 "is shown here, never a hold or a re-run of the parent)")
+        if results:
+            L += ["", "| sentinel task | kind | parent class | parent's result |", "|---|---|---|---|"]
+            L += [f"| {_short(r['task'])} | {r['kind']} | {r['parent_class']} | {r['result']} |" for r in results]
+            L.append("")
+    elif sent:
         L.append(f"- Parent sentinels: {sent.get('scored')} scored, flips {sent.get('flips') or 'none'}, drift "
                  f"trigger {sent.get('trigger')}")
     confirm = meta.get("confirm")
@@ -976,6 +1027,8 @@ def round_report(view: RunView, meta: dict) -> tuple[str, str]:
         tries = [a for a in own if a["stage"] == "confirm"]
         L.append("- Confirmation: " + ("skipped" if confirm.get("skipped") else
                                        ", ".join(f"{_short(a['task'])} {_result(a)}" for a in tries) or "no trial"))
+    elif sent is not None and not evolve.round_shape(meta)["confirm"]:
+        L.append(f"- Confirmation: none (the round ran {n_attempts} attempts per task; the decision judges them)")
     fresh = meta.get("fresh") or {}
     if fresh.get("state") not in (None, "none"):
         L.append(f"- Fresh pass of the flagged child: {fresh['state']} ({fresh.get('tries')} call(s))")
@@ -996,6 +1049,19 @@ def round_report(view: RunView, meta: dict) -> tuple[str, str]:
     return "\n".join(L) + "\n", diff
 
 
+def sentinel_text(sent: dict | None) -> str:
+    """The sentinels of a round in a few words: `sentinels: 5 run, conditions stable` or `drift: flips (...)`."""
+    if not sent:
+        return "sentinels: not run"
+    ran = len(sent.get("results") or []) or sent.get("scored")
+    if sent.get("trigger"):
+        flips = ", ".join(_short(t) for t in sent.get("flips") or []) or "none this round"
+        return f"drift: {sent['trigger']} ({sent.get('scored')} scored; always-sentinel flips: {flips})"
+    if not sent.get("scored"):
+        return f"sentinels: {ran} run, none scored"
+    return f"sentinels: {ran} run, conditions stable"
+
+
 def summary_report(view: RunView) -> str:
     cfg, st, spend, run_dir = view.cfg, view.st, view.spend, view.run_dir
     trials, p = cfg.get("trials") or {}, cfg["proposer"]
@@ -1005,6 +1071,8 @@ def summary_report(view: RunView) -> str:
          "## Set-up", "",
          f"- Dataset `{cfg['datasets']['evolve']}` ({st['dataset']['name']}@{st['dataset']['hash']}, "
          f"{len(view.tasks)} tasks); base version c000 = {view.metas['c000']['version_name']}",
+         "- Round shape: base (N passes) -> select -> propose -> stage 0 -> child full pass of N attempts per task "
+         "with the parent's sentinels beside it (monitoring only) -> decide (no confirmation at N >= 2) -> record",
          f"- Trials: manager {trials.get('manager_model')} ({trials.get('manager_thinking')}), worker "
          f"{trials.get('worker_model')} ({trials.get('worker_thinking')}); backend {cfg['backend']}; parallel "
          f"{cfg['eval']['concurrency_full']}; assumed trial cost {_usd(cfg['eval']['fallback_trial_cost_usd'])}",
@@ -1051,8 +1119,8 @@ def summary_report(view: RunView) -> str:
     if not view.rounds:
         L.append("- none yet")
     else:
-        L += ["| round | candidate | parent | outcome | child total / parent mean | settings | cost | report |",
-              "|---|---|---|---|---|---|---|---|"]
+        L += ["| round | candidate | parent | outcome | child total / parent mean | settings | sentinels | cost | "
+              "report |", "|---|---|---|---|---|---|---|---|---|"]
         for m in view.rounds:
             d = view.archive.decision(m["id"])
             f = (d or {}).get("full") or {}
@@ -1063,8 +1131,11 @@ def summary_report(view: RunView) -> str:
             rs = explore_settings.of_meta(m)
             shown = f"{rs['full_attempts']} attempt{'s' if rs['full_attempts'] != 1 else ''}, canary " \
                     f"{'on' if rs['canary'] else 'off'}"
+            sent = m.get("sentinel")
+            sentinel_cell = "-" if not sent else (sentinel_text(sent) if sent.get("monitor_only") else
+                                                  f"trigger {sent.get('trigger')}")
             L.append(f"| {m['round']} | {name} | {m['parent']} | "
-                     f"{d['outcome'] if d else 'in progress: ' + m['stage']} | {vs} | {shown} | "
+                     f"{d['outcome'] if d else 'in progress: ' + m['stage']} | {vs} | {shown} | {sentinel_cell} | "
                      f"{_usd(view.cost({m['id']}))} | [round-{m['round']}.md](round-{m['round']}.md) |")
     best, score = view.best()
     L += ["", "## Current best version", "",
@@ -1107,8 +1178,10 @@ START_HELP = f"""\
 Create an explore run, run its base and its first round(s), and write the reports.
 
 Costs: every trial is paid (backend local or prime) unless --backend fake. A round runs up to about
-canary 3 (none with --no-canary) + full pass (tasks x --full-attempts) + sentinels 5 + confirmation 3 trials, plus
-up to two proposer turns. There is no fresh pass: an accepted child is scored on its own full pass.
+canary 3 (none with --no-canary) + full pass (tasks x --full-attempts) + sentinels 5 + confirmation 3 (none at
+--full-attempts 2 or more) trials, plus up to two proposer turns. There is no fresh pass: an accepted child is scored
+on its own full pass. The parent's 5 sentinels run all at once beside the full pass and only monitor (a drift trigger
+is shown in the reports, never a hold or a re-run). The base passes run as one call (--attempts N).
 --trial-cost-usd is the ASSUMED cost of one trial ({DEFAULT_TRIAL_COST_USD} = Kimi K3/K2.7-code
 forum trials of phase 1's base-1). The cost of a trial of another model (e.g. gpt-6-luna) is UNKNOWN: the stage
 caps (trial cost x planned trials x {CAP_MARGIN}) and the default budget scale with it, so set it high enough
@@ -1171,8 +1244,10 @@ def parser() -> argparse.ArgumentParser:
                    default=DEFAULT_TRIALS["worker_thinking"], help="the subagents' thinking level")
     s.add_argument("--backend", choices=BACKENDS, default="local",
                    help="local (this host), prime (Prime sandboxes), fake (free: loop/fake, for tests and smoke runs)")
-    s.add_argument("--parallel", type=int, default=DEFAULT_PARALLEL,
-                   help=f"trials at once in a full pass (default {DEFAULT_PARALLEL}; +1 sentinel)")
+    s.add_argument("--parallel", type=int, default=None,
+                   help=f"trials at once in a full pass (and the base call), plus the sentinels beside it. Default: "
+                        f"local {DEFAULT_PARALLEL}; prime and fake tasks x the larger of --full-attempts and "
+                        f"--base-passes, at most {MAX_DEFAULT_PARALLEL} (e.g. 40 for 20 tasks x 2)")
     s.add_argument("--rounds", type=int, default=1, help="rounds to run after the base (default 1)")
     s.add_argument("--budget-usd", type=float, help="the run's hard cap (default: base + rounds x a whole round at "
                    "--trial-cost-usd, plus two proposer caps per round)")

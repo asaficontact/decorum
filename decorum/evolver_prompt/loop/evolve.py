@@ -303,12 +303,14 @@ def stage_reserve(cfg: dict, bucket: str, trials: int) -> float:
     return money(trials * cfg["eval"]["fallback_trial_cost_usd"])
 
 
-def round_reserve(cfg: dict, n_tasks: int, full_attempts: int = 1, canary: bool = True) -> float:
+def round_reserve(cfg: dict, n_tasks: int, full_attempts: int = 1, canary: bool = True,
+                  confirm: bool = True) -> float:
     """EA-22: the proposer fallback plus the planned trials of one round up to its decision: canary 3, full pass,
     sentinels, confirmation 3 (31 trials and $56.50 with the defaults). An explore run counts its settings in force
-    (`explore_settings`): a full pass of `full_attempts` x the tasks, and no canary when it is off."""
+    (`explore_settings`): a full pass of `full_attempts` x the tasks, no canary when it is off, and no confirmation
+    when `full_attempts` is 2 or more (`confirm` false, the overnight round shape, `round_shape`)."""
     sentinels = cfg["gates"]["sentinels_treatment"] + cfg["gates"]["sentinels_always"]
-    trials = (3 if canary else 0) + n_tasks * full_attempts + sentinels + 3
+    trials = (3 if canary else 0) + n_tasks * full_attempts + sentinels + (3 if confirm else 0)
     return money(cfg["proposer"]["fallback_cost_usd"] + stage_reserve(cfg, "full", trials))
 
 
@@ -395,10 +397,29 @@ def round_settings(ctx: Ctx, cid: str) -> dict:
     return explore_settings.of_meta(ctx.archive.get(cid))
 
 
+def round_shape(meta: dict) -> dict:
+    """How a round runs its sentinels and its confirmation (`meta.round_shape`, written when the round starts):
+    `{sentinels: gate | monitor, confirm: bool}`. Main and setup runs, and explore rounds started before the overnight
+    round shape, have none: their sentinels gate (G2.6, G2.7: a drift trigger sets the hold `sentinel_drift` and
+    re-runs the parent) and they confirm (G3.1 to G3.3). An explore round started now (owner decision, 2026-12-02):
+    its sentinels only monitor (the trigger is recorded and shown, never a hold or a re-run), and it confirms only
+    at `full_attempts` 1 (with N >= 2 attempts per task the decision judges the N attempts)."""
+    return {"sentinels": "gate", "confirm": True, **(meta.get("round_shape") or {})}
+
+
+def explore_round_shape(settings: dict) -> dict:
+    """The `round_shape` of an explore round started with `settings` (`explore_settings`)."""
+    return {"sentinels": "monitor", "confirm": settings["full_attempts"] < 2}
+
+
 def _round_admission(ctx: Ctx) -> float | None:
     left = money_left(ctx, rounds=True)
-    settings = explore_settings_now(ctx) or explore_settings.DEFAULTS
-    reserve = round_reserve(ctx.config, len(ctx.dataset["tasks"]), settings["full_attempts"], settings["canary"])
+    settings = explore_settings_now(ctx)
+    if settings is None:
+        reserve = round_reserve(ctx.config, len(ctx.dataset["tasks"]))
+    else:
+        reserve = round_reserve(ctx.config, len(ctx.dataset["tasks"]), settings["full_attempts"], settings["canary"],
+                                explore_round_shape(settings)["confirm"])
     return left if left >= reserve else None
 
 
@@ -708,8 +729,21 @@ def _say_scoreboard(ctx: Ctx, cid: str) -> None:
                         key=lambda x: (x[1], int(x[0][1:])), default=("c000", base))
     outcome = decision.get("outcome", "?")
     spent = ctx.archive.spent()
+    sentinels = sentinel_phrase(meta)
     ctx.log.say(f"round {meta['round']}: {child}, {outcome} | base {base:g}/{n} ({_pct(base, n)}) | best so far "
-                f"{best_id} {best:g}/{n} ({_pct(best, n)}) | spent ${spent:.2f}")
+                f"{best_id} {best:g}/{n} ({_pct(best, n)}) | spent ${spent:.2f}"
+                + (f" | {sentinels}" if sentinels else ""))
+
+
+def sentinel_phrase(meta: dict) -> str | None:
+    """The sentinels of a round whose sentinels only monitor (`round_shape`), in a few words for the scoreboard:
+    `sentinels ok`, `drift: flips` or `sentinels: none scored`; None for a round without them."""
+    sent = meta.get("sentinel")
+    if not sent or round_shape(meta)["sentinels"] != "monitor":
+        return None
+    if sent.get("trigger"):
+        return f"drift: {sent['trigger']}"
+    return "sentinels ok" if sent.get("scored") else "sentinels: none scored"
 
 
 def _after_call(ctx: Ctx, cid: str, result: EvalResult) -> None:
@@ -1359,9 +1393,16 @@ def _st_full(ctx: Ctx, cid: str) -> str:
     ctx.backend.fault_point("full:after_full_start")
     start = ctx.state()["full_start"]
     abort = cfg["eval"]["abort_after_invalid"] * n  # the same limit per pass of the tasks
+    shape = round_shape(meta)
+    monitor = shape["sentinels"] == "monitor"
+    sentinel_tasks = tuple(start["sentinel_treatment"] + start["sentinel_always"])
+    # an explore round runs all its sentinels at once (at most what the total leaves beside the full pass, so a run
+    # created with one sentinel slot still runs); every other round as configured
+    sentinel_concurrency = max(1, min(len(sentinel_tasks), cfg["eval"]["concurrency_total"]
+                                      - cfg["eval"]["concurrency_full"])) if monitor \
+        else cfg["eval"]["concurrency_sentinel"]
     specs = [CallSpec("full", 1, cid, None, cfg["eval"]["concurrency_full"], abort, attempts=n),
-             CallSpec("sentinel", 1, meta["parent"], tuple(start["sentinel_treatment"] + start["sentinel_always"]),
-                      cfg["eval"]["concurrency_sentinel"], None)]
+             CallSpec("sentinel", 1, meta["parent"], sentinel_tasks, sentinel_concurrency, None)]
     results = _evaluate_state(ctx, cid, specs)
     if results is None:
         return _void_budget(ctx, cid, "full")
@@ -1375,14 +1416,28 @@ def _st_full(ctx: Ctx, cid: str) -> str:
         return _void_budget(ctx, cid, "full")
     gate = ctx.decisions.full(cid)
     trigger = gate["sentinel"]["trigger"]
-    if trigger:  # G2.6, reached only when G2.3 to G2.5 did not end the round; the hold blocks only the next SELECT
+    sentinel = gate["sentinel"]
+    if monitor:  # explore: the sentinels monitor; their trigger is recorded and shown, never a hold or a re-run
+        sentinel = {**sentinel, "monitor_only": True,
+                    "results": decisions.sentinel_results(ctx.archive, cid, meta["parent"], start)}
+        if trigger:
+            ctx.log.event("sentinel_drift_monitored", level="warning", candidate=cid, state="full", trigger=trigger,
+                          parent=meta["parent"])
+            ctx.log.say(f"r{ctx.state()['round']} {cid}: sentinel drift {trigger} on parent {meta['parent']} "
+                        "(monitoring only: no hold, no parent re-run)")
+    elif trigger:  # G2.6, reached only when G2.3 to G2.5 did not end the round; the hold blocks only the next SELECT
         set_hold(ctx, "sentinel_drift", f"drift trigger {trigger} in the round of {cid} (parent {meta['parent']})")
     ctx.backend.fault_point("full:before_marker")
-    ctx.archive.update(cid, sentinel=gate["sentinel"])
+    ctx.archive.update(cid, sentinel=sentinel)
     decisions.write_evidence(ctx.archive, cid, meta["parent"])
     if gate["outcome"]:
         return _end(ctx, cid)
-    return "parent_rerun" if trigger else "confirm"
+    if trigger and not monitor:
+        return "parent_rerun"
+    if not shape["confirm"]:  # explore at N >= 2 attempts per task: no confirmation, the decision judges the N
+        ctx.log.event("confirm_skipped", candidate=cid, state="full", full_attempts=n)
+        return "decide"
+    return "confirm"
 
 
 def _st_parent_rerun(ctx: Ctx, cid: str) -> str:
@@ -1571,7 +1626,7 @@ def _new_round(ctx: Ctx, selection: dict, **fields) -> str:
     `meta.json`, the marker (with `fields`: `retest_of` for a re-test round)."""
     settings = explore_settings_now(ctx)
     if settings is not None:  # an explore round keeps the settings in force now, whatever changes later
-        fields = {**fields, "explore": settings}
+        fields = {**fields, "explore": settings, "round_shape": explore_round_shape(settings)}
     cid = ctx.archive.allocate()
     ctx.backend.fault_point("select:before_marker")
     parent = ctx.archive.get(selection["parent"])
@@ -1704,13 +1759,28 @@ def run_rounds(ctx: Ctx, limit: int | None, retest: str | None = None) -> int:
         started += 1
 
 
+def noise_one_call(ctx: Ctx) -> bool:
+    """Whether the base passes run as ONE `evaluate.sh` call of `--attempts noise.passes` (all trials start at once):
+    an explore run created with that base (`host/explore/base.json` `base_call: one`, owner decision 2026-12-02).
+    Every other run, and an explore run created before, runs EA-49's separate one-pass calls."""
+    if ctx.config["run"]["kind"] != "explore":
+        return False
+    path = ctx.run_dir / "host" / "explore" / "base.json"
+    return path.is_file() and read_json(path).get("base_call") == "one"
+
+
 def run_noise(ctx: Ctx) -> None:
     """EA-49: `noise.passes` separate one-pass calls, one after another, each resumed on its own; the marker of
-    pass n is its complete `results.json` with its attempts collected. Then `task_classes.json` once and the
-    health checks of 05 XP-13 (a failure sets the hold `noise_health`)."""
+    pass n is its complete `results.json` with its attempts collected. An explore run's base (`noise_one_call`) is
+    one call `noise-1` of `--attempts noise.passes` instead (resumed with `--resume` like any call; its invalid
+    limit is per pass of the tasks). Then `task_classes.json` once and the health checks of 05 XP-13 (a failure sets
+    the hold `noise_health`)."""
     cfg = ctx.config
-    for n in range(1, cfg["noise"]["passes"] + 1):
-        spec = CallSpec("noise", n, "c000", None, cfg["eval"]["concurrency_full"], cfg["eval"]["abort_after_invalid"])
+    passes = cfg["noise"]["passes"]
+    calls = [(1, passes)] if noise_one_call(ctx) else [(n, 1) for n in range(1, passes + 1)]
+    for n, attempts in calls:
+        spec = CallSpec("noise", n, "c000", None, cfg["eval"]["concurrency_full"],
+                        cfg["eval"]["abort_after_invalid"] * attempts, attempts=attempts)
         results = _evaluate_state(ctx, "c000", [spec], resume_stopped=True)
         if results is None:
             _stop(ctx, "budget")

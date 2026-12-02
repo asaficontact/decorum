@@ -47,6 +47,9 @@ if [ -z "${ENV_FILE:-}" ]; then
   fi
 fi
 export ENV_FILE
+# run_prime.py caps Prime sandboxes at once at 30 unless PRIME_MAX_CONCURRENCY is set; a value already set is kept.
+# Every run_prime process on this host shares one admission ledger (~/.cache/decorum/prime-capacity.json): use one value.
+export PRIME_MAX_CONCURRENCY="${PRIME_MAX_CONCURRENCY:-150}"
 if [ -z "${SWEPRO_DIR:-}" ] && [ ! -d "$TREE/base_forum/.swebench-pro/v2/tasks" ] && [ -n "$MAIN" ] \
    && [ -d "$MAIN/base_forum/.swebench-pro/v2/tasks" ]; then
   export SWEPRO_DIR="$MAIN/base_forum/.swebench-pro"
