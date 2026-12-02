@@ -44,6 +44,8 @@ from loop.fake.scenario import Scenario
 
 EVOLVER = Path(__file__).resolve().parents[2]
 FIXTURES = EVOLVER / "contracts" / "fixtures"
+# The models and thinking levels of the contract fixture trials the fake backend copies (Kimi, max/high), not the
+# launcher's defaults: its results must name the models its trials' sessions return.
 MODELS = {"manager": "moonshotai/kimi-k3", "member": "moonshotai/kimi-k2.7-code"}
 THINKING = {"manager": "max", "member": "high"}
 DURATION_SEC = 570.0

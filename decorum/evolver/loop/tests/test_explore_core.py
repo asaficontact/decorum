@@ -312,10 +312,10 @@ def test_the_run_context_passes_the_trials_block_to_the_backend(tmp_path, monkey
 def test_trial_key_names_use_the_trials_block(monkeypatch):
     for name in ("AUTHORITY_MODEL", "WORKER_MODEL"):
         monkeypatch.delenv(name, raising=False)
-    assert proposer.trial_key_names(os.environ) == {"MOONSHOT_API_KEY"}
-    assert proposer.trial_key_names(os.environ, {"manager_model": "openai/gpt-6-luna",
-                                                 "worker_model": "openai/gpt-6-luna"}) == {"OPENAI_API_KEY"}
-    assert proposer.trial_key_names(os.environ, {"worker_model": "openai/gpt-6-luna"}) == \
+    assert proposer.trial_key_names(os.environ) == {"OPENAI_API_KEY"}  # the defaults: openai/gpt-6-luna
+    assert proposer.trial_key_names(os.environ, {"manager_model": "moonshotai/kimi-k3",
+                                                 "worker_model": "moonshotai/kimi-k2.7-code"}) == {"MOONSHOT_API_KEY"}
+    assert proposer.trial_key_names(os.environ, {"worker_model": "moonshotai/kimi-k2.7-code"}) == \
         {"MOONSHOT_API_KEY", "OPENAI_API_KEY"}
     monkeypatch.setenv("AUTHORITY_MODEL", "anthropic/claude-x")  # the env still applies to an unset key
     assert proposer.trial_key_names(os.environ, {"worker_model": "fireworks/kimi"}) == \
