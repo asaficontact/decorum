@@ -57,7 +57,7 @@ def test_sentinels_run_all_at_once_beside_the_full_pass(tree, tmp_path, use, mon
     command = next(c for c in calls(run) if c["out"].endswith("c001/eval/sentinel-1"))["command"]
     assert f"--concurrency {SENTINELS}" in command
     m = meta(run, "c001")
-    assert m["round_shape"] == {"sentinels": "monitor", "confirm": True}
+    assert m["round_shape"] == {"sentinels": "monitor", "confirm": True, "split_full": False}
     assert m["sentinel"]["monitor_only"] is True and len(m["sentinel"]["results"]) == SENTINELS
     assert {r["kind"] for r in m["sentinel"]["results"]} <= {"treatment", "always"}
     assert all(r["parent_class"] == "always" for r in m["sentinel"]["results"] if r["kind"] == "always")
@@ -98,7 +98,7 @@ def test_no_confirmation_at_two_attempts_and_a_confirmation_at_one(tree, tmp_pat
     assert explore.main(["start", *start_args(tree, "--rounds", "1", "--no-canary", "--full-attempts", "2")]) == 0
     out = capsys.readouterr().out
     run = run_dir(tree)
-    assert meta(run, "c001")["round_shape"] == {"sentinels": "monitor", "confirm": False}
+    assert meta(run, "c001")["round_shape"] == {"sentinels": "monitor", "confirm": False, "split_full": True}
     assert meta(run, "c001")["confirm"] is None
     assert not (run / "host" / "c001" / "eval" / "confirm-1").exists()
     assert "r1 c001 full -> decide" in out
@@ -110,7 +110,7 @@ def test_no_confirmation_at_two_attempts_and_a_confirmation_at_one(tree, tmp_pat
     audit_ok(run, capsys)
     # back to one attempt: the next round confirms as before
     assert explore.main(["continue", "--run", str(run), "--rounds", "1", "--full-attempts", "1"]) == 0
-    assert meta(run, "c002")["round_shape"] == {"sentinels": "monitor", "confirm": True}
+    assert meta(run, "c002")["round_shape"] == {"sentinels": "monitor", "confirm": True, "split_full": False}
     assert (run / "host" / "c002" / "eval" / "confirm-1" / "results.json").is_file()
     assert decision(run, "c002")["outcome"]
     audit_ok(run, capsys)
@@ -126,9 +126,11 @@ def test_the_budget_check_counts_no_confirmation_at_two_attempts():
 
 
 # --------------------------------------------------------------------------------------------------- base
-def test_base_passes_run_as_one_call_and_a_killed_base_resumes(tree, tmp_path):  # noqa: F811
+def test_base_passes_run_as_parallel_calls_and_a_killed_base_resumes(tree, tmp_path):  # noqa: F811
+    """The base's 2 passes are 2 one-pass calls started together (noise-1, noise-2); a kill mid-base is resumed."""
     flaky = TASKS[3]
-    knobs = {"calls": {"host/c000/eval/noise-1": {"outcomes": {flaky: "10"}}}}
+    knobs = {"calls": {"host/c000/eval/noise-1": {"outcomes": {flaky: "1"}},
+                       "host/c000/eval/noise-2": {"outcomes": {flaky: "0"}}}}
     scen = write_scenario(tmp_path, "base.yaml", **knobs)
     kill = write_scenario(tmp_path, "kill.yaml", kill_host_at="trial:host/c000/eval/noise-1:5", **knobs)
     killed = explore_proc("start", *start_args(tree, "--base-passes", "2", "--rounds", "1", "--no-canary"),
@@ -138,22 +140,18 @@ def test_base_passes_run_as_one_call_and_a_killed_base_resumes(tree, tmp_path): 
     assert not (run / "task_classes.json").exists()
     resumed = explore_proc("continue", "--run", str(run), "--rounds", "1", scenario=scen)
     assert resumed.returncode == 0, resumed.stderr
-    assert sorted(p.name for p in (run / "host" / "c000" / "eval").iterdir() if p.is_dir()) == ["noise-1"]
-    noise = read_json(run / "host" / "c000" / "eval" / "noise-1" / "results.json")
-    assert noise["complete"] and [e["attempt"] for e in noise["attempts"]] == [1, 2]
-    assert all(len(e["trials"]) == len(TASKS) for e in noise["attempts"])
-    noise_calls = [c for c in calls(run) if c["out"].endswith("c000/eval/noise-1")]
-    assert len(noise_calls) == 1 and "--attempts 2" in noise_calls[0]["command"]
-    assert "--resume" in noise_calls[0]["command"]  # the killed call went on, not started again
+    assert sorted(p.name for p in (run / "host" / "c000" / "eval").iterdir() if p.is_dir()) == ["noise-1", "noise-2"]
+    for n in (1, 2):
+        noise = read_json(run / "host" / "c000" / "eval" / f"noise-{n}" / "results.json")
+        assert noise["complete"] and len(noise["attempts"]) == 1 and len(noise["attempts"][0]["trials"]) == len(TASKS)
+        commands = [c["command"] for c in calls(run) if c["out"].endswith(f"c000/eval/noise-{n}")]
+        assert commands and all("--attempts 1" in c for c in commands)
+    assert any("--resume" in c["command"] for c in calls(run) if c["out"].endswith("c000/eval/noise-1"))
     classes = read_json(run / "task_classes.json")
     assert classes["passes"] == 2 and classes["counts"] == {"always": 17, "never": 2, "flaky": 1, "unknown": 0}
     assert classes["tasks"][flaky]["pattern"] == "10" and classes["tasks"][TASKS[0]]["pattern"] == "00"
-    attempts = [a for a in Archive(run).attempts("c000") if a["stage"] == "noise"]
-    assert len(attempts) == 2 * len(TASKS) and len({(a["task"], a["attempt"]) for a in attempts}) == 2 * len(TASKS)
-    assert decision(run, "c001")["outcome"]
+    assert explore.base_record(run)["base_call"] == "split"
 
-
-# ----------------------------------------------------------------------------------------------- parallel
 def build(*extra: str) -> dict:
     dataset = explore.dataset_file.load(DATASET)
     base = yaml.safe_load(explore.DEFAULT_CONFIG.read_text())
@@ -295,3 +293,47 @@ def test_the_supervisor_script_runs_its_help(tmp_path):
     for word in ("--rounds", "--stop-after-rejections", "--max-resumes", "--budget-usd", "--full-attempts",
                  "supervisor.log"):
         assert word in done.stdout, word
+
+
+def test_a_pass_of_n_attempts_runs_as_n_calls_at_the_same_time(tree, tmp_path, use, monkeypatch, capsys):  # noqa: F811
+    """contracts/cli.md runs a call's attempts one after another, so the base and an N-attempt full pass run as N
+    one-attempt calls in ONE window, started together (and actually overlapping in time), beside the sentinels."""
+    import threading
+    import time
+    use(write_scenario(tmp_path))
+    windows, live, peak, lock = [], [0], [0], threading.Lock()
+    original_window, original_one = FakeBackend.evaluate_window, FakeBackend._evaluate
+
+    def spy_window(self, requests, on_progress=None):
+        windows.append([(r.bucket, r.out.name, r.attempts, r.concurrency) for r in requests])
+        return original_window(self, requests, on_progress=on_progress)
+
+    def spy_one(self, req, on_progress=None):
+        with lock:
+            live[0] += 1
+            peak[0] = max(peak[0], live[0])
+        time.sleep(0.3)  # long enough for the calls of one window to overlap if they run together
+        try:
+            return original_one(self, req, on_progress)
+        finally:
+            with lock:
+                live[0] -= 1
+    monkeypatch.setattr(FakeBackend, "evaluate_window", spy_window)
+    monkeypatch.setattr(FakeBackend, "_evaluate", spy_one)
+    assert explore.main(["start", *start_args(tree, "--rounds", "1", "--no-canary", "--base-passes", "2",
+                                              "--full-attempts", "2", "--parallel", "40")]) == 0
+    run = run_dir(tree)
+    base = [w for w in windows if w[0][0] == "noise"]
+    assert base == [[("noise", "noise-1", 1, 20), ("noise", "noise-2", 1, 20)]]
+    full = [w for w in windows if any(b == "full" for b, *_ in w)]
+    assert full == [[("full", "full-1", 1, 20), ("full", "full-2", 1, 20), ("sentinel", "sentinel-1", 1, SENTINELS)]]
+    assert peak[0] >= 3  # the two full calls and the sentinels were running at the same moment
+    m = meta(run, "c001")
+    assert m["round_shape"]["split_full"] is True and m["round_shape"]["confirm"] is False
+    full_attempts = [a for a in Archive(run).attempts("c001") if a["stage"] == "full"]
+    assert len(full_attempts) == 2 * len(TASKS)  # 20 tasks x 2 attempts, from full-1 and full-2
+    assert {a["source"]["out"].rsplit("/", 1)[1] for a in full_attempts} == {"full-1", "full-2"}
+    assert decision(run, "c001")["outcome"] == "flagged"
+    assert "(2 attempts per task)" in decision(run, "c001")["summary"]
+    assert read_json(run / "task_classes.json")["passes"] == 2
+    audit_ok(run, capsys)
