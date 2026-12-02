@@ -1790,7 +1790,8 @@ def cmd_init(args: argparse.Namespace) -> int:
     if hashes.hash_kernel(tree / "decorum") != lock["kernel_sha256"]:
         raise Exit(ENV, "hash kernel differs from kernel.lock (EA-13)")
     slug = cfg["run"]["slug"]
-    taken = sorted(p.name for p in (tree / "decorum" / "versions").glob(f"v*-{slug}"))
+    taken = sorted(p.name for d in (tree / "decorum" / "versions", tree / paths.OWN_REL / "versions")
+                   for p in d.glob(f"v*-{slug}"))  # rules versions, and prompt versions (promote.VERSIONS_REL)
     if taken:
         raise Exit(ENV, f"versions of run slug {slug} already exist: {', '.join(taken)} (EA-33)")
     ev = cfg["eval"]

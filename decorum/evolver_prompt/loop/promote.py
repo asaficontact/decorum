@@ -1,13 +1,16 @@
 """Manual promotion of a flagged candidate (`02` section 10, EA-33 to EA-35; `06` WE2.9, WE8.6).
 
 The loop never commits anything. After the rounds the operator runs `evolve.py promote <cNNN> --run <id>`, which
-copies `candidates/<cNNN>/version/` to `decorum/versions/<version_name>/` of the main checkout and makes one commit
+copies `candidates/<cNNN>/version/` to `decorum/evolver_prompt/versions/<version_name>/` of the main checkout (beside
+the lead base `v001-lead-base`, outside `decorum/versions/`, so the rules gate and `--relock-versions` never see a
+prompt version; docs/PRDs/evolver-prompt/PLAN.md 4.4) and makes one commit
 on branch `evolver/main` that holds that folder and the hook requests RECORD filed under
 `decorum/evolver/hook-requests/` in this run (EA-34, EA-44; listed per candidate in
 `host/<cNNN>/proposer/hook-requests-filed.json`), nothing else: an operator's draft there is never committed. Preconditions: `state.stop` is set; no candidate
 is in progress (`state.current` is null); the run is not a setup run; the candidate is flagged; the checkout is on
-`evolver/main`; the destination does not exist; the parent's folder exists and its `hash version` is the
-manifest's `parent_sha256` (parents are promoted before their children; `v000-base` is tracked); `hash version` of
+`evolver/main`; the destination does not exist; the parent's folder exists (in `decorum/evolver_prompt/versions/`, else
+`decorum/versions/`) and its `hash version` is the manifest's `parent_sha256` (parents are promoted before their
+children; the lead base is tracked); `hash version` of
 the copy (`dest`, after the copy) is `meta.version_sha256`. A failed precondition or a git error changes nothing.
 If the folder and its commit already exist with the same hash, the promotion is only recorded.
 """
@@ -24,6 +27,7 @@ from loop.archive import Archive, read_json
 
 BRANCH = "evolver/main"
 HOOK_REQUESTS = str(paths.HOOK_REQUESTS_REL)  # filed by the host at RECORD (EA-44); shared with the rules Evolver
+VERSIONS_REL = paths.OWN_REL / "versions"  # where prompt versions are promoted (beside the lead base)
 FILED = "hook-requests-filed.json"  # host/<cNNN>/proposer/: the files RECORD filed for that candidate
 
 
@@ -77,7 +81,7 @@ def promote(archive: Archive, tree: Path, cid: str) -> str:
     branch = _git(tree, "rev-parse", "--abbrev-ref", "HEAD")
     if branch.returncode != 0 or branch.stdout.strip() != BRANCH:
         raise PromoteError(f"the main checkout is on {branch.stdout.strip() or 'no branch'}, not {BRANCH}")
-    rel = f"decorum/versions/{meta['version_name']}"
+    rel = f"{VERSIONS_REL}/{meta['version_name']}"
     dest = tree / rel
     if dest.exists():
         last = _git(tree, "log", "-1", "--format=%H", "--", rel).stdout.strip()
@@ -87,9 +91,12 @@ def promote(archive: Archive, tree: Path, cid: str) -> str:
             return f"{cid} is already promoted in {last[:12]}"
         raise PromoteError(f"{rel} exists")
     manifest = read_json(archive.version_dir(cid) / "manifest.json")
-    parent_dir = tree / "decorum" / "versions" / meta["parent_version_name"]
-    if not parent_dir.is_dir():
-        raise PromoteError(f"the parent {meta['parent_version_name']} is not in decorum/versions/: promote it first")
+    homes = (tree / VERSIONS_REL, tree / "decorum" / "versions")  # a prompt version, else a rules version
+    parent_dir = next((d / meta["parent_version_name"] for d in homes if (d / meta["parent_version_name"]).is_dir()),
+                      None)
+    if parent_dir is None:
+        raise PromoteError(f"the parent {meta['parent_version_name']} is not in {VERSIONS_REL}/ or decorum/versions/: "
+                           "promote it first")
     if hashes.hash_version(parent_dir) != manifest["parent_sha256"]:
         raise PromoteError(f"hash version of {meta['parent_version_name']} is not the manifest's parent_sha256")
     title, body = message(archive, cid, manifest["parent_sha256"])

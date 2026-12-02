@@ -1,6 +1,7 @@
 """Q-E2-16 (07): manual promotion (02 section 10, EA-33 to EA-35), in the temporary git checkout of the test tree,
 never the real repository. Run `r1` flags `c004` (three no-change rounds first); the rounds commit nothing; after
-them `promote c004` makes one commit on `evolver/main` holding only `decorum/versions/v004-r1/`."""
+them `promote c004` makes one commit on `evolver/main` holding only `decorum/evolver_prompt/versions/v004-r1/`
+(prompt versions live beside the lead base, outside `decorum/versions/`; loop/promote.py)."""
 
 from __future__ import annotations
 
@@ -33,7 +34,7 @@ def test_q_e2_16_manual_promotion(tmp_path, monkeypatch, capsys):
     assert env.evolve("run", "--rounds", "4") == 0  # the rounds are still running: no state.stop
     assert env.decision("c004")["outcome"] == "flagged" and env.state()["stop"] is None
     assert git(env.tree, "rev-parse", "HEAD") == start  # RECORD committed nothing
-    assert not (env.tree / "decorum/versions/v004-r1").exists()
+    assert not (env.tree / "decorum/evolver_prompt/versions/v004-r1").exists()
     assert set(env.state()) == set(json.loads((env.run_dir / "state.json").read_text()))
     assert not [k for k in env.state() if "promot" in k]
     assert env.evolve("promote", "c004") == evolve.ENV
@@ -41,7 +42,7 @@ def test_q_e2_16_manual_promotion(tmp_path, monkeypatch, capsys):
     assert env.evolve("run") == 0 and env.state()["stop"]["reason"] == "max_rounds"
 
     # failed preconditions: exit 2, nothing changed
-    dest = env.tree / "decorum/versions/v004-r1"
+    dest = env.tree / "decorum/evolver_prompt/versions/v004-r1"
     git(env.tree, "checkout", "-q", "-b", "other")
     assert env.evolve("promote", "c004") == evolve.ENV
     git(env.tree, "checkout", "-q", "evolver/main")
@@ -50,7 +51,7 @@ def test_q_e2_16_manual_promotion(tmp_path, monkeypatch, capsys):
     dest.mkdir()
     assert env.evolve("promote", "c004") == evolve.ENV
     dest.rmdir()
-    base = env.tree / "decorum/versions/v000-base"
+    base = env.tree / "decorum/evolver_prompt/versions/v001-lead-base"
     base.rename(base.with_name("moved"))
     assert env.evolve("promote", "c004") == evolve.ENV  # the parent's folder is missing
     base.with_name("moved").rename(base)
@@ -65,7 +66,7 @@ def test_q_e2_16_manual_promotion(tmp_path, monkeypatch, capsys):
     assert "git failed" in capsys.readouterr().err
     lock.unlink()
     assert git(env.tree, "rev-parse", "HEAD") == start and not dest.exists()
-    assert git(env.tree, "status", "--porcelain", "--", "decorum/versions") == ""
+    assert git(env.tree, "status", "--porcelain", "--", "decorum/versions", "decorum/evolver_prompt/versions") == ""
     assert env.meta("c004")["promotion"] == {"state": "none", "commit": None}
 
     assert env.evolve("promote", "c004") == 0
@@ -73,10 +74,10 @@ def test_q_e2_16_manual_promotion(tmp_path, monkeypatch, capsys):
     assert git(env.tree, "rev-parse", f"{commit}~1") == start and git(env.tree, "rev-parse", "--abbrev-ref",
                                                                        "HEAD") == "evolver/main"
     changed = git(env.tree, "show", "--name-only", "--format=", commit).splitlines()
-    assert changed and all(p.startswith("decorum/versions/v004-r1/") for p in changed)
+    assert changed and all(p.startswith("decorum/evolver_prompt/versions/v004-r1/") for p in changed)
     title, body = git(env.tree, "log", "-1", "--format=%s"), git(env.tree, "log", "-1", "--format=%b")
     meta, state = env.meta("c004"), env.state()
-    assert title == "evolver: flag v004-r1 (c004, parent v000-base, run r1)"
+    assert title == "evolver: flag v004-r1 (c004, parent v001-lead-base, run r1)"
     assert body.strip() == (f"version_sha256: {meta['version_sha256']}  parent_sha256: "
                             f"{env.meta('c000')['version_sha256']}  kernel_sha256: {state['kernel_sha256']}  "
                             "score: 20 (1 fresh pass)")

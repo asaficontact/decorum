@@ -409,7 +409,8 @@ def create_run(tree: Path, run_dir: Path, cfg: dict, dataset: dataset_file.Datas
     if hashes.hash_kernel(tree / "decorum") != lock["kernel_sha256"]:
         raise ExploreError("hash kernel of this tree differs from kernel.lock (EA-13)")
     slug = cfg["run"]["slug"]
-    if sorted((tree / "decorum" / "versions").glob(f"v*-{slug}")):
+    homes = (tree / "decorum" / "versions", tree / paths.OWN_REL / "versions")  # rules and prompt versions
+    if any(next(d.glob(f"v*-{slug}"), None) for d in homes):
         raise ExploreError(f"versions of run slug {slug} already exist (EA-33)")
     ev = cfg["eval"]
     if ev["concurrency_full"] + ev["concurrency_sentinel"] > ev["concurrency_total"] or \
