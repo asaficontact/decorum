@@ -112,3 +112,21 @@ export const memberDefaultName = (n: number): string => `m${n}`;
 export const agentMarker = (name: string, role: "manager" | "member"): string => `<!-- decorum-agent: ${name} role: ${role} -->`;
 /** Finds the marker anywhere in a system prompt (pi may append text after it): groups 1 name, 2 role. */
 export const AGENT_MARKER_RE = /^<!-- decorum-agent: (\S+) role: (manager|member) -->$/m;
+
+// ---- lead mode (Evolver_prompt PLAN section 2) ----
+// One agent, `lead`, delegates to subagents with spawn_subagent and message_subagent (modes/lead.ts, tools/lead.ts).
+
+/** The lead agent's name and role in lead mode. */
+export const LEAD = "lead";
+/** A subagent's name in spawn order: sub-1, sub-2, ... (MEMBER_NAME_RE holds). */
+export const subagentName = (n: number): string => `sub-${n}`;
+/** The subagents a lead may start in a trial when the rulebook's team.max is null. */
+export const LEAD_TEAM_MAX_DEFAULT = 6;
+/** A subagent's final text in a tool result is cut to this many characters. */
+export const SUBAGENT_REPORT_MAX_CHARS = 20_000;
+/** pi's built-in tools of a subagent whose role card says `tools: no_edit`: the default set without edit and write (role.tools' reading). */
+export const AGENT_TOOLS_NO_EDIT: readonly string[] = AGENT_TOOLS_DEFAULT.filter((t) => t !== "edit" && t !== "write");
+/** The marker line ending the lead's and each subagent's system prompt (the TP-10 format; faux.ts identifies them by it). */
+export const leadMarker = (name: string, role: "lead" | "subagent"): string => `<!-- decorum-agent: ${name} role: ${role} -->`;
+/** Finds the lead-mode marker anywhere in a system prompt: groups 1 name, 2 role. AGENT_MARKER_RE (forum) never matches it. */
+export const LEAD_MARKER_RE = /^<!-- decorum-agent: (\S+) role: (lead|subagent) -->$/m;

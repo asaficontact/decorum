@@ -17,6 +17,8 @@ import { parse as parseYaml } from "yaml";
 import type { AgentHandle, Usage } from "./agents.ts";
 import { createAgent, modelId } from "./agents.ts";
 import { singleTrial } from "./modes/single.ts";
+import type { LeadSummary, LeadTeam } from "./modes/lead.ts";
+import { leadSummary, leadTrial, loadLeadTeam } from "./modes/lead.ts";
 import type { Approval, HookName, RoleCardTools, RuleValue, RulebookView, ToolCallRecord } from "./api.ts";
 import { HOOKS } from "./api.ts";
 import { FORUM_LOG_FILE, MANAGER, MANAGER_WAKES_MAX, SUMMARY_FILE, TICK_SEC, VERSION, WORK_DIR_DEFAULT, WORKER_NUDGES_MAX } from "./constants.ts";
@@ -58,7 +60,7 @@ import { buildRegistry, ENFORCE_ALL, loadForumVersion, readRulebookView } from "
 import { Requests } from "./requests.ts";
 import { commitAll, headSha, prepareGit, removeStaleIndexLock, resetToBase } from "./workspace.ts";
 
-export type Mode = "forum" | "single" | Topology;
+export type Mode = "forum" | "single" | Topology | "lead";
 
 /** The modes that run one of EvoMAS's systems (modes/evomas.ts). */
 export const isEvomas = (m: Mode): m is Topology => m === "vote" || m === "peer-review";
@@ -74,7 +76,8 @@ export interface RuntimeOptions {
 	rulebook?: Rulebook;
 	/**
 	 * Forum mode: the version folder whose rules/ the trial loads at start (main.ts `--version-dir`, B-1). Required in
-	 * forum mode; the other modes load no rules (K-6) and ignore it. main.ts has already checked the folder
+	 * forum mode; the other modes load no rules (K-6). Lead mode needs it too, for the role cards and the playbook
+	 * (modes/lead.ts); single, vote and peer review ignore it. main.ts has already checked the folder
 	 * (manifest.ts loadVersion) and read its rulebook.yaml into `rulebook`.
 	 */
 	versionDir?: string;
@@ -312,8 +315,10 @@ export class ForumRuntime {
 	readonly rulebookView: RulebookView;
 	/** Forum mode: the trial's hook bus. Null in the other modes (K-6). */
 	readonly hooks: ForumBus | null;
-	/** Forum mode: the version folder the rules were loaded from. */
+	/** Forum mode: the version folder the rules were loaded from. Lead mode: the folder of the role cards and playbook. */
 	readonly versionDir: string | null;
+	/** Lead mode: the lead's team (caps, role cards, playbook, subagents; modes/lead.ts). Null in the other modes. */
+	readonly lead: LeadTeam | null;
 	/** Forum mode: each agent's tool calls the `tool.call` hook allowed, oldest first (S-10b). */
 	readonly toolCalls = new Map<string, ToolCallRecord[]>();
 	/** Tool calls recorded and still running, by pi's tool call id. */
@@ -395,10 +400,11 @@ export class ForumRuntime {
 		this.ports = { ...DEFAULT_PORTS, ...opts.ports, render: { ...DEFAULT_PORTS.render, ...opts.ports?.render } };
 		// Trial start: the version loads before anything is written; a broken rule file is a configuration error (exit 2, R-16).
 		if (opts.mode === "forum" && !opts.versionDir) throw new Error("ForumRuntime: forum mode needs the version folder (versionDir; main.ts --version-dir).");
-		this.versionDir = opts.mode === "forum" ? opts.versionDir! : null;
+		if (opts.mode === "lead" && !opts.versionDir) throw new Error("ForumRuntime: lead mode needs the version folder (versionDir; main.ts --version-dir).");
+		this.versionDir = opts.mode === "forum" || opts.mode === "lead" ? opts.versionDir! : null;
 		let rulebook = opts.rulebook ?? BASE_RULEBOOK;
-		if (this.versionDir !== null) {
-			this.registry = this.ports.loadVersion(this.versionDir, { set: this.o.set, ruleModes: this.o.ruleModes });
+		if (opts.mode === "forum") {
+			this.registry = this.ports.loadVersion(this.versionDir!, { set: this.o.set, ruleModes: this.o.ruleModes });
 			this.ruleModes = this.registry.ruleModes;
 			// limits.ts reads the legacy budget: forum mode's limits are the version's (R-23)
 			const limits = this.registry.rulebook.limits;
@@ -426,11 +432,13 @@ export class ForumRuntime {
 			this.legacy = new LegacyForum({ logPath, now: clock });
 			this.hooks = null;
 		}
+		// Lead mode: the team (a broken role card is a configuration error, before anything runs)
+		this.lead = opts.mode === "lead" ? loadLeadTeam(this.versionDir!, this.rulebook) : null;
 	}
 
 	// ---------- the trial ----------
 
-	async run(): Promise<Summary | LegacySummary> {
+	async run(): Promise<Summary | LegacySummary | (LegacySummary & { lead: LeadSummary })> {
 		// forum mode returns the schema 2 summary (trace.ts Summary2); typed as the legacy union until the
 		// integrator retires the schema 1 forum tests that read it
 		if (this.o.mode === "forum") return (await this.runForum()) as unknown as Summary;
@@ -439,14 +447,20 @@ export class ForumRuntime {
 		const baseSha = headSha(this.o.repo);
 		startWallTimer(this);
 		const evomas = isEvomas(this.o.mode);
-		log(this,
-			`decorum ${VERSION}: mode=${this.o.mode} rulebook=${this.rulebook.name} ${evomas ? "aggregator" : "authority"}=${modelId(this.o.authorityModel)} worker=${this.o.mode === "single" ? "-" : modelId(this.o.workerModel)}${evomas ? ` agents_per_layer=${this.o.agentsPerLayer} reserve=${this.o.aggregatorReserve}` : ""} repo=${this.o.repo}`,
-		);
+		if (this.lead !== null) {
+			log(this, `decorum ${VERSION}: mode=lead version=${this.versionDir} rulebook=${this.rulebook.name} lead=${modelId(this.o.authorityModel)} subagent=${modelId(this.o.workerModel)} max_subagents=${this.lead.max} max_live=${this.lead.maxLive} repo=${this.o.repo}`);
+		} else {
+			log(this,
+				`decorum ${VERSION}: mode=${this.o.mode} rulebook=${this.rulebook.name} ${evomas ? "aggregator" : "authority"}=${modelId(this.o.authorityModel)} worker=${this.o.mode === "single" ? "-" : modelId(this.o.workerModel)}${evomas ? ` agents_per_layer=${this.o.agentsPerLayer} reserve=${this.o.aggregatorReserve}` : ""} repo=${this.o.repo}`,
+			);
+		}
 		let endReason = "authority_done";
 		try {
 			if (evomas) {
 				if (!baseSha) throw new Error(`${this.o.repo} has no commit to diff the coding agents' work against.`);
 				endReason = await layeredTrial(this, baseSha);
+			} else if (this.o.mode === "lead") {
+				endReason = await leadTrial(this);
 			} else {
 				endReason = await singleTrial(this);
 			}
@@ -456,11 +470,13 @@ export class ForumRuntime {
 			log(this, `error: ${errorText(e)}`);
 		}
 		if (this.stopped) endReason = this.stopped;
-		await stopAll(this, this.stopped ? this.stopReason : evomas ? `The ${this.o.mode === "vote" ? "vote" : "peer review"} is over.` : "The authority ended the trial.");
+		await stopAll(this, this.stopped ? this.stopReason : evomas ? `The ${this.o.mode === "vote" ? "vote" : "peer review"} is over.` : this.lead !== null ? "The lead ended the trial." : "The authority ended the trial.");
 		if (this.wallTimer) this.scheduler.clearTimeout(this.wallTimer);
 		const { autoCommitted, commitsUndone } = this.finishGit(baseSha);
 		const x = { startedIso, baseSha, endReason, autoCommitted, commitsUndone };
-		const summary = buildLegacySummary(this, x);
+		const legacy = buildLegacySummary(this, x);
+		// lead mode only: the legacy summary plus the `lead` member (PLAN 2.5); the other modes' summary is unchanged
+		const summary = this.lead !== null ? { ...legacy, lead: leadSummary(this.lead) } : legacy;
 		writeFileSync(join(this.o.outDir, SUMMARY_FILE), JSON.stringify(summary, null, 2) + "\n");
 		for (const a of this.agents.values()) a.session.dispose();
 		log(this, `done: end_reason=${endReason} cost=$${summary.cost_usd.toFixed(4)} agents=${summary.agents.length} threads=${summary.forum.threads} posts=${summary.forum.posts}`);

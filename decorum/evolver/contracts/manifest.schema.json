@@ -103,12 +103,12 @@
       "required": ["component", "key", "what", "why"],
       "properties": {
         "component": {
-          "enum": ["rule", "rulebook", "thread_type"]
+          "enum": ["rule", "rulebook", "thread_type", "prompt"]
         },
         "key": {
           "type": "string",
           "minLength": 1,
-          "description": "rule: the rule key (file rules/<key>.ts). rulebook: the rule or kernel-option key whose value changed (e.g. task.start); `what` names the section (forum or the thread type). thread_type: the thread type name."
+          "description": "rule: the rule key (file rules/<key>.ts). rulebook: the rule or kernel-option key whose value changed (e.g. task.start); `what` names the section (forum or the thread type). thread_type: the thread type name. prompt: the prompt file, relative to the version folder (e.g. playbook/lead.md, the lead's prompt in lead mode)."
         },
         "what": {
           "type": "string",
