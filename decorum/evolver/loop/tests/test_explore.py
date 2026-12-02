@@ -52,8 +52,10 @@ def env(scenario: Path | None = None) -> dict:
 
 
 def start_args(tree: Path, *extra: str, out: str = "explore-t1") -> list[str]:
+    """The tests exercise the canary unless they ask for `--no-canary` (a new explore run's default is no canary)."""
+    canary = [] if "--no-canary" in extra or "--canary" in extra else ["--canary"]
     return ["--version", "v000-base", "--dataset", str(DATASET), "--backend", "fake", "--proposer", "fake",
-            "--out", str(run_dir(tree, out)), "--workspace-root", str(tree.parent / "ws"), *extra]
+            "--out", str(run_dir(tree, out)), "--workspace-root", str(tree.parent / "ws"), *canary, *extra]
 
 
 def explore_proc(*args: str, scenario: Path | None = None) -> subprocess.CompletedProcess:
@@ -262,9 +264,9 @@ def test_the_config_of_an_explore_run():
         (6, 1, 3, 7)
     caps = cfg["budget"]["stage_caps_usd"]
     assert (caps["canary"], caps["full"], caps["sentinel"], caps["noise"]) == (9.0, 60.0, 15.0, 120.0)
-    # base 2 x 20 trials, then 2 rounds of (3 + 20 + 5 + 3) trials (no fresh pass in an explore run) and two $10
-    # proposer turns, at $2 a trial: 80 + 2 x 82 = 244, rounded up to 250
-    assert cfg["budget"]["run_usd"] == 250.0 and cfg["budget"]["rounds_usd"] == 2500.0
+    # base 2 x 20 trials, then 2 rounds of (20 + 5 + 3) trials (no canary by default, no fresh pass in an explore
+    # run) and two $10 proposer turns, at $2 a trial: 80 + 2 x 76 = 232, rounded up to 240
+    assert cfg["budget"]["run_usd"] == 240.0 and cfg["budget"]["rounds_usd"] == 2400.0
     p = cfg["proposer"]
     assert (p["kind"], p["cli"], p["model"], p["key_env"], p["container_image"], p["fallback_cost_usd"]) == \
         ("claude_code", "codex", "gpt-6.2-sol", "OPENAI_API_KEY", "decorum-proposer:latest", 10.0)
@@ -409,3 +411,12 @@ def test_continue_refuses_rounds_the_cap_cannot_cover_before_anything_is_spent(t
     assert done.returncode == 0, done.stderr
     # the full pass of 4 attempts and the parent's sentinels share the money left: no void on the budget
     assert decision(run, "c002")["outcome"] == "flagged", decision(run, "c002")
+
+
+def test_a_new_explore_run_has_no_canary_unless_asked(tree):
+    done = explore_proc("start", "--version", "v000-base", "--dataset", str(DATASET), "--backend", "fake",
+                        "--proposer", "fake", "--out", str(run_dir(tree)), "--workspace-root", str(tree.parent / "ws"))
+    assert done.returncode == 0, done.stderr
+    run = run_dir(tree)
+    assert read_json(run / "host" / "explore" / "settings.json")["canary"] is False
+    assert "stage0 -> full" in done.stdout and not (run / "host" / "c001" / "eval" / "canary-1").exists()

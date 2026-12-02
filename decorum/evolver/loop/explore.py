@@ -1171,7 +1171,13 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--workspace-root", help="proposer workspaces (default: the base yaml's)")
     s.add_argument("--out", help="run folder <tree>/decorum/evolver/runs/<id> (default runs/explore-<UTC stamp>)")
     s.add_argument("--full-attempts", type=int, default=1, metavar="N", help=FULL_ATTEMPTS_HELP + " (default 1)")
-    s.add_argument("--no-canary", action="store_true", help=NO_CANARY_HELP)
+    start_canary = s.add_mutually_exclusive_group()
+    start_canary.add_argument("--canary", dest="no_canary", action="store_false",
+                              help="run the canary (3 trials) before each full pass; off by default for an explore run: "
+                                   "with a cheap trial model it saves little and costs a stage of time")
+    start_canary.add_argument("--no-canary", dest="no_canary", action="store_true",
+                              help=NO_CANARY_HELP + " (the default)")
+    s.set_defaults(no_canary=True)
     s.add_argument("--skip-credit-check", action="store_true", help=CREDIT_HELP)
     s.set_defaults(func=cmd_start)
     c = sub.add_parser("continue", prog="evolve-continue.sh", description=CONTINUE_HELP,

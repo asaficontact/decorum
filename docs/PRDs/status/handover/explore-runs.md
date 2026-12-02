@@ -77,7 +77,7 @@ it was made under (`host/<cNNN>/decision-inputs.json`, `own_full_score: true`), 
   call's cost cap (the `full` stage cap x N) and its invalid-trial limit (3 x N) scale with N. The parent's sentinels,
   a drift re-run of the parent and the confirmation stay one trial per task: they compare pass rates, which N does
   not bias, and one trial keeps them cheap.
-- `--no-canary`: the round skips the canary (stage 0 goes straight to the full pass; saves 3 trials). The canary
+- `--no-canary` (the default of a new explore run; `evolve-start.sh --canary` turns it on): the round skips the canary (stage 0 goes straight to the full pass; saves 3 trials and a stage of time, since a stage takes about as long as its slowest trial). The canary
   checks that the change fires on a treatment task before the full pass is paid for; without it, a change that never
   fires is caught only in the decision (no qualifying fix).
 - Both can change during a run. `evolve-start.sh` sets them; `evolve-continue.sh --full-attempts N`, `--no-canary`
