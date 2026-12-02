@@ -191,7 +191,7 @@ def test_q_e1_7_subprocess_call_polls_and_fingerprints(tmp_path, monkeypatch):
     assert 1 in seen  # the poll saw the call after its first trial
     assert VALIDATOR.is_valid(result.results)
     assert backend.command(req)[1:] == [
-        str(req.version_dir), str(DATASET_2), "--mode", "forum", "--rule-mode", "all=enforce", "--backend", "local",
+        str(req.version_dir), str(DATASET_2), "--mode", "lead", "--rule-mode", "all=enforce", "--backend", "local",
         "--retry-infra", "1", "--no-manifest-write", "--max-cost-usd", "8.0000", "--out", str(req.out),
         "--attempts", "1", "--concurrency", "4"]
     lines = [json.loads(line) for line in (tmp_path / "host" / "fingerprints.jsonl").read_text().splitlines()]

@@ -18,6 +18,13 @@ sentinel cursor 0 and an empty drift window.
 Every round group is seeded by (seed, scenario, index), so the same seed gives the same figures whatever the
 number of worker processes or the chunk size (SIM-6).
 
+The prompt Evolver (docs/PRDs/evolver-prompt/PLAN.md 4.3): the simulated plan's `expected` is a behaviour signature,
+`{metric: spawns, role: sim-<child>}` (one role per generation, so a later plan never meets an earlier generation's
+spawns, CP-7), and the fake's activation injects that many spawn records into a trial's `summary.json`. The gates
+read trial folders, so each memory-mode summary is written once into a small folder cache (`trace`), keyed by its
+content: the statistics are those of the rules simulation, with a signature-agnostic activation (the signature is
+shown or not, per trial, exactly as before).
+
 Command line (the full run; writes the report):
 
     python decorum/evolver_prompt/loop/tests/sim/acceptance.py [--workers N] [--rounds R] [--out reports/acceptance.json]
@@ -58,7 +65,6 @@ from loop.fake.scenario import Scenario  # noqa: E402
 
 PARAMS = _HERE / "acceptance.yaml"
 REPORT = _HERE / "reports" / "acceptance.json"
-HOOK_EFFECTS = json.loads((_HERE.parents[1] / "hook_effects.json").read_text(encoding="utf-8"))["hooks"]
 KERNEL_SHA256 = hashlib.sha256(b"decorum acceptance simulation kernel").hexdigest()
 VERSIONS = ("c000", "c001", "c002")
 RUN = Path("/sim-run")  # memory mode: out folders are names only, nothing is written
@@ -77,10 +83,10 @@ def _merge(base: dict, over: dict) -> dict:
     return out
 
 
-def rule_key(child: str) -> str:
-    """The rule a candidate's plan names: one rule per generation, so a later plan never meets an earlier
+def role_key(child: str) -> str:
+    """The subagent role a candidate's plan names: one role per generation, so a later plan never meets an earlier
     generation's activations (CP-7)."""
-    return f"sim.{child}"
+    return f"sim-{child}"
 
 
 def next_id(cid: str) -> str:
@@ -88,16 +94,14 @@ def next_id(cid: str) -> str:
 
 
 def make_workspace(root: Path, tasks: list[str]) -> None:
-    """Three tiny version folders (every rule file differs between any two, and quotes the hook, so CP-4 and
-    CP-5 hold in either form) and the EVOLVE dataset file the fake backend reads."""
+    """Three tiny version folders (every `playbook/lead.md` differs between any two, so CP-4 holds) and the EVOLVE
+    dataset file the fake backend reads."""
     for v in VERSIONS:
         d = root / v
-        (d / "rules").mkdir(parents=True, exist_ok=True)
+        (d / "playbook").mkdir(parents=True, exist_ok=True)
         (d / "manifest.json").write_text(json.dumps({"name": v}), encoding="utf-8")
         (d / "rulebook.yaml").write_text("forum: {}\nthread_types: {}\n", encoding="utf-8")
-        for child in VERSIONS[1:]:
-            (d / "rules" / f"{rule_key(child)}.ts").write_text(
-                f'// simulated rule of {v}\nexport const hooks = ["task.close"];\n', encoding="utf-8")
+        (d / "playbook" / "lead.md").write_text(f"# The simulated lead prompt of {v}\n", encoding="utf-8")
     (root / "evolve.json").write_text(json.dumps({"hash": "sim", "tasks": tasks}), encoding="utf-8")
 
 
@@ -126,11 +130,27 @@ class Simulator:
         self.order = selection.sentinel_order(self.tasks, self.seed)  # SENT-1, fixed once for the run
         self.plan_cfg = params["plan"]
         self.gates_cfg = params["gates"]
+        self.traces = root / "traces" / str(os.getpid())  # this worker's folder cache (`trace`)
+        self._trace_cache: dict[str, Path] = {}
+
+    def trace(self, summary: dict | None) -> Path | None:
+        """A trial folder holding `summary` (what the gates read: `summary.json`; the spawns signature needs no
+        session), shared by every trial whose summary has the same content."""
+        if summary is None:
+            return None
+        text = json.dumps(summary, sort_keys=True)
+        key = hashlib.sha256(text.encode()).hexdigest()[:20]
+        if key not in self._trace_cache:
+            folder = self.traces / key
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "summary.json").write_text(text, encoding="utf-8")
+            self._trace_cache[key] = folder
+        return self._trace_cache[key]
 
     # ------------------------------------------------------------------------------------------- backend
     def backend(self, key: str, probs: dict[str, dict[str, float]]) -> FakeBackend:
         """A memory-mode `FakeBackend` whose scenario gives each version its per-task pass probabilities. In the
-        removal form a version shows the refusal its child's plan will remove, on every task."""
+        removal form a version shows the spawn its child's plan will remove, on every task."""
         versions = {}
         for v, ps in probs.items():
             knobs: dict = {"tasks": {t: {"p_pass": p} for t, p in ps.items()}}
@@ -141,14 +161,13 @@ class Simulator:
         return FakeBackend(scenario, None, memory=True, kernel_sha256=KERNEL_SHA256, retry_infra=1)
 
     def _activation(self, child: str, count: int) -> dict:
-        return {"rule": rule_key(child), "hook": self.plan_cfg["hook"], "effect": self.plan_cfg["effect"],
-                "count": count}
+        return {"metric": "spawns", "role": role_key(child), "count": count}
 
     def call(self, backend: FakeBackend, key: str, version: str, folder: str, bucket: str, tasks: list[str], *,
              stage: str, for_candidate: str | None = None, kinds: dict[str, str] | None = None,
              signature_on: list[str] = (), abort: int | None = None) -> gates.Trials:
         """One `evaluate.sh` call of `version` (1 attempt per task) on the fake backend, collected as attempts.
-        `signature_on`: the candidate's treatment tasks, on which its expected decision occurs with probability
+        `signature_on`: the candidate's treatment tasks, on which its expected behaviour occurs with probability
         `signature_rate` per trial (SIM-1)."""
         rel = f"host/{folder}/eval/{bucket}"
         activation_on = []
@@ -160,32 +179,32 @@ class Simulator:
             shows = rate >= 1.0 or random.Random(f"{key}|signature|{version}|{rel}|{t}").random() < rate
             if appearance and shows:
                 activation_on.append([t, 1, self._activation(version, 1)])
-            elif not appearance and not shows:  # removal: the refusal is still there
+            elif not appearance and not shows:  # removal: the spawn is still there
                 activation_on.append([t, 1, self._activation(version, 1)])
         if activation_on:
             backend.scenario.data["calls"][rel] = {"activation_on": activation_on}
         req = EvalRequest(version_dir=self.root / version, dataset=self.dataset, out=RUN / rel,
                           bucket=bucket.rsplit("-", 1)[0], candidate=folder, concurrency=1,
                           max_cost_usd=float("inf"), version_sha256=self.sha[version], tasks=tuple(tasks),
-                          abort_after_invalid=abort)
+                          abort_after_invalid=abort, mode="lead")
         result = backend.evaluate(req)
         if result.problem is not None or result.results is None:
             raise RuntimeError(f"{rel}: unusable results ({result.problem})")
-        attempts, summaries = [], {}
+        attempts, folders = [], {}
         for entry in result.results["attempts"]:
             for trial in entry["trials"]:
                 validity = trial["validity"]
-                summary = result.summaries.get((entry["attempt"], trial["task"]))
+                folder = self.trace(result.summaries.get((entry["attempt"], trial["task"])))
                 attempts.append({  # the fields of attempt.json that select.py and gates.py read (02 section 5.6)
                     "candidate": version, "task": trial["task"], "stage": stage, "for_candidate": for_candidate,
                     "sentinel_kind": (kinds or {}).get(trial["task"]) if stage == "sentinel" else None,
                     "pass": None if validity == "infra_invalid" else trial["outcome"] == "passed",
                     "valid": trial["valid"], "validity": validity, "scored": validity != "infra_invalid",
-                    "rule_errors": trial["rule_errors"], "summary": summary})
-                summaries[trial["task"]] = summary
+                    "rule_errors": trial["rule_errors"], "trace": folder})
+                folders[trial["task"]] = folder
         broken = result.exit_code not in (0, 3)
         stopped = result.results["stopped"] == "too_many_invalid"
-        return gates.Trials(attempts, summaries, broken, stopped)
+        return gates.Trials(attempts, folders, broken, stopped)
 
     def noise(self, backend: FakeBackend, key: str, passes: int) -> list[dict]:
         """The base's noise run: `passes` separate one-pass calls (CLS-4)."""
@@ -217,9 +236,9 @@ class Simulator:
         treatment = ([t for t in raised if t in never] + [t for t in never if t not in raised])[:min(2, len(never))]
         count = {"min_count": 1} if cfg["form"] == "appearance" else {"max_count": 0}
         plan = {"treatment_tasks": treatment, "rationale": "simulated", "expected_effect": "simulated",
-                "expected": {"rule": rule_key(child), "hook": cfg["hook"], "effect": cfg["effect"], **count}}
-        traces = {t: [(f"{a['stage']}-{i}", a["summary"]) for i, a in enumerate(parent_atts)
-                      if a["task"] == t and a["summary"] is not None] for t in treatment}
+                "expected": {"metric": "spawns", "role": role_key(child), **count}}
+        traces = {t: [(f"{a['stage']}-{i}", a["trace"]) for i, a in enumerate(parent_atts)
+                      if a["task"] == t and a["trace"] is not None] for t in treatment}
 
         def decide(**kw) -> dict:
             return gates.decide(gates.DecisionInputs(id=child, parent=parent, tasks=tasks, plan=plan,
@@ -228,7 +247,7 @@ class Simulator:
 
         findings = gates.validate_check_plan(plan, classes=s_classes, evolve_tasks=tasks,               # G0.8
                                              parent_files=self.files[parent], child_files=self.files[child],
-                                             parent_traces=traces, hook_effects=HOOK_EFFECTS)
+                                             parent_traces=traces)
         if findings:
             d = decide(stage0=findings)
             return same_for_all({**base, "outcome": d["outcome"], "decision": d,
