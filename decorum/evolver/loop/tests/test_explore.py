@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -314,6 +315,10 @@ def test_smoke_both_scripts_end_to_end_on_the_fakes(tree, tmp_path):
                           env=e, timeout=600)
     assert done.returncode == 0, done.stderr
     assert "using decorum/evolver/loop/fake/scenarios/explore_smoke.yaml" in done.stdout
+    # progress while a call runs (done/planned, passed, cost) and one scoreboard line per finished round
+    assert re.search(r"^r1 c001 full-1: \d+/20 done, \d+ passed \(\d+%\), \$\d+\.\d\d so far$", done.stdout, re.M)
+    assert re.search(r"^round 1: c001 [\d.]+/\d+ \(\d+%\) vs parent c000 [\d.]+/\d+ \(\d+%\), \S+ \| base [\d.]+/20 "
+                     r"\(\d+%\) \| best so far c\d{3} [\d.]+/20 \(\d+%\) \| spent \$\d+\.\d\d$", done.stdout, re.M), done.stdout
     assert f"continue: {explore.continue_command(run)}" in done.stdout
     again = subprocess.run([str(EVOLVER / "evolve-continue.sh"), "--run", str(run), "--rounds", "1"],
                            capture_output=True, text=True, env=e, timeout=600)
@@ -333,3 +338,57 @@ def test_phase1_base1_summary_imports_for_kimi_and_is_refused_for_luna():
     luna = {**explore.DEFAULT_TRIALS, "manager_model": "openai/gpt-6-luna", "worker_model": "openai/gpt-6-luna"}
     with pytest.raises(explore.ExploreError, match="ran other models"):
         explore.check_trial_models(trials, luna)
+
+
+def _git_tree(tmp_path: Path) -> Path:
+    tree = tmp_path / "checkout"
+    for rel in ("docs/notes.md", "decorum/versions/v000-base/rulebook.yaml", "decorum/evolver/loop/x.py",
+                "decorum/evolver/check.sh"):
+        (tree / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tree / rel).write_text("one\n")
+    g = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "PATH": os.environ["PATH"]}
+    for cmd in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]):
+        subprocess.run(["git", "-C", str(tree), *cmd], check=True, env=g)
+    return tree
+
+
+def test_the_gate_runs_on_a_clean_copy_of_the_runs_commit_whatever_the_checkout_holds(tmp_path):
+    """An explore run's stage 0 gate runs check.sh in `backend.clean_tree`: uncommitted and untracked work in the main
+    checkout is not there, the copy is reused while clean and rebuilt when anything in it changed."""
+    from loop import backend
+    tree = _git_tree(tmp_path)
+    commit = subprocess.run(["git", "-C", str(tree), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    (tree / "docs/notes.md").write_text("local work\n")
+    (tree / "dataset_selection").mkdir()
+    (tree / "dataset_selection/README.md").write_text("untracked\n")
+    gate = backend.clean_tree(tree, commit, tmp_path / "work" / "gate-trees" / "explore-x")
+    assert (gate / "docs/notes.md").read_text() == "one\n" and not (gate / "dataset_selection").exists()
+    status = subprocess.run(["git", "-C", str(gate), "status", "--porcelain", "--untracked-files=all"],
+                            capture_output=True, text=True)
+    assert status.returncode == 0 and status.stdout == ""
+    marker = gate / ".git" / "reused"
+    marker.write_text("x")
+    assert backend.clean_tree(tree, commit, gate) == gate and marker.exists()  # clean: reused
+    (gate / "stray.txt").write_text("x")
+    backend.clean_tree(tree, commit, gate)  # changed: rebuilt
+    assert not (gate / "stray.txt").exists() and not marker.exists()
+    with pytest.raises(RuntimeError, match="could not be made"):
+        backend.clean_tree(tree, "0" * 40, tmp_path / "work" / "gate-trees" / "bad")
+    commands = backend.ScriptCommands(tree, gate_tree=gate)
+    assert commands.check_command(tmp_path / "v", tmp_path / "out")[0] == str(gate.resolve() / "decorum/evolver/check.sh")
+    assert backend.ScriptCommands(tree).check_command(tmp_path / "v", tmp_path / "out")[0] == \
+        str(tree.resolve() / "decorum/evolver/check.sh")
+
+
+def test_continue_counts_a_round_left_half_done_as_one_of_its_rounds(tree, tmp_path):
+    kill = tmp_path / "kill.yaml"
+    kill.write_text(yaml.safe_dump({**yaml.safe_load(explore.SMOKE_SCENARIO.read_text()),
+                                    "kill_host_at": "canary:before_marker"}))
+    assert explore_proc("start", *start_args(tree), scenario=kill).returncode == -9
+    run = run_dir(tree)
+    assert state(run)["current"] == "c001"
+    resumed = explore_proc("continue", "--run", str(run), "--rounds", "1")
+    assert resumed.returncode == 0, resumed.stderr
+    assert decision(run, "c001")["outcome"] == "flagged" and state(run)["round"] == 1
+    assert not (run / "candidates" / "c002").exists()
+    assert str(explore.EVOLVER / "evolve-continue.sh") in resumed.stdout  # the printed command has full paths

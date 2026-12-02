@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import subprocess
 import tempfile
-from datetime import date
+from datetime import date, datetime, timezone
 
 import pytest
 
@@ -112,7 +112,9 @@ def test_q_e7_2_and_q_e7_8_at_the_real_lock_and_tag(tmp_path, monkeypatch, capsy
     assert cli(env, "noise") == evolve.ENV
     err = capsys.readouterr().err
     assert "signature-1" in err and "phase1-m6a" not in err and "part (a)" not in err
-    today = date.today().isoformat()  # part (a) really ran today; a signature follows it
+    # part (a) really ran today (its record carries the UTC date); a signature follows it. The later of the UTC and
+    # the local date, as order_gate takes "today": between UTC and local midnight the two differ
+    today = max(datetime.now(timezone.utc).date(), date.today()).isoformat()
     preregistration(tree, sig1=sig1(tree, date=today))
     git(tree, "tag", "-d", order_gate.TAG)
     assert cli(env, "noise") == evolve.ENV and "the tag phase1-m6a does not exist" in capsys.readouterr().err

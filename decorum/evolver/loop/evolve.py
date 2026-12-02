@@ -66,7 +66,7 @@ from loop import proposer as proposer_lib
 from loop.archive import (ROUND_BUCKETS, Archive, call_number, money, read_json, trial_cost, utc_now,
                           write_json_atomic, write_text_atomic)
 from loop.backend import (Backend, CheckResult, EvalRequest, EvalResult, EvaluateShBackend, ScriptCommands,
-                          git_head)
+                          clean_tree, git_head)
 
 EVOLVER = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = EVOLVER / "loop" / "config.yaml"
@@ -598,8 +598,12 @@ def _launch(ctx: Ctx, cid: str, requests: list[EvalRequest], generation: int = 0
     persisted beside the out folder (orchestrator decision): it is used up only when a run EXITS failed, so a host
     kill during a run (first or resume) re-issues the same run, and a killed and restarted state reaches the same
     decision as an uninterrupted one."""
+    shown: dict[str, int] = {}
+
     def progress(req: EvalRequest, results: dict) -> None:
-        _charge_trials(ctx, cid, req, _trials_of(results), results["backend"], final=False)
+        trials = _trials_of(results)
+        _charge_trials(ctx, cid, req, trials, results["backend"], final=False)
+        _say_progress(ctx, cid, req, trials, shown)
 
     if len(requests) == 2:
         results = list(ctx.backend.evaluate_pair(requests[0], requests[1], on_progress=progress))
@@ -614,6 +618,49 @@ def _launch(ctx: Ctx, cid: str, requests: list[EvalRequest], generation: int = 0
             if results[i].status == "crash":
                 _note_failed_exit(result.request.out, generation)
     return results
+
+
+def _pct(n: float, d: float) -> str:
+    return f"{100 * n / d:.0f}%" if d else "-"
+
+
+def _say_progress(ctx: Ctx, cid: str, req: EvalRequest, trials: list[dict] | None, shown: dict[str, int]) -> None:
+    """One terminal line when a running call has more finished trials than last shown: done of planned, passed of
+    done, cost so far. Only a print; nothing is recorded or decided from it."""
+    done = len(trials or [])
+    key = str(req.out)
+    if done == shown.get(key, 0):
+        return
+    shown[key] = done
+    planned = req.attempts * (len(req.tasks) if req.tasks is not None else len(ctx.dataset["tasks"]))
+    passed = sum(t.get("outcome") == "passed" for t in trials or [])
+    cost = sum(float(t.get("cost_usd") or 0) for t in trials or [])
+    ctx.log.say(f"r{ctx.state()['round']} {cid} {req.out.name}: {done}/{planned} done, {passed} passed "
+                f"({_pct(passed, done)}), ${cost:.2f} so far")
+
+
+def _say_scoreboard(ctx: Ctx, cid: str) -> None:
+    """One terminal line when a round ends: the child's full pass against its parent on the same tasks, the base,
+    the best flagged version so far (scores as `select.score`, the sum of per-task pass rates) and the run's spend."""
+    from loop import select as scoring
+    tasks = list(ctx.dataset["tasks"])
+    n = len(tasks)
+    meta, decision = ctx.archive.get(cid), ctx.archive.decision(cid) or {}
+    full = decision.get("full") or {}
+    if full:
+        scored = len(full.get("scored") or [])
+        total, mean = float(full.get("total") or 0), float(full.get("parent_mean_on_scored") or 0)
+        child = (f"{cid} {total:g}/{scored} ({_pct(total, scored)}) vs parent {meta['parent']} {mean:g}/{scored} "
+                 f"({_pct(mean, scored)})")
+    else:
+        child = f"{cid} no full pass"
+    base = float(scoring.score(ctx.archive.attempts("c000"), tasks))
+    best_id, best = max(((c, float(scoring.score(ctx.archive.attempts(c), tasks))) for c in ctx.state()["flagged"]),
+                        key=lambda x: (x[1], int(x[0][1:])), default=("c000", base))
+    outcome = decision.get("outcome", "?")
+    spent = ctx.archive.spent()
+    ctx.log.say(f"round {meta['round']}: {child}, {outcome} | base {base:g}/{n} ({_pct(base, n)}) | best so far "
+                f"{best_id} {best:g}/{n} ({_pct(best, n)}) | spent ${spent:.2f}")
 
 
 def _after_call(ctx: Ctx, cid: str, result: EvalResult) -> None:
@@ -1363,6 +1410,7 @@ def run_candidate(ctx: Ctx, cid: str) -> None:
         stage = ctx.archive.get(cid)["stage"]
         if stage == "done":
             _close_round(ctx, cid)
+            _say_scoreboard(ctx, cid)
             return
         if stage in BEFORE_DECIDE and ctx.archive.decision(cid) is not None:
             following = "record"  # an early end whose advance was lost in a crash
@@ -1572,6 +1620,19 @@ def load_dataset(tree: Path, name: str) -> dict:
             "task_meta": dict(data.task_meta)}
 
 
+def _gate_tree(run_dir: Path, cfg: dict, st: dict) -> Path | None:
+    """An explore run's gate runs on a clean copy of the commit the run started from (`backend.clean_tree`, under
+    the workspace root), so uncommitted work in the main checkout never fails stage 0 as an outside change; the
+    kernel and the gate are hash-locked, so that copy holds the same ones. Other runs gate on the checkout itself."""
+    if cfg["run"]["kind"] != "explore":
+        return None
+    root = Path(os.path.expanduser(cfg["workspace"]["root"]))
+    try:
+        return clean_tree(_tree(run_dir), st["harness_commit"], root / "gate-trees" / run_dir.name)
+    except RuntimeError as e:
+        raise Exit(ENV, str(e)) from e
+
+
 def _make_context(run_dir: Path, archive: Archive) -> Ctx:
     """The run's backend, proposer and decisions (02 section 3). `loop.fake` is imported here and only here. A
     scenario file (`DECORUM_FAKE_SCENARIO`) is required with `backend: fake` or `proposer.kind: fake` and ignored
@@ -1602,7 +1663,8 @@ def _make_context(run_dir: Path, archive: Archive) -> Ctx:
                                     trial_margin_sec=cfg["eval"]["trial_margin_sec"],
                                     trial_env=proposer_lib.trial_env(cfg.get("trials")),
                                     commands=ScriptCommands(tree, log_dir=run_dir / "host", gate_timeout_sec=float(
-                                        (cfg.get("stage0") or {}).get("gate_timeout_sec", 1800))),
+                                        (cfg.get("stage0") or {}).get("gate_timeout_sec", 1800)),
+                                        gate_tree=_gate_tree(run_dir, cfg, st)),
                                     on_wait=lambda message: log.event("lock_wait", message=message), **common)
     if cfg["proposer"]["kind"] == "fake":
         proposer = FakeProposer(scenario, cfg["proposer"]["isolation_level"])
