@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import re
 import socket
+import stat
 import subprocess
 from pathlib import Path
 
@@ -150,10 +151,40 @@ def normalise() -> object:
     return normalise_timestamps
 
 
+def _restore_write(top: Path) -> None:
+    """Give every folder under `top` back its owner's rwx bits, never through a link. pytest deletes the base
+    temporary folders of older sessions (renamed `garbage-*` first) and cannot delete a read-only tree, so without this
+    every read-only workspace a test leaves stays on disk for good."""
+    stack = [str(top)]
+    while stack:
+        d = stack.pop()
+        try:
+            mode = os.lstat(d).st_mode
+            if not stat.S_ISDIR(mode):
+                continue
+            if mode & stat.S_IRWXU != stat.S_IRWXU:
+                os.chmod(d, stat.S_IMODE(mode) | stat.S_IRWXU)
+            with os.scandir(d) as entries:
+                stack.extend(e.path for e in entries if e.is_dir(follow_symlinks=False))
+        except OSError:
+            continue
+
+
+@pytest.fixture(autouse=True)
+def _tmp_path_writable_after_the_test(request: pytest.FixtureRequest):
+    """After each test that used `tmp_path` (directly or through a fixture), its tree is made writable again, so a
+    session that is killed later (no `pytest_sessionfinish`) leaves only trees pytest can delete itself."""
+    yield
+    tmp = request.node.funcargs.get("tmp_path") if hasattr(request.node, "funcargs") else None
+    if isinstance(tmp, Path):
+        _restore_write(tmp)
+
+
 def pytest_sessionfinish(session: pytest.Session) -> None:
     """Workspaces are read-only outside their four writable folders (02 EA-47 step 7), so a run a test leaves behind
     (a hold, a failure, a kill) would leave folders pytest cannot delete. At the end of the session every
-    `workspaces/` folder under the base temporary folder is removed through `workspace.remove_path`."""
+    `workspaces/` folder under the base temporary folder is removed through `workspace.remove_path`, and what is
+    left (module-scoped fixtures' trees, a removal that failed) is made writable."""
     factory = getattr(session.config, "_tmp_path_factory", None)
     try:
         base = factory.getbasetemp() if factory is not None else None
@@ -170,3 +201,4 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
                 workspace.remove_path(Path(top) / name)
             except (OSError, workspace.WorkspaceError):
                 pass
+    _restore_write(base)
