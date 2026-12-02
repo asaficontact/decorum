@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# evolve-continue.sh: resume an explore run: raise its cap if asked, finish a round left mid-way, run N more
+# evolve-continue.sh: resume an explore run of the prompt Evolver (lead mode): raise its cap if asked, finish a round left mid-way, run N more
 # rounds and rebuild the reports (loop/explore.py continue; docs/PRDs/status/handover/explore-runs.md).
 #
 #   decorum/evolver_prompt/evolve-continue.sh --run <run folder> --rounds N [--budget-usd X] [--release-hold "<reason>"]
@@ -13,7 +13,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 TREE="$(cd "$HERE/../.." && pwd -P)"
 
-# node >= 22.18 (check.sh, main.ts): DECORUM_NODE, else PATH, else the newest nvm node that qualifies.
+# node >= 22.18 (main.ts: the faux lead smoke of stage 0, faux trials): DECORUM_NODE, else PATH, else the newest nvm node that qualifies.
 node_ok() { node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=18)?0:1)' 2>/dev/null; }
 [ -n "${DECORUM_NODE:-}" ] && PATH="$(dirname "$DECORUM_NODE"):$PATH"
 if ! node_ok; then

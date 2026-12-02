@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# evolve-start.sh: create an explore run of the Evolver, run its base and its first round(s) and write the
-# reports (loop/explore.py start; docs/PRDs/status/handover/explore-runs.md).
+# evolve-start.sh: create an explore run of the prompt Evolver (the lead's playbook/lead.md evolves; every trial runs
+# in lead mode), run its base and its first round(s) and write the reports (loop/explore.py start;
+# docs/PRDs/evolver-prompt/PLAN.md).
 #
-#   decorum/evolver_prompt/evolve-start.sh --version v000-base --dataset <name under base_forum/tasks/datasets/ | path>
-#       [--base-results <phase-1 summary .md | job folder>...] [--base-passes 1]
-#       [--manager-model M] [--worker-model W] [--manager-thinking T] [--worker-thinking T]
+#   decorum/evolver_prompt/evolve-start.sh [--version v001-lead-base] --dataset <name under base_forum/tasks/datasets/ | path>
+#       [--base-passes 1]                       (--base-results is refused: phase 1's trials are forum trials)
+#       [--lead-model M] [--subagent-model W] [--lead-thinking T] [--subagent-thinking T]
+#                                               (aliases --manager-model, --worker-model, --manager-thinking, --worker-thinking)
 #       [--backend local|prime|fake] [--parallel N] [--rounds 1] [--budget-usd X] [--proposer-cap-usd 10]
 #       [--trial-cost-usd 1.65] [--proposer codex|fake] [--config <base yaml>] [--out <run folder>]
 #
@@ -20,7 +22,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 TREE="$(cd "$HERE/../.." && pwd -P)"
 
-# node >= 22.18 (check.sh, main.ts): DECORUM_NODE, else PATH, else the newest nvm node that qualifies.
+# node >= 22.18 (main.ts: the faux lead smoke of stage 0, faux trials): DECORUM_NODE, else PATH, else the newest nvm node that qualifies.
 node_ok() { node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=18)?0:1)' 2>/dev/null; }
 [ -n "${DECORUM_NODE:-}" ] && PATH="$(dirname "$DECORUM_NODE"):$PATH"
 if ! node_ok; then

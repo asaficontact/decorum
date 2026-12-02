@@ -6,9 +6,9 @@ does is the Evolver's own code; this module only builds the run and drives `evol
 
     start     build the run configuration from a base yaml and the flags, create the run folder (the checks of
               `evolve.py init`, `evolve._create_run`, the `evaluate.sh --dry-run` pre-flight), then the base:
-              either phase 1's existing trials imported as the one base pass (`--base-results`, through
-              `replay.ReplayBackend` and `evolve.run_noise`) or `noise.passes` real base passes (`evolve.py noise`);
-              then `--rounds` rounds exactly as `continue` runs them; last the reports.
+              `noise.passes` real base passes in lead mode (`evolve.py noise`); then `--rounds` rounds exactly as
+              `continue` runs them; last the reports. The prompt Evolver refuses `--base-results`: phase 1's
+              trials are forum trials, and its base runs in lead mode (docs/PRDs/evolver-prompt/PLAN.md 4.2).
     continue  `evolve.py raise-cap` when `--budget-usd` is above the cap, the base if it was cut short, then
               `evolve.py run --rounds N` (which first finishes a round left mid-way), then the reports.
 
@@ -16,7 +16,7 @@ The run folder is `decorum/evolver_prompt/runs/explore-<UTC stamp>/` by default 
 command, `status` included, works on it); the reports are rebuilt from the run folder each time:
 `<run>/report/round-<n>.md` (and `round-<n>.diff`) and `<run>/report/summary.md`.
 
-    python decorum/evolver_prompt/loop/explore.py start --version v000-base --dataset <name|path> [options]
+    python decorum/evolver_prompt/loop/explore.py start [--version <lead base>] --dataset <name|path> [options]
     python decorum/evolver_prompt/loop/explore.py continue --run <dir> --rounds N [--budget-usd X]
 """
 
@@ -118,8 +118,10 @@ def dataset_value(tree: Path, path: Path) -> str:
 
 
 def resolve_version(tree: Path, value: str) -> Path:
-    """`--version`: a version folder name under `decorum/versions/`, or the path of a version folder."""
-    candidates = [tree / "decorum" / "versions" / value] if "/" not in value else []
+    """`--version`: a version folder name under `decorum/versions/` or this clone's `versions/` (the lead base), or
+    the path of a version folder (relative to the tree or not)."""
+    candidates = [tree / "decorum" / "versions" / value, tree / paths.OWN_REL / "versions" / value] \
+        if "/" not in value else []
     candidates += [Path(value).expanduser(), tree / value]
     for candidate in candidates:
         if (candidate / "manifest.json").is_file() and (candidate / "rulebook.yaml").is_file():
@@ -197,6 +199,7 @@ def build_config(base: dict, args: argparse.Namespace, dataset: dataset_file.Dat
     n = len(dataset.tasks)
     passes = 1 if args.base_results else int(args.base_passes)
     cfg["run"] = {**cfg["run"], "slug": slug_for(dataset, stamp), "kind": "explore"}
+    cfg["eval"] = {**cfg["eval"], "mode": "lead"}  # the lead's prompt evolves: every call runs --mode lead
     if args.seed is not None:
         cfg["run"]["seed"] = int(args.seed)
     cfg["datasets"] = {"evolve": evolve_value}
@@ -521,7 +524,15 @@ def _finish(run_dir: Path, code: int) -> int:
 
 
 # --------------------------------------------------------------------------------------------- commands
+BASE_RESULTS_REFUSED = ("--base-results is refused by the prompt Evolver: it imports phase 1's forum trials, and this "
+                        "run's base pass runs in lead mode (eval.mode lead, one lead delegating to subagents), so "
+                        "forum trials cannot stand for it. Omit --base-results: the base pass(es) run for real "
+                        "(--backend fake for a free run)")
+
+
 def cmd_start(args: argparse.Namespace) -> int:
+    if args.base_results:
+        raise ExploreError(BASE_RESULTS_REFUSED)
     if args.base_results and args.base_passes != 1:
         raise ExploreError("--base-results imports one base pass; --base-passes applies to a base run for real")
     if args.rounds < 0 or args.base_passes < 1 or args.parallel < 1:
@@ -937,19 +948,24 @@ def parser() -> argparse.ArgumentParser:
     sub = top.add_subparsers(dest="command", required=True)
     s = sub.add_parser("start", prog="evolve-start.sh", description=START_HELP,
                        formatter_class=argparse.RawDescriptionHelpFormatter)
-    s.add_argument("--version", required=True, help="c000: a version folder name under decorum/versions, or a path")
+    s.add_argument("--version", default=evolve.DEFAULT_BASE_VERSION,
+                   help="c000: a version folder (name under decorum/versions or decorum/evolver_prompt/versions, or a "
+                        f"path; default {evolve.DEFAULT_BASE_VERSION}, the lead base)")
     s.add_argument("--dataset", required=True, help="a dataset name under base_forum/tasks/datasets/, or a file path")
     s.add_argument("--base-results", nargs="+", metavar="PATH",
-                   help="import existing trials as the base pass: phase 1's summary .md, or job folders "
-                        "(run_baseline.sh jobs or evaluate.sh out folders; the latest valid graded trial per task). "
-                        "Omit to run the base pass(es) for real")
+                   help="refused by the prompt Evolver (phase 1's trials are forum trials; its base runs in lead "
+                        "mode): omit it to run the base pass(es) for real")
     s.add_argument("--jobs-dir", help="re-root the summary's trial folders under this folder (default: as listed)")
     s.add_argument("--base-passes", type=int, default=1, help="base passes run for real (default 1; with one "
                    "pass every task is always or never)")
-    s.add_argument("--manager-model", default=DEFAULT_TRIALS["manager_model"])
-    s.add_argument("--worker-model", default=DEFAULT_TRIALS["worker_model"])
-    s.add_argument("--manager-thinking", default=DEFAULT_TRIALS["manager_thinking"])
-    s.add_argument("--worker-thinking", default=DEFAULT_TRIALS["worker_thinking"])
+    s.add_argument("--manager-model", "--lead-model", dest="manager_model", default=DEFAULT_TRIALS["manager_model"],
+                   help="the lead's model (lead mode: the manager model)")
+    s.add_argument("--worker-model", "--subagent-model", dest="worker_model", default=DEFAULT_TRIALS["worker_model"],
+                   help="the subagents' model (lead mode: the member model)")
+    s.add_argument("--manager-thinking", "--lead-thinking", dest="manager_thinking",
+                   default=DEFAULT_TRIALS["manager_thinking"], help="the lead's thinking level")
+    s.add_argument("--worker-thinking", "--subagent-thinking", dest="worker_thinking",
+                   default=DEFAULT_TRIALS["worker_thinking"], help="the subagents' thinking level")
     s.add_argument("--backend", choices=BACKENDS, default="local",
                    help="local (this host), prime (Prime sandboxes), fake (free: loop/fake, for tests and smoke runs)")
     s.add_argument("--parallel", type=int, default=DEFAULT_PARALLEL,
