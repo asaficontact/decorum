@@ -25,6 +25,7 @@ from loop.render_session import split_lines
 RESULTS = json.loads((FIXTURES / "results-complete.json").read_text())
 TASK_A, TASK_B = (t["task"] for t in RESULTS["attempts"][0]["trials"])
 DECOY = "DECORUM-FIXTURE-DECOY-VERIFIER-OUTPUT"
+UNTRACED_TAIL = ["", "## Test result", "no test output recorded", "", "System prompts: not recorded for this trial"]
 TRIALS = ("trial-decisions", "trial-failed", "trial-rule-error", "trial-no-summary")
 ATTEMPT_KEYS = ["schema_version", "candidate", "task", "attempt", "stage", "for_candidate", "sentinel_kind", "pass",
                 "valid", "validity", "scored", "rule_errors", "end_reason", "infra_reason", "infra_retries", "cost_usd",
@@ -153,7 +154,7 @@ def test_q_e3_2_attempt_writing_copies_the_fixed_list_and_is_idempotent(tmp_path
         files = {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
         decorum = FIXTURES / source / "agent" / "decorum"
         if decorum.is_dir():
-            assert files == {"attempt.json", "trial.md", "summary.json", "forum.jsonl", "changes.md",
+            assert files == {"attempt.json", "trial.md", "summary.json", "forum.jsonl", "changes.md", "tests.md",
                              "sessions/manager.jsonl", "sessions/m1.jsonl", "sessions/m2.jsonl"}
             for agent in ("manager", "m1", "m2"):
                 (original,) = (decorum / "sessions" / agent).glob("*.jsonl")
@@ -161,8 +162,8 @@ def test_q_e3_2_attempt_writing_copies_the_fixed_list_and_is_idempotent(tmp_path
             for name in ("summary.json", "forum.jsonl"):
                 assert (folder / name).read_bytes() == (decorum / name).read_bytes()
         else:
-            assert files == {"attempt.json", "trial.md"}
-            assert len((folder / "trial.md").read_text().splitlines()) == 3  # EP-12
+            assert files == {"attempt.json", "trial.md", "tests.md"}
+            assert (folder / "trial.md").read_text().splitlines()[3:] == UNTRACED_TAIL  # EP-12's three lines first
             assert "sandbox" in (folder / "trial.md").read_text()
 
     for path in run_dir.rglob("*"):
@@ -1231,7 +1232,7 @@ def test_q_e3_2_a_missing_schema_is_untraced_another_schema_raises(change, raise
             digest.write_attempt(trial, run_dir / "candidates/c000", "noise", 1, call=call)
         return
     folder = digest.write_attempt(trial, run_dir / "candidates/c000", "noise", 1, call=call).folder
-    assert len((folder / "trial.md").read_text().splitlines()) == 3
+    assert (folder / "trial.md").read_text().splitlines()[3:] == UNTRACED_TAIL
 
 
 def test_q_e3_2_integer_valued_floats_count_as_integers(tmp_path, run_dir):
