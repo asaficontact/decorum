@@ -33,6 +33,7 @@ base_forum/
   scripts/regrade.sh         grade a trial's patch by hand when Pier's verifier step fails
   scripts/datasets.py        named datasets and team setups: list, show, save, resolve
   scripts/test_all.sh        every test suite of both teams
+  scripts/clean_tmp.sh       delete the temporary folders old or killed test runs left in $TMPDIR
   tasks/datasets/            the named datasets, one JSON file each, shared through git
   tasks/setups/              the named team setups
   tasks/baseline-10.tsv      DeepSWE: the 10 baseline tasks, with Kimi K3 / K2.7-code reference pass rates
@@ -530,6 +531,18 @@ Every suite of both teams, with per-suite counts; it fails on any failure or ski
 # not run: the whole test run (this README's own test is in it)
 base_forum/scripts/test_all.sh
 base_forum/scripts/test_all.sh viewer-py viewer-node scripts
+```
+
+`test_all.sh` runs each suite with `TMPDIR` set to a fresh folder under one per-run root in `$TMPDIR` (pytest's
+`--basetemp` inside it) and deletes that root on exit, after a `chmod -R u+rwX`, since tests build read-only trees.
+What a killed run, or a test run by hand, leaves in `$TMPDIR` (`decorum-*` folders, pytest's `pytest-of-$USER/`)
+`clean_tmp.sh` deletes: `decorum-*` and `pytest-*` folders older than `--hours` (default 6, by the newest file inside,
+so a live run's folders are kept) and pytest's abandoned `garbage-*` folders at any age. It prints what it frees;
+`--dry-run` lists what it would delete and deletes nothing:
+
+```sh
+base_forum/scripts/clean_tmp.sh --dry-run
+base_forum/scripts/clean_tmp.sh --hours 24
 ```
 
 ```text

@@ -25,6 +25,11 @@
 #   evolver      the Evolver's free tests: decorum/evolver/loop/tests (Q-E0-1 to Q-E0-4 from E0 on)
 #   gate         the version scripts and the check gate in temporary trees (W6.4): decorum/evolver/tests
 #
+# Temporary files: every suite runs with TMPDIR set to its own fresh folder under one per-run root
+# ($TMPDIR/decorum-test-all.XXXXXX), and pytest suites get --basetemp inside it. On exit (success, failure, Ctrl-C or
+# TERM) the root is made writable again (tests build read-only trees) and removed, so a run leaves nothing behind in
+# the system temp folder. scripts/clean_tmp.sh removes what killed runs and tests run by hand left there.
+#
 # Tools: node and npm on PATH (the runtime's own engines field gives the version); uv on PATH (Python suites run in
 # uv-managed environments with pytest, jsonschema and pyyaml). TypeScript comes from DECORUM_NODE_MODULES, else the
 # kernel package's node_modules (run `npm ci` there first).
@@ -43,8 +48,17 @@ done
 # No __pycache__ under a hash-locked path (decorum/evolver/contracts/tests): it would change `hash tree`.
 export PYTHONDONTWRITEBYTECODE=1
 
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/decorum-test-all.XXXXXX")"
-trap 'rm -rf "$TMP"' EXIT
+# No double slash ($TMPDIR ends in / on macOS): the suites' TMPDIR must be a normalised path, since tests compare
+# os.tmpdir() with paths built by path.join (the golden normaliser's <tmp>).
+TMP_BASE="${TMPDIR:-/tmp}"; TMP_BASE="${TMP_BASE%/}"
+TMP="$(mktemp -d "${TMP_BASE:-/tmp}/decorum-test-all.XXXXXX")" || { echo "test_all: cannot create a folder under \$TMPDIR" >&2; exit 2; }
+# Read-only trees (the Evolver's workspaces, the gate's read-only folders) need their write bit back before rm can
+# delete them; u+rwX also makes a folder without x traversable again.
+cleanup() { chmod -R u+rwX "$TMP" 2>/dev/null; rm -rf "$TMP"; }
+trap cleanup EXIT
+trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+# suite_tmp <suite>: a fresh folder for the suite's TMPDIR (and pytest's basetemp under it).
+suite_tmp() { local d="$TMP/tmp/$1"; rm -rf "$d"; mkdir -p "$d" && echo "$d"; }
 # The runtime's prepareGit adds safe.directory to the global git config on every trial, and the runtime and adapter
 # suites run trials: give every suite a private global config so the developer's ~/.gitconfig never grows.
 : >"$TMP/gitconfig"
@@ -79,9 +93,10 @@ record() {
 pytest_suite() {
   local suite="$1" dir="$2"; shift 2
   local -a prefix=(); while [ "$1" != -- ]; do prefix+=("$1"); shift; done; shift
-  local xml="$TMP/$suite.xml" rc
+  local xml="$TMP/$suite.xml" rc tmp
   echo "== $suite"
-  (cd "$dir" && "${prefix[@]}" python -m pytest -q -rs -p no:cacheprovider --junitxml="$xml" "$@"); rc=$?
+  tmp="$(suite_tmp "$suite")" || { echo "cannot create the suite's TMPDIR" >"$TMP/$suite.failures"; record "$suite" 0 1 0 2; return; }
+  (cd "$dir" && TMPDIR="$tmp" "${prefix[@]}" python -m pytest -q -rs -p no:cacheprovider --basetemp="$tmp/pytest" --junitxml="$xml" "$@"); rc=$?
   if [ ! -f "$xml" ]; then echo "pytest wrote no report (exit $rc)" >"$TMP/$suite.failures"; record "$suite" 0 1 0 "$rc"; return; fi
   read -r passed failed skipped < <(python3 - "$xml" "$TMP/$suite.failures" <<'PY'
 import sys, xml.etree.ElementTree as ET
@@ -107,9 +122,10 @@ PY
 # node_suite <suite> <dir> <node --test args...>
 node_suite() {
   local suite="$1" dir="$2"; shift 2
-  local out="$TMP/$suite.out" rc
+  local out="$TMP/$suite.out" rc tmp
   echo "== $suite"
-  (cd "$dir" && node --test "$@") >"$out" 2>&1; rc=$?
+  tmp="$(suite_tmp "$suite")" || { echo "cannot create the suite's TMPDIR" >"$TMP/$suite.failures"; record "$suite" 0 1 0 2; return; }
+  (cd "$dir" && TMPDIR="$tmp" node --test "$@") >"$out" 2>&1; rc=$?
   tail -n 12 "$out"
   local passed failed skipped todo
   passed=$(sed -n 's/^# pass \([0-9]*\)$/\1/p' "$out" | tail -1); failed=$(sed -n 's/^# fail \([0-9]*\)$/\1/p' "$out" | tail -1)
@@ -149,7 +165,7 @@ for suite in "${SUITES[@]}"; do
     typecheck)
       echo "== typecheck"
       if [ -x "$NODE_MODULES/.bin/tsc" ]; then
-        (cd "$KERNEL_PKG" && "$NODE_MODULES/.bin/tsc" --noEmit); rc=$?
+        (cd "$KERNEL_PKG" && TMPDIR="$(suite_tmp typecheck)" "$NODE_MODULES/.bin/tsc" --noEmit); rc=$?
         if [ $rc -eq 0 ]; then record typecheck 1 0 0 0; else record typecheck 0 1 0 $rc; fi
       else
         echo "typecheck: no tsc under $NODE_MODULES (run npm ci in $KERNEL_PKG)" >&2; record typecheck 0 1 0 2
