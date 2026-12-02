@@ -11,7 +11,7 @@ from e1_support import ACTIVATION, NO_ACTIVATION, NEVER, TASKS, Env, config, max
 from loop import evolve
 from loop.archive import Archive, ArchiveError
 
-RESERVED = 540.0  # (3 finalists x 2 passes x 20 + 4 arms x 3 attempts x 20) x 1.50 with the fixture-20 splits
+RESERVED = 360.0  # (3 finalists x 2 passes x 20 + 2 arms (winner, base) x 3 attempts x 20) x 1.50, fixture-20 splits
 NOISE_PASSES = 2
 
 
@@ -54,8 +54,8 @@ def test_q_e1_5_c_cap_reached_inside_a_call(tmp_path, monkeypatch):
     """Q-E1-5 (c): the full pass reaches its `--max-cost-usd` (45) and stops with `max_cost`: exit 3 handled as
     void:budget; it overshoots its cap by at most one trial."""
     scen = paid(versions={"*": {"cost_usd": 3.0, "activation": ACTIVATION},
-                          "v000-base": {"cost_usd": 1.0, "activation": NO_ACTIVATION,
-                                        "tasks": {t: {"rewards": [0, 0]} for t in NEVER}}})
+                          "v001-lead-base": {"cost_usd": 1.0, "activation": NO_ACTIVATION,
+                                             "tasks": {t: {"rewards": [0, 0]} for t in NEVER}}})
     env = ready(tmp_path, monkeypatch, scen=scen)
     assert env.evolve("run") == evolve.CAP
     assert env.decision("c001")["outcome"] == "void:budget"
@@ -183,7 +183,7 @@ def test_q_e1_12_raise_cap(tmp_path, monkeypatch):
 
 def test_q_e1_14_reserves_follow_the_fallback_trial_cost(tmp_path):
     """Q-E1-14, EA-22, EA-50: every stage reserve is its planned trials times `eval.fallback_trial_cost_usd` and
-    doubles with it; so does the money kept for finalists and test (720 with the full protocol's splits)."""
+    doubles with it; so does the money kept for finalists and test (450 with the full protocol's splits)."""
     planned = {"canary": 3, "full": 25, "parent_rerun": 20, "confirm": 6, "fresh": 20, "noise": 20,
                "validation": 40, "test": 90}
     for fallback in (1.5, 3.0):
@@ -192,7 +192,7 @@ def test_q_e1_14_reserves_follow_the_fallback_trial_cost(tmp_path):
             assert evolve.stage_reserve(cfg, bucket, trials) == trials * fallback
         assert evolve.stage_reserve(cfg, "proposer", 0) == 10.0
         assert evolve.round_reserve(cfg, 20) == 10.0 + 31 * fallback
-        assert evolve.reserved_final_usd(cfg, 20, 30) == (3 * 2 * 20 + 4 * 3 * 30) * fallback
+        assert evolve.reserved_final_usd(cfg, 20, 30) == (3 * 2 * 20 + 2 * 3 * 30) * fallback  # arms winner, base
     pilot = config(tmp_path, finalists={"top_k": 1, "validation_passes": 1}, test={"attempts": 2, "arms": ["w", "b"]})
     assert evolve.reserved_final_usd(pilot, 20, 30) == 240.0
 

@@ -3,8 +3,9 @@
 - `make_source(tmp)`: a project repository with 30 commits of history that holds, besides what a workspace needs,
   everything a workspace must never hold: `loop/`, `evaluate.sh`, `collect.py`, the lock scripts, `hook-requests/`,
   `splits/`, `runs/`, `results/`, `base_forum/`, a `.env`, the comparison rulebooks `c-hand`, `c-star`, `c-open`
-  and two promoted versions (Q-E4-1). The lock commit and the later guides commit differ in the guides, and a guide
-  changed after the guides commit must not reach a workspace (EA-43).
+  and two promoted versions (Q-E4-1). The lock commit and the later guides commit differ in the guides (the rules
+  Evolver's and the clone's own `decorum/evolver_prompt/guides`, the ones a workspace exports), and a guide changed
+  after the guides commit must not reach a workspace (EA-43).
 - `make_run(tmp)`: a run's archive with a finished `c000` (v000-base) and `c001` (the parent, v900-fixture) and an
   in-progress `c002`, plus `history.md`.
 - `config(...)`: a configuration dict with the keys of 02 section 5.1 that E4 reads.
@@ -95,6 +96,7 @@ def make_source(tmp: Path) -> Source:
     _write(src, "decorum/evolver/loop/evolve.py", "# the loop\n")
     _write(src, "decorum/evolver/hook-requests/2026-12-01-older.md", "an older request\n")
     _write(src, "decorum/evolver/guides/README.md", "guides at the lock commit\n")
+    _write(src, "decorum/evolver_prompt/guides/README.md", "prompt guides at the lock commit\n")
     _write(src, "decorum/evolver/reference/hooks.md", "hooks at the lock commit\n")
     for name in ("v001-r0", "v002-r0"):
         shutil.copytree(CONTRACT_FIXTURES / "v900-fixture", src / f"decorum/versions/{name}")
@@ -105,11 +107,13 @@ def make_source(tmp: Path) -> Source:
     lock_commit = history[-1]
     for i in range(5):
         _write(src, "decorum/evolver/guides/README.md", f"guides at the guides commit, edit {i}\n")
+        _write(src, "decorum/evolver_prompt/guides/README.md", f"prompt guides at the guides commit, edit {i}\n")
         _write(src, "decorum/evolver/reference/hooks.md", f"hooks at the guides commit, edit {i}\n")
         history.append(commit(f"guides work {i}"))
     guides_commit = history[-1]
     for i in range(4):
         _write(src, "decorum/evolver/guides/README.md", f"a guide fixed after init, edit {i}\n")
+        _write(src, "decorum/evolver_prompt/guides/README.md", f"a prompt guide fixed after init, edit {i}\n")
         _write(src, "decorum/kernel/src/engine.ts", f"export const generation = {100 + i};\n")
         history.append(commit(f"after init {i}"))
     assert len(history) == 30

@@ -113,7 +113,7 @@ def test_q_e1_11_stop_file_pauses_the_noise_run(tmp_path, monkeypatch):
 def test_q_e1_7_activation_per_call_and_attempt(tmp_path):
     """Finding 6 (Q-E1-7, 02 section 6.5): activation is settable per version, task and attempt: a list per call
     number, and a call's `activation_on` for one trial."""
-    on = {"rule": "task.verify", "hook": "task.close", "effect": "refuse", "count": 2}
+    on = {"metric": "spawns", "role": "tester", "count": 2}  # a behaviour activation (the lead surface)
     scen = Scenario({"versions": {"*": {"tasks": {TASKS[0]: {"activation": [None, on]}}}},
                      "calls": {"x/confirm-1": {"activation_on": [[TASKS[1], 1, {**on, "count": 5}]]}}})
     backend = FakeBackend(scen, None, memory=True, kernel_sha256=KERNEL)
@@ -121,9 +121,9 @@ def test_q_e1_7_activation_per_call_and_attempt(tmp_path):
     sha = hashes.hash_version(version)
     dataset = LOOP_FIXTURES / "datasets" / "fixture-2.json"
 
-    def refusals(out: str) -> dict:
+    def refusals(out: str) -> dict:  # the tester spawns of each trial's summary (lead.subagents)
         result = backend.evaluate(EvalRequest(version, dataset, tmp_path / out, "full", "c001", 1, 45.0, sha))
-        return {t: s["rules"]["task.verify"]["by_hook"]["task.close"]["refuse"]
+        return {t: sum(1 for sub in s["lead"]["subagents"] if sub.get("role") == "tester")
                 for (_, t), s in result.summaries.items()}
 
     base = refusals("x/full-1")[TASKS[0]]
@@ -170,7 +170,7 @@ def test_q_e1_10_status_needs_no_scenario(tmp_path, monkeypatch, capsys):
     monkeypatch.delenv("DECORUM_FAKE_SCENARIO")
     capsys.readouterr()
     assert env.evolve("status") == 0
-    assert "c000 v000-base score 18" in capsys.readouterr().out
+    assert "c000 v001-lead-base score 18" in capsys.readouterr().out
 
 
 def test_q_e1_3_stage0_seam_gets_the_workspace(tmp_path, monkeypatch):

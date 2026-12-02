@@ -127,7 +127,7 @@ def q19_scenario(**overrides) -> dict:
     """The base: 2 never, 7 flaky, 11 always. Children are rejected (below the parent's mean) after stage 2, so
     every round keeps c000 as its parent."""
     flaky = {t: {"rewards": [1, 0, 1, 0, 1]} for t in TASKS[2:9]}
-    return scen({"v000-base": {"p_pass": 1, "tasks": flaky}, "*": {"p_pass": 0}}, **overrides)
+    return scen({"v001-lead-base": {"p_pass": 1, "tasks": flaky}, "*": {"p_pass": 0}}, **overrides)
 
 
 def test_q_e2_19_treatment_sentinels_and_the_split(tmp_path, monkeypatch):
@@ -143,7 +143,7 @@ def test_q_e2_19_treatment_sentinels_and_the_split(tmp_path, monkeypatch):
 
     # The base passes NEVER[0] in its sentinel trial (call `sentinel-1` reads rewards[0]) but never in the noise
     # run: its first noise trial is infra_invalid, the other two fail.
-    passing = scen({"v000-base": {"tasks": {NEVER[0]: {"rewards": [1, 0, 0]}}}},
+    passing = scen({"v001-lead-base": {"tasks": {NEVER[0]: {"rewards": [1, 0, 0]}}}},
                    calls={"host/c000/eval/noise-1": {"infra_error_on": [[NEVER[0], 1, 2]]}})
     env = template(tmp_path / "pass-one", data=passing, noise={"passes": 3}).clone("pass-one", monkeypatch, passing)
     assert env.evolve("run") == 0

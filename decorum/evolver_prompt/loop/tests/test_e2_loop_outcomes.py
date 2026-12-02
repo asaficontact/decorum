@@ -73,7 +73,7 @@ CASES = {
     "void:confirm_infra": (scen(**call("confirm-1", **CRASH)), evolve.OK),
     "void:budget": (scen(label="local", cost_usd=1.0, proposer={"cost_usd": 20.0}), evolve.CAP),
 }
-BUDGET_CAP = 540.0 + 2 * 20 * 1.0 + 60  # reserve for finalists and test, the noise run, then too little for full
+BUDGET_CAP = 360.0 + 2 * 20 * 1.0 + 60  # reserve for finalists and test, the noise run, then too little for full
 
 
 def test_every_outcome_of_03_section_9_has_a_case():

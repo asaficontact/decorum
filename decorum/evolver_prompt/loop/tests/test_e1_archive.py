@@ -57,11 +57,12 @@ def test_q_e1_1_init_writes_state_meta_and_spend_of_section_5(tmp_path, monkeypa
     assert set(spend) == table_fields("5.7") | {"schema_version"}
     assert state["schema_version"] == meta["schema_version"] == spend["schema_version"] == 1
     assert state["flagged"] == ["c000"] and state["next_candidate"] == 1 and state["phase"] == "init"
-    assert meta["version_name"] == "v000-base" and meta["parent"] is None and meta["status"] == "flagged"
+    assert meta["version_name"] == "v001-lead-base" and meta["parent"] is None and meta["status"] == "flagged"
     base = env.run_dir / "candidates" / "c000"
     assert {p.name for p in base.iterdir()} == {"version", "meta.json"}
-    assert (base / "version" / "rulebook.yaml").read_bytes() == \
-        (env.tree / "decorum/versions/v000-base/rulebook.yaml").read_bytes()
+    lead_base = env.tree / "decorum/evolver_prompt/versions/v001-lead-base"  # run.base_version (PLAN.md 4.4)
+    for rel in ("rulebook.yaml", "playbook/lead.md"):
+        assert (base / "version" / rel).read_bytes() == (lead_base / rel).read_bytes()
 
 
 def test_q_e1_1_files_of_a_round_have_the_fields_of_section_5(tmp_path, monkeypatch):

@@ -11,7 +11,7 @@ from e1_support import NEVER, TASKS, Env, config, ready, scenario
 from loop import evolve
 from loop.archive import Archive
 
-RESERVED = 540.0
+RESERVED = 360.0  # finalists and test, two arms (winner, base)
 NOISE_USD = 2 * len(TASKS) * 1.0
 
 
@@ -92,7 +92,7 @@ def test_noise_remedy_too_few_always_tasks(tmp_path, monkeypatch):
     """05 XP-13 remedy, 02 section 5.2: with fewer than 5 always-passed tasks there are no rounds and the stop
     reason is `noise_remedy` (exit 0)."""
     flaky = {t: {"rewards": [1, 0]} for t in TASKS[2:18]}
-    scen = scenario(versions={"v000-base": {"tasks": {**{t: {"rewards": [0, 0]} for t in NEVER}, **flaky}}})
+    scen = scenario(versions={"v001-lead-base": {"tasks": {**{t: {"rewards": [0, 0]} for t in NEVER}, **flaky}}})
     env = Env(tmp_path, monkeypatch, scen=scen)
     assert env.evolve("init") == 0
     assert env.evolve("noise") == evolve.HOLD  # the always_tasks health check fails

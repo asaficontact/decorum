@@ -86,7 +86,7 @@ def test_the_budget_stop_is_set_at_record_and_promote_waits_for_it(tmp_path, mon
     """EA-27 (orchestrator decision): `void:budget` sets `state.stop` at RECORD, never while the candidate is before
     it; `promote` refuses while `state.current` is set."""
     paid = scenario(label="local", cost_usd=1.0, proposer={"cost_usd": 20.0})
-    cap = 540.0 + 2 * 20 * 1.0 + 60
+    cap = 360.0 + 2 * 20 * 1.0 + 60
     env = ready(tmp_path, monkeypatch, config(tmp_path, budget={"run_usd": cap}), paid)
     straight = env.evolve_proc("run")
     assert straight.returncode == evolve.CAP and env.decision("c001")["outcome"] == "void:budget"

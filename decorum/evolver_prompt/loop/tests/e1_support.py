@@ -171,6 +171,8 @@ def make_tree(root: Path, *, faux: bool = False, kernel: bool = False) -> Path:
     lock_commit = commit("kernel and locked evolver files")
     (evolver / "guides").mkdir()
     (evolver / "guides" / "README.md").write_text("# Guides (stand-in of the loop tests)\n")
+    (own / "guides").mkdir()  # the clone's own guides: what a workspace exports (loop/workspace.py GUIDE_EXPORTS)
+    (own / "guides" / "README.md").write_text("# Prompt guides (stand-in of the loop tests)\n")
     (evolver / "reference").mkdir()
     (evolver / "reference" / "hooks.md").write_text("# Hooks (stand-in)\n")
     lock = json.loads((FIXTURES / "kernel.lock").read_text())

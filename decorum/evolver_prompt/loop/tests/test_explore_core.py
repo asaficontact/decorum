@@ -47,7 +47,7 @@ def dataset_in_tree(env_root: Path) -> str:
 
 def flaky_scenario(base: dict) -> dict:
     scen = copy.deepcopy(base)
-    scen["versions"]["v000-base"]["tasks"][FLAKY] = {"rewards": [1, 0, 1, 0, 1]}
+    scen["versions"]["v001-lead-base"]["tasks"][FLAKY] = {"rewards": [1, 0, 1, 0, 1]}
     return scen
 
 
@@ -201,7 +201,7 @@ def test_explore_raise_cap_and_refused_commands(tmp_path, monkeypatch, capsys):
 def one_never_scenario(base: dict) -> dict:
     """The base never passes only TASKS[0] (it passes TASKS[1], which SKELETON fails): 1 never, 19 always."""
     scen = copy.deepcopy(base)
-    scen["versions"]["v000-base"]["tasks"][TASKS[1]] = {"rewards": [1, 1, 1, 1, 1]}
+    scen["versions"]["v001-lead-base"]["tasks"][TASKS[1]] = {"rewards": [1, 1, 1, 1, 1]}
     return scen
 
 
@@ -236,7 +236,7 @@ def test_a_main_run_keeps_two_never_tasks_as_its_minimum(tmp_path, monkeypatch):
 
 def test_an_explore_run_without_a_never_task_starts_no_round(tmp_path, monkeypatch):
     scen = copy.deepcopy(SKELETON)
-    scen["versions"]["v000-base"]["tasks"] = {}  # the base passes every task
+    scen["versions"]["v001-lead-base"]["tasks"] = {}  # the base passes every task
     env = explore_env(tmp_path, monkeypatch, passes=1, scen=scen)
     assert env.evolve("init") == 0
     assert env.evolve("noise") == evolve.HOLD  # never_tasks 0 < 1

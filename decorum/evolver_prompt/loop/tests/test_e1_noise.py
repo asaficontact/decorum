@@ -75,9 +75,9 @@ def test_q_e1_11_noise_call_stopped_by_invalid_trials_or_a_cap(tmp_path, monkeyp
     """Q-E1-11, EA-17 noise rows: a call that stops with too_many_invalid sets the hold noise_health and `noise`
     exits 4 without starting the next pass; a call stopped by its cost cap exits 3 with stop.reason budget and
     no candidate is void."""
-    invalid = [[t, 1] for t in TASKS[2:6]]
+    invalid = [[t, 1, 5] for t in TASKS[2:6]]  # a lead trial is never rule_invalid: four infra errors (> 3)
     env = Env(tmp_path, monkeypatch, config(tmp_path, noise={"passes": PASSES}),
-              scenario(calls={"host/c000/eval/noise-2": {"rule_error_on": invalid}}), run="invalid")
+              scenario(calls={"host/c000/eval/noise-2": {"infra_error_on": invalid}}), run="invalid")
     assert env.evolve("init") == 0
     assert env.evolve("noise") == evolve.HOLD
     assert env.state()["hold"]["reason"] == "noise_health"

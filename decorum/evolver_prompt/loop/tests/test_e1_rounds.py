@@ -150,9 +150,9 @@ def test_q_e1_10_log_and_status(tmp_path, monkeypatch, capsys):
     assert env.evolve("status") == 0
     status = capsys.readouterr().out
     assert "phase rounds" in status and "round 3" in status
-    assert "c000 v000-base" in status and "c001 v001-r1" in status
+    assert "c000 v001-lead-base" in status and "c001 v001-r1" in status
     assert "by bucket: noise $" in status and "proposer $" in status
-    assert "reserved for finalists and test $540.00" in status and "left $" in status
+    assert "reserved for finalists and test $360.00" in status and "left $" in status
     assert "hold: none" in status
     Archive(env.run_dir).update_state(hold={"reason": "model_changed", "at": "2026-12-01T00:00:00Z", "detail": "x"})
     assert env.evolve("status") == 0
