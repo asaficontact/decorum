@@ -1,23 +1,25 @@
 """`evolve.py handover --run <id>`: the hand-over bundle of the noise run for phase 1 (05 XP-12; 06 WE8.2; 07 Q-E8-6).
 
 Phase 1 writes its baseline (`baseline-results.md`) from the noise run, and the `c-hand` author reads the same
-evidence (05 XP-10). `results.json` carries no rule activity, so the bundle holds `c000`'s noise attempt folders,
-each with its `summary.json`, and the generated rule-activity table (`digest.write_rule_activity`, WE3.6).
+evidence (05 XP-10). `results.json` carries no behaviour counts, so the bundle holds `c000`'s noise attempt folders,
+each with its `summary.json` and `sessions/`, and the generated behaviour-activity table (the prompt surface's
+counterpart of WE3.6's rule-activity table: `decisions.write_behaviour_activity`, from `behaviour.profile`).
 
-The bundle is `runs/<id>/host/handover/` (02 section 2.2 names `host/rule-activity.md` for the table; `host/` is the
-host's free space, so the run folder keeps its layout). It is rebuilt whole on each call and holds:
+The bundle is `runs/<id>/host/handover/` (the table is also `host/behaviour-activity.md`, the file the noise run
+writes; `host/` is the host's free space, so the run folder keeps its layout). It is rebuilt whole on each call and
+holds:
 
     README.md               what it is, how it was made
-    rule-activity.md        the table, regenerated from the noise attempts
+    behaviour-activity.md   the table, regenerated from the noise attempts
     task_classes.json       the classes and health checks of the noise run
     c000/tasks/index.md
     c000/tasks/<task>/task.md
-    c000/tasks/<task>/attempt-N/   attempt.json trial.md summary.json forum.jsonl sessions/   (noise attempts only)
+    c000/tasks/<task>/attempt-N/   attempt.json trial.md summary.json sessions/   (noise attempts only)
     manifest.json           SHA-256 of every other file, the counts, and the bundle hash
 
 Refused (exit 2, nothing left behind): a noise run that is not complete, a path named `verifier`, a task id of the
-VALIDATION or TEST split anywhere in the bundle, or a table whose counts are not the sums over the bundle's
-`summary.json` files. An attempt without `summary.json` (an infra error has none) is listed in the manifest.
+VALIDATION or TEST split anywhere in the bundle, or a table whose counts are not the sums of `behaviour.profile`
+over the bundle's traced attempt folders. An attempt without `summary.json` (an infra error has none) is listed in the manifest.
 """
 
 from __future__ import annotations
@@ -29,10 +31,11 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from loop import digest, paths
+from loop import behaviour, decisions, digest, paths
 from loop.archive import Archive, read_json, utc_now, write_json_atomic, write_text_atomic
 
 BUNDLE = Path("host") / "handover"
+TABLE = "behaviour-activity.md"
 
 
 class HandoverError(Exception):
@@ -67,17 +70,16 @@ def _held_out_ids(archive: Archive, tree: Path) -> set[str]:
     return ids - set(archive.state()["dataset"]["tasks"])
 
 
-def _table_counts(text: str) -> dict[tuple[str, str, str], int]:
-    """The `total` column of a rule-activity table, by (rule, hook, effect)."""
+def _table_counts(text: str) -> dict[tuple[str, str], int]:
+    """The `total` column of a behaviour-activity table, by (measure, scope)."""
     rows = [line.strip().strip("|").split("|") for line in text.splitlines() if line.startswith("|")]
-    return {(r[0].strip(), r[1].strip(), r[2].strip()): int(r[-1].strip()) for r in rows[2:]}
+    return {(r[0].strip(), r[1].strip()): int(r[-1].strip()) for r in rows[2:]}
 
 
-def _summary_counts(summaries: list[Path]) -> Counter:
-    counts: Counter = Counter()
-    for path in summaries:
-        counts.update(digest._decisions([digest.load_summary(path.read_text(encoding="utf-8"))]))
-    return counts
+def _profile_counts(folders: list[Path]) -> Counter:
+    """`decisions.behaviour_rows` over the traced attempt folders (`summary.json` and `sessions/`)."""
+    traced = [f for f in folders if (f / "summary.json").is_file() and (f / "sessions").is_dir()]
+    return decisions.behaviour_rows([behaviour.profile(f) for f in traced])
 
 
 def build(run_dir: Path, tree: Path) -> Path:
@@ -109,7 +111,7 @@ def build(run_dir: Path, tree: Path) -> Path:
             if not (src / "summary.json").is_file():
                 without_summary.append(str((task_dir / src.name).relative_to(tmp)))
         shutil.copy2(run_dir / "task_classes.json", tmp / "task_classes.json")
-        digest.write_rule_activity(run_dir, "c000", tmp / "rule-activity.md", stage="noise")
+        decisions.write_behaviour_activity(run_dir, "c000", tmp / TABLE, stage="noise")
         problems = _problems(tmp, archive, tree)
         if problems:
             raise HandoverError("; ".join(problems))
@@ -129,7 +131,7 @@ def build(run_dir: Path, tree: Path) -> Path:
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
-    digest.write_rule_activity(run_dir, "c000", run_dir / "host" / "rule-activity.md", stage="noise")
+    decisions.write_behaviour_activity(run_dir, "c000", decisions.behaviour_activity_path(run_dir), stage="noise")
     return dest
 
 
@@ -143,10 +145,10 @@ def _problems(bundle: Path, archive: Archive, tree: Path) -> list[str]:
                 leaked = sorted(t for t in held_out if t in text or t in str(p.relative_to(bundle)))
                 if leaked:
                     problems.append(f"{p.relative_to(bundle)} names a VALIDATION or TEST task ({leaked[0]})")
-    table = _table_counts((bundle / "rule-activity.md").read_text(encoding="utf-8"))
-    summed = _summary_counts(sorted(bundle.glob("c000/tasks/*/attempt-*/summary.json")))
-    if table != {k: v for k, v in summed.items() if v}:
-        problems.append("the rule-activity table's totals are not the sums over the bundle's summary.json files")
+    table = _table_counts((bundle / TABLE).read_text(encoding="utf-8"))
+    summed = _profile_counts(sorted(p for p in bundle.glob("c000/tasks/*/attempt-*") if p.is_dir()))
+    if table != dict(summed):
+        problems.append("the behaviour-activity table's totals are not the sums over the bundle's attempt folders")
     return problems
 
 
@@ -156,9 +158,10 @@ def _readme(archive: Archive, n: int, without_summary: list[str]) -> str:
         f"# Noise-run hand-over of run {st['run_id']} (05 XP-12; 06 WE8.2)", "",
         f"The base version `{base['version_name']}` (hash version `{base['version_sha256']}`), its {n} noise attempts "
         f"on `{st['dataset']['name']}@{st['dataset']['hash']}`, at the kernel `{st['kernel_sha256']}`.", "",
-        "- `c000/tasks/<task>/attempt-N/`: one attempt folder per noise trial, with `summary.json` (rule decisions "
-        "by rule, hook and effect), `forum.jsonl`, `trial.md` and the session logs. No verifier output.",
-        "- `rule-activity.md`: the rule-activity table, the sums of those `summary.json` files.",
+        "- `c000/tasks/<task>/attempt-N/`: one attempt folder per noise trial, with `summary.json` (the lead's "
+        "spawns and subagents), `trial.md` and the session logs. No verifier output.",
+        "- `behaviour-activity.md`: the behaviour-activity table (spawns, forks, follow-ups, bash and test "
+        "commands), the sums of `behaviour.profile` over those folders.",
         "- `task_classes.json`: the per-task pass patterns and classes, and the health checks of 05 XP-13.",
         "- `manifest.json`: the SHA-256 of every file.", "",
         "For phase 1's `baseline-results.md` (W7.4) and for the `c-hand` author (W6.7, 05 XP-10), who reads this "

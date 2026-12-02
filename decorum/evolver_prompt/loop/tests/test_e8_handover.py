@@ -9,27 +9,31 @@ from collections import Counter
 
 from e1_support import Env, config, ready
 from e7_support import cli
-from loop import digest, evolve, handover
-
-EFFECTS = ("refuse", "defer", "notify", "route")
+from loop import behaviour, digest, evolve, handover
 
 
-def _sums(summaries) -> Counter:
+def _sums(attempts) -> Counter:
+    """(measure, scope) -> count over the attempt folders' `behaviour.profile` (the lead surface's activity)."""
     total: Counter = Counter()
-    for path in summaries:
-        summary = json.loads(path.read_text())
-        for rule, stats in summary["rules"].items():
-            for hook, counts in stats["by_hook"].items():
-                total.update({(rule, hook, e): counts[e] for e in EFFECTS if counts[e]})
+    for folder in attempts:
+        p = behaviour.profile(folder)
+        total[("spawns", "all")] += p["spawns"]
+        total.update({("spawns", f"role {role}"): n for role, n in p["by_role"].items()})
+        total[("spawns", "forks")] += p["forks"]
+        total[("follow-ups", "all")] += p["messages"]
+        for agent, counts in p["commands"].items():
+            scope = "lead" if agent == "lead" else "subagents"
+            total[("bash commands", scope)] += counts["bash"]
+            total[("test commands", scope)] += counts["tests"]
     return total
 
 
 def _table(path) -> dict:
     rows = [line.strip().strip("|").split("|") for line in path.read_text().splitlines() if line.startswith("|")]
-    return {(r[0].strip(), r[1].strip(), r[2].strip()): int(r[-1]) for r in rows[2:]}
+    return {(r[0].strip(), r[1].strip()): int(r[-1]) for r in rows[2:]}
 
 
-def test_q_e8_6_the_bundle_holds_c000s_noise_attempts_and_the_rule_activity_table(tmp_path, monkeypatch, capsys):
+def test_q_e8_6_the_bundle_holds_c000s_noise_attempts_and_the_behaviour_activity_table(tmp_path, monkeypatch, capsys):
     env = ready(tmp_path, monkeypatch, config(tmp_path, noise={"passes": 3}))
     assert cli(env, "handover") == 0
     out = capsys.readouterr().out
@@ -40,10 +44,12 @@ def test_q_e8_6_the_bundle_holds_c000s_noise_attempts_and_the_rule_activity_tabl
     assert all((a / "summary.json").is_file() and (a / "attempt.json").is_file() for a in attempts)
     assert all(json.loads((a / "attempt.json").read_text())["stage"] == "noise" for a in attempts)
     assert all((t / "task.md").is_file() for t in bundle.glob("c000/tasks/*") if t.is_dir())
-    # the table's counts equal the sums over the bundle's summary.json files, and it is not empty
-    table = _table(bundle / "rule-activity.md")
-    assert table and table == dict(_sums(bundle.glob("c000/tasks/*/attempt-*/summary.json")))
-    assert (env.run_dir / "host" / "rule-activity.md").read_text() == (bundle / "rule-activity.md").read_text()
+    # the table's counts equal the sums of behaviour.profile over the bundle's attempt folders, and it is not empty
+    table = _table(bundle / "behaviour-activity.md")
+    sums = _sums(attempts)
+    assert table[("spawns", "all")] > 0 and {k: v for k, v in table.items() if v} == {k: v for k, v in sums.items() if v}
+    assert (env.run_dir / "host" / "behaviour-activity.md").read_text() == \
+        (bundle / "behaviour-activity.md").read_text()
     # no verifier output; every file hashed in the manifest
     assert not [p for p in bundle.rglob("*") if "verifier" in p.name]
     manifest = json.loads((bundle / "manifest.json").read_text())
