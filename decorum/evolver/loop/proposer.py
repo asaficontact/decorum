@@ -352,7 +352,10 @@ def probe_isolation(cfg: dict, run_id: str, docker: Docker | None = None) -> str
     image but that egress allow-list cannot be shown to hold; `host_user` without a usable Docker."""
     docker = docker or run_docker
     image = cfg["proposer"]["container_image"]
-    if docker(["version"], 30).returncode != 0 or docker(["image", "inspect", image], 30).returncode != 0:
+    def answers(args: list[str]) -> bool:  # Docker Desktop waking from its resource saver can take a while
+        return any(docker(args, 90).returncode == 0 for _ in range(2))
+
+    if not answers(["version"]) or not answers(["image", "inspect", image]):
         return "host_user"
     api = _api_host(cfg)
     probe_name = f"decorum-probe-{run_id}"
@@ -383,7 +386,9 @@ def isolation_refusal(measured: str, cfg: dict, backend: str, preregistration_te
         return None
     required = cfg["proposer"]["isolation_level"]
     if LEVELS.index(measured) < LEVELS.index(required):
-        return f"isolation level {measured} is weaker than the required {required}"
+        why = (" (Docker did not answer, or the image is missing: is Docker running, and does "
+               f"`docker image inspect {cfg['proposer']['container_image']}` work?)") if measured == "host_user" else ""
+        return f"isolation level {measured} is weaker than the required {required}{why}"
     if measured == "container":
         return None
     if measured == "container_open_net":
@@ -497,7 +502,8 @@ def _session(ws: Workspace, cfg: dict, launch: Launch, prompt: str, session_id: 
                 fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
                 with os.fdopen(fd, "w") as f:
                     f.writelines(f"{k}={v}\n" for k, v in env.items())
-                with _session_network(cfg, ws, launch.level, docker) as (network, ip), kernel_mount_point(ws):
+                with _session_network(cfg, ws, launch.level, docker) as (network, ip), \
+                        kernel_mount_point(ws, before_removal=lambda: cleanup(ws, docker)):
                     argv = container_command(cfg, ws, inner, env_file=env_file, node_modules=launch.node_modules,
                                              network=network, egress_ip=ip)
                     outcome = _supervise(argv, _docker_env(), None, out, timeout, ws, host_user=False, guard=guard,
@@ -1281,12 +1287,14 @@ def _session_network(cfg: dict, ws: Workspace, level: str, docker: Docker) -> It
 
 
 @contextmanager
-def kernel_mount_point(ws: Workspace) -> Iterator[None]:
+def kernel_mount_point(ws: Workspace, before_removal: Callable[[], object] | None = None) -> Iterator[None]:
     """The empty `repo/decorum/kernel/node_modules` the container mounts the kernel's packages on (EA-48), for the
     length of one container session only. check.sh runs the tree's main.ts whenever that path is a folder, so an empty
     one left behind would break every check run outside the container. Removed afterwards only while still empty: on
     the host the mount leaves nothing in it, so anything there was written by the session and stays for the diff
-    guard to report (`outside_child`)."""
+    guard to report (`outside_child`). `before_removal` (the session's `cleanup`) runs first: while the container is
+    still going away its mount is live and the folder cannot be removed, and an empty folder left behind would fail
+    stage 0 as a change outside the version (round 2 of explore-20261202-001030)."""
     target = ws.repo / workspace.KERNEL_PACKAGES
     parent = target.parent
     mode = parent.stat().st_mode
@@ -1303,11 +1311,21 @@ def kernel_mount_point(ws: Workspace) -> Iterator[None]:
         yield
     finally:
         if made:
+            if before_removal is not None:
+                try:
+                    before_removal()
+                except Exception:  # noqa: BLE001 - the caller's own cleanup runs again and reports
+                    pass
             try:
                 os.chmod(parent, mode | stat.S_IWUSR)
-                target.rmdir()  # OSError when not empty: kept for the guard
-            except OSError:
-                pass
+                for attempt in range(20):  # a mount that is still being released: busy for a moment, then empty
+                    try:
+                        target.rmdir()
+                        break
+                    except OSError:
+                        if attempt == 19 or not target.is_dir() or any(target.iterdir()):
+                            break  # written by the session (kept for the guard), or gone
+                        time.sleep(0.5)
             finally:
                 os.chmod(parent, stat.S_IMODE(mode))
 

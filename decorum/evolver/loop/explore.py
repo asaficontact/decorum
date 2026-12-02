@@ -501,7 +501,7 @@ def run_rounds(run_dir: Path, rounds: int) -> int:
 
 
 def continue_command(run_dir: Path, rounds: int = 1) -> str:
-    return f"decorum/evolver/evolve-continue.sh --run {run_dir} --rounds {rounds}"
+    return f"{EVOLVER / 'evolve-continue.sh'} --run {Path(run_dir).resolve()} --rounds {rounds}"
 
 
 def _finish(run_dir: Path, code: int) -> int:
@@ -521,44 +521,6 @@ def _finish(run_dir: Path, code: int) -> int:
 
 
 # --------------------------------------------------------------------------------------------- commands
-# check.sh step 3 (outside_change, cli.md 3.1): what it never counts as a change outside the version folder.
-OUTSIDE_IGNORED = ("decorum/evolver/hook-requests/", "decorum/evolver/guides/", "decorum/evolver/reference/",
-                   "decorum/evolver/loop/", "decorum/evolver/results/", "decorum/evolver/runs/",
-                   "decorum/evolver/splits/", "decorum/evolver/evaluate.sh", "decorum/evolver/collect.py")
-
-
-def uncommitted_outside(tree: Path) -> list[str]:
-    """The checkout's uncommitted changes that phase 1's gate (`check.sh`, run on this tree in stage 0) refuses as
-    `outside_change`: every `git status` entry, untracked files included, outside `decorum/versions/<name>/` and the
-    folders and files check.sh ignores. Such a change makes every candidate's stage 0 fail, whatever it proposes."""
-    s = subprocess.run(["git", "-C", str(tree), "status", "--porcelain=v1", "-z", "--untracked-files=all",
-                        "--no-renames"], capture_output=True, text=True)
-    if s.returncode != 0:
-        raise ExploreError(f"git status failed in {tree}: {s.stderr.strip()}")
-    found = []
-    for entry in filter(None, s.stdout.split("\0")):
-        path = entry[3:]
-        if re.match(r"decorum/versions/[^/]+/", path) or path.startswith(OUTSIDE_IGNORED):
-            continue
-        found.append(f"{entry[:2]} {path}")
-    return found
-
-
-def require_clean_checkout(tree: Path, cfg: dict) -> None:
-    """Refuse, before anything is spent, a checkout whose uncommitted changes the real gate would refuse (the fake
-    backend uses the fake gate and is not checked)."""
-    if cfg.get("backend") == "fake":
-        return
-    found = uncommitted_outside(tree)
-    if found:
-        shown = "\n  ".join(found[:20]) + (f"\n  ... and {len(found) - 20} more" if len(found) > 20 else "")
-        raise ExploreError(
-            f"the checkout {tree} has uncommitted changes outside the version folders:\n  {shown}\n"
-            "Phase 1's gate (check.sh, stage 0 of every round) refuses every candidate while they are there "
-            "(outside_change), so nothing was started. Commit them, or stash them (git stash push -- <paths>), "
-            "then run the command again.")
-
-
 def cmd_start(args: argparse.Namespace) -> int:
     if args.base_results and args.base_passes != 1:
         raise ExploreError("--base-results imports one base pass; --base-passes applies to a base run for real")
@@ -578,7 +540,6 @@ def cmd_start(args: argparse.Namespace) -> int:
     version_dir = resolve_version(tree, args.version)
     base = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
     cfg, warnings = build_config(base, args, dataset, dataset_value(tree, dataset_path), stamp)
-    require_clean_checkout(tree, cfg)
     for warning in warnings:
         print(f"warning: {warning}", flush=True)
     trials = None
@@ -623,7 +584,6 @@ def cmd_continue(args: argparse.Namespace) -> int:
     if cfg["run"]["kind"] != "explore":
         raise ExploreError(f"{run_dir.name} is a {cfg['run']['kind']} run, not an explore run: use evolve.py")
     ensure_task_text(evolve._tree(run_dir))
-    require_clean_checkout(evolve._tree(run_dir), cfg)
     ensure_scenario(cfg)
     if args.budget_usd is not None:
         cap = archive.state()["run_cap_usd"]
@@ -640,7 +600,9 @@ def cmd_continue(args: argparse.Namespace) -> int:
             return _finish(run_dir, code)
     code = finish_base(run_dir)
     if code == evolve.OK:
-        code = run_rounds(run_dir, args.rounds)
+        # a round left half done (its candidate still current) is finished first and counts as one of --rounds
+        in_progress = Archive(run_dir).state()["current"] is not None
+        code = run_rounds(run_dir, args.rounds - 1 if in_progress and args.rounds > 0 else args.rounds)
     return _finish(run_dir, code)
 
 

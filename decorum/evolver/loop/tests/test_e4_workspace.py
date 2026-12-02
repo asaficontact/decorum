@@ -647,6 +647,25 @@ def test_q_e4_3_the_kernel_package_mount_point_exists_only_during_a_session_and_
         assert mount.is_dir() and not any(mount.iterdir())
     assert not mount.exists()
     assert workspace.diff_guard(ws, before) == []
+    # the container's cleanup runs before the removal (a live mount cannot be removed), and a moment of "busy"
+    # while the mount is released is waited out
+    order, real_rmdir, busy = [], Path.rmdir, [2]
+
+    def rmdir(self):
+        if self == mount and busy[0]:
+            busy[0] -= 1
+            order.append("busy")
+            raise OSError(16, "Resource busy")
+        order.append("rmdir")
+        return real_rmdir(self)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(Path, "rmdir", rmdir)
+        mp.setattr(proposer.time, "sleep", lambda s: None)
+        with proposer.kernel_mount_point(ws, before_removal=lambda: order.append("cleanup")):
+            pass
+    assert order == ["cleanup", "busy", "busy", "rmdir"] and not mount.exists()
+    assert workspace.diff_guard(ws, before) == []
     with proposer.kernel_mount_point(ws):
         os.chmod(mount, 0o755)
         (mount / "yaml").mkdir()

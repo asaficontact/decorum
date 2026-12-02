@@ -352,22 +352,43 @@ def _git_tree(tmp_path: Path) -> Path:
     return tree
 
 
-def test_a_dirty_checkout_is_refused_before_anything_starts_unless_the_gate_ignores_the_change(tmp_path):
+def test_the_gate_runs_on_a_clean_copy_of_the_runs_commit_whatever_the_checkout_holds(tmp_path):
+    """An explore run's stage 0 gate runs check.sh in `backend.clean_tree`: uncommitted and untracked work in the main
+    checkout is not there, the copy is reused while clean and rebuilt when anything in it changed."""
+    from loop import backend
     tree = _git_tree(tmp_path)
-    (tree / "decorum/versions/v000-base/rulebook.yaml").write_text("two\n")  # a version folder: the gate's own
-    (tree / "decorum/versions/v009-new").mkdir()
-    (tree / "decorum/versions/v009-new/rulebook.yaml").write_text("x\n")
-    (tree / "decorum/evolver/loop/x.py").write_text("two\n")  # check.sh ignores loop/
-    (tree / "decorum/evolver/runs/r1").mkdir(parents=True)
-    (tree / "decorum/evolver/runs/r1/state.json").write_text("{}\n")
-    assert explore.uncommitted_outside(tree) == []
-    explore.require_clean_checkout(tree, {"backend": "prime"})
-    (tree / "docs/notes.md").write_text("two\n")
-    (tree / "decorum/evolver/check.sh").unlink()
-    (tree / "docs/new.md").write_text("new\n")
-    assert explore.uncommitted_outside(tree) == [" D decorum/evolver/check.sh", " M docs/notes.md", "?? docs/new.md"]
-    with pytest.raises(explore.ExploreError) as e:
-        explore.require_clean_checkout(tree, {"backend": "local"})
-    assert "uncommitted changes outside the version folders" in str(e.value) and "docs/notes.md" in str(e.value)
-    assert "git stash push" in str(e.value) and "nothing was started" in str(e.value)
-    explore.require_clean_checkout(tree, {"backend": "fake"})  # the fake gate: not checked
+    commit = subprocess.run(["git", "-C", str(tree), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    (tree / "docs/notes.md").write_text("local work\n")
+    (tree / "dataset_selection").mkdir()
+    (tree / "dataset_selection/README.md").write_text("untracked\n")
+    gate = backend.clean_tree(tree, commit, tmp_path / "work" / "gate-trees" / "explore-x")
+    assert (gate / "docs/notes.md").read_text() == "one\n" and not (gate / "dataset_selection").exists()
+    status = subprocess.run(["git", "-C", str(gate), "status", "--porcelain", "--untracked-files=all"],
+                            capture_output=True, text=True)
+    assert status.returncode == 0 and status.stdout == ""
+    marker = gate / ".git" / "reused"
+    marker.write_text("x")
+    assert backend.clean_tree(tree, commit, gate) == gate and marker.exists()  # clean: reused
+    (gate / "stray.txt").write_text("x")
+    backend.clean_tree(tree, commit, gate)  # changed: rebuilt
+    assert not (gate / "stray.txt").exists() and not marker.exists()
+    with pytest.raises(RuntimeError, match="could not be made"):
+        backend.clean_tree(tree, "0" * 40, tmp_path / "work" / "gate-trees" / "bad")
+    commands = backend.ScriptCommands(tree, gate_tree=gate)
+    assert commands.check_command(tmp_path / "v", tmp_path / "out")[0] == str(gate.resolve() / "decorum/evolver/check.sh")
+    assert backend.ScriptCommands(tree).check_command(tmp_path / "v", tmp_path / "out")[0] == \
+        str(tree.resolve() / "decorum/evolver/check.sh")
+
+
+def test_continue_counts_a_round_left_half_done_as_one_of_its_rounds(tree, tmp_path):
+    kill = tmp_path / "kill.yaml"
+    kill.write_text(yaml.safe_dump({**yaml.safe_load(explore.SMOKE_SCENARIO.read_text()),
+                                    "kill_host_at": "canary:before_marker"}))
+    assert explore_proc("start", *start_args(tree), scenario=kill).returncode == -9
+    run = run_dir(tree)
+    assert state(run)["current"] == "c001"
+    resumed = explore_proc("continue", "--run", str(run), "--rounds", "1")
+    assert resumed.returncode == 0, resumed.stderr
+    assert decision(run, "c001")["outcome"] == "flagged" and state(run)["round"] == 1
+    assert not (run / "candidates" / "c002").exists()
+    assert str(explore.EVOLVER / "evolve-continue.sh") in resumed.stdout  # the printed command has full paths

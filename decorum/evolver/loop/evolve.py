@@ -66,7 +66,7 @@ from loop import proposer as proposer_lib
 from loop.archive import (ROUND_BUCKETS, Archive, call_number, money, read_json, trial_cost, utc_now,
                           write_json_atomic, write_text_atomic)
 from loop.backend import (Backend, CheckResult, EvalRequest, EvalResult, EvaluateShBackend, ScriptCommands,
-                          git_head)
+                          clean_tree, git_head)
 
 EVOLVER = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = EVOLVER / "loop" / "config.yaml"
@@ -1620,6 +1620,19 @@ def load_dataset(tree: Path, name: str) -> dict:
             "task_meta": dict(data.task_meta)}
 
 
+def _gate_tree(run_dir: Path, cfg: dict, st: dict) -> Path | None:
+    """An explore run's gate runs on a clean copy of the commit the run started from (`backend.clean_tree`, under
+    the workspace root), so uncommitted work in the main checkout never fails stage 0 as an outside change; the
+    kernel and the gate are hash-locked, so that copy holds the same ones. Other runs gate on the checkout itself."""
+    if cfg["run"]["kind"] != "explore":
+        return None
+    root = Path(os.path.expanduser(cfg["workspace"]["root"]))
+    try:
+        return clean_tree(_tree(run_dir), st["harness_commit"], root / "gate-trees" / run_dir.name)
+    except RuntimeError as e:
+        raise Exit(ENV, str(e)) from e
+
+
 def _make_context(run_dir: Path, archive: Archive) -> Ctx:
     """The run's backend, proposer and decisions (02 section 3). `loop.fake` is imported here and only here. A
     scenario file (`DECORUM_FAKE_SCENARIO`) is required with `backend: fake` or `proposer.kind: fake` and ignored
@@ -1650,7 +1663,8 @@ def _make_context(run_dir: Path, archive: Archive) -> Ctx:
                                     trial_margin_sec=cfg["eval"]["trial_margin_sec"],
                                     trial_env=proposer_lib.trial_env(cfg.get("trials")),
                                     commands=ScriptCommands(tree, log_dir=run_dir / "host", gate_timeout_sec=float(
-                                        (cfg.get("stage0") or {}).get("gate_timeout_sec", 1800))),
+                                        (cfg.get("stage0") or {}).get("gate_timeout_sec", 1800)),
+                                        gate_tree=_gate_tree(run_dir, cfg, st)),
                                     on_wait=lambda message: log.event("lock_wait", message=message), **common)
     if cfg["proposer"]["kind"] == "fake":
         proposer = FakeProposer(scenario, cfg["proposer"]["isolation_level"])

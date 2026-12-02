@@ -25,6 +25,7 @@ import json
 import math
 import os
 import re
+import shutil
 import signal
 import subprocess
 import time
@@ -542,8 +543,13 @@ class ScriptCommands:
       (discarded without a `log_dir`). Returns the exit code (a timeout is returned as 2)."""
 
     def __init__(self, tree: Path, *, log_dir: Path | None = None, gate_timeout_sec: float = 1800.0,
-                 new_version_timeout_sec: float = NEW_VERSION_TIMEOUT_SEC, term_grace_sec: float = 30.0):
+                 new_version_timeout_sec: float = NEW_VERSION_TIMEOUT_SEC, term_grace_sec: float = 30.0,
+                 gate_tree: Path | None = None):
         self.tree = Path(tree).resolve()
+        # The tree whose check.sh runs the host's full gate (G0.6): a clean copy of the run's commit for an explore
+        # run (`clean_tree`), so the operator's uncommitted work in the main checkout is never an outside change;
+        # else the main checkout itself. Packages still come from the main checkout (`environment`).
+        self.gate_tree = Path(gate_tree).resolve() if gate_tree is not None else self.tree
         self.log_dir = Path(log_dir) if log_dir is not None else None
         self.gate_timeout_sec = gate_timeout_sec
         self.new_version_timeout_sec = new_version_timeout_sec
@@ -564,13 +570,13 @@ class ScriptCommands:
             if version_dir.parent != tree / "decorum" / "versions":
                 raise ValueError(f"check.sh --workspace needs a version folder under decorum/versions/: {version_dir}")
             return [str(tree / CHECK_SH), str(version_dir), "--out", str(Path(out_dir).resolve()), "--workspace"]
-        return [str(self.tree / CHECK_SH), str(version_dir), "--out", str(Path(out_dir).resolve())]
+        return [str(self.gate_tree / CHECK_SH), str(version_dir), "--out", str(Path(out_dir).resolve())]
 
     def check(self, version_dir: Path, out_dir: Path, env: dict, workspace: bool = False) -> CheckResult:
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         command = self.check_command(version_dir, out_dir, workspace)
-        cwd = Path(command[0]).parents[3] if workspace else self.tree  # the workspace root, or the main checkout
+        cwd = Path(command[0]).parents[3] if workspace else self.gate_tree  # the workspace root, or the gate's tree
         exit_code, timed_out = run_process_group(command, log_path=out_dir / "stdout.log",
                                                  timeout_sec=self.gate_timeout_sec, poll_sec=60.0,
                                                  term_grace_sec=self.term_grace_sec, env=self.environment(env),
@@ -595,6 +601,40 @@ class ScriptCommands:
                                          timeout_sec=self.new_version_timeout_sec, poll_sec=60.0,
                                          term_grace_sec=self.term_grace_sec, env=self.environment(), cwd=Path(cwd))
         return 2 if exit_code is None else exit_code
+
+
+_GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
+
+
+def _git(args: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True,
+                          env={**os.environ, **_GIT_ENV}, stdin=subprocess.DEVNULL)
+
+
+def clean_tree(source: Path, commit: str, dest: Path) -> Path:
+    """`dest`: a clean checkout of `commit` of the repository at `source` (`git clone --shared`, objects borrowed, no
+    copy of them), reused while it is still exactly that commit with nothing changed or added; rebuilt otherwise.
+    Phase 1's gate run there sees only the committed tree, never the operator's uncommitted work in `source`."""
+    dest = Path(dest)
+    if (dest / ".git").exists():
+        head = _git(["rev-parse", "HEAD"], dest)
+        status = _git(["status", "--porcelain", "--untracked-files=all"], dest)
+        if head.returncode == 0 and head.stdout.strip() == commit and status.returncode == 0 and not status.stdout:
+            return dest
+    for stale in (dest, dest.with_name(dest.name + ".tmp")):
+        if stale.exists():
+            subprocess.run(["chmod", "-R", "u+w", str(stale)], capture_output=True)
+            shutil.rmtree(stale)
+    tmp = dest.with_name(dest.name + ".tmp")
+    tmp.parent.mkdir(parents=True, exist_ok=True)
+    for args, cwd in ((["clone", "-q", "--shared", "--no-checkout", str(source), str(tmp)], None),
+                      (["checkout", "-q", "--detach", commit], tmp)):
+        res = _git(args, cwd)
+        if res.returncode != 0:
+            raise RuntimeError(f"a clean copy of {commit} for the gate could not be made: git {args[0]}: "
+                               f"{res.stderr.strip()}")
+    tmp.rename(dest)
+    return dest
 
 
 def read_check_records(path: Path) -> list[dict] | None:

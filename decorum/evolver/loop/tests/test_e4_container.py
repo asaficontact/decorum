@@ -126,6 +126,21 @@ def test_q_e4_9_probe_isolation_measures_the_level(docker, level):
     assert proposer.probe_isolation(support.config(), "t1", docker) == level
 
 
+def test_q_e4_9_a_docker_slow_to_wake_is_asked_again_before_host_user():
+    class Waking(FakeDocker):
+        def __call__(self, args, timeout):
+            if args[0] == "version" and not any(c[0] == "version" for c in self.calls):
+                self.calls.append(args)
+                return subprocess.CompletedProcess(args, 124, "", "no answer in 90 s")
+            return super().__call__(args, timeout)
+    docker = Waking(probe=ALLOWED)
+    assert proposer.probe_isolation(support.config(), "t1", docker) == "container"
+    assert [c[0] for c in docker.calls[:3]] == ["version", "version", "image"]
+    why = proposer.isolation_refusal("host_user", support.config(), "local", "")
+    assert why.startswith("isolation level host_user is weaker than the required container") and \
+        "Docker did not answer" in why
+
+
 def test_q_e4_9_egress_forwarder_setup_and_teardown():
     docker = FakeDocker(probe=ALLOWED)
     proposer.probe_isolation(support.config(), "t1", docker)
