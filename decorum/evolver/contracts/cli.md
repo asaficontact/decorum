@@ -309,7 +309,7 @@ every later experiment the same way. It is a thin wrapper around `collect.py eva
 ### Usage
 
 ```usage
-decorum/evolver/evaluate.sh <version> <dataset> [--attempts n] [--tasks id,id,…|@file] [--mode forum|single|vote|peer-review] [--backend local|prime|faux] [--rule-mode all=enforce|all=describe_only|<rule-key>=describe_only]... [--concurrency n] [--max-cost-usd x] [--abort-after-invalid n] [--retry-infra n] [--resume] [--out dir] [--no-manifest-write] [--allow-unlocked] [--dry-run]
+decorum/evolver/evaluate.sh <version> <dataset> [--attempts n] [--tasks id,id,…|@file] [--mode forum|single|vote|peer-review|lead] [--backend local|prime|faux] [--rule-mode all=enforce|all=describe_only|<rule-key>=describe_only]... [--concurrency n] [--max-cost-usd x] [--abort-after-invalid n] [--retry-infra n] [--resume] [--out dir] [--no-manifest-write] [--allow-unlocked] [--dry-run]
 ```
 
 | Argument | Meaning |
@@ -321,7 +321,7 @@ decorum/evolver/evaluate.sh <version> <dataset> [--attempts n] [--tasks id,id,�
 |---|---|---|---|
 | `--attempts` | `n` | `1` | n attempts per task (n ≥ 1). An attempt is one trial of one task. Attempt k of every requested task is launched as one launcher job, so `attempts[]` has one entry per attempt number. Attempts run one after another. A call with no `--tasks` and `--attempts 1` is one pass. Replaces `--repeats` |
 | `--tasks` | `id,id,…` or `@file` | all tasks of the dataset | Run only these tasks of the dataset. `@file` names a text file with one task id per line (blank lines and lines starting with `#` ignored). An id not in the dataset is a usage error (exit 2); duplicates are dropped, first occurrence kept. Recorded as `tasks_requested` (null without `--tasks`) |
-| `--mode` | `forum`, `single`, `vote` or `peer-review` | `forum` | The trial mode, passed to the launcher (`MODE`) and recorded |
+| `--mode` | `forum`, `single`, `vote`, `peer-review` or `lead` | `forum` | The trial mode, passed to the launcher (`MODE`) and recorded. `lead` (added 2026-12-02): one lead agent with the full coding tools that delegates to subagents (`spawn_subagent`, `message_subagent`), its system prompt a fixed frame plus the version's `playbook/lead.md`; no forum and no rules (layouts.md 1.4) |
 | `--backend` | `local`, `prime` or `faux` | `local` | `local` launches through `run_baseline.sh`; `prime` through `base_forum/scripts/run_prime.py`; `faux` is free (section 6). Both real backends launch only through the launcher section (section 7) |
 | `--rule-mode` | `all=enforce`, `all=describe_only` or `<rule-key>=describe_only` | `all=enforce` | Repeatable (P0), passed to the launcher and from it to the kernel (K-7a, W4.24). See section 5.2 |
 | `--concurrency` | `n` | `2` (`local`), `10` (`prime`), `1` (`faux`) | Task concurrency (trials at once), passed to the launcher and recorded as `concurrency` |
@@ -375,7 +375,7 @@ B-8, apply); `evaluate.sh` itself sets only the settings of section 7.
   describe arm's keys). `all=enforce` together with `all=describe_only` is a usage error. `<rule-key>=describe_only`
   beside `all=describe_only` is allowed and changes nothing.
 - A rule key the version does not have is a usage error (exit 2), checked before anything launches.
-- With `--mode single`, `vote` or `peer-review` (which load no rule) only `all=enforce` is accepted.
+- With `--mode single`, `vote`, `peer-review` or `lead` (which load no rule) only `all=enforce` is accepted.
 - Recorded in `results.json` as `rule_mode` and `rule_modes`, as in `summary.json` (TR-5):
   `rule_mode` is `enforce` (no rule in `describe_only`; `rule_modes` is `{}`), `describe_only` (`all=describe_only`;
   `rule_modes` maps every rule key of the version to `describe_only`) or `per_rule` (`rule_modes` maps exactly the
@@ -523,7 +523,7 @@ Applied by one collector (`collect.py`) and stated in its output (`evaluate.log`
 
   The launcher's trial record and how "failure outside the kernel" and "kernel exited 2" are read from it are
   defined in `layouts.md` (job folder layout).
-- **Comparison modes.** A `--mode single`, `vote` or `peer-review` trial is classed the same way: its summary
+- **Comparison modes.** A `--mode single`, `vote`, `peer-review` or `lead` trial is classed the same way: its summary
   carries `valid`, `validity` and `infra_reason` too (TR-7). It is never `rule_invalid`, because those modes load
   no rule; its `rule_errors` is recorded as 0.
 - **`outcome`**: `passed` (valid, reward 1), `failed` (valid, graded, reward 0), `invalid` (`rule_invalid`;

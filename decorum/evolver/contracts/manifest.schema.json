@@ -143,7 +143,7 @@
           "pattern": "^[a-z0-9][a-z0-9-]{0,47}@[0-9a-f]{12}$"
         },
         "mode": {
-          "enum": ["forum", "single", "vote", "peer-review"]
+          "enum": ["forum", "single", "vote", "peer-review", "lead"]
         },
         "rule_mode": {
           "enum": ["enforce", "describe_only", "per_rule"]
