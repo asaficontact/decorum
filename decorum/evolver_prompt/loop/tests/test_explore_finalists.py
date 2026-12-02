@@ -224,15 +224,29 @@ def test_the_audit_fails_when_the_finalists_ledger_is_wrong(tree, tmp_path, use,
     assert "has no entry in finalists.json" in capsys.readouterr().out
 
 
-def test_no_accepted_version_means_no_winner(tree, tmp_path, use, monkeypatch, capsys, no_credit_calls):  # noqa: F811
+def test_no_accepted_version_means_no_winner_and_the_lead_base_still_runs_on_test(tree, tmp_path, use, monkeypatch,  # noqa: F811
+                                                                                  capsys, no_credit_calls):
+    """No accepted version: no winner, no VALIDATION; TEST still runs the lead base c000 (`prompt-base`, 2 one-pass
+    calls in one window), since lead mode has no TEST result of its own (the owner's reason for the base arm)."""
     run = explore_run(tree, tmp_path, use, rounds=1, child_fails=(ALPHA, BETA))
     assert flagged(run) == []
-    monkeypatch.setattr(FakeBackend, "evaluate_window", lambda *a, **k: pytest.fail("no call without a pick"))
+    windows = []
+    original = FakeBackend.evaluate_window
+
+    def spy(self, requests, on_progress=None):
+        windows.append([(r.bucket, r.candidate, r.out.name) for r in requests])
+        return original(self, requests, on_progress=on_progress)
+    monkeypatch.setattr(FakeBackend, "evaluate_window", spy)
     assert ef.main(["--run", str(run)]) == 0
     d = fin(run)
     assert d["picks"] == [] and d["winner"] is None and d["result"] == "no_winner" and d["stage"] == "done"
-    assert not (run / "finalists" / "validation").exists() and not (run / "finalists" / "test_trials.csv").exists()
-    assert "no accepted (flagged) version" in (run / "finalists" / "finalists.md").read_text()
+    assert windows == [[("test", "c000", "pass-1"), ("test", "c000", "pass-2")]]
+    assert not (run / "finalists" / "validation").exists()
+    rows = list(csv.DictReader(open(run / "finalists" / "test_trials.csv")))
+    assert len(rows) == 2 * len(T_TASKS) and {r["condition"] for r in rows} == {"prompt-base"}
+    assert d["test"]["summary"] is None and d["test"]["base"]["summary"]["condition"] == "prompt-base"
+    md = (run / "finalists" / "finalists.md").read_text()
+    assert "no accepted (flagged) version" in md and "prompt-base" in md
     audit_ok(run, capsys)
 
 

@@ -315,7 +315,7 @@ class Step:
         overlap = {k: sorted(set(d.tasks) & evolve_tasks) for k, d in self.datasets.items()}
         return {"schema_version": SCHEMA_VERSION, "kind": "explore-finalists", "arm": ARM, "condition": CONDITION,
                 "run": self.run_dir.name, "created_at": utc_now(), "updated_at": utc_now(),
-                "stage": "validation" if picks else "done",
+                "stage": "validation" if picks else "test",  # no pick: TEST still runs prompt-base
                 "protocol": {"top_k": TOP_K, "passes": PASSES, "score": "select.score own_full (the run's score)",
                              "winner": "the best validation pass rate (passed / valid, over both passes)",
                              "tie_rule": TIE_RULE,
@@ -487,7 +487,7 @@ class Step:
         self.data["validation"] = by
         winner, why, tied = choose_winner([{**p, "score": Fraction(p["evolve_score_exact"])} for p in picks], by)
         if winner is None:
-            self.data.update(winner=None, winner_reason=why, stage="done", result="no_winner")
+            self.data.update(winner=None, winner_reason=why, stage="test", result="no_winner")  # prompt-base still runs
         else:
             self.data.update(winner={"id": winner["id"], "version_name": winner["version_name"],
                                      "round": winner["round"], "evolve_score": winner["evolve_score"],
@@ -499,8 +499,27 @@ class Step:
               flush=True)
 
     def test(self) -> None:
-        """The winner and the lead base c000 (`prompt-base`), all 4 one-pass calls in one window."""
-        cid = self.data["winner"]["id"]
+        """The winner and the lead base c000 (`prompt-base`), all 4 one-pass calls in one window. With no winner the
+        lead base still runs (2 calls): lead mode has no TEST result of its own (the owner's reason for the arm)."""
+        cid = self.data["winner"]["id"] if self.data["winner"] else None
+        if cid is None:
+            base_results = self.run_stage("test", [BASE])
+            base_rows = self.csv_rows(BASE, base_results)
+            csv_path = self.dir / CSV_NAME
+            write_text_atomic(csv_path, render_csv(base_rows))
+            base_summary = test_summary(base_rows, BASE_CONDITION)
+            base_summary["ledger_usd"] = money(sum(c["cost_usd"] for c in self.call_records("test", BASE,
+                                                                                             base_results)))
+            self.data["test"] = {"candidate": None, "version_name": None,
+                                 "dataset": self.data["datasets"]["test"]["ref"], "calls": [], "summary": None,
+                                 "base": {"candidate": BASE, "version_name": self.archive.get(BASE)["version_name"],
+                                          "calls": self.call_records("test", BASE, base_results),
+                                          "summary": base_summary}}
+            self.data["outputs"] = {"csv": self.rel(csv_path), "report": self.rel(self.dir / REPORT_NAME),
+                                    "test_jobs": [self.rel(self.out("test", BASE, n)) for n in range(1, PASSES + 1)]}
+            self.data.update(stage="done", result="no_winner")
+            self.save()
+            return
         both = self.run_stage("test", [cid, BASE])
         results, base_results = both[:PASSES], both[PASSES:]
         rows = self.csv_rows(cid, results)
@@ -723,10 +742,10 @@ def report(step: Step) -> str:
     t = d.get("test")
     if t:
         s = t["summary"]
-        lines += ["", f"## TEST ({t['dataset']}, {PASSES} passes, winner {t['candidate']})", "",
+        lines += ["", f"## TEST ({t['dataset']}, {PASSES} passes, winner {t['candidate'] or 'none: prompt-base only'})", "",
                   "| condition | valid/trials | solve rate (Wilson 95%) | pass 1 | pass 2 | pass@2 | $/trial | cost | "
                   "time median |", "|---|---|---|---|---|---|---|---|---|"]
-        for s in [s] + ([t["base"]["summary"]] if t.get("base") else []):
+        for s in ([s] if s else []) + ([t["base"]["summary"]] if t.get("base") else []):
             pp = [s["per_pass"].get(str(i), {}) for i in (1, 2)]
             dur = "-" if s["dur_median_min"] is None else f"{s['dur_median_min']:.1f} min"
             lines.append(f"| {s['condition']} | {s['valid']}/{s['trials']} | {_pct(s['solve_rate'])} "
@@ -796,8 +815,7 @@ def dry_run(step: Step, picks: list[dict]) -> int:
     print(f"finalists of {step.run_dir.name} (dry run: nothing runs, nothing is written, nothing is spent)")
     print(f"picks (top {TOP_K} accepted versions by EVOLVE score, c000 excluded):")
     if not picks:
-        print("  none: no accepted version besides c000, so no winner (nothing would run)")
-        return OK
+        print("  none: no accepted version besides c000, so no winner; TEST runs the lead base c000 (prompt-base) only")
     for p in picks:
         print(f"  {p['rank']}. {p['id']} {p['version_name']} round {p['round']}: EVOLVE score "
               f"{_frac(Fraction(p['evolve_score_exact']))}/{p['evolve_tasks']}")
@@ -807,7 +825,7 @@ def dry_run(step: Step, picks: list[dict]) -> int:
           f"${call_cap(v, step.trial_cost)} (validation, {v} trials) and ${call_cap(t, step.trial_cost)} "
           f"(test, {t} trials)")
     calls = step.calls("validation", [p["id"] for p in picks])
-    backend = step.backend(step.concurrency("validation") * len(calls), dry=True)
+    backend = step.backend(max(1, step.concurrency("validation") * len(calls)), dry=True)
     print(f"VALIDATION: {len(calls)} one-pass calls in one window, {step.concurrency('validation')} trials at once "
           f"each ({step.concurrency('validation') * len(calls)} at once):")
     for c, n in calls:
@@ -817,7 +835,7 @@ def dry_run(step: Step, picks: list[dict]) -> int:
     print(f"TEST: the winner and the lead base c000 once, {2 * PASSES} one-pass calls in one window, "
           f"{step.concurrency('test')} trials at once each ({'winner ' + who[0] if winner else 'for whichever pick wins'}):")
     backend = step.backend(step.concurrency("test") * 2 * PASSES, dry=True)
-    for cid in who[:1] + [BASE]:
+    for cid in who[:1] + [BASE]:  # (no pick: who is empty, the base only)
         for n in range(1, PASSES + 1):
             print("  " + step.command_line(backend, step.request("test", cid, n, call_cap(t, step.trial_cost))))
     return OK
