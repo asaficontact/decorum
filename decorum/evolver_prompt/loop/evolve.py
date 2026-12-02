@@ -404,12 +404,14 @@ def round_shape(meta: dict) -> dict:
     re-runs the parent) and they confirm (G3.1 to G3.3). An explore round started now (owner decision, 2026-12-02):
     its sentinels only monitor (the trigger is recorded and shown, never a hold or a re-run), and it confirms only
     at `full_attempts` 1 (with N >= 2 attempts per task the decision judges the N attempts)."""
-    return {"sentinels": "gate", "confirm": True, **(meta.get("round_shape") or {})}
+    return {"sentinels": "gate", "confirm": True, "split_full": False, **(meta.get("round_shape") or {})}
 
 
 def explore_round_shape(settings: dict) -> dict:
-    """The `round_shape` of an explore round started with `settings` (`explore_settings`)."""
-    return {"sentinels": "monitor", "confirm": settings["full_attempts"] < 2}
+    """The `round_shape` of an explore round started with `settings` (`explore_settings`). `split_full`: its full pass
+    of N attempts runs as N parallel one-attempt calls `full-1` .. `full-N` (contracts/cli.md: a call's attempts run
+    one after another, so one call of `--attempts N` would wait for each pass's slowest trial before the next)."""
+    return {"sentinels": "monitor", "confirm": settings["full_attempts"] < 2, "split_full": settings["full_attempts"] > 1}
 
 
 def _round_admission(ctx: Ctx) -> float | None:
@@ -666,6 +668,8 @@ def _launch(ctx: Ctx, cid: str, requests: list[EvalRequest], generation: int = 0
 
     if len(requests) == 2:
         results = list(ctx.backend.evaluate_pair(requests[0], requests[1], on_progress=progress))
+    elif len(requests) > 2:  # an explore round's split full pass beside its sentinels, or a split base (EA-29 window)
+        results = list(ctx.backend.evaluate_window(requests, on_progress=progress))
     else:
         results = [ctx.backend.evaluate(requests[0], on_progress=progress)]
     for i, result in enumerate(results):
@@ -1401,18 +1405,23 @@ def _st_full(ctx: Ctx, cid: str) -> str:
     sentinel_concurrency = max(1, min(len(sentinel_tasks), cfg["eval"]["concurrency_total"]
                                       - cfg["eval"]["concurrency_full"])) if monitor \
         else cfg["eval"]["concurrency_sentinel"]
-    specs = [CallSpec("full", 1, cid, None, cfg["eval"]["concurrency_full"], abort, attempts=n),
-             CallSpec("sentinel", 1, meta["parent"], sentinel_tasks, sentinel_concurrency, None)]
+    if shape["split_full"]:  # N parallel one-attempt calls full-1 .. full-N, all in one window with the sentinels
+        per = max(1, cfg["eval"]["concurrency_full"] // n)
+        full_specs = [CallSpec("full", k, cid, None, per, cfg["eval"]["abort_after_invalid"]) for k in range(1, n + 1)]
+    else:
+        full_specs = [CallSpec("full", 1, cid, None, cfg["eval"]["concurrency_full"], abort, attempts=n)]
+    specs = full_specs + [CallSpec("sentinel", 1, meta["parent"], sentinel_tasks, sentinel_concurrency, None)]
     results = _evaluate_state(ctx, cid, specs)
     if results is None:
         return _void_budget(ctx, cid, "full")
-    full, sentinels = results
+    fulls, sentinels = results[:-1], results[-1]
     kinds = {**{t: "always" for t in start["sentinel_always"]}, **{t: "treatment" for t in start["sentinel_treatment"]}}
-    _collect(ctx, cid, full, "full")
+    for full in fulls:
+        _collect(ctx, cid, full, "full")
     if sentinels.status != "crash":  # G2.3 wins (orchestrator decision): a broken sentinel call's partial trials
         # are not attempts of the parent; its raw results stay in host/ for audit, and meta.sentinel.scored is 0
         _collect(ctx, meta["parent"], sentinels, "sentinel", for_candidate=cid, sentinel_kinds=kinds)
-    if "max_cost" in (full.status, sentinels.status):
+    if "max_cost" in [r.status for r in results]:
         return _void_budget(ctx, cid, "full")
     gate = ctx.decisions.full(cid)
     trigger = gate["sentinel"]["trigger"]
@@ -1769,6 +1778,42 @@ def noise_one_call(ctx: Ctx) -> bool:
     return path.is_file() and read_json(path).get("base_call") == "one"
 
 
+def noise_split(ctx: Ctx) -> bool:
+    """Whether the base passes run as N parallel one-pass calls `noise-1` .. `noise-N` in one window (all trials at
+    once; contracts/cli.md runs a call's attempts one after another): an explore run created with `base_call: split`."""
+    if ctx.config["run"]["kind"] != "explore":
+        return False
+    path = ctx.run_dir / "host" / "explore" / "base.json"
+    return path.is_file() and read_json(path).get("base_call") == "split"
+
+
+def _run_noise_split(ctx: Ctx, passes: int) -> None:
+    """The explore base as `passes` parallel one-pass calls in one window (each resumed on its own like any call)."""
+    cfg = ctx.config
+    per = max(1, cfg["eval"]["concurrency_full"] // passes)
+    specs = [CallSpec("noise", n, "c000", None, per, cfg["eval"]["abort_after_invalid"]) for n in range(1, passes + 1)]
+    results = _evaluate_state(ctx, "c000", specs, resume_stopped=True)
+    if results is None:
+        _stop(ctx, "budget")
+        raise Exit(CAP, "the base calls are not admitted (EA-22)")
+    for result in results:
+        _collect(ctx, "c000", result, "noise", final=False)  # an incomplete noise call is resumed later
+    decisions.write_evidence(ctx.archive, "c000")
+    ctx.backend.fault_point("noise:split:after_marker")
+    for n, result in enumerate(results, start=1):
+        if result.status == "too_many_invalid":
+            set_hold(ctx, "noise_health", f"noise call {n} stopped with too_many_invalid")
+            raise Exit(HOLD, f"paused by the hold noise_health: noise call {n} stopped with too_many_invalid")
+    for n, result in enumerate(results, start=1):
+        if result.status == "max_cost":
+            _stop(ctx, "budget")
+            raise Exit(CAP, f"noise call {n} stopped at its cost cap")
+    for n, result in enumerate(results, start=1):
+        if result.status == "crash":
+            _exits_path(result.request.out).unlink(missing_ok=True)
+            raise Exit(CRASH, f"noise call {n} is infra-broken; run evolve.py noise again to resume it")
+
+
 def run_noise(ctx: Ctx) -> None:
     """EA-49: `noise.passes` separate one-pass calls, one after another, each resumed on its own; the marker of
     pass n is its complete `results.json` with its attempts collected. An explore run's base (`noise_one_call`) is
@@ -1777,7 +1822,11 @@ def run_noise(ctx: Ctx) -> None:
     the hold `noise_health`)."""
     cfg = ctx.config
     passes = cfg["noise"]["passes"]
-    calls = [(1, passes)] if noise_one_call(ctx) else [(n, 1) for n in range(1, passes + 1)]
+    if noise_split(ctx) and passes > 1:
+        _run_noise_split(ctx, passes)
+        calls = []
+    else:
+        calls = [(1, passes)] if noise_one_call(ctx) else [(n, 1) for n in range(1, passes + 1)]
     for n, attempts in calls:
         spec = CallSpec("noise", n, "c000", None, cfg["eval"]["concurrency_full"],
                         cfg["eval"]["abort_after_invalid"] * attempts, attempts=attempts)

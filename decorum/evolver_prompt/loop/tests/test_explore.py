@@ -153,10 +153,12 @@ def test_start_with_a_fresh_base_pass(tree, passes):
     done = explore_proc("start", *start_args(tree, "--base-passes", str(passes)))
     assert done.returncode == 0, done.stderr
     run = run_dir(tree)
-    # the base passes run as one call of --attempts passes (owner decision 2026-12-02)
-    assert sorted(p.name for p in (run / "host" / "c000" / "eval").iterdir()) == ["noise-1"]
-    noise = read_json(run / "host" / "c000" / "eval" / "noise-1" / "results.json")
-    assert [e["attempt"] for e in noise["attempts"]] == list(range(1, passes + 1))
+    # the base passes run as parallel one-pass calls noise-1 .. noise-N, started together (owner decision 2026-12-02)
+    assert sorted(p.name for p in (run / "host" / "c000" / "eval").iterdir()) == \
+        [f"noise-{n}" for n in range(1, passes + 1)]
+    for n in range(1, passes + 1):
+        noise = read_json(run / "host" / "c000" / "eval" / f"noise-{n}" / "results.json")
+        assert [e["attempt"] for e in noise["attempts"]] == [1]
     classes = read_json(run / "task_classes.json")
     assert classes["passes"] == passes and classes["counts"]["never"] == 2 and classes["counts"]["flaky"] == 0
     assert decision(run, "c001")["outcome"] == "flagged" and state(run)["round"] == 1
@@ -200,7 +202,7 @@ def test_a_kill_mid_round_is_resumed_by_continue(tree, tmp_path):
 def test_a_kill_in_the_base_pass_is_resumed_by_continue(tree, tmp_path):
     kill = tmp_path / "kill.yaml"
     kill.write_text(yaml.safe_dump({**yaml.safe_load(explore.SMOKE_SCENARIO.read_text()),
-                                    "kill_host_at": "noise:1:after_marker"}))
+                                    "kill_host_at": "noise:split:after_marker"}))
     assert explore_proc("start", *start_args(tree, "--base-passes", "2"), scenario=kill).returncode == -9
     run = run_dir(tree)
     assert not (run / "task_classes.json").exists()

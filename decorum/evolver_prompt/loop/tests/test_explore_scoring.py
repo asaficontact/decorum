@@ -286,15 +286,17 @@ def test_an_accepted_child_is_scored_on_its_own_full_pass_and_becomes_the_parent
 
 def test_two_full_attempts_per_task(tree, tmp_path, use, capsys):  # noqa: F811
     # the child passes beta once of twice and an always task once of twice: rate 1/2 each, a fix and no loss
-    use(write_scenario(tmp_path, calls={"host/c001/eval/full-1": {"outcomes": {BETA: "10", TASKS[5]: "01"}}}))
+    # the 2 attempts run as 2 parallel one-attempt calls full-1 and full-2 (evolve.round_shape split_full)
+    use(write_scenario(tmp_path, calls={"host/c001/eval/full-1": {"outcomes": {BETA: "1", TASKS[5]: "0"}},
+                                        "host/c001/eval/full-2": {"outcomes": {BETA: "0", TASKS[5]: "1"}}}))
     assert explore.main(["start", *start_args(tree, "--rounds", "1", "--full-attempts", "2")]) == 0
     out = capsys.readouterr().out
     run = run_dir(tree)
     assert "round settings: full pass 2 attempts per task, canary on" in out
     assert meta(run, "c001")["explore"] == {"full_attempts": 2, "canary": True}
-    results = read_json(run / "host/c001/eval/full-1/results.json")
-    assert [e["attempt"] for e in results["attempts"]] == [1, 2]
-    assert all(len(e["trials"]) == 20 for e in results["attempts"])
+    for k in (1, 2):
+        results = read_json(run / f"host/c001/eval/full-{k}/results.json")
+        assert [e["attempt"] for e in results["attempts"]] == [1] and len(results["attempts"][0]["trials"]) == 20
     by_task = full_attempts_of(run, "c001")
     assert set(by_task) == set(TASKS) and all(len(v) == 2 for v in by_task.values())
     d = decision(run, "c001")
@@ -304,13 +306,12 @@ def test_two_full_attempts_per_task(tree, tmp_path, use, capsys):  # noqa: F811
     score = decisions.version_score(Archive(run), "c001")
     assert score.value == 19 and not score.provisional
     assert re.search(r"round 1: c001 19/20 \(95%; 38/40 trials passed over 2 attempts\) vs parent c000 18/20 \(90%\)", out)
-    # admission and the call: 2 x 20 trials, twice the full stage cap, the invalid limit per pass of the tasks
-    full_call = next(c for c in calls(run) if c["out"].endswith("c001/eval/full-1"))
-    cmd = full_call["command"]
-    assert "--attempts 2" in cmd and "--abort-after-invalid 6" in cmd
+    # the calls: 2 one-attempt calls (one pass of the tasks each), each its own full stage cap and invalid limit
     stage_cap = yaml.safe_load((run / "config.yaml").read_text())["budget"]["stage_caps_usd"]["full"]
-    assert f"--max-cost-usd {2 * stage_cap:.4f}" in cmd
-    assert next(e for e in ledger(run) if e["id"] == "c001:full:1")["trials"] == 40
+    for k in (1, 2):
+        cmd = next(c for c in calls(run) if c["out"].endswith(f"c001/eval/full-{k}"))["command"]
+        assert "--attempts 1" in cmd and "--abort-after-invalid 3" in cmd and f"--max-cost-usd {stage_cap:.4f}" in cmd
+    assert [e["trials"] for e in ledger(run) if e["id"] in ("c001:full:1", "c001:full:2")] == [20, 20]
     assert next(c for c in calls(run) if c["out"].endswith("c001/eval/sentinel-1"))["command"].count("--attempts 1")
     report = (run / "report/round-1.md").read_text()
     assert "full pass 2 attempts per task" in report and "pass, fail (1/2)" in report and "fail, pass (1/2)" in report
