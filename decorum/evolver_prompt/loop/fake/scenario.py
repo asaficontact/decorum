@@ -8,8 +8,14 @@ cost_usd: 0.0                  # cost each run of a trial reports
 versions:                      # by version name or hash; "*" for every other version
   "*": {p_pass: 0.9}
   v000-base:
-    tasks: {<task id>: {rewards: [1, 1, 0, 1, 1], activation: {rule, hook, effect, count}, cost_usd: 1.4}}
-                               # activation: one override, or a list with one entry (or null) per call n
+    tasks: {<task id>: {rewards: [1, 1, 0, 1, 1], activation: {metric: spawns, role: tester, count: 1},
+                        cost_usd: 1.4}}
+                               # activation: one, or a list with one entry (or null) per call n. A behaviour
+                               #   injection with set semantics (backend.activate_summary): afterwards the
+                               #   trial's behaviour.count of the signature is `count`:
+                               #   {metric: spawns, role: <role|general>, fork: <bool, optional>, count: n}
+                               #   {metric: commands, command: "python -m pytest -q", pattern: <regex, optional>,
+                               #    scope: lead|subagents|all, count: n}
 calls:                         # by out folder relative to the run folder (matched as a suffix)
   host/c000/eval/noise-2:
     crash_after_trials: 3      # stop after n trials with `exit_code` (default 1), complete: false; with exit
@@ -20,12 +26,13 @@ calls:                         # by out folder relative to the run folder (match
                                #   <out>/hang-child.pid (subprocess mode only)
     trial_sec: 0.2             # sleep after each trial (so a test can watch results.json grow)
     bad_results: missing       # missing | invalid_schema | wrong_hash
-    rule_error_on: [[<task>, 1]]           # [task, attempt index]
+    rule_error_on: [[<task>, 1]]           # [task, attempt index]: lead trials are never rule_invalid, so a
+                                           #   valid failed trial (reward 0, no activation)
     infra_error_on: [[<task>, 1, 2]]       # [task, attempt index, times]
     zero_cost_on: [[<task>, 1]]            # the trial reports a null cost
-    activation_on: [[<task>, 1, {rule, hook, effect, count}]]   # an override for that trial of this call
+    activation_on: [[<task>, 1, {metric, ..., count}]]   # an activation for that trial of this call
     outcomes: {<task> or "*": "110"}       # per attempt of a call with --attempts N (VALIDATION, TEST): 1 pass,
-                                           #   0 fail, E rule error, I infra error, - no trial; last char repeats
+                                           #   0 fail, E rule error (a failed trial), I infra error, - no trial; last char repeats
     models: {manager: <id>, member: <id>}  # the `models` written to this call's results.json
     bad_results: unlocked                  # also: results.json with `unlocked: true` (EA-39)
 models_returned: [[4, [m-b]]]  # [call index, ids]: model ids of the fingerprint line of that call
