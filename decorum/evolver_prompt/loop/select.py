@@ -85,19 +85,22 @@ def snapshot(task_classes: Mapping[str, str]) -> dict[str, list[str]]:
 # ------------------------------------------------------------------------------------------- scores (SC-1 to 3)
 
 
-def is_score_attempt(attempt: Attempt) -> bool:
+def is_score_attempt(attempt: Attempt, own_full: bool = False) -> bool:
     """SC-1: a noise or fresh pass, or a drift re-run of the version as a parent (stage `full` with
-    `for_candidate` set). The candidate's own stage 2 pass (`for_candidate` null) is evidence, never score."""
-    return attempt["stage"] in ("noise", "fresh") or (attempt["stage"] == "full" and attempt["for_candidate"])
+    `for_candidate` set). The candidate's own stage 2 pass (`for_candidate` null) is evidence, never score; except
+    with `own_full` (explore runs, owner decision: they have no fresh pass), where the candidate's own full-pass
+    attempts are its score."""
+    return attempt["stage"] in ("noise", "fresh") or (attempt["stage"] == "full"
+                                                      and (own_full or bool(attempt["for_candidate"])))
 
 
 def _is_selecting_trial(attempt: Attempt) -> bool:
     return attempt["stage"] == "full" and not attempt["for_candidate"]
 
 
-def _rate(on_task: Sequence[Attempt]) -> tuple[Fraction, bool]:
+def _rate(on_task: Sequence[Attempt], own_full: bool = False) -> tuple[Fraction, bool]:
     """(r_v(t), provisional) for one task's attempts (SC-1, SC-2 "scored on what it has")."""
-    score_attempts = [a for a in on_task if is_score_attempt(a) and a["scored"]]
+    score_attempts = [a for a in on_task if is_score_attempt(a, own_full) and a["scored"]]
     if score_attempts:
         return Fraction(sum(map(passed, score_attempts)), len(score_attempts)), False
     selecting = [a for a in on_task if _is_selecting_trial(a) and a["scored"]]
@@ -111,32 +114,34 @@ def _by_task(attempts: Iterable[Attempt]) -> dict[str, list[Attempt]]:
     return out
 
 
-def rates(attempts: Iterable[Attempt], tasks: Iterable[str]) -> dict[str, Fraction]:
-    """r_v(t) for every task (SC-1); 0 for a task with no scored score attempt and no scored stage 2 trial."""
+def rates(attempts: Iterable[Attempt], tasks: Iterable[str], own_full: bool = False) -> dict[str, Fraction]:
+    """r_v(t) for every task (SC-1); 0 for a task with no scored score attempt and no scored stage 2 trial.
+    `own_full`: the version's own full-pass attempts are score attempts (explore runs, `is_score_attempt`)."""
     by_task = _by_task(attempts)
-    return {t: _rate(by_task.get(t, []))[0] for t in tasks}
+    return {t: _rate(by_task.get(t, []), own_full)[0] for t in tasks}
 
 
-def score(attempts: Iterable[Attempt], tasks: Iterable[str]) -> Fraction:
+def score(attempts: Iterable[Attempt], tasks: Iterable[str], own_full: bool = False) -> Fraction:
     """SC-2: the sum of r_v(t) over the EVOLVE tasks."""
-    return sum(rates(attempts, tasks).values(), Fraction(0))
+    return sum(rates(attempts, tasks, own_full).values(), Fraction(0))
 
 
-def provisional(attempts: Iterable[Attempt], tasks: Iterable[str]) -> bool:
+def provisional(attempts: Iterable[Attempt], tasks: Iterable[str], own_full: bool = False) -> bool:
     """SC-2: true when some task has no scored score attempt, so its rate falls back (the mark `*`)."""
     by_task = _by_task(attempts)
-    return any(_rate(by_task.get(t, []))[1] for t in tasks)
+    return any(_rate(by_task.get(t, []), own_full)[1] for t in tasks)
 
 
-def parent_mean(attempts: Iterable[Attempt], scored_tasks: Iterable[str]) -> Fraction:
+def parent_mean(attempts: Iterable[Attempt], scored_tasks: Iterable[str], own_full: bool = False) -> Fraction:
     """SC-3: mean_p(S), the sum of r_p(t) over the tasks S scored in the candidate's full pass."""
-    return score(attempts, scored_tasks)
+    return score(attempts, scored_tasks, own_full)
 
 
-def score_passes(attempts: Iterable[Attempt]) -> int:
+def score_passes(attempts: Iterable[Attempt], own_full: bool = False) -> int:
     """The number of score passes behind a score: a pass holds one attempt of every task, so it is the largest
-    number of score attempts (scored or not) on any one task."""
-    counts = _by_task(a for a in attempts if is_score_attempt(a))
+    number of score attempts (scored or not) on any one task (with `own_full` and a full pass of N attempts per
+    task, those N count as N)."""
+    counts = _by_task(a for a in attempts if is_score_attempt(a, own_full))
     return max((len(v) for v in counts.values()), default=0)
 
 
@@ -183,15 +188,16 @@ def _rejected_at_stage1_or_later(meta: Meta) -> bool:
 
 def select_parent(metas: Sequence[Meta], attempts_by_id: Mapping[str, Sequence[Attempt]], tasks: Sequence[str],
                   *, min_attempts: int = 2, stall_children: int = 2,
-                  stall_window_tasks: float = 1.0) -> Selection:
-    """SEL-1 to SEL-6 over the archive's metas; `attempts_by_id` maps each id to all its attempts."""
+                  stall_window_tasks: float = 1.0, own_full: bool = False) -> Selection:
+    """SEL-1 to SEL-6 over the archive's metas; `attempts_by_id` maps each id to all its attempts. `own_full`: the
+    scores count each version's own full pass (explore runs, `is_score_attempt`)."""
     by_id = {m["id"]: m for m in metas}
     pool = [cid for cid, m in by_id.items() if cid == BASE or m["status"] == "flagged"]           # SEL-1
     children: dict[str, list[Meta]] = defaultdict(list)
     for m in metas:
         if m["parent"] and m["status"] in ("rejected", "flagged"):
             children[m["parent"]].append(m)
-    scores = {v: score(attempts_by_id.get(v, ()), tasks) for v in pool}
+    scores = {v: score(attempts_by_id.get(v, ()), tasks, own_full) for v in pool}
     order = sorted(pool, key=lambda v: (-scores[v], len(children[v]), id_number(v)))                  # SEL-2
 
     def stalled(v: str) -> bool:                                                                     # SEL-3

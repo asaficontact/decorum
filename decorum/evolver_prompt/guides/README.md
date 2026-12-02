@@ -54,7 +54,8 @@ kernel or the limits. A change to any other file rejects the candidate.
 ## What you may read
 
 Everything under `repo/` and `evidence/`, `TASK.md`, `render_session.py` and `behaviour.py`. There is no network and
-no other checkout. Verifier output (the hidden tests and their results) is not available, by design.
+no other checkout. The hidden tests themselves and the raw verifier logs are not available, by design; each attempt's
+`tests.md` gives the verdict, the required tests that did not pass and short failure excerpts.
 
 ## Where your files go
 

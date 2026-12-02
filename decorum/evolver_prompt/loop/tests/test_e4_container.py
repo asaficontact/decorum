@@ -19,6 +19,12 @@ from loop import proposer, workspace
 SID = "6f0e0000-0000-4000-8000-000000000001"
 
 
+@pytest.fixture(autouse=True)
+def no_wake_wait(monkeypatch):
+    """A probe that finds no Docker waits for it to wake (`proposer._docker_ready`); not here."""
+    monkeypatch.setattr(proposer, "_sleep", lambda seconds: None)
+
+
 @pytest.fixture(scope="module")
 def ws(tmp_path_factory):
     tmp = tmp_path_factory.mktemp("container")

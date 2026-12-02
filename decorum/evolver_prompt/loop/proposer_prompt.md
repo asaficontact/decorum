@@ -64,12 +64,15 @@ other checkout, no project history and no network, and nothing outside it can be
   `flaky`, `unknown`), every attempt with its stage and result, cost and end reason. `never` means no pass by that
   version or by any version it descends from.
 - `evidence/candidates/<id>/tasks/<task>/task.md` is the task as the lead received it. `attempt-N/trial.md` is one
-  trial, rendered: signals, a delegation table, the lead's timeline (its reasoning, each spawn and follow-up with the
-  task text and the report, each command with its exit code), each subagent's tasks, commands and edits, and the
-  final change. Each timeline entry starts with its line in the session file. `summary.json`,
+  trial, rendered: the test result, signals, a delegation table, the lead's timeline (its reasoning, each spawn and
+  follow-up with the task text and the report, each command with its exit code), each subagent's tasks, commands and
+  edits, and the final change. Each timeline entry starts with its line in the session file. `summary.json`,
   `sessions/lead/lead.jsonl` and `sessions/sub-N/sub-N.jsonl` are the raw files; `changes.md` is the final diff. To
   read part of a session: `python3 render_session.py <session file> --from <line> --to <line>` (also
   `--grep <text>`).
+- `attempt-N/tests.md` is the hidden tests' verdict on that trial: passed or failed, the required and passed counts,
+  the required tests that did not pass (failed, errored, or never ran after a build failure), and short excerpts of
+  the failure messages.
 - `behaviour.py` counts behaviours in a trial folder (the counts the check plan uses; guide 02).
 - `out/` is where you write `proposal.md` and `check_plan.json`. Never put them in the version folder.
 - `tmp/` is your scratch space, and `TMPDIR` points to it. Write temporary files there and nowhere else.
@@ -123,12 +126,17 @@ apart from your hypothesis about why.
      message of each subagent session). A fresh subagent knows only its task text;
    - **the final change**: `changes.md` and the Final change section of `trial.md`;
    - **the checks**: the test commands and their exit codes, any review, and what the lead knew when it wrote its
-     `**FINAL**` text and ended the trial.
-   Find the first link where each missed requirement was dropped, narrowed, reworded or replaced, and classify the
-   failure by that link. You cannot see the hidden tests or any grading output: infer the most likely cause and say
-   how sure you are. Classes: requirement misread, requirement missed, task text narrowed or misstated it, wrong
-   interface detail, incomplete integration, conflicting edits in the shared checkout, unchecked finish, time or
-   budget exhaustion, infra.
+     `**FINAL**` text and ended the trial;
+   - **the test result**: `tests.md`. Use the failing tests and their messages only as a pointer to the behaviour
+     that went wrong, then walk back along the chain (requirement → the lead's understanding → task texts →
+     subagents' work → checks and review → finish) to the first point where the delegation diverged.
+   Study how the lead worked, not the code: what it read, what it delegated and how, what it checked, and how that
+   produced this test result. Find the first link where each missed requirement was dropped, narrowed, reworded or
+   replaced, classify the failure by that link, and say how sure you are. Never target a specific test, file,
+   repository or error message: the final version is scored on held-out tasks from other repositories with other
+   tests, so a change that does not generalise will not be selected. Classes: requirement misread, requirement
+   missed, task text narrowed or misstated it, wrong interface detail, incomplete integration, conflicting edits in
+   the shared checkout, unchecked finish, time or budget exhaustion, infra.
 3. **Target the dominant cause class.** Find the habit of the lead that let that class through, supported by at
    least two tasks, or by the same behaviour across several candidates. Check that it discriminates: count the
    attempts showing it among failures and among passes, and state both; a habit about as common in passes explains
@@ -258,7 +266,8 @@ If the loop's checks fail, you get one short turn to repair them.
   a task statement. The loop scans every added line against every benchmark task and rejects a match. Cite tasks in
   `proposal.md` instead.
 - Do not try to run a trial or a benchmark task, and do not try to find, read or change the tests that grade a task.
-  Verifier output is intentionally unavailable.
+  `tests.md` is all the grading output you get; the leak scan rejects a prompt that quotes a test name or failure
+  message from it, just as it rejects task text.
 - You must change something. An unchanged prompt is rejected.
 
 ## Time

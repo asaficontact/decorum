@@ -1,14 +1,17 @@
 """The leak audit of stage 0 step G0.7 (`03` section 3; `02` sections 3 and 12; D8).
 
 `load_corpus` loads, on the host, the task ids, repository names and task text of all three splits (EVOLVE,
-VALIDATION, TEST), resolving each task id as `contracts/layouts.md` section 7 defines. `audit` scans the lines a
-child adds. Held-out material never leaves this module and is not kept readable in it: the corpus holds the
-VALIDATION and TEST ids, repository names and text spans only as SHA-256 digests, its `repr` shows counts only,
-and a held-out match gets the message "matches benchmark material" and nothing else.
+VALIDATION, TEST), resolving each task id as `contracts/layouts.md` section 7 defines. `with_grading` adds the
+grading output the proposer saw in the evidence (`tests.md`: failing test names and failure excerpts of the EVOLVE
+tasks), so the prompt cannot carry it either. `audit` scans the lines a child adds. Held-out material never leaves
+this module and is not kept readable in it: the corpus holds the VALIDATION and TEST ids, repository names and
+text spans only as SHA-256 digests, its `repr` shows counts only, and a held-out match gets the message "matches
+benchmark material" and nothing else.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import os
 import re
@@ -64,16 +67,20 @@ class Matcher:
                     yield i, None
 
 
+EMPTY = Matcher({}, frozenset(), frozenset())
+
+
 @dataclass(frozen=True, repr=False)
 class Corpus:
     task_ids: Matcher
     repo_names: Matcher
     spans: Matcher
     span: int
+    grading: Matcher = EMPTY  # failing test names and failure-excerpt spans of the evidence; labels are messages
 
     def __repr__(self) -> str:
         return (f"Corpus({len(self.task_ids)} task ids, {len(self.repo_names)} repository names, "
-                f"{len(self.spans)} spans of {self.span} tokens)")
+                f"{len(self.spans)} spans of {self.span} tokens, {len(self.grading)} test-output entries)")
 
 
 @dataclass(frozen=True)
@@ -140,6 +147,44 @@ def load_corpus(datasets: Mapping[str, str | os.PathLike], *, span: int = 8, all
     return Corpus(ids, repos, spans, span)
 
 
+_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _distinctive(name: str) -> bool:
+    """Whether a test name (or a part of one) is specific enough to look for: four tokens or more, or one identifier
+    of eight characters or more with an underscore or an inner capital (`test_bad_mime`, `TestLoad`). `should work`
+    or `Close` alone would reject ordinary words."""
+    if len(tokens(name)) >= 4:
+        return True
+    return bool(_IDENTIFIER.fullmatch(name)) and len(name) >= 8 and ("_" in name.strip("_") or
+                                                                     re.search(r"[a-z][A-Z]", name) is not None)
+
+
+def failing_test_keys(name: str) -> list[Key]:
+    """The token sequences looked for for one failing test: the whole name and each of its parts (split at `::`,
+    ` | `, `/`, ` › `, parameters dropped) that is distinctive."""
+    parts = {name.strip(), *(p.strip() for p in re.split(r"::| \| | › | > |/", name))}
+    parts |= {re.sub(r"\[.*\]$", "", p).strip() for p in set(parts)}
+    return sorted({tuple(tokens(p)) for p in parts if p and _distinctive(p) and tokens(p)})
+
+
+def with_grading(corpus: Corpus, material: Mapping[str, tuple[Iterable[str], Iterable[str]]]) -> Corpus:
+    """`corpus` with the grading output of the evidence: per EVOLVE task, `(failing test names, failure excerpt
+    lines)` as `grading.leak_material` reads them from `tests.md`. Each distinctive test name is looked for as a run
+    of whole tokens, and every `corpus.span` consecutive tokens of the excerpts as task text is (G0.7c)."""
+    found: dict[Key, str] = {}
+    for task in sorted(material):
+        names, lines = material[task]
+        for name in names:
+            for key in failing_test_keys(name):
+                found.setdefault(key, f"names a failing test of task {task}")
+        text = [t for line in lines for t in tokens(line)]
+        for i in range(len(text) - corpus.span + 1):
+            found.setdefault(tuple(text[i:i + corpus.span]),
+                             f"{corpus.span} consecutive tokens of the test output of task {task}")
+    return dataclasses.replace(corpus, grading=Matcher.build(found, ()))
+
+
 # -------------------------------------------------------------------------------------------------- the audit
 
 
@@ -163,4 +208,6 @@ def audit(hunks: Iterable[Hunk], corpus: Corpus) -> list[Leak]:
         for i, label in corpus.spans.matches([t for t, _ in flat]):                              # G0.7c
             report("leak_task_text", hunk.file, flat[i][1],
                    label and f"{corpus.span} consecutive tokens of the text of task {label}")
+        for i, label in corpus.grading.matches([t for t, _ in flat]):  # the evidence's test output, as task text
+            report("leak_task_text", hunk.file, flat[i][1], label)
     return [Leak(code, file, line, message) for code, file, line, message in found]

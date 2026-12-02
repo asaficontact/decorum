@@ -19,13 +19,14 @@ from pathlib import Path
 import pytest
 
 from conftest import FIXTURES, LOOP_FIXTURES
-from loop import behaviour, dataset_file, digest
+from loop import behaviour, dataset_file, digest, grading
 from loop.render_session import split_lines
 
 LEAD_TRIAL = LOOP_FIXTURES / "trial-lead"
 DECOY = "DECORUM-FIXTURE-DECOY-VERIFIER-OUTPUT"
 RESULTS = {"schema_version": 1, "complete": True, "version": "v001-lead-base", "version_sha256": "ab" * 32,
            "kernel_sha256": "cd" * 32, "dataset": "fixture-2", "mode": "lead", "backend": "local", "attempts": []}
+UNTRACED_TAIL = ["", "## Test result", "no test output recorded"]  # PR #50's tail, without the rules' prompts line
 ATTEMPT_KEYS = ["schema_version", "candidate", "task", "attempt", "stage", "for_candidate", "sentinel_kind", "pass",
                 "valid", "validity", "scored", "rule_errors", "end_reason", "infra_reason", "infra_retries", "cost_usd",
                 "cost_source", "duration_sec", "version_sha256", "kernel_sha256", "source"]
@@ -161,7 +162,7 @@ def test_q_e3_2_attempt_copies_summary_and_one_session_per_agent_folder_and_is_i
     for folder, source in zip(first[:2], ("lead-pass", "lead-fail")):
         decorum = trials / source / "agent/decorum"
         files = {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
-        assert files == {"attempt.json", "trial.md", "summary.json", "changes.md",
+        assert files == {"attempt.json", "trial.md", "summary.json", "changes.md", "tests.md",
                          *(digest.session_rel(a) for a in AGENTS)}
         assert digest.session_rel("sub-3") == "sessions/sub-3/sub-3.jsonl"
         for agent in AGENTS:
@@ -169,8 +170,9 @@ def test_q_e3_2_attempt_copies_summary_and_one_session_per_agent_folder_and_is_i
         assert (folder / "summary.json").read_bytes() == (decorum / "summary.json").read_bytes()
         assert digest.Attempt(folder, {}).traced and digest.Attempt(folder, {}).events() == []
     infra = first[2]
-    assert {p.name for p in infra.iterdir()} == {"attempt.json", "trial.md"}
-    assert len((infra / "trial.md").read_text().splitlines()) == 3 and "sandbox" in (infra / "trial.md").read_text()
+    assert {p.name for p in infra.iterdir()} == {"attempt.json", "trial.md", "tests.md"}
+    assert (infra / "trial.md").read_text().splitlines()[3:] == UNTRACED_TAIL  # EP-12's three lines first
+    assert "sandbox" in (infra / "trial.md").read_text()
     assert not digest.Attempt(infra, {}).traced
     for path in run_dir.rglob("*"):
         if path.is_file():
@@ -262,7 +264,8 @@ def test_q_e3_7_host_paths_are_scrubbed(tmp_path, monkeypatch):
 # Q-E3-3 trial.md of a lead trial
 
 
-SECTIONS = ["## Signals", "## Delegation", "## Lead timeline", "## Subagents", "## End", "## Final change", "## Files"]
+SECTIONS = ["## Test result", "## Signals", "## Delegation", "## Lead timeline", "## Subagents", "## End",
+            "## Final change", "## Files"]
 
 
 def sections(text: str) -> dict[str, list[str]]:
@@ -335,13 +338,15 @@ def test_q_e3_3_trial_md_of_the_lead_fixture(tmp_path, run_dir):
                               '"duration_sec":570.0,"pass":true}')
     assert s["## Files"][0] == ("summary.json · sessions/lead/lead.jsonl (13 lines) · sessions/sub-1/sub-1.jsonl "
                                 "(7 lines) · sessions/sub-2/sub-2.jsonl (11 lines) · sessions/sub-3/sub-3.jsonl "
-                                "(11 lines) · changes.md")
+                                "(11 lines) · changes.md · tests.md")
+    assert s["## Test result"][0] == "no test output recorded"  # the fixture's verifier/ holds no grading log
     lead = split_lines((folder / digest.session_rel("lead")).read_text())
     for n in map(int, re.findall(r"^`L(\d+)`", "\n".join(s["## Lead timeline"]), re.M)):
         assert json.loads(lead[n - 1])["type"] == "message"  # every pointer names a message line
     again = digest.render_trial(json.loads((folder / "attempt.json").read_text()), None,
                                 json.loads((folder / "summary.json").read_text()),
-                                {a: (folder / digest.session_rel(a)).read_text() for a in AGENTS})
+                                {a: (folder / digest.session_rel(a)).read_text() for a in AGENTS},
+                                extra=digest.Extra(grading.trial_section(None)))
     assert again == text.replace(text[text.index("## Final change"):text.index("## Files")], "").replace(
         " · changes.md", "")  # same inputs, same bytes (EP-18)
 
