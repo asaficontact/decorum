@@ -117,6 +117,10 @@ IMAGE_IMPORT_ATTEMPTS = 2
 # most PARALLEL_CREATES at once, outside the lock.
 ADMIT_WINDOW_SEC = 0.5
 RESERVATION_TTL_SEC = 120.0
+# A created sandbox stays reserved until a listing shows it (a listing may lag a create), or until this grace period
+# after its id was recorded; once visible it is counted by the listing alone.
+VISIBILITY_GRACE_SEC = 60.0
+FLEET_PAGE = 100
 PARALLEL_CREATES = 32  # a build that ends FAILED or CANCELLED is imported once more before the trial fails
 TASK_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
@@ -787,7 +791,12 @@ class Coordinator:
         # Sandbox admission: requests waiting for a grant, reservations held and released, the broker task.
         self.admissions = []
         self.held = set()
-        self.releases = set()
+        self.releases = set()   # reservations whose create failed: dropped
+        self.recorded = {}      # reservation -> sandbox id created: kept until a listing shows the sandbox
+        self.admit_rounds = 0
+        # The admission clock (ledger expiry, wall time) and sleep, injectable for deterministic tests.
+        self.clock = time.time
+        self.sleep = asyncio.sleep
         self.broker_task = None
         self.admit_window = ADMIT_WINDOW_SEC if poll else 0  # poll=0: the tests' immediate mode
         self.creates = asyncio.Semaphore(PARALLEL_CREATES)
@@ -821,7 +830,7 @@ class Coordinator:
                 except BlockingIOError:
                     if until is not None and time.monotonic() > until:
                         raise TimeoutError(f"{path} stayed locked") from None
-                    await asyncio.sleep(self.poll or 0.01)
+                    await asyncio.sleep(min(self.poll, 0.05) or 0.01)  # a local lock: held briefly, retried soon
             try:
                 yield
             finally:
@@ -1153,9 +1162,10 @@ class Coordinator:
                 self.pending_creates.add(create)
                 def created(task, trial=trial, state=state, role=role, requested=requested, spec=spec, rid=rid):
                     self.pending_creates.discard(task)
-                    if not task.cancelled() and task.exception() is None:
+                    ok = not task.cancelled() and task.exception() is None
+                    if ok:
                         self.record_created(trial, state, role, task.result().id, image, requested, spec, resources)
-                    self.release(rid)
+                    self.release(rid, task.result().id if ok else None)
                 create.add_done_callback(created)
                 sb = await asyncio.shield(create)
                 self.record_created(trial, state, role, sb.id, image, requested, spec, resources)
@@ -1188,18 +1198,21 @@ class Coordinator:
         self.kick()
         return await grant
 
-    def release(self, rid):
-        """The create a reservation covered is over (its sandbox id recorded, or the create failed): the broker drops
-        the reservation from the ledger in its next round."""
+    def release(self, rid, sandbox_id=None):
+        """The create a reservation covered is over. A failed create's reservation is dropped in the broker's next
+        round; a created sandbox's stays counted until a listing shows the sandbox (or VISIBILITY_GRACE_SEC)."""
         if rid in self.held:
             self.held.discard(rid)
-            self.releases.add(rid)
+            if sandbox_id:
+                self.recorded[rid] = sandbox_id
+            else:
+                self.releases.add(rid)
             self.kick()
 
     async def broker(self):
-        """Admission rounds while requests wait or releases are pending; a round's failure fails the waiting requests."""
-        while self.admissions or self.releases:
-            await asyncio.sleep(self.admit_window)
+        """Admission rounds while requests wait or reservations change; a round's failure fails the waiting requests."""
+        while self.admissions or self.releases or self.recorded:
+            await self.sleep(self.admit_window)
             try:
                 await self.admit_round()
             except Exception as exc:
@@ -1207,35 +1220,62 @@ class Coordinator:
                     if not grant.done():
                         grant.set_exception(exc)
                 self.admissions = []
-            if self.admissions and not self.releases:
-                await asyncio.sleep(max(self.poll, self.admit_window))  # nothing free: wait for the fleet to change
+            if self.admissions and not self.releases and not self.recorded:
+                # nothing free: look again soon (another coordinator's sandboxes may just have been recorded)
+                await self.sleep(max(self.admit_window, min(self.poll, 1.0)))
 
     def live_reservations(self, ledger, clock=None):
-        clock = time.time() if clock is None else clock
+        """The reservations that still count: a create in flight until it expires (renewed by its holder) or its
+        process is gone; a created sandbox until VISIBILITY_GRACE_SEC after its id was recorded."""
+        clock = self.clock() if clock is None else clock
         host = socket.gethostname()
-        return {k: v for k, v in ledger.items() if isinstance(v, dict) and float(v.get("expires") or 0) > clock
-                and (v.get("host") != host or pid_alive(v.get("pid")))}
+        def holds(v):
+            if not isinstance(v, dict):
+                return False
+            if v.get("sandbox"):
+                return clock - float(v.get("recorded_at") or 0) < VISIBILITY_GRACE_SEC
+            return float(v.get("expires") or 0) > clock and (v.get("host") != host or pid_alive(v.get("pid")))
+        return {k: v for k, v in ledger.items() if holds(v)}
+
+    async def live_fleet(self):
+        """(live count, live ids) of the "decorum" sandboxes on the account: the listing's total, and its ids."""
+        ids, page = set(), 1
+        while True:
+            fleet = await self.retrying(lambda: self.client.list(
+                team_id=self.cfg["prime"].get("team_id"), labels=["decorum"], exclude_terminated=True,
+                per_page=FLEET_PAGE, page=page))
+            rows = list(getattr(fleet, "sandboxes", None) or [])
+            ids |= {sb.id for sb in rows}
+            if len(rows) < FLEET_PAGE or len(ids) >= int(fleet.total):
+                return int(fleet.total), ids
+            page += 1
 
     async def admit_round(self):
-        """One round, under the capacity lock: drop released reservations, renew the held ones, and if requests wait,
-        count the live sandboxes once and grant up to max - live - every coordinator's reservations."""
+        """One round, under the capacity lock: drop failed creates' reservations, mark created ones with their
+        sandbox id, renew the in-flight ones, and if requests wait, list the fleet once: a created sandbox the listing
+        shows leaves the ledger (the listing counts it now), and up to max - live - every coordinator's remaining
+        reservations are granted."""
+        self.admit_rounds += 1
         grants = []
         async with self.lease(self.capacity_lock(), cancellable=False):
-            clock = time.time()
+            clock = self.clock()
             ledger = self.live_reservations(read_json(self.ledger_file()) or {}, clock)
             released, self.releases = self.releases, set()
             for rid in released:
                 ledger.pop(rid, None)
+            recorded, self.recorded = self.recorded, {}
+            for rid, sandbox_id in recorded.items():
+                if rid in ledger:
+                    ledger[rid].update(sandbox=sandbox_id, recorded_at=clock)
             for rid in self.held:
                 if rid in ledger:
                     ledger[rid]["expires"] = clock + RESERVATION_TTL_SEC
             if any(not g.done() for g in self.admissions) and not self.aborted:
-                # One call counts the live sandboxes: the listing's total, filtered by label and activity.
-                fleet = await self.retrying(lambda: self.client.list(
-                    team_id=self.cfg["prime"].get("team_id"), labels=["decorum"], exclude_terminated=True, per_page=1))
-                clock = time.time()
+                total, visible = await self.live_fleet()
+                clock = self.clock()
+                ledger = {k: v for k, v in self.live_reservations(ledger, clock).items() if v.get("sandbox") not in visible}
                 waiting = [g for g in self.admissions if not g.done()]
-                free = self.max_concurrency - int(fleet.total) - len(ledger)
+                free = self.max_concurrency - total - len(ledger)
                 for grant in waiting[:max(0, free)]:
                     rid = uuid.uuid4().hex
                     ledger[rid] = {"pid": os.getpid(), "host": socket.gethostname(), "job": str(self.job),
@@ -1253,6 +1293,7 @@ class Coordinator:
         a reservation left behind expires."""
         self.held.clear()
         self.releases.clear()
+        self.recorded.clear()
         try:
             async with self.lease(self.capacity_lock(), cancellable=False, timeout=timeout):
                 ledger = read_json(self.ledger_file()) or {}

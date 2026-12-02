@@ -2095,27 +2095,53 @@ def test_throttled_is_only_a_prime_api_refusal():
 
 
 # ---------------------------------------------------------------------------------------------------- batch admission
+# Deterministic: a fake clock and sleep drive the broker and the ledger expiry; the fake SDK's latency is a number of
+# event-loop turns. The assertions are on counts and ordering, never on elapsed time. The wall-clock comparison with
+# the old serial admission is base_forum/scripts/tests/bench_prime_admission.py (run by hand).
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 1_000_000.0
+
+    def time(self):
+        return self.now
+
+    async def sleep(self, seconds=0):
+        self.now += seconds
+        await asyncio.sleep(0)
+
+
+async def turns(n):
+    for _ in range(n):
+        await asyncio.sleep(0)
 
 
 class SlowPrime(FakePrime):
-    """Realistic latency, scaled down 10x: a listing takes 0.2 s plus 1 ms per live sandbox, a create 0.1 s. Tracks
-    the live sandboxes plus the creates in flight, which the account limit must cover."""
-    def __init__(self, list_sec=0.2, per_live=0.001, create_sec=0.1):
+    """Latency as event-loop turns: a listing takes 4 turns plus one per 20 live sandboxes, a create 3. The listing
+    may lag creates by `lag` listings. Tracks the live sandboxes plus the creates in flight (the load the account
+    limit must cover)."""
+    def __init__(self, lag=0, list_turns=4, create_turns=3):
         super().__init__()
-        self.list_sec, self.per_live, self.create_sec = list_sec, per_live, create_sec
+        self.lag, self.list_turns, self.create_turns = lag, list_turns, create_turns
         self.inflight = self.peak_load = self.lists = 0
+        self.seen_from = {}  # sandbox id -> the listing number from which it is visible
 
     async def list(self, labels=None, **kw):
         self.lists += 1
-        await asyncio.sleep(self.list_sec + self.per_live * self.active)
-        return await super().list(labels=labels, **kw)
+        await turns(self.list_turns + self.active // 20)
+        listing = await super().list(labels=labels, **kw)
+        rows = [b for b in listing.sandboxes if self.seen_from.get(b.id, 0) <= self.lists]
+        return NS(total=len(rows), sandboxes=rows)
 
     async def create(self, request):
         self.inflight += 1
         self.peak_load = max(self.peak_load, self.active + self.inflight)
         try:
-            await asyncio.sleep(self.create_sec)
-            return await super().create(request)
+            await turns(self.create_turns)
+            sb = await super().create(request)
+            self.seen_from[sb.id] = self.lists + 1 + self.lag
+            return sb
         finally:
             self.inflight -= 1
 
@@ -2128,84 +2154,98 @@ def admission_jobs(tmp_path, n_jobs=2, max_live="160"):
     return jobs, env
 
 
-async def create_many(coordinators, per_job, hold=None):
+def coordinators(jobs, env, client, clock):
+    cs = [rp.Coordinator(j, client, None, env, poll=0) for j in jobs]
+    for c in cs:
+        c.clock, c.sleep, c.admit_window = clock.time, clock.sleep, 0.5
+    return cs
+
+
+async def create_many(coordinators, per_job, hold_turns=None):
     """per_job sandboxes per coordinator, all requested at once, as trials reaching their create step do."""
     async def one(c, i):
         folder = c.job / f"t{i:03d}"
         folder.mkdir(exist_ok=True)
         state = {"sandboxes": {}, "jobs": {}}
         await c.sandbox(folder, state, "agent", "prime/test/base:v1", {"cpus": 1, "memory_mb": 4096, "storage_mb": 10240})
-        if hold is not None:
-            await asyncio.sleep(hold)
+        if hold_turns is not None:
+            await turns(hold_turns)
             await c.delete(folder, state, "agent")
     await asyncio.gather(*(one(c, i) for c in coordinators for i in range(per_job)))
 
 
-def test_160_creates_across_two_coordinators_ramp_in_a_few_listings(tmp_path):
-    import time as clock
+def test_160_creates_across_two_coordinators_take_one_listing_each(tmp_path):
     jobs, env = admission_jobs(tmp_path)
-    client = SlowPrime()
+    client, clock = SlowPrime(), FakeClock()
+    cs = coordinators(jobs, env, client, clock)
     async def go():
-        cs = [rp.Coordinator(j, client, None, env, poll=0) for j in jobs]
-        for c in cs:
-            c.admit_window = 0.05
-        began = clock.monotonic()
         await create_many(cs, 80)
         for c in cs:
             await c.end_admission()
-        return clock.monotonic() - began
-    elapsed = asyncio.run(go())
-    serial = sum(client.list_sec + client.per_live * k + client.create_sec for k in range(160))  # one listing per create
-    longest_list = client.list_sec + client.per_live * 160
+    asyncio.run(go())
     assert len(client.requests) == 160 and client.active == 160
-    # two listings (one admission round per coordinator) and a few create waves; slack for a loaded test machine
-    assert elapsed < 2 * longest_list + 10 * client.create_sec + 1.0, (elapsed, serial)
-    assert elapsed < serial / 15 and client.lists <= 8
-    print(f"simulated ramp of 160 sandboxes: {elapsed:.2f} s with batch admission, {serial:.1f} s serial (x10 for real)")
+    assert client.lists == 2, "one listing per coordinator admits all of its 80 requests (the old path: one per create)"
+    # one granting round, then one round per wave of PARALLEL_CREATES creates recording their sandboxes
+    assert all(c.admit_rounds <= 1 + -(-80 // rp.PARALLEL_CREATES) for c in cs)
+    assert client.peak_load <= 160 and client.peak == 160
 
 
 def test_the_account_limit_holds_across_coordinators_counting_creates_in_flight(tmp_path):
     jobs, env = admission_jobs(tmp_path, max_live="30")
-    client = SlowPrime(list_sec=0.02, per_live=0.0, create_sec=0.03)
+    client, clock = SlowPrime(), FakeClock()
+    cs = coordinators(jobs, env, client, clock)
     async def go():
-        cs = [rp.Coordinator(j, client, None, env, poll=0) for j in jobs]
-        for c in cs:
-            c.admit_window = 0.01
-        await create_many(cs, 40, hold=0.05)
+        await create_many(cs, 40, hold_turns=10)
         for c in cs:
             await c.end_admission()
-        return cs
-    cs = asyncio.run(go())
+    asyncio.run(go())
     assert len(client.requests) == 80 and client.active == 0
     assert client.peak_load <= 30, "never more than the limit, live plus in flight"
     assert rp.read_json(cs[0].ledger_file()) == {}, "every reservation released"
 
 
+def test_a_lagging_listing_never_lets_live_plus_reserved_exceed_the_limit(tmp_path):
+    jobs, env = admission_jobs(tmp_path, max_live="10")
+    client, clock = SlowPrime(lag=3), FakeClock()  # a new sandbox appears in listings only 3 listings later
+    cs = coordinators(jobs, env, client, clock)
+    async def go():
+        await create_many(cs, 15, hold_turns=40)
+        for c in cs:
+            await c.end_admission()
+    asyncio.run(go())
+    assert len(client.requests) == 30 and client.peak_load <= 10
+    assert rp.read_json(cs[0].ledger_file()) == {}
+
+
+def test_a_created_sandbox_is_not_counted_twice_once_visible(tmp_path):
+    jobs, env = admission_jobs(tmp_path, n_jobs=1, max_live="4")
+    client, clock = SlowPrime(), FakeClock()
+    (c,) = coordinators(jobs, env, client, clock)
+    async def go():
+        await create_many([c], 2)          # 2 live, their reservations recorded with their ids
+        await create_many([c], 2)          # the listing shows the first 2: they leave the ledger, 2 more fit
+        await c.end_admission()
+    asyncio.run(go())
+    assert len(client.requests) == 4 and client.active == 4
+
+
 def test_a_crashed_holders_reservation_blocks_only_until_it_expires(tmp_path):
     import socket
-    import time as clock
     jobs, env = admission_jobs(tmp_path, n_jobs=1, max_live="4")
-    client = SlowPrime(list_sec=0.01, per_live=0.0, create_sec=0.01)
-    c = rp.Coordinator(jobs[0], client, None, env, poll=0)
-    c.admit_window = 0.01
-    ledger = {"other-a": {"pid": 1, "host": "other-host", "job": "/x", "expires": clock.time() + 60},
-              "other-b": {"pid": 1, "host": "other-host", "job": "/x", "expires": clock.time() + 60},
-              "dead": {"pid": 2 ** 22 + 4321, "host": socket.gethostname(), "job": "/y", "expires": clock.time() + 60},
-              "old": {"pid": 1, "host": "other-host", "job": "/z", "expires": clock.time() - 1}}
+    client, clock = SlowPrime(), FakeClock()
+    (c,) = coordinators(jobs, env, client, clock)
+    ledger = {"other-a": {"pid": 1, "host": "other-host", "job": "/x", "expires": clock.now + 60},
+              "other-b": {"pid": 1, "host": "other-host", "job": "/x", "expires": clock.now + 60},
+              "dead": {"pid": 2 ** 22 + 4321, "host": socket.gethostname(), "job": "/y", "expires": clock.now + 60},
+              "old": {"pid": 1, "host": "other-host", "job": "/z", "expires": clock.now - 1}}
     rp.save(c.ledger_file(), ledger)
     async def go():
         work = asyncio.ensure_future(create_many([c], 4))
-        for _ in range(500):  # the first grants
-            if len(client.requests) >= 2:
-                break
-            await asyncio.sleep(0.01)
-        await asyncio.sleep(0.3)  # many more admission rounds: none may grant past the foreign reservations
+        while c.admit_rounds < 8:          # many admission rounds while the crashed holder's reservations hold
+            await asyncio.sleep(0)
         granted_while_held = len(client.requests)
-        held = rp.read_json(c.ledger_file())
-        for rid in ("other-a", "other-b"):  # the crashed coordinator never renews: its reservations run out
-            held[rid]["expires"] = clock.time() - 1
-        rp.save(c.ledger_file(), held)
-        await asyncio.wait_for(work, 5)
+        clock.now += 61                    # the crashed coordinator never renews: they run out
+        await work
         await c.end_admission()
         return granted_while_held
     assert asyncio.run(go()) == 2, "4 - 2 live foreign reservations; the dead process's and the expired one count for nothing"
@@ -2215,7 +2255,7 @@ def test_a_crashed_holders_reservation_blocks_only_until_it_expires(tmp_path):
 def test_an_abort_mid_batch_leaves_no_orphaned_sandbox(tmp_path, monkeypatch):
     import signal
     job, env = plan(tmp_path, n=8, concurrency=8, PRIME_MAX_CONCURRENCY="8")
-    client = SlowPrime(list_sec=0.01, per_live=0.0, create_sec=0.05)
+    client = SlowPrime()
     real_create, calls = SlowPrime.create, []
     async def create(request):
         calls.append(request)

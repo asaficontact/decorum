@@ -466,9 +466,10 @@ launched together need `PRIME_MAX_CONCURRENCY=160` in both. Sandboxes are admitt
 collects its create requests for half a second, then, under one lock per user, counts the live sandboxes labelled
 `decorum` on the account with one listing call, subtracts every coordinator's reservations for creates still in
 flight (the ledger `prime-capacity.json` beside the image cache), and grants what is free. The granted creates run
-32 at a time outside the lock. A reservation ends when its sandbox id is recorded, and expires after 120 seconds if its
-coordinator stops renewing it (a crash) or at once when its process is gone. 160 sandboxes come up in seconds, not in
-one listing per create. When Prime throttles imports (HTTP 429, too many builds),
+32 at a time outside the lock. A created sandbox stays reserved until a listing shows it (a listing may lag a create),
+or for 60 seconds after its id was recorded, and is never counted twice once visible; a create's reservation expires
+after 120 seconds if its coordinator stops renewing it (a crash), or at once when its process is gone. 160 sandboxes
+come up in seconds, not in one listing per create (`base_forum/scripts/tests/bench_prime_admission.py` measures it). When Prime throttles imports (HTTP 429, too many builds),
 the import backs off and retries, and the job's `result.json` counts the events as `image_throttles`. `--oracle` checks the tasks
 themselves before a paid screen: a normal job over `DATASET` / `TASK_IDS` whose trials run no agent and call no model.
 Each grades its task's reference patch (`solution/gold_patch.diff`, saved as the trial's `model.patch`) in a fresh
