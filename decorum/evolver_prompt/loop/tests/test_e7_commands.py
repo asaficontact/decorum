@@ -95,6 +95,17 @@ def test_a_failed_or_invalid_smoke_is_exit_1_and_a_timeout_is_timed_out(tmp_path
     assert (slow.exit_code, slow.timed_out, slow.records) == (None, True, [])
 
 
+def test_a_kernel_that_never_ran_a_trial_is_an_environment_failure(tmp_path):
+    """A non-zero kernel exit with no summary.json (wrong node, missing dependencies) is the host's environment, not
+    the child: exit 2 (the run stops) with one `environment` record, never a rejection of the candidate."""
+    tree = _tree(tmp_path)
+    out = tmp_path / "out"
+    (out / "v").mkdir(parents=True)
+    env = ScriptCommands(tree, node=_node(tmp_path, None, exit_code=1)).check(out / "v", out, {})
+    assert env.exit_code == 2 and env.records[0]["code"] == "environment"
+    assert "node >= 22.18" in env.records[0]["message"]
+
+
 def test_the_workspace_flag_changes_nothing_and_check_sh_is_never_run(tmp_path):
     """`workspace=True` (kept for the interface) runs the same smoke; phase 1's check.sh is not run at all."""
     tree = _tree(tmp_path)

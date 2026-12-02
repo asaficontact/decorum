@@ -293,6 +293,17 @@ def test_a_bare_version_name_falls_back_to_the_clones_versions(tmp_path, monkeyp
     assert "lead" in collect.MODES and "lead" in collect.USAGE
 
 
+def test_a_bare_version_name_in_both_folders_is_refused(tmp_path, monkeypatch):
+    """A name present in this clone's `versions/` and in `decorum/versions/` is refused (review finding 3): a rules
+    version must never stand in for a prompt version silently."""
+    monkeypatch.setattr(collect, "EVOLVER", tmp_path / "clone")
+    monkeypatch.setattr(collect, "TREE", tmp_path / "tree")
+    for root in (tmp_path / "clone" / "versions", tmp_path / "tree" / "decorum" / "versions"):
+        (root / "v002-twin").mkdir(parents=True)
+    with pytest.raises(collect.UsageError, match="exists both"):
+        collect.resolve_version("v002-twin")
+
+
 def test_q_e5_1_faux_summaries_validate_against_trace_schema_2(faux, tmp_path, monkeypatch):
     """Activation overrides that create a rule and a hook keep the summary inside the TR-5 schema."""
     rewards = tmp_path / "rewards.json"

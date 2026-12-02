@@ -394,3 +394,17 @@ def test_allow_shared_trial_key_never_admits_a_trial_key_variable(ws, tmp_path, 
         pytest.fail(f"the Claude CLI's key variable is {key}; this test assumes ANTHROPIC_API_KEY")
     with pytest.raises(proposer.EnvironmentRefused, match="trial-model key variable: ANTHROPIC_API_KEY"):
         proposer.build_env(cfg, ws, _launch(tmp_path))
+
+
+def test_a_version_without_a_lead_prompt_is_refused(tmp_path):
+    """--version v000-base (the rules habit): no playbook/lead.md, so the prompt Evolver refuses it (review 12)."""
+    from loop import explore
+    v = tmp_path / "decorum" / "versions" / "v000-base"
+    (v / "playbook").mkdir(parents=True)
+    (v / "manifest.json").write_text("{}")
+    (v / "rulebook.yaml").write_text("{}")
+    with pytest.raises(explore.ExploreError, match="no playbook/lead.md"):
+        explore.resolve_version(tmp_path, "v000-base")
+    (v / "playbook" / "lead.md").write_text("Lead well.\n")
+    assert explore.resolve_version(tmp_path, "v000-base") == v.resolve()
+

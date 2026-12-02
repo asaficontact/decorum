@@ -61,6 +61,7 @@ def test_role_and_test_commands_in_a_variant(tmp_path):
     ({"metric": "commands", "pattern": "(", "min_count": 1}, "compile"),
     ({"metric": "commands", "pattern": "x", "scope": "everyone", "min_count": 1}, "scope"),
     ({"metric": "spawns", "role": "tester", "rule": "x", "min_count": 1}, "unknown"),
+    ({"metric": "commands", "pattern": "a" * 201, "min_count": 1}, "longer than 200"),
 ])
 def test_problems(bad, needle):
     assert any(needle in p for p in behaviour.problems(bad))
