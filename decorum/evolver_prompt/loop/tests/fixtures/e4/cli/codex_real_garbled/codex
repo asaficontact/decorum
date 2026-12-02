@@ -1,0 +1,4 @@
+#!/usr/bin/env python3
+"""Stand-in Codex 0.170 in mode garbled (see ../codex_real.py)."""
+MODE = "garbled"
+exec(open(__file__.rsplit("/", 2)[0] + "/codex_real.py").read())
