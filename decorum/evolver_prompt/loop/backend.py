@@ -1,5 +1,5 @@
-"""The backend: runs `evaluate.sh`, `check.sh` and `new_version.sh` for the host (02 sections 6 and 8; 06 WE1.3,
-WE7.1).
+"""The backend: runs `evaluate.sh`, the faux lead smoke and `new_version.sh` for the host (02 sections 6 and 8; 06
+WE1.3, WE7.1; docs/PRDs/evolver-prompt/PLAN.md 4.2).
 
 - `Backend` is the interface the loop calls. `evaluate` runs one call; `evaluate_pair` runs the two calls of a
   stage 2 window (EA-29) under one host lock (EA-28) with their concurrency capped (EA-52). After every call one
@@ -8,8 +8,9 @@ WE7.1).
   row of the exit-code table of EA-17.
 - `EvaluateShBackend` runs the `evaluate.sh` command line of 02 section 6.3 in its own process group with the
   timeout of EA-16 and polls `results.json` while it runs (EA-18). E5 points it at the real `evaluate.sh`.
-- `ScriptCommands` runs phase 1's real `check.sh` and `new_version.sh` (02 sections 6.1, 6.2; `contracts/cli.md`
-  sections 2, 3; EA-54) for every real backend (`local`, `prime`, `faux`); `EvaluateShBackend` delegates `check` and
+- `ScriptCommands` runs the stage 0 smoke (the kernel's free `--mode lead --faux smoke` trial of a child; the prompt
+  Evolver never runs phase 1's `check.sh`) and phase 1's real `new_version.sh` (02 section 6.1; `contracts/cli.md`
+  section 2) for every real backend (`local`, `prime`, `faux`); `EvaluateShBackend` delegates `check` and
   `new_version` to it.
 - `loop/fake/backend.py` is the other implementation (02 section 6.5), with its own fakes of the two commands
   (`FakeCommands`), used only by `backend: fake`.
@@ -70,7 +71,7 @@ class EvalRequest:
     attempts: int = 1
     resume: bool = False
     models_baseline: tuple[str, ...] = ()
-    mode: str = "forum"  # --mode (cli.md 5.2); `single` only for the optional test arm (05 XP-22)
+    mode: str = "lead"  # --mode (cli.md 5.2): the run's `eval.mode` (`DEFAULT_MODE`); the prompt Evolver runs lead
     rule_modes: tuple[tuple[str, str], ...] = (("all", "enforce"),)  # one --rule-mode <key>=<mode> per entry
 
 
@@ -106,7 +107,7 @@ class EvalResult:
 
 @dataclass
 class CheckResult:
-    """One `check.sh` run (02 section 6.2): its exit code (None on timeout) and its `check-result.json` records."""
+    """One stage 0 smoke run (G0.6): its exit code (None on timeout) and its `check-result.json` records."""
 
     exit_code: int | None
     timed_out: bool
@@ -391,7 +392,8 @@ class Backend:
         raise NotImplementedError
 
     def check(self, version_dir: Path, out_dir: Path, env: dict, workspace: bool = False) -> CheckResult:
-        """`check.sh` (02 section 6.2): `ScriptCommands.check` on a real backend, `FakeCommands` on the fake."""
+        """The stage 0 smoke (G0.6): `ScriptCommands.check` (the faux lead trial) on a real backend, `FakeCommands`
+        on the fake."""
         raise NotImplementedError
 
     def new_version(self, parent: str, name: str, dest: Path, cwd: Path) -> int:
@@ -459,7 +461,7 @@ class EvaluateShBackend(Backend):
     check, one fingerprint line per call. `backend: faux` runs it with `--backend faux` (the rewards file is
     `DECORUM_FAUX_REWARDS`, passed through in the environment) and takes no host lock.
 
-    `check` and `new_version` are delegated to `commands`, phase 1's real scripts (`ScriptCommands`, 06 WE7.1); by
+    `check` (the faux lead smoke) and `new_version` are delegated to `commands` (`ScriptCommands`, 06 WE7.1); by
     default those of the tree that holds `evaluate_sh`.
 
     `trial_env` (the run's `trials` block as launcher variables, `proposer.trial_env`: `AUTHORITY_MODEL`,
@@ -518,80 +520,119 @@ class EvaluateShBackend(Backend):
         return self.commands.new_version(parent, name, dest, cwd)
 
 
-CHECK_SH = Path(paths.CHECK_SH_REL)  # shared with the rules Evolver (phase 1's gate)
+DEFAULT_MODE = "lead"  # `eval.mode` of the prompt Evolver (docs/PRDs/evolver-prompt/PLAN.md 4.2)
 NEW_VERSION_SH = Path(paths.NEW_VERSION_SH_REL)
 NODE_MODULES = Path("decorum") / "kernel" / "node_modules"
+KERNEL_MAIN = Path("decorum") / "kernel" / "src" / "main.ts"
 NEW_VERSION_TIMEOUT_SEC = 60  # 02 section 6.1
+SMOKE_STEP = "lead_smoke"
+SMOKE_INSTRUCTION = "Stage 0 smoke of a prompt Evolver child: write the smoke files."
+
+
+def eval_mode(cfg: dict | None) -> str:
+    """The run's `eval.mode` (`lead` when the configuration names none)."""
+    return str(((cfg or {}).get("eval") or {}).get("mode") or DEFAULT_MODE)
+
+
+def _record(status: str, message: str | None, code: str | None = None) -> dict:
+    return {"step": SMOKE_STEP, "status": status, "code": code, "message": message, "file": None, "line": None,
+            "key": None, "seconds": 0}
 
 
 class ScriptCommands:
-    """Phase 1's real `check.sh` and `new_version.sh` behind the frozen CLI (02 sections 6.1 and 6.2;
-    `contracts/cli.md` sections 2 and 3; EA-54; 06 WE4.8, WE7.1). `tree` is the main checkout (the run's tree).
+    """The stage 0 smoke and phase 1's real `new_version.sh` (02 section 6.1; `contracts/cli.md` section 2; 06 WE4.8,
+    WE7.1). `tree` is the main checkout (the run's tree).
 
-    - `check(version_dir, out_dir, env)`: the host's full gate (G0.6): the main checkout's `check.sh` on the host's own
-      copy of a version (`host/<cNNN>/stage0/try-<n>/<name>/`, outside `decorum/versions/`, its parent beside it),
-      `--out out_dir`, never `--real-smoke`. With `workspace=True`: `check.sh --workspace` of the exported copy that
-      holds `version_dir` (`<ws>/repo/decorum/versions/<child>`), as the proposer runs it (02 section 6.2; it decides
-      nothing). Either way `DECORUM_NODE_MODULES` is the main checkout's `decorum/kernel/node_modules` (a workspace has
-      none; see `environment`) and `env` (the caller's `TMPDIR`) is laid over this process's environment. Its own process group, killed
-      at `gate_timeout_sec` (`stage0.gate_timeout_sec`; then `timed_out`, finding `gate_timeout`); standard output and
-      error go to `out_dir/stdout.log`; the records are read from `out_dir/check-result.json`. An exit 0 or 1 that left
-      no readable list of records there breaks the contract (`cli.md` section 3.2) and is returned as exit 2 (run
-      once more; again 2 stops the run, 02 section 6.2).
+    - `check(version_dir, out_dir, env)`: the faux lead smoke of a child (G0.6; PLAN.md 4.2): `node
+      <tree>/decorum/kernel/src/main.ts run --version-dir <version_dir> --mode lead --faux smoke` on a scratch git
+      repository, the trial written to `out_dir/trial/` (summary.json, sessions/). Free: the scripted lead and
+      subagents call no model. It passes when the kernel exits 0 and `summary.json` says `valid: true`. Its own
+      process group, killed at `gate_timeout_sec` (`stage0.gate_timeout_sec`; then `timed_out`, finding
+      `smoke_timeout`); output goes to `out_dir/stdout.log`; the one record (step `lead_smoke`) is also written to
+      `out_dir/check-result.json`. The kernel runs from the main checkout (it has the kernel's packages; the kernel
+      is hash-locked, so a clean copy of the run's commit holds the same one). `workspace` is accepted for the
+      interface and changes nothing: phase 1's `check.sh --workspace` is never run.
     - `new_version(parent, name, dest, cwd)`: the `new_version.sh` of the tree `dest` belongs to (`dest` is
       `<tree>/decorum/versions`: in a workspace the exported copy's, EA-47 step 4), run in `cwd` with
       `--dest dest`, its own process group, timeout 60 s; its output is appended to `log_dir/new_version.log`
       (discarded without a `log_dir`). Returns the exit code (a timeout is returned as 2)."""
 
-    def __init__(self, tree: Path, *, log_dir: Path | None = None, gate_timeout_sec: float = 1800.0,
+    def __init__(self, tree: Path, *, log_dir: Path | None = None, gate_timeout_sec: float = 600.0,
                  new_version_timeout_sec: float = NEW_VERSION_TIMEOUT_SEC, term_grace_sec: float = 30.0,
-                 gate_tree: Path | None = None):
+                 gate_tree: Path | None = None, node: str | None = None):
         self.tree = Path(tree).resolve()
-        # The tree whose check.sh runs the host's full gate (G0.6): a clean copy of the run's commit for an explore
-        # run (`clean_tree`), so the operator's uncommitted work in the main checkout is never an outside change;
-        # else the main checkout itself. Packages still come from the main checkout (`environment`).
+        # Kept for the callers (an explore run's clean copy of its commit); the smoke's kernel is the main checkout's.
         self.gate_tree = Path(gate_tree).resolve() if gate_tree is not None else self.tree
         self.log_dir = Path(log_dir) if log_dir is not None else None
         self.gate_timeout_sec = gate_timeout_sec
         self.new_version_timeout_sec = new_version_timeout_sec
         self.term_grace_sec = term_grace_sec
+        self.node = node or os.environ.get("DECORUM_NODE") or shutil.which("node") or "node"
 
     def environment(self, env: dict | None = None) -> dict:
         """This process's environment, the main checkout's packages as `DECORUM_NODE_MODULES` when it has them (else
-        the caller's `DECORUM_NODE_MODULES` stays), then `env`."""
+        the caller's `DECORUM_NODE_MODULES` stays), then `env`. Model keys never matter: the smoke is faux."""
         packages = self.tree / NODE_MODULES
         own = {"DECORUM_NODE_MODULES": str(packages)} if packages.is_dir() else {}
         return {**os.environ, **own, **(env or {})}
 
-    def check_command(self, version_dir: Path, out_dir: Path, workspace: bool = False) -> list[str]:
-        """The command line of 02 section 6.2 (absolute paths)."""
-        version_dir = Path(version_dir).resolve()
-        if workspace:
-            tree = version_dir.parents[2]  # <ws>/repo of <ws>/repo/decorum/versions/<child>
-            if version_dir.parent != tree / "decorum" / "versions":
-                raise ValueError(f"check.sh --workspace needs a version folder under decorum/versions/: {version_dir}")
-            return [str(tree / CHECK_SH), str(version_dir), "--out", str(Path(out_dir).resolve()), "--workspace"]
-        return [str(self.gate_tree / CHECK_SH), str(version_dir), "--out", str(Path(out_dir).resolve())]
+    def smoke_environment(self, scratch: Path, env: dict | None = None) -> dict:
+        """`environment` for the smoke, with a private git configuration (the runtime adds safe.directory to the
+        global one on every trial) and no telemetry, as `collect.py`'s kernel trial."""
+        base = {k: v for k, v in self.environment(env).items() if not k.startswith("GIT_")}
+        return {**base, "GIT_CONFIG_GLOBAL": str(scratch / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
+                "PI_TELEMETRY": "0"}
+
+    def smoke_command(self, version_dir: Path, scratch: Path, trial_dir: Path) -> list[str]:
+        """The faux lead smoke's command line (absolute paths)."""
+        return [self.node, str(self.tree / KERNEL_MAIN), "run", "--version-dir", str(Path(version_dir).resolve()),
+                "--instruction", SMOKE_INSTRUCTION, "--repo", str(scratch / "repo"), "--out", str(trial_dir),
+                "--work-dir", str(scratch / "work"), "--mode", "lead", "--faux", "smoke"]
 
     def check(self, version_dir: Path, out_dir: Path, env: dict, workspace: bool = False) -> CheckResult:
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
-        command = self.check_command(version_dir, out_dir, workspace)
-        cwd = Path(command[0]).parents[3] if workspace else self.gate_tree  # the workspace root, or the gate's tree
-        exit_code, timed_out = run_process_group(command, log_path=out_dir / "stdout.log",
-                                                 timeout_sec=self.gate_timeout_sec, poll_sec=60.0,
-                                                 term_grace_sec=self.term_grace_sec, env=self.environment(env),
-                                                 cwd=cwd)
+        scratch, trial_dir = out_dir / "smoke-scratch", out_dir / "trial"
+        for stale in (scratch, trial_dir):
+            shutil.rmtree(stale, ignore_errors=True)
+        try:
+            (scratch / "work").mkdir(parents=True)
+            (scratch / "gitconfig").write_text("", encoding="utf-8")
+            repo = scratch / "repo"
+            repo.mkdir()
+            (repo / "README.md").write_text("Stage 0 smoke repository.\n", encoding="utf-8")
+            ident = ["-c", "user.name=smoke", "-c", "user.email=smoke@example.invalid", "-c", "commit.gpgsign=false"]
+            for args in (["init", "-q", "-b", "main"], ["add", "-A"], [*ident, "commit", "-q", "-m", "smoke"]):
+                if _git(args, repo).returncode != 0:
+                    return self._result(out_dir, 2, [])
+            exit_code, timed_out = run_process_group(self.smoke_command(version_dir, scratch, trial_dir),
+                                                     log_path=out_dir / "stdout.log",
+                                                     timeout_sec=self.gate_timeout_sec, poll_sec=60.0,
+                                                     term_grace_sec=self.term_grace_sec,
+                                                     env=self.smoke_environment(scratch, env), cwd=self.tree)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
         if timed_out:
             return CheckResult(None, True, [])
-        if exit_code not in (0, 1):
-            return CheckResult(2 if exit_code is None else exit_code, False, [])
-        records = read_check_records(out_dir / "check-result.json")
-        if records is None:
-            with open(out_dir / "stdout.log", "a", encoding="utf-8") as log:
-                log.write(f"evolver: check.sh exited {exit_code} without a readable check-result.json "
-                          "(contracts/cli.md section 3.2); handled as exit 2\n")
-            return CheckResult(2, False, [])
+        try:
+            summary = json.loads((trial_dir / "summary.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            summary = None
+        if exit_code != 0:
+            return self._result(out_dir, 1, [_record("fail", f"the kernel exited {exit_code} (see stdout.log)",
+                                                     "kernel_exit")])
+        if not isinstance(summary, dict) or summary.get("valid") is not True:
+            why = "no readable summary.json" if not isinstance(summary, dict) else (
+                f"summary.json valid {summary.get('valid')!r}, validity {summary.get('validity')!r}, "
+                f"infra_reason {summary.get('infra_reason')!r}")
+            return self._result(out_dir, 1, [_record("fail", why, "invalid_trial")])
+        lead = summary.get("lead") if isinstance(summary.get("lead"), dict) else {}
+        return self._result(out_dir, 0, [_record("pass", f"faux lead trial valid; {lead.get('spawns', 0)} spawns")])
+
+    @staticmethod
+    def _result(out_dir: Path, exit_code: int, records: list[dict]) -> CheckResult:
+        if records:
+            (out_dir / "check-result.json").write_text(json.dumps(records, indent=2) + "\n", encoding="utf-8")
         return CheckResult(exit_code, False, records)
 
     def new_version(self, parent: str, name: str, dest: Path, cwd: Path) -> int:

@@ -5,19 +5,24 @@ and hands their answers back to `evolve.py`, which holds no gate, selection or s
 
 - the evidence inputs of `digest.py`: a version's classes and score for `tasks/index.md`, the noise-only classes
   and the health checks of `05` XP-13 for `task_classes.json`;
-- `GateDecisions`, the `evolve.Decisions` seam over `select.py` and `gates.py`.
+- the behaviour-activity table of the noise run (`write_behaviour_activity`, from `behaviour.profile`), the prompt
+  surface's counterpart of the rule-activity table;
+- `GateDecisions`, the `evolve.Decisions` seam over `select.py` and `gates.py`. The gates count behaviour signatures
+  in trial folders (`behaviour.py`), so the trials handed to them are attempt folders (`summary.json` + sessions),
+  not parsed summaries.
 """
 
 from __future__ import annotations
 
 import json
 import re
+from collections import Counter, defaultdict
 from fractions import Fraction
 from pathlib import Path
 
-from loop import dataset_file, digest, gates, leak
+from loop import behaviour, dataset_file, digest, gates, leak
 from loop import select as selection
-from loop.archive import Archive, read_json
+from loop.archive import Archive, read_json, write_text_atomic
 from loop.backend import read_results
 from loop.version_dir import read_version
 
@@ -128,17 +133,62 @@ def noise_health(archive: Archive, classes: dict[str, str]) -> dict:
 
 def write_task_classes(archive: Archive) -> dict:
     """`task_classes.json` once after the noise run: the classes of the noise attempts alone (CLS-4) and the
-    health checks; then the rule-activity table of the noise run (WE3.6) for the hand-over. Returns the record."""
+    health checks; then the behaviour-activity table of the noise run (the lead's delegation and the commands run).
+    Returns the record."""
     noise = [a for a in archive.attempts(selection.BASE) if a["stage"] == "noise"]
     classes = selection.classes(noise, [], tasks_of(archive), min_attempts=min_attempts(archive))
     path = digest.write_task_classes(archive.run_dir, classes, noise_health(archive, classes))
-    digest.write_rule_activity(archive.run_dir, selection.BASE, rule_activity_path(archive.run_dir), stage="noise")
+    write_behaviour_activity(archive.run_dir, selection.BASE, behaviour_activity_path(archive.run_dir), stage="noise")
     return read_json(path)
 
 
-def rule_activity_path(run_dir: Path) -> Path:
-    """The noise run's rule-activity table (WE3.6, WE8.2), a host file outside `candidates/`."""
-    return Path(run_dir) / "host" / "rule-activity.md"
+def behaviour_activity_path(run_dir: Path) -> Path:
+    """The noise run's behaviour-activity table, a host file outside `candidates/`."""
+    return Path(run_dir) / "host" / "behaviour-activity.md"
+
+
+def behaviour_rows(profiles: list[dict]) -> Counter:
+    """(measure, scope) -> the sum over the trials' `behaviour.profile`s: spawns (all, by role, forks), follow-up
+    messages, and bash and test commands of the lead and of the subagents."""
+    total: Counter = Counter()
+    for p in profiles:
+        total[("spawns", "all")] += p["spawns"]
+        total.update({("spawns", f"role {role}"): n for role, n in p["by_role"].items()})
+        total[("spawns", "forks")] += p["forks"]
+        total[("follow-ups", "all")] += p["messages"]
+        for agent, counts in p["commands"].items():
+            scope = "lead" if agent == behaviour.LEAD else "subagents"
+            total[("bash commands", scope)] += counts["bash"]
+            total[("test commands", scope)] += counts["tests"]
+    return total
+
+
+def write_behaviour_activity(run_dir: Path, cid: str, dest: Path, stage: str | None = None) -> Path:
+    """The behaviour-activity table of a version: one row per measure of `behaviour.profile` (spawns, by role, forks,
+    follow-ups, bash and test commands by lead and subagents), one column per pass (an `evaluate.sh` call,
+    `source.out`) and the total, summed over the candidate's traced attempts (of one stage if given)."""
+    cdir = Path(run_dir) / "candidates" / cid
+    meta = read_json(cdir / "meta.json")
+    attempts = [a for a in digest.read_attempts(cdir) if a.traced and (stage is None or a.data["stage"] == stage)]
+    calls: dict[str, list] = defaultdict(list)
+    for a in attempts:
+        calls[a.data["source"]["out"]].append(a)
+    natural = lambda text: [int(x) if x.isdigit() else x for x in re.split(r"([0-9]+)", text)]  # noqa: E731
+    passes = [(out, behaviour_rows([behaviour.profile(a.folder) for a in calls[out]]))
+              for out in sorted(calls, key=natural)]
+    total = sum((counts for _, counts in passes), Counter())
+    measures = ("spawns", "follow-ups", "bash commands", "test commands")
+    keys = sorted(total, key=lambda k: (measures.index(k[0]), k[1] != "all", k[1]))
+    header = ["measure", "scope", *(out for out, _ in passes), "total"]
+    rows = [[*key, *(counts[key] for _, counts in passes), total[key]] for key in keys]
+    line = lambda cells: "| " + " | ".join(str(c) for c in cells) + " |"  # noqa: E731
+    scope = f"stage {stage}" if stage else "all stages"
+    text = "\n".join([
+        f"# Behaviour activity of {cid} ({meta['version_name']})", "",
+        f"Sums of `behaviour.profile` over {len(attempts)} traced attempts ({scope}); one column per `evaluate.sh` "
+        "call.", "", line(header), "|" + "---|" * len(header), *(line(r) for r in rows)]) + "\n"
+    write_text_atomic(Path(dest), text)
+    return Path(dest)
 
 
 # ------------------------------------------------------------------------------------------------- the decisions
@@ -166,7 +216,6 @@ class GateDecisions:
         self.archive = archive
         self.tree = Path(tree)
         self._corpus = None
-        self._hook_effects = None
 
     # ------------------------------------------------------------------------------------------ reading
     @property
@@ -203,8 +252,7 @@ class GateDecisions:
         mine = [a for a in self.archive.attempts(owner) if a["source"]["out"] == out]
         folders = {a.data["task"]: a for a in digest.read_attempts(self.archive.candidates_dir / owner)
                    if a.data["source"]["out"] == out}
-        summaries = {t: (a.summary() if a.traced else None) for t, a in folders.items()}
-        return gates.Trials(mine, summaries, broken, stopped)
+        return gates.Trials(mine, {t: (a.folder if a.traced else None) for t, a in folders.items()}, broken, stopped)
 
     def corpus(self) -> leak.Corpus:
         """G0.7: the task text of every split the run names (EVOLVE alone in a setup run), loaded once."""
@@ -215,18 +263,18 @@ class GateDecisions:
                                             span=gate_cfg["leak_span_tokens"], allow=gate_cfg["leak_allow_tokens"])
         return self._corpus
 
-    def hook_effects(self) -> dict:
-        if self._hook_effects is None:
-            self._hook_effects = read_json(Path(__file__).resolve().parent / "hook_effects.json")["hooks"]
-        return self._hook_effects
-
-    def parent_traces(self, parent: str) -> dict[str, list[tuple[str, dict]]]:
-        """CP-7: the parent's own traced attempts, as (attempt label, summary) per task."""
-        traces: dict[str, list[tuple[str, dict]]] = {}
+    def parent_traces(self, parent: str) -> dict[str, list[tuple[str, Path]]]:
+        """CP-7: the parent's own traced attempts, as (attempt label, attempt folder) per task."""
+        traces: dict[str, list[tuple[str, Path]]] = {}
         for a in digest.read_attempts(self.archive.candidates_dir / parent):
             if a.traced:
-                traces.setdefault(a.data["task"], []).append((a.folder.name, a.summary()))
+                traces.setdefault(a.data["task"], []).append((a.folder.name, a.folder))
         return traces
+
+    def limits(self) -> gates.Limits:
+        """G0.5: `config.yaml` `limits` (`changed_lines`, `prompt_bytes`); a key left out keeps its default."""
+        given = self.cfg.get("limits") or {}
+        return gates.Limits(**{k: int(given[k]) for k in gates.Limits._fields if k in given})
 
     # ------------------------------------------------------------------------------------ decision points
     def select_parent(self, round_number: int) -> dict | None:
@@ -243,7 +291,8 @@ class GateDecisions:
                 "s_snapshot": selection.snapshot(version_classes(self.archive, chosen.parent))}
 
     def stage0(self, cid: str, inputs) -> dict:
-        """G0.1 to G0.9 on one try (`inputs` is `evolve.Stage0Context`). The diff guard's own records
+        """G0.1 to G0.9 on one try (`inputs` is `evolve.Stage0Context`; `inputs.gate` is the faux lead smoke, or a
+        passing `CheckResult(0, False, [])` when `stage0.smoke` is off). The diff guard's own records
         (`inputs.guard`, E4's `workspace.diff_guard`: G0.2 and G0.4 findings that the changed paths alone do not
         show) join the gate's findings in G0 order, with the same repair and rejection rule."""
         meta = self.archive.get(cid)
@@ -254,8 +303,7 @@ class GateDecisions:
             child_sha256=inputs.child_sha256,
             gate=gates.GateRun(inputs.gate.exit_code, inputs.gate.timed_out, inputs.gate.records),
             corpus=self.corpus(), classes=self.s_classes(cid), evolve_tasks=tasks_of(self.archive),
-            parent_traces=self.parent_traces(meta["parent"]), hook_effects=self.hook_effects(),
-            limits=gates.Limits(**self.cfg["limits"])))
+            parent_traces=self.parent_traces(meta["parent"]), limits=self.limits()))
         findings, repair, outcome = result.findings, result.repair, result.outcome
         guard = [gates.Finding(r["step"], r["code"], r["message"], file=r.get("file"), line=r.get("line"),
                                key=r.get("key")) for r in getattr(inputs, "guard", ())]
