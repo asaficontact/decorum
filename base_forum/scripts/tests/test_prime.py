@@ -318,6 +318,34 @@ def test_grade_cannot_disagree_with_required_test_evidence(tmp_path):
         rp.verified_reward(task, verifier)
 
 
+def test_a_build_failure_with_every_required_test_missing_is_a_graded_zero(tmp_path):
+    """The task's grader ran to its verdict (reward 0, RESULT: FAILED, tests missing): reward 0, not an infra fault."""
+    job, _ = plan(tmp_path)
+    task = next((job / ".tasks").iterdir())
+    verifier = tmp_path / "verifier"
+    verifier.mkdir()
+    (verifier / "reward.txt").write_text("0")
+    (verifier / "output.json").write_text(json.dumps({"tests": []}))
+    (verifier / "test-stdout.txt").write_text("Required tests that passed: 0\n\nRESULT: FAILED\nMissing tests: ['target']\n")
+    reward, counts = rp.verified_reward(task, verifier)
+    assert reward == 0.0 and counts["no_test_results"] is True and counts["f2p_passed"] == 0
+
+
+@pytest.mark.parametrize("stdout,reward", [("", "0"), ("RESULT: FAILED", None), ("RESULT: PASSED", "0")],
+                         ids=["no-verdict", "no-reward-file", "no-failed-verdict"])
+def test_empty_results_without_the_graders_failed_verdict_stay_an_infra_fault(tmp_path, stdout, reward):
+    job, _ = plan(tmp_path)
+    task = next((job / ".tasks").iterdir())
+    verifier = tmp_path / "verifier"
+    verifier.mkdir()
+    if reward is not None:
+        (verifier / "reward.txt").write_text(reward)
+    (verifier / "output.json").write_text(json.dumps({"tests": []}))
+    (verifier / "test-stdout.txt").write_text(stdout)
+    with pytest.raises(RuntimeError, match="no usable test results"):
+        rp.verified_reward(task, verifier)
+
+
 def test_incremental_trace_collection_does_not_duplicate_bytes(tmp_path):
     job, env = plan(tmp_path)
     client = FakePrime()

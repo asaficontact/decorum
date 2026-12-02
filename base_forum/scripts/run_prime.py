@@ -2163,7 +2163,19 @@ def verified_reward(task, verifier):
     required = groups["fail_to_pass"] | groups["pass_to_pass"]
     output = json.loads((verifier / "output.json").read_text())
     tests = output["tests"]
-    if not required or not tests:
+    if not required:
+        raise RuntimeError("Verifier produced no usable test results; no solution grade assigned")
+    if not tests:
+        # The task's own grader (tests/test.sh) ran to its verdict, wrote reward 0 and printed "RESULT: FAILED" with
+        # every required test missing: the solution broke the build or the test run. That is a graded failure, as in
+        # Scale's swe_bench_pro_eval.py (resolved only if all required tests PASSED). Anything short of that verdict
+        # (no reward file, no RESULT line) is still an infrastructure fault.
+        stdout = verifier / "test-stdout.txt"
+        reward_file = verifier / "reward.txt"
+        text = stdout.read_text(errors="replace") if stdout.is_file() else ""
+        if reward_file.is_file() and reward_file.read_text().strip() in ("0", "0.0") and "RESULT: FAILED" in text:
+            return 0.0, {"f2p_total": len(groups["fail_to_pass"]), "f2p_passed": 0,
+                         "p2p_total": len(groups["pass_to_pass"]), "p2p_passed": 0, "no_test_results": True}
         raise RuntimeError("Verifier produced no usable test results; no solution grade assigned")
     passed = {t["name"] for t in tests if t["status"] == "PASSED"}
     failed = {t["name"] for t in tests if t["status"] != "PASSED"}
