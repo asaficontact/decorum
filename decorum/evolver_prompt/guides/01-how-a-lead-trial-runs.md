@@ -59,9 +59,8 @@ The rulebook's `limits` apply to the whole team: `usd_per_trial` (cost of all mo
 ## How a trial ends and is graded
 
 The trial ends when the lead **ends its turn** (a final answer with no tool call): end reason `authority_done`. Any
-subagent still running is stopped. The kernel commits what is left in the checkout, then the hidden tests of the
-task run against the repository: the trial **passes** only if they all pass. Neither the lead nor you see those
-tests or their output.
+subagent still running is stopped. Then the hidden tests of the task run against the repository as the team left
+it: the trial **passes** only if they all pass. Neither the lead nor you see those tests or their output.
 
 A trial is `valid` when the kernel and the infrastructure worked; an `infra_invalid` trial (a sandbox or model
 failure before the work could happen) is not scored and is retried by the loop. Lead mode has no rules, so there are
