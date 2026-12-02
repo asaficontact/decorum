@@ -57,8 +57,9 @@ def test_a_round_runs_in_a_real_exported_workspace(tmp_path, monkeypatch):
     assert env.evolve("run") == evolve.OK and env.decision("c001")["outcome"] == "flagged"
     first = seen[0]
     ws = first["ws"]
-    assert first["entries"] == ["TASK.md", "evidence", "home", "out", "render_session.py", "repo", "tmp"]
-    assert first["versions"] == ["v000-base", "v001-r1"] and first["evidence"] == ["c000"]
+    assert first["entries"] == ["TASK.md", "behaviour.py", "evidence", "home", "out", "render_session.py", "repo",
+                                "tmp"]
+    assert first["versions"] == ["v001-lead-base", "v001-r1"] and first["evidence"] == ["c000"]
     assert first["commits"] == "1"
     proposer_dir = env.run_dir / "host" / "c001" / "proposer"
     assert first["task"] == (proposer_dir / "TASK.md").read_text()
@@ -66,7 +67,7 @@ def test_a_round_runs_in_a_real_exported_workspace(tmp_path, monkeypatch):
     assert env.meta("c001")["proposer"]["baseline_commit"] == ws.baseline_commit
     for name in ("evidence-digest.json", "workspace.diff", "diff-guard-1.json", "result-1.json", "failure-digest.md"):
         assert (proposer_dir / name).is_file(), name
-    assert "rules/task.verify.ts" in (proposer_dir / "workspace.diff").read_text()
+    assert "playbook/lead.md" in (proposer_dir / "workspace.diff").read_text()  # the good patch edits the prompt
     assert read_json(proposer_dir / "diff-guard-1.json")["findings"] == []
     assert env.meta("c001")["isolation_level"] == "container"  # a fake proposer records the configured level
     assert first["launch"].level == "container" and first["launch"].phase == "rounds"

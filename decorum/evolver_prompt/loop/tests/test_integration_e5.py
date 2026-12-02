@@ -8,9 +8,10 @@ the real collector: what is compared is what the process received.
 
 (a) Contract: every call the loop makes in one flagged and one rejected round (and the noise run, and the dry-run
 pre-flight of `init`) is the command line of `02` section 6.3 and `cli.md` section 8.3.
-(b) Scripted outcomes: a rewards file keyed by version hash (`DECORUM_FAUX_REWARDS`, cli.md 6.2), with an activation
-override per version, drives one round to `flagged`, one to `rejected:canary_no_activation` and one to
-`rejected:below_parent_mean`.
+(b) Scripted outcomes: a rewards file keyed by version hash (`DECORUM_FAUX_REWARDS`, cli.md 6.2), with a behaviour
+activation per version (the lead surface's: the lead spawns a tester, `collect.py` applying the fake backend's
+semantics), drives one round to `flagged`, one to `rejected:canary_no_activation` and one to
+`rejected:below_parent_mean`. Every call is `--mode lead` and `c000` is the lead base `v001-lead-base`.
 """
 
 from __future__ import annotations
@@ -22,13 +23,16 @@ from pathlib import Path
 
 import pytest
 
-from conftest import FIXTURES
-from e1_support import ACTIVATION, NEVER, TASKS, Env, config
+from e1_support import ACTIVATION, BASE_VERSION, NEVER, TASKS, Env, config
 from loop import dataset_file, evolve, hashes
 from loop.fake.backend import FakeCommands
 from loop.fake.proposer import apply_patch
 
-BASE_SHA = hashes.hash_version(FIXTURES / "v000-base")
+
+
+def base_dir(tree: Path) -> Path:
+    return tree / "decorum" / "evolver_prompt" / "versions" / BASE_VERSION  # c000 (run.base_version)
+
 CAPTURE = "calls.jsonl"
 CONCURRENCY = {"noise": 4, "canary": 3, "full": 4, "sentinel": 1, "parent_rerun": 4, "confirm": 3, "fresh": 4}
 ABORTS = ("noise", "full", "parent_rerun", "fresh")  # the calls with --abort-after-invalid 3 (02 section 6.3)
@@ -36,13 +40,13 @@ CAPS = {"canary": 8, "full": 45, "sentinel": 12, "parent_rerun": 45, "confirm": 
 
 
 def child_sha(tree: Path) -> str:
-    """`hash version` of the child the fake proposer's `good` patch makes from `v000-base` (the patch's files do
+    """`hash version` of the child the fake proposer's `good` patch makes from the lead base (the patch's files do
     not depend on the round), computed as the loop will: `new_version.sh` (faked), then the patch."""
     scratch = tree.parent / "child-sha"
     versions = scratch / "versions"
     versions.mkdir(parents=True)
-    shutil.copytree(FIXTURES / "v000-base", versions / "v000-base")
-    assert FakeCommands(None, "0" * 64).new_version("v000-base", "v001-r1", versions, scratch) == 0
+    shutil.copytree(base_dir(tree), versions / BASE_VERSION)
+    assert FakeCommands(None, "0" * 64).new_version(BASE_VERSION, "v001-r1", versions, scratch) == 0
     (scratch / "out").mkdir()
     data = dataset_file.load(tree / "decorum" / "evolver_prompt" / "splits" / "evolve-20.json")
     apply_patch("good", versions / "v001-r1", scratch / "out",
@@ -53,7 +57,7 @@ def child_sha(tree: Path) -> str:
 
 
 def entry(reward: int, count: int) -> list:
-    """One attempt's rewards-file entry with an activation override (cli.md 6.2)."""
+    """One attempt's rewards-file entry with a behaviour activation (`count` tester spawns)."""
     return [{"reward": reward, "activation": [{**ACTIVATION, "count": count}]}]
 
 
@@ -66,7 +70,7 @@ CHILDREN = {
 
 
 def write_rewards(root: Path, name: str, child: dict | None, child_hash: str | None) -> Path:
-    data = {BASE_SHA: BASE}
+    data = {hashes.hash_version(base_dir(root / "tree")): BASE}
     if child is not None:
         data[child_hash] = child
     path = root / "rewards" / f"{name}.json"
@@ -138,7 +142,7 @@ def check_call(argv: list[str], run_dir: Path, tree: Path) -> str:
     else:
         assert owner == cid
     single = {k: v[0] for k, v in values.items() if k != "--rule-mode"}
-    assert values["--rule-mode"] == ["all=enforce"] and values["--mode"] == ["forum"]
+    assert values["--rule-mode"] == ["all=enforce"] and values["--mode"] == ["lead"]
     assert single["--backend"] == "faux" and single["--retry-infra"] == "1" and single["--attempts"] == "1"
     assert int(single["--concurrency"]) == CONCURRENCY[stage]
     assert 0 < float(single["--max-cost-usd"]) <= CAPS[stage]
@@ -166,8 +170,8 @@ def run_case(faux_template, monkeypatch, outcome: str, tag: str) -> tuple[Env, l
 
 @pytest.mark.parametrize("outcome", sorted(CHILDREN))
 def test_q_e5_3_b_scripted_outcomes_through_the_rewards_file(faux_template, monkeypatch, outcome):
-    """Q-E5-3 (b): the child's entry, keyed by its version hash, decides the round; the activation override sets
-    the `by_hook` count the canary gate reads; faux costs nothing and is recorded as `source: results`, usd 0; no
+    """Q-E5-3 (b): the child's entry, keyed by its version hash, decides the round; the behaviour activation sets
+    the tester spawns the canary gate reads; faux costs nothing and is recorded as `source: results`, usd 0; no
     host lock is taken; one fingerprint line per call."""
     case, made = run_case(faux_template, monkeypatch, outcome, "b")
     _, sha = faux_template
@@ -188,7 +192,7 @@ def test_q_e5_3_b_scripted_outcomes_through_the_rewards_file(faux_template, monk
 def test_q_e5_3_a_every_call_is_the_command_line_of_02_6_3(faux_template, monkeypatch, outcome):
     """Q-E5-3 (a): every evaluate.sh call of a flagged round and of a rejected round, as the process received it,
     is the command line of 02 section 6.3 / cli.md 8.3: the version folder in the archive, the EVOLVE dataset file
-    path, the common flags (--mode forum --rule-mode all=enforce --backend faux --retry-infra 1
+    path, the common flags (--mode lead --rule-mode all=enforce --backend faux --retry-infra 1
     --no-manifest-write --max-cost-usd <x> --out <run>/host/<cNNN>/eval/<stage>-<n>), each state's own flags, and
     no --resume (nothing crashed)."""
     case, made = run_case(faux_template, monkeypatch, outcome, "a")

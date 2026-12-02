@@ -84,6 +84,19 @@ BASE_SCENARIO = {
 
 
 E4_FIXTURES = LOOP_FIXTURES / "e4"
+# The stand-in kernel's main.ts. Run as the stage 0 smoke of a real backend (`run ... --out <dir> --mode lead --faux
+# smoke`, loop/backend.py ScriptCommands.check) it writes a valid lead-mode summary.json, as the kernel's faux lead
+# does; anything else does nothing. Plain JavaScript, which node runs as a .ts file.
+STAND_IN_KERNEL = """// stand-in kernel
+const fs = process.getBuiltinModule("node:fs");
+const args = process.argv.slice(2);
+const out = args.includes("--out") ? args[args.indexOf("--out") + 1] : null;
+if (args[0] === "run" && args.includes("--faux") && out) {
+  fs.mkdirSync(out + "/sessions/lead", { recursive: true });
+  fs.writeFileSync(out + "/summary.json", JSON.stringify({ mode: "lead", valid: true, validity: "valid",
+                                                           infra_reason: null, lead: { spawns: 0, subagents: [] } }));
+}
+"""
 
 
 def lead_base(dest: Path, parent: Path, prompt: Path = LEAD_BASE_MD, name: str = BASE_VERSION) -> Path:
@@ -110,9 +123,10 @@ def make_tree(root: Path, *, faux: bool = False, kernel: bool = False) -> Path:
     `check.sh` and `new_version.sh` (`fixtures/e4`); at the next commit (HEAD, `guides_commit` at `init`) the
     guides, the references and `kernel.lock`, whose `commit` is the lock commit.
 
-    `faux`: the tree also holds this branch's `evaluate.sh` and `collect.py` (with the three loop modules they
-    import) and a copy of the real contracts, so `evaluate.sh --backend faux` runs here and records `hash kernel`
-    of this tree, the value of the stand-in `kernel.lock` (`contracts/cli.md` section 6.1).
+    `faux`: the tree also holds this branch's `evaluate.sh` and `collect.py` (with the loop package they import
+    and the lead fixture trial) and a copy of the real contracts, so `evaluate.sh --backend faux` runs here and
+    records `hash kernel` of this tree, the value of the stand-in `kernel.lock` (`contracts/cli.md` section 6.1).
+    The stand-in kernel (`STAND_IN_KERNEL`) answers the stage 0 smoke of a real backend.
 
     `kernel` (with `faux`; 06 WE6.6): the tree holds this repository's real kernel instead of the stand-in
     (`decorum/kernel/src`, its package files, `decorum/prompts`, and a link to its installed packages, which no hash
@@ -133,7 +147,7 @@ def make_tree(root: Path, *, faux: bool = False, kernel: bool = False) -> Path:
         tree.joinpath(".gitignore").write_text("node_modules\n")  # never committed, never exported (layouts.md 4.2)
     else:
         (decorum / "kernel" / "src").mkdir(parents=True)
-        (decorum / "kernel" / "src" / "main.ts").write_text("// stand-in kernel\n")
+        (decorum / "kernel" / "src" / "main.ts").write_text(STAND_IN_KERNEL)
         (decorum / "kernel" / "package.json").write_text("{}\n")
         (decorum / "kernel" / "package-lock.json").write_text("{}\n")
         (decorum / "prompts").mkdir()
@@ -143,12 +157,12 @@ def make_tree(root: Path, *, faux: bool = False, kernel: bool = False) -> Path:
     if faux:
         shutil.copytree(SHARED / "contracts", evolver / "contracts",
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-        (own / "loop").mkdir()
         for f in ("evaluate.sh", "collect.py"):
             shutil.copy2(EVOLVER / f, own / f)
-        for f in ("__init__.py", "hashes.py", "dataset_file.py", "paths.py", "behaviour.py"):
-            shutil.copy2(EVOLVER / "loop" / f, own / "loop" / f)
-        # the lead-mode fixture replay of the faux backend (collect.py LEAD_FIXTURE)
+        # the loop package (collect.py imports its hashes and, for a lead trial's behaviour activations, the fake
+        # backend's) and the lead-mode fixture replay of the faux backend (collect.py LEAD_FIXTURE)
+        shutil.copytree(EVOLVER / "loop", own / "loop",
+                        ignore=shutil.ignore_patterns("tests", "__pycache__", "*.pyc"))
         shutil.copytree(LOOP_FIXTURES / "trial-lead", own / "loop" / "tests" / "fixtures" / "trial-lead")
     else:
         (evolver / "contracts").mkdir()

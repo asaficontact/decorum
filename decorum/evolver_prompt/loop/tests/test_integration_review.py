@@ -126,12 +126,12 @@ def test_promote_refuses_a_parent_whose_hash_differs(tmp_path, monkeypatch, caps
     env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 1}))
     assert env.evolve("run") == evolve.OK and env.decision("c001")["outcome"] == "flagged"
     git(env.tree, "checkout", "-q", "-b", "evolver/main")
-    rulebook = env.tree / "decorum/versions/v000-base/rulebook.yaml"
+    rulebook = env.tree / "decorum/evolver_prompt/versions/v001-lead-base/rulebook.yaml"  # the parent (c000)
     rulebook.write_text(rulebook.read_text() + "# changed\n")
     capsys.readouterr()
     assert env.evolve("promote", "c001") == evolve.ENV
     assert "parent_sha256" in capsys.readouterr().err
-    assert not (env.tree / "decorum/versions/v001-r1").exists()
+    assert not (env.tree / "decorum/evolver_prompt/versions/v001-r1").exists()
     assert env.meta("c001")["promotion"]["state"] == "none"
 
 
@@ -143,7 +143,7 @@ def test_attempt_warnings_reach_evolve_log(tmp_path, monkeypatch):
 
     def breach(self, out, job, trial, summary, attempt=1):
         write(self, out, job, trial, summary, attempt)
-        sessions = Path(trial["trial_dir"]) / "sessions" / "manager"
+        sessions = Path(trial["trial_dir"]) / "sessions" / "lead"
         if out.name == "canary-1" and sessions.is_dir():
             (sessions / "extra.jsonl").write_text("{}\n")
 

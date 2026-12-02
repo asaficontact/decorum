@@ -113,8 +113,8 @@ def test_q_e6_6_parity_of_fake_and_faux_on_the_kernel_s_scripted_trial(fake_run,
 
 def test_the_rewards_builder_maps_each_fake_trial_kind_and_refuses_what_has_no_faux_form():
     """`loop/fake/rewards.py`: a fake call's trials as rewards-file entries (cli.md 6.2), or NotEquivalent. The fake's
-    trials are lead trials: the rule-error knob is a failed trial (`{"reward": 0}`), and a behaviour activation has
-    no faux form."""
+    trials are lead trials: the rule-error knob is a failed trial (`{"reward": 0}`), and a behaviour activation is
+    written as it is (the faux collector applies it to the lead trial with the fake's semantics)."""
     from loop.fake.rewards import NotEquivalent, call_rewards
     from loop.fake.scenario import Scenario
 
@@ -128,9 +128,8 @@ def test_the_rewards_builder_maps_each_fake_trial_kind_and_refuses_what_has_no_f
     assert got == {sha: {a: [{"reward": 0}], b: ["infra_error_once"], c: ["infra_error"], d: [{"reward": 1}]}}
     assert call_rewards(scen, "v001-r1", sha, "/run/host/c001/eval/full-2", [d])[sha][d] == \
         [{"reward": 0}]  # rewards[n - 1] for the call `<stage>-<n>`
-    with pytest.raises(NotEquivalent, match="behaviour activation"):
-        call_rewards(Scenario({"label": "faux", "versions": {"*": {"activation": act}}}), "v001-r1", sha,
-                     "/run/host/c001/eval/full-1", [a])
+    assert call_rewards(Scenario({"label": "faux", "versions": {"*": {"activation": act}}}), "v001-r1", sha,
+                        "/run/host/c001/eval/full-1", [a]) == {sha: {a: [{"reward": 1, "activation": [act]}]}}
     for knobs in ({"crash_after_trials": 1}, {"zero_cost_on": [[a, 1]]}, {"outcomes": {"*": "-"}}):
         bad = Scenario({"label": "faux", "calls": {"full-1": knobs}})
         with pytest.raises(NotEquivalent):
