@@ -6,7 +6,7 @@ Evolver's team code (`decorum/evolver/`). Every path the clone reads or writes i
 - OWN (`decorum/evolver_prompt`): this code, `evaluate.sh`, `collect.py`, the git-ignored `runs/`, `splits/` and
   `results/`.
 - SHARED (`decorum/evolver`, phase 1's files, hash-locked or not copied): `kernel.lock`, `contracts/`, `check.sh`,
-  `new_version.sh`, `guides/`, `reference/`, `hook-requests/`.
+  `new_version.sh`, `hook-requests/`. The guides are the clone's own (`decorum/evolver_prompt/guides/`).
 
 Each helper takes an optional `tree` (a checkout root, e.g. a run's tree or a workspace's repo); without one it is
 the tree this module lies in. The `*_REL` constants are the same paths relative to a tree (git paths).
@@ -36,8 +36,8 @@ KERNEL_LOCK_REL = SHARED_REL / "kernel.lock"
 CONTRACTS_REL = SHARED_REL / "contracts"
 CHECK_SH_REL = SHARED_REL / "check.sh"
 NEW_VERSION_SH_REL = SHARED_REL / "new_version.sh"
-GUIDES_REL = SHARED_REL / "guides"
-REFERENCE_REL = SHARED_REL / "reference"
+GUIDES_REL = OWN_REL / "guides"  # the prompt surface's own guides (the rules Evolver's guides are not exported)
+REFERENCE_REL = GUIDES_REL  # no separate reference pages: the guides point at the kernel and prompt sources
 HOOK_REQUESTS_REL = SHARED_REL / "hook-requests"
 
 # The name parts of a run folder's parents: <tree>/decorum/evolver_prompt/runs/<id>.

@@ -4,8 +4,26 @@ A clone of the rules Evolver's team code (`decorum/evolver/`), made so that a se
 agent's system prompt (`playbook/lead.md`) instead of the rulebook and rule files. The plan is
 `docs/PRDs/evolver-prompt/PLAN.md` (section 4).
 
-Status: step 4.1, the clone and its path routing. The code still behaves exactly like the rules Evolver (rules
-surface, forum mode); later steps change only the surface. Nothing here changes the rules Evolver.
+Status: step 4.2, the surface changes, in progress. Done here: the base version, the evidence (digest) for lead-mode
+trials, the guides, the proposer prompt and the workspace of the prompt surface. Nothing here changes the rules
+Evolver.
+
+## The prompt surface
+
+- **What evolves**: only `playbook/lead.md` of a version folder (and its `manifest.json`: one change
+  `{component: "prompt", key: "playbook/lead.md"}`). Trials run in kernel `--mode lead`: one lead agent with the full
+  coding tools that delegates to subagents with `spawn_subagent` (fresh or fork) and `message_subagent`.
+- **Base version**: `versions/v001-lead-base/` = `decorum/versions/v000-base` unchanged plus `playbook/lead.md`
+  (`docs/PRDs/evolver-prompt/lead.base.md`). Kept outside `decorum/versions/` so the rules gate never sees it. The
+  run's root comes from `eval.base_version` (default this folder's `v001-lead-base`; `workspace.base_version_dir`).
+- **Evidence** (`loop/digest.py`): an attempt copies `summary.json` and one session per agent
+  (`sessions/<agent>/<agent>.jsonl`, `lead` and `sub-N`); `trial.md` shows signals, the delegation table, the lead's
+  timeline, each subagent's tasks, commands and edits, and the final change; the failure digest, candidates table,
+  `task_classes.json` and the activity table show behaviour counts (`loop/behaviour.py`).
+- **Check plan**: `expected` is a behaviour signature (`metric` `spawns` or `commands`; PLAN 4.3).
+- **Proposer**: `loop/proposer_prompt.md` (limits `limits.prompt_bytes`, `limits.changed_lines`); its workspace
+  exports the kernel, the prompt frames, the contracts, this clone's `guides/`, `render_session.py` and
+  `behaviour.py`; no `check.sh`, no rule reference pages.
 
 ## What is here
 
@@ -14,12 +32,13 @@ surface, forum mode); later steps change only the surface. Nothing here changes 
 - `loop/`: the loop package (with `tests/`, `fake/`, `configs/`, `container/`). `loop/paths.py` builds every path:
   `paths.OWN` is this folder, `paths.SHARED` is `decorum/evolver`.
 - `runs/`, `splits/`, `results/`: git-ignored, this clone's own (never the rules Evolver's).
+- `versions/v001-lead-base/`: the base version of the prompt surface; `guides/`: the proposer's guides.
 
 ## What it shares with `decorum/evolver` (for now)
 
 Phase 1's files are not copied; the clone reads them from `decorum/evolver/`:
-`kernel.lock`, `contracts/`, `check.sh`, `new_version.sh`, `guides/` and `reference/` (exported into the proposer's
-workspace), and `hook-requests/`.
+`kernel.lock`, `contracts/`, `check.sh`, `new_version.sh` and `hook-requests/`. The guides are this clone's own
+(`guides/`, `paths.GUIDES_REL`).
 
 ## Separate defaults
 

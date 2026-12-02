@@ -41,19 +41,24 @@ from loop import hashes, paths
 
 LOOP = Path(__file__).resolve().parent
 
-# EA-47 step 1: taken from the lock commit. Step 2: taken from state.guides_commit (EA-43).
+# EA-47 step 1: taken from the lock commit. Step 2: taken from state.guides_commit (EA-43). The prompt surface
+# (docs/PRDs/evolver-prompt/PLAN.md 4.2) exports no rules-only material: no check.sh (the proposer runs no gate; stage 0
+# checks the prompt and runs a free faux lead smoke on the host), no rule reference pages, no rules guides. The kernel
+# and the prompt frames stay readable (lead mode is in modes/lead.ts, tools/lead.ts, prompts/lead.md.j2), the
+# contracts too, and new_version.sh makes the child.
 LOCKED_EXPORTS = (
     "decorum/kernel",
     "decorum/prompts",
     str(paths.CONTRACTS_REL),  # phase 1's files, shared with the rules Evolver (paths.SHARED)
-    str(paths.CHECK_SH_REL),
     str(paths.NEW_VERSION_SH_REL),
 )
-GUIDE_EXPORTS = (str(paths.GUIDES_REL), str(paths.REFERENCE_REL))  # shared with the rules Evolver for now
+GUIDE_EXPORTS = (str(paths.GUIDES_REL),)  # the clone's own guides (decorum/evolver_prompt/guides/)
 KERNEL_LOCK = str(paths.KERNEL_LOCK_REL)
 KERNEL_PACKAGES = "decorum/kernel/node_modules"  # never part of a candidate; a container mount point (EA-48)
-VERSIONS = "decorum/versions"
-BASE_VERSION = "v000-base"
+VERSIONS = "decorum/versions"  # the workspace's versions folder (parent, child and the run's base)
+BASE_VERSION = "v001-lead-base"  # the root of a prompt Evolver run (PLAN 4.4), unless the configuration names another
+BASE_VERSION_REL = paths.OWN_REL / "versions" / BASE_VERSION  # kept outside decorum/versions/ (PLAN 4.4)
+EDITABLE = ("playbook/lead.md", "manifest.json")  # the only files of the child a session may change (stage 0)
 
 VERSION_NAME = re.compile(r"v[0-9]{3}-[a-z0-9-]+")  # contracts/layouts.md section 1.2
 CANDIDATE_ID = re.compile(r"c[0-9]{3}")
@@ -120,6 +125,7 @@ class Sources:
     root: Path  # workspace.root, expanded
     run_id: str
     render_session: Path = LOOP / "render_session.py"
+    behaviour: Path = LOOP / "behaviour.py"  # copied beside render_session.py: the behaviour counts (standard library)
     owner: str = ""  # `owner_key` of the run folder: tells apart runs of one name in two checkouts (02 section 9.2)
 
     @classmethod
@@ -220,23 +226,45 @@ def workspace_path(src: Sources, cid: str) -> Path:
     return src.root.resolve() / src.run_id / cid
 
 
+def base_version_dir(cfg: dict | None = None, tree: Path | None = None) -> Path:
+    """The run's root version folder: `eval.base_version` of the configuration (a path, absolute or relative to the
+    tree), by default `decorum/evolver_prompt/versions/v001-lead-base` (PLAN 4.4). `evolve.py init` makes `c000` of
+    it; `create` copies `candidates/c000/version/` under its manifest name."""
+    tree = Path(tree) if tree is not None else paths.TREE
+    named = ((cfg or {}).get("eval") or {}).get("base_version")
+    if not named:
+        return tree / BASE_VERSION_REL
+    return Path(named).expanduser() if Path(named).expanduser().is_absolute() else tree / named
+
+
+def _manifest_name(version_dir: Path) -> str | None:
+    try:
+        name = json.loads((Path(version_dir) / "manifest.json").read_text(encoding="utf-8")).get("name")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return name if isinstance(name, str) and VERSION_NAME.fullmatch(name) else None
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # create / remove (EA-47)
 
 
 def create(src: Sources, cid: str, *, parent_name: str, parent_dir: Path, base_dir: Path, child_name: str,
            history: Path, finished: Sequence[Path], task_text: str, link_evidence: bool,
-           new_version: NewVersion) -> Workspace:
+           new_version: NewVersion, base_name: str | None = None) -> Workspace:
     """Assemble the workspace of candidate `cid` (EA-47 steps 1 to 7) and return it.
 
-    `parent_dir` is `candidates/<parent>/version/`, `base_dir` is `candidates/c000/version/` (copied only when the
-    parent is not `v000-base`), `finished` the archive folders of the candidates whose status is not `in_progress`
+    `parent_dir` is `candidates/<parent>/version/`, `base_dir` is `candidates/c000/version/`, the run's root version
+    (`v001-lead-base` by default), copied as `base_name` (by default the name in its manifest) only when the parent is
+    not that version; `finished` the archive folders of the candidates whose status is not `in_progress`
     (EP-9), `history` the run's `history.md` (copied when it exists). `link_evidence` allows hard links for the
     evidence copies; the loop passes it only when the session runs in a container that mounts `evidence/` read-only
     (EA-47 step 6), and then the linked files keep their modes (they are the archive's inodes).
     On any failure the partial workspace is removed and the error re-raised.
     """
-    for pattern, value, what in ((VERSION_NAME, parent_name, "parent"), (VERSION_NAME, child_name, "child")):
+    base_name = base_name or _manifest_name(base_dir) or BASE_VERSION
+    for pattern, value, what in ((VERSION_NAME, parent_name, "parent"), (VERSION_NAME, child_name, "child"),
+                                 (VERSION_NAME, base_name, "base")):
         _check_name(pattern, value, f"{what} version name")
     if parent_name == child_name:
         raise WorkspaceError(f"the child cannot be named like its parent: {child_name}")
@@ -250,17 +278,17 @@ def create(src: Sources, cid: str, *, parent_name: str, parent_dir: Path, base_d
     repo = path / "repo"
     try:
         repo.mkdir(parents=True)
-        # 1. The lock commit's kernel, prompts and hash-locked evolver files; kernel.lock from the main checkout.
+        # 1. The lock commit's kernel, prompts, contracts and new_version.sh; kernel.lock from the main checkout.
         _export(main, src.lock_commit, LOCKED_EXPORTS, repo)
         _copy_kernel_lock(main, src.lock_commit, repo)
-        # 2. Guides and references at state.guides_commit (EA-43).
+        # 2. The clone's guides at state.guides_commit (EA-43).
         _export(main, src.guides_commit, GUIDE_EXPORTS, repo)
-        # 3. The parent, and v000-base when it is not the parent; nothing else under decorum/versions/.
+        # 3. The parent, and the run's base when it is not the parent; nothing else under decorum/versions/.
         versions = repo / VERSIONS
-        versions.mkdir()
+        versions.mkdir(parents=True)
         _copy_tree(parent_dir, versions / parent_name)
-        if parent_name != BASE_VERSION:
-            _copy_tree(base_dir, versions / BASE_VERSION)
+        if parent_name != base_name:
+            _copy_tree(base_dir, versions / base_name)
         parent_sha256 = hashes.hash_version(versions / parent_name)
         # 4. The child, made by the exported new_version.sh (02 section 6.1; `backend.ScriptCommands.new_version`).
         new_version(parent_name, child_name, versions, repo)
@@ -277,12 +305,15 @@ def create(src: Sources, cid: str, *, parent_name: str, parent_dir: Path, base_d
         # 6. The evidence, then a check that no copied file names a host path (EP-43, EA-32 j).
         copy_evidence(ws, history, finished, link=link_evidence)
         _refuse_host_paths(ws.evidence, (main, src.root.resolve(), Path.home().resolve()))
-        # 7. Empty out/, tmp/, home/ (with the CLI's empty configuration folder); TASK.md, render_session.py;
-        #    read-only modes outside the four writable folders (linked evidence files keep the archive's modes).
+        # 7. Empty out/, tmp/, home/ (with the CLI's empty configuration folder); TASK.md, render_session.py and
+        #    behaviour.py; read-only modes outside the four writable folders (linked evidence files keep the
+        #    archive's modes). The child stays writable as a whole: that only `EDITABLE` changed is stage 0's check
+        #    (a fake proposer may write elsewhere on purpose, to be rejected there).
         for d in (ws.out, ws.tmp, *(ws.home / name for name in CLI_CONFIG_DIRS)):
             d.mkdir(parents=True)
         (path / "TASK.md").write_text(task_text, encoding="utf-8")
         shutil.copyfile(src.render_session, path / "render_session.py")
+        shutil.copyfile(src.behaviour, path / "behaviour.py")
         _make_read_only(path, keep=ws.writable, linked=ws.evidence if link_evidence else None)
         _make_read_only(baseline_dir, keep=(), linked=None)
     except BaseException:
@@ -607,12 +638,10 @@ def file_hook_requests(collected: Path, main_checkout: Path, date: str) -> list[
     return filed
 
 
-def workspace_gate_argv(ws: Workspace) -> list[str]:
-    """The proposer's own gate run (02 section 6.2, EA-54; contracts/cli.md section 3.4), from the workspace root.
-    Its environment is the session's (`proposer.build_env`): `TMPDIR` is the workspace's `tmp/`, `DECORUM_NODE_MODULES`
-    the main checkout's packages. The host runs the same command with `backend.ScriptCommands.check(...,
-    workspace=True)`; the run that decides is the host's full gate on its own copy (G0.6)."""
-    return [f"repo/{paths.CHECK_SH_REL}", f"repo/{VERSIONS}/{ws.child}", "--out", "out/check", "--workspace"]
+def editable_paths(ws: Workspace) -> tuple[str, ...]:
+    """The repository paths (relative to `repo/`) a session may change: the child's `EDITABLE` files. The prompt
+    surface has no proposer-side gate (no check.sh in the workspace); stage 0 checks the change on the host."""
+    return tuple(f"{VERSIONS}/{ws.child}/{name}" for name in EDITABLE)
 
 
 # ---------------------------------------------------------------------------------------------------------------

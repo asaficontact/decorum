@@ -1,8 +1,11 @@
 """E4 workspace tests: Q-E4-1 (layout, EA-7, EA-31, EA-43, EA-47, EA-54) and Q-E4-3 (diff guard, EA-32 d e, EA-44)
-(07-test-plan.md section 3, E4). Free: no network, no key, no Docker."""
+(07-test-plan.md section 3, E4), for the prompt surface (docs/PRDs/evolver-prompt/PLAN.md 4.2): the clone's own
+guides, no check.sh or rule reference pages, behaviour.py beside render_session.py, the run's base by its manifest
+name. Free: no network, no key, no Docker."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import stat
@@ -18,12 +21,34 @@ from loop import hashes, proposer, workspace
 
 ABSENT = {"loop", "evaluate.sh", "collect.py", "lock_kernel.sh", "generate.sh", "hook-requests",
           "splits", "runs", "results", "base_forum", "host", "finalists", "config.yaml", "state.json",
-          "spend.json", "task_classes.json", ".env", *support.FORBIDDEN_NAMES, "v001-r0", "v002-r0"}
+          "spend.json", "task_classes.json", ".env", *support.FORBIDDEN_NAMES, "v001-r0", "v002-r0",
+          "check.sh", "reference", "hooks.md"}
+PROMPT_GUIDES = "decorum/evolver_prompt/guides"
+
+
+def prompt_source(tmp: Path) -> support.Source:
+    """`support.make_source` plus the clone's guides (`paths.GUIDES_REL`): a commit holding them is the guides
+    commit, and a later commit changes them again (a guide fixed after init must not reach a workspace, EA-43)."""
+    src = support.make_source(tmp)
+
+    def commit(message: str) -> str:
+        support.git(src.path, "add", PROMPT_GUIDES)
+        support.git(src.path, "commit", "-q", "-m", message)
+        return support.git(src.path, "rev-parse", "HEAD")
+
+    guides = src.path / PROMPT_GUIDES
+    guides.mkdir(parents=True, exist_ok=True)
+    (guides / "README.md").write_text("prompt guides at the guides commit\n")
+    (guides / "01-how-a-lead-trial-runs.md").write_text("how a lead trial runs\n")
+    at_guides = commit("prompt guides")
+    (guides / "README.md").write_text("a prompt guide fixed after init\n")
+    commit("prompt guides after init")
+    return dataclasses.replace(src, guides_commit=at_guides, history=[*src.history, at_guides])
 
 
 @pytest.fixture(scope="module")
 def source(tmp_path_factory) -> support.Source:
-    return support.make_source(tmp_path_factory.mktemp("source"))
+    return prompt_source(tmp_path_factory.mktemp("source"))
 
 
 @pytest.fixture
@@ -69,14 +94,16 @@ def test_q_e4_1_exported_copy_with_one_commit_and_no_project_history(built, sour
 
 def test_q_e4_1_layout_versions_and_evolver_entries(built, source):
     ws, _ = built
-    assert {p.name for p in ws.path.iterdir()} == {"TASK.md", "render_session.py", "repo", "evidence", "out", "tmp",
-                                                    "home"}
+    assert {p.name for p in ws.path.iterdir()} == {"TASK.md", "render_session.py", "behaviour.py", "repo", "evidence",
+                                                    "out", "tmp", "home"}
+    assert (ws.path / "behaviour.py").read_bytes() == (workspace.LOOP / "behaviour.py").read_bytes()
+    # the run's base is c000's version, copied under its manifest name (here the contract fixture's v000-base)
     assert sorted(p.name for p in ws.versions.iterdir()) == ["v000-base", support.CHILD, support.PARENT]
     assert json.loads((ws.child_dir / "manifest.json").read_text())["parent"] == support.PARENT
     evolver = ws.repo / "decorum" / "evolver"
-    assert sorted(p.name for p in evolver.iterdir()) == ["check.sh", "contracts", "guides", "kernel.lock",
-                                                         "new_version.sh", "reference"]
-    assert (evolver / "guides" / "README.md").is_file()
+    assert sorted(p.name for p in evolver.iterdir()) == ["contracts", "kernel.lock", "new_version.sh"]
+    assert sorted(p.name for p in (ws.repo / "decorum" / "evolver_prompt").iterdir()) == ["guides"]
+    assert (ws.repo / PROMPT_GUIDES / "README.md").is_file()
     assert not os.access(evolver / "kernel.lock", os.W_OK)
     for folder in ("decorum/kernel", "decorum/prompts"):  # whole and readable, as at the lock commit
         tracked = support.git(source.path, "ls-tree", "-r", "--name-only", source.lock_commit, folder).split("\n")
@@ -89,9 +116,10 @@ def test_q_e4_1_layout_versions_and_evolver_entries(built, source):
 
 def test_q_e4_1_guides_are_taken_at_the_guides_commit(built, source):
     ws, _ = built
-    readme = (ws.repo / "decorum/evolver/guides/README.md").read_text()
-    assert readme == support.git(source.path, "show", f"{source.guides_commit}:decorum/evolver/guides/README.md") + "\n"
-    assert "lock commit" not in readme and "after init" not in readme
+    readme = (ws.repo / PROMPT_GUIDES / "README.md").read_text()
+    assert readme == support.git(source.path, "show", f"{source.guides_commit}:{PROMPT_GUIDES}/README.md") + "\n"
+    assert readme == "prompt guides at the guides commit\n" and "after init" not in readme
+    assert not (ws.repo / "decorum/evolver/guides").exists() and not (ws.repo / "decorum/evolver/reference").exists()
 
 
 def test_q_e4_1_nothing_forbidden_anywhere(built):
@@ -136,25 +164,42 @@ def test_q_e4_1_evidence_and_repo_outside_the_child_are_not_writable(built):
         (d / "probe").write_text("writable")
 
 
-def test_q_e4_1_workspace_gate_writes_only_to_out_check_and_tmp(built, tmp_path, monkeypatch):
+def test_q_e4_1_the_editable_files_are_lead_md_and_the_manifest(built):
+    """The prompt surface: the child's editable files are playbook/lead.md and manifest.json; the proposer has no
+    gate to run (no check.sh in the workspace)."""
     ws, _ = built
-    monkeypatch.setenv("DECORUM_PROPOSER_API_KEY", "sk-proposer-test")
-    env = proposer.build_env(support.config(), ws, _launch(tmp_path))
-    argv = workspace.workspace_gate_argv(ws)
-    assert argv == ["repo/decorum/evolver/check.sh", f"repo/decorum/versions/{support.CHILD}", "--out", "out/check",
-                    "--workspace"]
+    assert workspace.EDITABLE == ("playbook/lead.md", "manifest.json")
+    assert workspace.editable_paths(ws) == (f"decorum/versions/{support.CHILD}/playbook/lead.md",
+                                            f"decorum/versions/{support.CHILD}/manifest.json")
+    assert not list(ws.path.rglob("check.sh")) and not hasattr(workspace, "workspace_gate_argv")
+    (ws.child_dir / "playbook" / "lead.md").write_text("# Lead\nRerun the tests before you finish.\n")
+    assert workspace.changed_paths(ws) == [f"decorum/versions/{support.CHILD}/playbook/lead.md"]
 
-    def state() -> dict:
-        return {str(p): (os.lstat(p).st_mtime_ns, os.lstat(p).st_size) for p in _all_entries(ws.path)
-                if not str(p).startswith((str(ws.out), str(ws.tmp)))}
 
-    before = state()
-    subprocess.run(argv, cwd=ws.path, env=env, check=True, capture_output=True)
-    assert state() == before
-    records = json.loads((ws.out / "check" / "check-result.json").read_text())
-    assert {"step": "outside_change", "status": "skip", "code": "workspace"}.items() <= next(
-        r for r in records if r["step"] == "outside_change").items()
-    assert [p.name for p in ws.tmp.iterdir()] and all(p.name.startswith("check-standin-") for p in ws.tmp.iterdir())
+def test_q_e4_1_the_base_version_comes_from_the_configuration(tmp_path):
+    """The root of a run: `eval.base_version` (relative to the tree, or absolute), by default the clone's
+    v001-lead-base, which exists, names v000-base as its parent and holds playbook/lead.md."""
+    default = workspace.base_version_dir()
+    assert default == workspace.paths.TREE / "decorum/evolver_prompt/versions/v001-lead-base"
+    manifest = json.loads((default / "manifest.json").read_text())
+    assert (manifest["name"], manifest["parent"]) == ("v001-lead-base", "v000-base")
+    assert manifest["changes"] == [{**manifest["changes"][0], "component": "prompt", "key": "playbook/lead.md"}]
+    assert (default / "playbook" / "lead.md").is_file()
+    assert hashes.hash_version(workspace.paths.TREE / "decorum/versions/v000-base") == manifest["parent_sha256"]
+    assert workspace.base_version_dir({"eval": {"base_version": "x/v002-other"}}, tmp_path) == tmp_path / "x/v002-other"
+    assert workspace.base_version_dir({"eval": {"base_version": str(tmp_path / "abs")}}) == tmp_path / "abs"
+    assert workspace.base_version_dir({"eval": {}}, tmp_path) == tmp_path / workspace.BASE_VERSION_REL
+
+
+def test_q_e4_1_the_base_is_copied_under_its_manifest_name(tmp_path, source):
+    """A run whose c000 is v001-lead-base: a child of a later parent sees the base beside it under that name."""
+    run = support.make_run(tmp_path)
+    base = run.finished[0] / "version"
+    manifest = json.loads((base / "manifest.json").read_text())
+    (base / "manifest.json").write_text(json.dumps({**manifest, "name": "v001-lead-base"}))
+    ws, _, _ = support.build(tmp_path, source=source, run=run)
+    assert sorted(p.name for p in ws.versions.iterdir()) == sorted([support.CHILD, "v001-lead-base", support.PARENT])
+    workspace.remove(ws)
 
 
 def test_q_e4_1_workspace_lies_outside_the_repository(tmp_path, source):
@@ -204,15 +249,17 @@ def test_q_e4_1_names_that_could_leave_the_workspace_are_refused(tmp_path, sourc
 def test_q_e4_3_a_change_inside_the_child_is_clean(built, tmp_path):
     ws, _ = built
     before = workspace.evidence_digest(ws)
-    (ws.child_dir / "rules" / "task.verify.ts").write_text("export default {};\n")
-    (ws.child_dir / "rules" / "new.rule.ts").write_text("export default {};\n")
-    assert workspace.changed_paths(ws) == [f"decorum/versions/{support.CHILD}/rules/new.rule.ts",
-                                           f"decorum/versions/{support.CHILD}/rules/task.verify.ts"]
-    assert workspace.diff_guard(ws, before) == []
+    (ws.child_dir / "playbook" / "lead.md").write_text("# Lead\nBefore you finish, rerun the tests.\n")
+    manifest = json.loads((ws.child_dir / "manifest.json").read_text())
+    (ws.child_dir / "manifest.json").write_text(json.dumps({**manifest, "summary": "s"}))
+    assert workspace.changed_paths(ws) == [f"decorum/versions/{support.CHILD}/manifest.json",
+                                           f"decorum/versions/{support.CHILD}/playbook/lead.md"]
+    assert workspace.diff_guard(ws, before) == []  # a change elsewhere in the child is stage 0's to reject
     h = workspace.snapshot(ws, tmp_path / "snap")
     assert h == hashes.hash_version(tmp_path / "snap") != ws.parent_sha256
+    assert (tmp_path / "snap" / "playbook" / "lead.md").read_text().startswith("# Lead")
     diff = workspace.workspace_diff(ws)
-    assert "new.rule.ts" in diff and "task.verify.ts" in diff
+    assert "+Before you finish, rerun the tests." in diff
     assert support.git(ws.repo, "status", "--porcelain")  # the workspace index itself was not touched
 
 
