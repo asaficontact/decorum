@@ -6,7 +6,8 @@ Commands, each with `--run <id>` (an id under `decorum/evolver/runs/`, or the pa
     init --run <id> [--config f]     create the run, freeze its configuration, seed c000 (EA-4, EA-9, EA-33)
     noise --run <id>                 the noise run: noise.passes separate one-pass calls (EA-49), then
                                      task_classes.json and the health checks (05 XP-13)
-    run --run <id> [--rounds n]      the rounds; always resumes (EA-14)
+    run --run <id> [--rounds n]      the rounds; always resumes (EA-14); `--retest <cNNN>` (explore runs): the first
+                                     round re-tests a void candidate's proposal, without a proposer session
     status --run <id>                EA-38
     raise-cap --run <id> --usd X --reason "..."     EA-50
     release-hold --run <id> --reason "..."          EA-46
@@ -51,7 +52,7 @@ import os
 import re
 import shutil
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -205,9 +206,12 @@ class ClaudeCodeProposer:
 
     def __init__(self, cfg: dict):
         self.cfg = cfg
+        self.docker_error: str | None = None  # Docker's last error when the last probe found no usable Docker
 
     def measure_isolation(self, run_id: str) -> str:
-        return proposer_lib.probe_isolation(self.cfg, run_id)
+        level = proposer_lib.probe_isolation(self.cfg, run_id)
+        self.docker_error = proposer_lib.last_probe_problem() if level == "host_user" else None
+        return level
 
     def link_evidence(self, level: str) -> bool:
         return level != "host_user"
@@ -441,7 +445,8 @@ def isolation(ctx: Ctx, cid: str | None) -> str:
     written acceptance covers it (`proposer.isolation_accepted` and the line `isolation_level_accepted: <level>` in
     `preregistration.md`). Rounds on `fake` and `faux` labels are never refused."""
     level = ctx.proposer.measure_isolation(f"{ctx.run_dir.name}-{workspace.owner_key(ctx.run_dir)}")
-    reason = proposer_lib.isolation_refusal(level, ctx.config, ctx.backend.label, _preregistration(ctx.tree))
+    reason = proposer_lib.isolation_refusal(level, ctx.config, ctx.backend.label, _preregistration(ctx.tree),
+                                            getattr(ctx.proposer, "docker_error", None))
     if reason:
         ctx.log.event("isolation_refused", level="error", candidate=cid, isolation_level=level, reason=reason)
         raise Exit(ENV, f"refused before any paid call: {reason} (EA-48)")
@@ -1056,6 +1061,8 @@ def _st_propose(ctx: Ctx, cid: str) -> str:
     the session left no log and simply re-enters `propose`. Before the session: the checks of a paid state, which
     measure the isolation level and refuse it when EA-48 says so (exit 2), the workspace (EA-47) with `TASK.md`
     and the evidence digest. After it: the diff guard, then the writes of EA-45."""
+    if ctx.archive.get(cid).get("retest_of"):
+        return _retest_propose(ctx, cid)
     log = _proposer_dir(ctx, cid) / "session-1.jsonl"
     if (_proposer_dir(ctx, cid) / "result-1.json").exists():
         return "stage0"
@@ -1086,6 +1093,77 @@ def _st_propose(ctx: Ctx, cid: str) -> str:
     if result["launch_failed"]:
         return _end(ctx, cid, ("proposer_failed", "propose"))
     return _after_session(ctx, cid, 1, ws, result)
+
+
+def _retest_propose(ctx: Ctx, cid: str) -> str:
+    """`propose` of a re-test round (explore runs, `run --retest <cNNN>`): no session and no proposer cost. The
+    void candidate's proposal is copied in as if a session had just written it, in the order of EA-45 with
+    `result-1.json` last (the marker, so a kill before it does the copy again): its version folder renamed to this
+    candidate's version name (`manifest.json` `name`, the one entry `new_version.sh` names), `proposal.md` and
+    `check_plan.json`, and the diff guard's record of its last turn with the paths renamed into this child's folder
+    (`diff-guard-1.json`, which stage 0 reads for G0.2 and G0.4). `host/<id>/proposer/retest.json` says where it all
+    came from. The source candidate's files are only read."""
+    meta = ctx.archive.get(cid)
+    src = meta["retest_of"]
+    pdir, spdir = _proposer_dir(ctx, cid), _proposer_dir(ctx, src)
+    if (pdir / "result-1.json").exists():
+        return "stage0"
+    source = ctx.archive.get(src)
+    turn = 2 if (spdir / "result-2.json").exists() else 1
+    src_dir = ctx.archive.version_dir(src)
+    if hashes.hash_version(src_dir) != source["version_sha256"]:
+        raise Exit(ENV, f"{cid}: the archived version of {src} changed after it was recorded (EA-13); nothing to "
+                        "re-test")
+    folder = ctx.archive.candidates_dir / cid
+    partial, dest = folder / "version.partial", ctx.archive.version_dir(cid)
+    for leftover in (partial, dest):  # a copy a kill cut short is made again
+        workspace.remove_path(leftover)
+    shutil.copytree(src_dir, partial, copy_function=shutil.copyfile)
+    manifest = read_json(partial / "manifest.json")
+    manifest["name"] = meta["version_name"]
+    write_text_atomic(partial / "manifest.json", json.dumps(manifest, indent=2) + "\n")
+    partial.replace(dest)
+    version_sha256 = hashes.hash_version(dest)
+    ctx.archive.update(cid, version_sha256=version_sha256)
+    copied = []
+    for name in workspace.OUTPUTS:
+        if (ctx.archive.candidates_dir / src / name).is_file():
+            shutil.copyfile(ctx.archive.candidates_dir / src / name, folder / name)
+            copied.append(name)
+        else:
+            (folder / name).unlink(missing_ok=True)
+    old, new = f"{workspace.VERSIONS}/{source['version_name']}/", f"{workspace.VERSIONS}/{meta['version_name']}/"
+
+    def renamed(path: str | None) -> str | None:
+        if not isinstance(path, str):
+            return path
+        head = "repo/" if path.startswith("repo/") else ""
+        rest = path[len(head):]
+        return head + new + rest[len(old):] if rest.startswith(old) else path
+
+    guard = read_json(spdir / f"diff-guard-{turn}.json")
+    pdir.mkdir(parents=True, exist_ok=True)
+    write_json_atomic(pdir / "diff-guard-1.json", {
+        "changed_paths": None if guard["changed_paths"] is None else [renamed(p) for p in guard["changed_paths"]],
+        "findings": [{**f, "file": renamed(f.get("file"))} for f in guard["findings"]]})
+    session = read_json(spdir / f"result-{turn}.json")
+    write_json_atomic(pdir / "retest.json", {
+        "retest_of": src, "source_outcome": ctx.archive.decision(src)["outcome"],
+        "source_version_name": source["version_name"], "source_version_sha256": source["version_sha256"],
+        "source_turn": turn, "version_name": meta["version_name"], "version_sha256": version_sha256,
+        "copied": ["version", *copied, f"diff-guard-{turn}.json"]})
+    ctx.archive.update(cid, isolation_level=source["isolation_level"], proposer={
+        "model": session.get("model"), "session_id": None, "timed_out": False, "repaired": False, "duration_sec": 0,
+        "baseline_commit": None, "retest_of": src})
+    ctx.backend.fault_point("retest:before_marker")
+    now = utc_now()
+    write_json_atomic(pdir / "result-1.json", {  # the marker
+        "schema_version": 1, "session_id": None, "model": session.get("model"), "started_at": now, "ended_at": now,
+        "duration_sec": 0, "exit_code": None, "timed_out": False, "launch_failed": False,
+        "isolation_level": source["isolation_level"], "cost_usd": 0.0, "cost_source": "retest", "retest_of": src,
+        "log": None})
+    ctx.log.event("retest_copied", candidate=cid, state="propose", retest_of=src, version_sha256=version_sha256)
+    return "stage0"
 
 
 def _st_stage0(ctx: Ctx, cid: str) -> str:
@@ -1123,7 +1201,7 @@ def _st_stage0(ctx: Ctx, cid: str) -> str:
     write_json_atomic(candidate / "stage0" / "check-result.json", records)
     if not findings:
         return "canary"
-    if result["repair"]:
+    if result["repair"] and not meta.get("retest_of"):  # a re-test has no session to repair: its findings reject
         return "repair"
     return _end(ctx, cid)
 
@@ -1430,27 +1508,100 @@ def _close_round(ctx: Ctx, cid: str) -> None:
         ctx.archive.update_state(flagged=flagged, current=None if st["current"] == cid else st["current"])
 
 
-def _new_round(ctx: Ctx, selection: dict) -> str:
+def _new_round(ctx: Ctx, selection: dict, **fields) -> str:
     """State `select` (EA-11): `state.json` first (`next_candidate`, `current`, `round`), then the folder and
-    `meta.json`, the marker."""
+    `meta.json`, the marker (with `fields`: `retest_of` for a re-test round)."""
     cid = ctx.archive.allocate()
     ctx.backend.fault_point("select:before_marker")
     parent = ctx.archive.get(selection["parent"])
     ctx.archive.create(_new_meta(cid, version_name=_version_name(ctx, cid), parent=parent["id"],
                                  parent_version_name=parent["version_name"], parent_sha256=parent["version_sha256"],
                                  round=ctx.state()["round"], selection=selection["selection"],
-                                 s_snapshot=selection["s_snapshot"]))
-    ctx.log.event("round", candidate=cid, state="select", parent=parent["id"])
+                                 s_snapshot=selection["s_snapshot"], **fields))
+    ctx.log.event("round", candidate=cid, state="select", parent=parent["id"], **fields)
     return cid
 
 
-def run_rounds(ctx: Ctx, limit: int | None) -> int:
+def retest_refusal(archive: Archive, source: str) -> str | None:
+    """Why `source` cannot be re-tested now (`run --retest`, explore runs only), or None. Only a round that was
+    voided (its outcome `void:...`, never judged) and that left a proposal (a finished proposer turn and its archived
+    version) can be measured again; a rejected or flagged change was judged and its decision stands. No round may be
+    in progress."""
+    if archive.config()["run"]["kind"] != "explore":
+        return "--retest is for explore runs only"
+    current = archive.state()["current"]
+    if current is not None:
+        return (f"a round is in progress ({current}): finish it first (evolve-continue.sh without --retest), then "
+                "re-test")
+    if not re.fullmatch(r"c\d{3}", source) or not (archive.candidates_dir / source / "meta.json").is_file():
+        return f"--retest {source}: no such candidate in this run"
+    if source == "c000":
+        return "--retest c000: c000 is the base version, not a round's proposal"
+    decision = archive.decision(source)
+    if decision is None:
+        return f"--retest {source}: {source} has no decision yet"
+    outcome = decision["outcome"]
+    if not outcome.startswith("void:"):
+        return (f"--retest {source}: {source} was {outcome}, a judged outcome that stands; only a voided round's "
+                "proposal (outcome void:...) can be re-tested")
+    pdir = archive.host_dir / source / "proposer"
+    turn = 2 if (pdir / "result-2.json").is_file() else 1
+    meta = archive.get(source)
+    if not (pdir / "result-1.json").is_file() or not meta["version_sha256"] or meta["parent"] is None \
+            or not (archive.version_dir(source) / "manifest.json").is_file():
+        return f"--retest {source}: {source} ({outcome}) left no proposal to re-test (its proposer turn never finished)"
+    if not (pdir / f"diff-guard-{turn}.json").is_file():
+        return f"--retest {source}: host/{source}/proposer/diff-guard-{turn}.json is missing"
+    return None
+
+
+def _new_retest_round(ctx: Ctx, source: str) -> str:
+    """The `select` of a re-test round: the parent is `source`'s parent, its S-snapshot taken now (CLS-5)."""
+    from loop import select as selection_lib
+    parent = ctx.archive.get(source)["parent"]
+    cid = _new_round(ctx, {"parent": parent,
+                           "selection": {"top": None, "stalled": [], "exhausted": [], "reason": "retest",
+                                         "retest_of": source},
+                           "s_snapshot": selection_lib.snapshot(decisions.version_classes(ctx.archive, parent))},
+                     retest_of=source)
+    ctx.log.say(f"r{ctx.state()['round']} {cid}: re-test of {source}'s proposal on parent {parent} (no proposer "
+                "session)")
+    return cid
+
+
+# A check run before each round's paid steps (explore runs: the credit check, `loop/explore.py`); None: none.
+_before_round: Callable[[Ctx], None] | None = None
+
+
+@contextmanager
+def before_each_round(check: Callable[[Ctx], None] | None) -> Iterator[None]:
+    """Run `check(ctx)` before each round's paid steps while the block runs (`run_rounds`): before a round left in
+    progress is resumed, and before the pending fresh passes and the SELECT of each new round. It raises `Exit` to
+    stop before anything is spent."""
+    global _before_round
+    old, _before_round = _before_round, check
+    try:
+        yield
+    finally:
+        _before_round = old
+
+
+def _round_check(ctx: Ctx) -> None:
+    if _before_round is not None:
+        _before_round(ctx)
+
+
+def run_rounds(ctx: Ctx, limit: int | None, retest: str | None = None) -> int:
     """The rounds (EA-2, EA-27): finish the candidate in progress, then start rounds until a stop, a hold or
-    `limit` rounds. A `budget` stop is cleared first when admission now passes (after `raise-cap`)."""
+    `limit` rounds. A `budget` stop is cleared first when admission now passes (after `raise-cap`). With `retest`
+    (explore runs, `retest_refusal`), the first round started re-tests that void candidate's proposal instead of
+    selecting a parent and running the proposer; it counts as one of `limit`."""
     st = ctx.state()
     if st["stop"] and st["stop"]["reason"] == "budget" and st["current"] is None and _round_admission(ctx):
         ctx.archive.update_state(stop=None)
         ctx.log.event("stop_cleared", reason="budget")
+    if st["current"]:
+        _round_check(ctx)
     started = 0
     while True:
         current = ctx.state()["current"]
@@ -1471,12 +1622,17 @@ def run_rounds(ctx: Ctx, limit: int | None) -> int:
             return OK
         reason = should_stop(ctx)
         if reason not in ("budget", "stop_file"):  # EA-51: pending fresh passes are retried before SELECT, and
+            _round_check(ctx)
             _retry_fresh_passes(ctx)  # before the run stops for any reason but the budget and the operator's STOP
             if ctx.state()["stop"] or ctx.state()["hold"]:
                 continue  # a retry stopped the run, or set a hold (EA-46): the top of the loop exits
         if reason:
             _stop(ctx, reason)
             return _stop_exit(reason)
+        if retest and started == 0:
+            _new_retest_round(ctx, retest)
+            started += 1
+            continue
         selection = ctx.decisions.select_parent(st["round"] + 1)
         if selection is None:
             _stop(ctx, "no_never_tasks")
@@ -1876,8 +2032,13 @@ def cmd_run(args: argparse.Namespace) -> int:
             return OK
         if refusal := order_gate.refusal(ctx.tree, ctx.config, "run"):
             raise Exit(ENV, refusal)
+        if args.retest:
+            if args.rounds is not None and args.rounds < 1:
+                raise Exit(ENV, "--retest starts a round: --rounds must be 1 or more")
+            if refusal := retest_refusal(ctx.archive, args.retest):
+                raise Exit(ENV, refusal)
         ctx.archive.update_state(phase="rounds")
-        return run_rounds(ctx, args.rounds)
+        return run_rounds(ctx, args.rounds, args.retest)
 
 
 def cmd_status(args: argparse.Namespace) -> int:
@@ -2027,7 +2188,10 @@ def _parser() -> argparse.ArgumentParser:
 
     command("init", cmd_init, "create a run").add_argument("--config", help="configuration (default loop/config.yaml)")
     command("noise", cmd_noise, "the noise run of the base version")
-    command("run", cmd_run, "the rounds").add_argument("--rounds", type=int, help="start at most n rounds")
+    run = command("run", cmd_run, "the rounds")
+    run.add_argument("--rounds", type=int, help="start at most n rounds")
+    run.add_argument("--retest", metavar="cNNN", help="explore runs: the first round re-tests this void candidate's "
+                                                      "proposal (no proposer session)")
     command("status", cmd_status, "show the run")
     raise_cap = command("raise-cap", cmd_raise_cap, "raise the run's hard cap")
     raise_cap.add_argument("--usd", type=float, required=True)

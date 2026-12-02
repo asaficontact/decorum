@@ -240,3 +240,17 @@ attempts = min(configured, base passes)). `loop/explore.py` builds the run from 
 summary or job folders; model and version checked) or runs it, runs rounds through evolve.py, and writes
 `report/summary.md` and `report/round-<n>.md`. Usage: `docs/PRDs/status/handover/explore-runs.md`. Tests: contracts
 26, evolver 1032, gate 170, 0 failed, 0 skipped; free smoke of both scripts (fake backend and proposer) ran 2 rounds.
+
+## 2026-12-01: explore runs: re-test, credit check, Docker wake-up
+
+Three changes to explore runs after round c004 of `explore-20261202-001030` was voided (`void:canary_infra`: the
+OpenAI account had no credits) and an earlier round was refused because Docker Desktop was asleep.
+`evolve-continue.sh --retest cNNN` (`evolve.py run --retest`, explore runs only) starts one round whose candidate
+reuses a void candidate's proposal (its version renamed, `proposal.md`, `check_plan.json`, its diff guard record; the
+same parent) with no proposer session and no proposer cost, then runs stage 0 (no repair turn), canary, full pass and
+the decision as usual; `meta.retest_of` and the reports name it; the source's decision is never touched and `audit`
+passes. A credit and key check (`loop/credits.py`: one tiny request per provider and key, OpenAI responses and Moonshot
+chat completions) runs before a real base pass and before every round; no credits or a refused key exit 2 before
+anything is spent, transient trouble is a warning; `--skip-credit-check` on both scripts. `proposer.probe_isolation`
+wakes a sleeping Docker (`docker info`, then polls every 5 s for up to 120 s) and the `host_user` refusal shows
+Docker's last error. Usage: `docs/PRDs/status/handover/explore-runs.md`.

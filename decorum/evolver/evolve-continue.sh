@@ -3,8 +3,11 @@
 # rounds and rebuild the reports (loop/explore.py continue; docs/PRDs/status/handover/explore-runs.md).
 #
 #   decorum/evolver/evolve-continue.sh --run <run folder> --rounds N [--budget-usd X] [--release-hold "<reason>"]
+#       [--retest cNNN] [--skip-credit-check]
 #
 # Paid like the run it continues. --budget-usd raises the run's cap (evolve.py raise-cap; never lowers it).
+# --retest cNNN: the first of the N rounds re-tests the proposal of a voided round (no proposer session).
+# Before each round a credit check makes one tiny request per (provider, key) (well under a cent).
 #
 # ENV_FILE names the file the trial and proposer keys are read from BY NAME (default: this tree's base_forum/.env,
 # else the main worktree's); this script never reads it. SWEPRO_DIR defaults to the main worktree's task clone when

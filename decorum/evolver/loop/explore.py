@@ -10,14 +10,20 @@ does is the Evolver's own code; this module only builds the run and drives `evol
               `replay.ReplayBackend` and `evolve.run_noise`) or `noise.passes` real base passes (`evolve.py noise`);
               then `--rounds` rounds exactly as `continue` runs them; last the reports.
     continue  `evolve.py raise-cap` when `--budget-usd` is above the cap, the base if it was cut short, then
-              `evolve.py run --rounds N` (which first finishes a round left mid-way), then the reports.
+              `evolve.py run --rounds N` (which first finishes a round left mid-way), then the reports. With
+              `--retest cNNN` the first of the N rounds re-tests a void candidate's proposal (`evolve.py run
+              --retest`): no proposer session, the rest of the round as usual.
+
+Before the paid steps, the credit check (`loop/credits.py`): one tiny request per (provider, key) of the run's trial
+models and proposer model, once before a base pass run for real and again before every round (`evolve.before_each_round`);
+no credits or a refused key stop the command with exit 2 before anything is spent. `--skip-credit-check` skips it.
 
 The run folder is `decorum/evolver/runs/explore-<UTC stamp>/` by default (a plain run id, so every `evolve.py`
 command, `status` included, works on it); the reports are rebuilt from the run folder each time:
 `<run>/report/round-<n>.md` (and `round-<n>.diff`) and `<run>/report/summary.md`.
 
     python decorum/evolver/loop/explore.py start --version v000-base --dataset <name|path> [options]
-    python decorum/evolver/loop/explore.py continue --run <dir> --rounds N [--budget-usd X]
+    python decorum/evolver/loop/explore.py continue --run <dir> --rounds N [--budget-usd X] [--retest cNNN]
 """
 
 if __package__ in (None, ""):  # run as a script: import as the `loop` package, not from loop/ itself
@@ -45,7 +51,7 @@ from pathlib import Path
 import yaml
 
 import collect
-from loop import dataset_file, evolve, hashes, replay
+from loop import credits, dataset_file, evolve, hashes, replay
 from loop import proposer as proposer_lib
 from loop import select as selection
 from loop.archive import Archive, ArchiveError, read_json, write_json_atomic, write_text_atomic
@@ -83,7 +89,10 @@ SELECTION_WHY = {
     "all_stalled": "every candidate within the stall window is stalled, so the top version again (SEL-5)",
     "top_exhausted": "the top version has no never-passed task left, so the best version that has one (SEL-4)",
     "no_never_tasks": "no version has a never-passed task left: the run stops (SEL-6)",
+    "retest": "a re-test (`evolve-continue.sh --retest`): the parent of the void candidate whose proposal is measured "
+              "again",
 }
+CREDIT_CHECK = credits.check  # (cfg, env_file) -> credits.Result; tests replace it
 
 
 class ExploreError(Exception):
@@ -495,9 +504,35 @@ def finish_base(run_dir: Path) -> int:
     return evolve.main(["noise", "--run", str(run_dir)])
 
 
-def run_rounds(run_dir: Path, rounds: int) -> int:
-    """`evolve.py run --rounds n`: the round left mid-way first, then n more."""
-    return evolve.main(["run", "--run", str(run_dir), "--rounds", str(rounds)])
+def env_file(tree: Path) -> Path:
+    """The file the keys are read from by name (as `evolve._trial_env_file`): `$ENV_FILE`, else `base_forum/.env`."""
+    return Path(os.environ.get("ENV_FILE") or Path(tree) / "base_forum" / ".env")
+
+
+def credit_gate(cfg: dict, tree: Path, when: str) -> None:
+    """The credit and key check (`loop/credits.py`, through `CREDIT_CHECK`): its lines and warnings printed; a
+    refusal is `evolve.Exit` 2, before anything is spent."""
+    result = CREDIT_CHECK(cfg, env_file(tree))
+    for line in result.lines:
+        print(f"credit check ({when}): {line}", flush=True)
+    for warning in result.warnings:
+        print(f"warning: credit check ({when}): {warning}", flush=True)
+    if result.refusals:
+        raise evolve.Exit(evolve.ENV, f"credit check ({when}) refused before anything was spent: "
+                          + " | ".join(result.refusals) + " (--skip-credit-check skips the check)")
+
+
+def _round_gate(ctx: evolve.Ctx) -> None:
+    st = ctx.state()
+    credit_gate(ctx.config, ctx.tree, f"round {st['round'] if st['current'] else st['round'] + 1}")
+
+
+def run_rounds(run_dir: Path, rounds: int, retest: str | None = None, credit_check: bool = True) -> int:
+    """`evolve.py run --rounds n [--retest cNNN]`: the round left mid-way first, then n more; the credit check
+    before each round's paid steps unless `credit_check` is false."""
+    argv = ["run", "--run", str(run_dir), "--rounds", str(rounds)] + (["--retest", retest] if retest else [])
+    with evolve.before_each_round(_round_gate if credit_check else None):
+        return evolve.main(argv)
 
 
 def continue_command(run_dir: Path, rounds: int = 1) -> str:
@@ -553,6 +588,8 @@ def cmd_start(args: argparse.Namespace) -> int:
         except replay.ReplayError as e:
             raise ExploreError(str(e)) from e
     ensure_scenario(cfg)
+    if not trials and not args.skip_credit_check:  # the base pass runs for real
+        credit_gate(cfg, tree, "before the base pass")
     header = (f"# Explore run configuration, built by evolve-start.sh (loop/explore.py) on {stamp} UTC from "
               f"{args.config}.\n# Frozen at creation like any run's (02 section 5.1).\n")
     create_run(tree, run_dir, cfg, dataset, version_dir, header, {
@@ -569,7 +606,7 @@ def cmd_start(args: argparse.Namespace) -> int:
           f"{cfg['proposer']['model']}, cap ${cfg['budget']['run_usd']:.2f}", flush=True)
     code = finish_base(run_dir)
     if code == evolve.OK and args.rounds > 0:
-        code = run_rounds(run_dir, args.rounds)
+        code = run_rounds(run_dir, args.rounds, credit_check=not args.skip_credit_check)
     return _finish(run_dir, code)
 
 
@@ -583,6 +620,11 @@ def cmd_continue(args: argparse.Namespace) -> int:
     cfg = archive.config()
     if cfg["run"]["kind"] != "explore":
         raise ExploreError(f"{run_dir.name} is a {cfg['run']['kind']} run, not an explore run: use evolve.py")
+    if args.retest:
+        if args.rounds < 1:
+            raise ExploreError("--retest is one round: --rounds must be 1 or more (the re-test, then N-1 more)")
+        if refusal := evolve.retest_refusal(archive, args.retest):
+            raise ExploreError(refusal)
     ensure_task_text(evolve._tree(run_dir))
     ensure_scenario(cfg)
     if args.budget_usd is not None:
@@ -598,11 +640,16 @@ def cmd_continue(args: argparse.Namespace) -> int:
         code = evolve.main(["release-hold", "--run", str(run_dir), "--reason", args.release_hold])
         if code:
             return _finish(run_dir, code)
+    record = base_record(run_dir)
+    if not (run_dir / "task_classes.json").exists() and record and record["mode"] == "fresh" \
+            and not args.skip_credit_check:
+        credit_gate(cfg, evolve._tree(run_dir), "before the base pass")
     code = finish_base(run_dir)
     if code == evolve.OK:
         # a round left half done (its candidate still current) is finished first and counts as one of --rounds
         in_progress = Archive(run_dir).state()["current"] is not None
-        code = run_rounds(run_dir, args.rounds - 1 if in_progress and args.rounds > 0 else args.rounds)
+        code = run_rounds(run_dir, args.rounds - 1 if in_progress and args.rounds > 0 else args.rounds,
+                          retest=args.retest, credit_check=not args.skip_credit_check)
     return _finish(run_dir, code)
 
 
@@ -716,10 +763,17 @@ def round_report(view: RunView, meta: dict) -> tuple[str, str]:
         if parent_dir and child_dir.is_dir() else ""
     round_ids = {m["id"] for m in view.rounds if m["round"] <= meta["round"]} | {"c000"}
     nxt, why_next = view.next_parent(meta)
-    L = [f"# Round {meta['round']}: {view.name(cid)}", "",
-         f"Run `{run_dir.name}`; parent {view.name(parent)}. Rebuilt from the run folder by loop/explore.py.", "",
-         "## Outcome", "",
-         f"- Decision: **{outcome_text(meta, decision)}**"]
+    retest = meta.get("retest_of")
+    L = [f"# Round {meta['round']}: {view.name(cid)}" + (f", re-test of {retest}'s proposal" if retest else ""), "",
+         f"Run `{run_dir.name}`; parent {view.name(parent)}. Rebuilt from the run folder by loop/explore.py.", ""]
+    if retest:
+        source = archive.decision(retest) or {}
+        L += [f"This round is a **re-test of {retest}'s proposal** (`evolve-continue.sh --retest {retest}`): {retest} "
+              f"was voided (`{source.get('outcome')}`), so its change was never measured. Its version, `proposal.md` "
+              f"and `check_plan.json` were copied in unchanged (renamed to {meta['version_name']}); no proposer "
+              f"session ran and no proposer cost was charged. {retest}'s own decision and files are unchanged.", ""]
+    L += ["## Outcome", "",
+          f"- Decision: **{outcome_text(meta, decision)}**"]
     if decision:
         L.append(f"- Why: {decision['summary']}")
     L += [f"- Next round builds on: **{view.name(nxt)}**: {why_next}",
@@ -735,9 +789,12 @@ def round_report(view: RunView, meta: dict) -> tuple[str, str]:
           f"{len(snap.get('always', []))} always, {len(snap.get('flaky', []))} flaky, "
           f"{len(snap.get('unknown', []))} unknown", ""]
     L += ["## Proposal", ""]
+    if retest:
+        L.append(f"- Re-test of {retest}'s proposal: no session, no proposer cost (model of the original session: "
+                 f"`{(meta.get('proposer') or {}).get('model')}`)")
     for turn in (1, 2):
         result = _json(pdir / f"result-{turn}.json")
-        if result:
+        if result and not retest:
             L.append(f"- {'Session' if turn == 1 else 'Repair turn'}: model `{result.get('model')}`, exit "
                      f"{result.get('exit_code')}, timed out {result.get('timed_out')}, launch failed "
                      f"{result.get('launch_failed')}, {result.get('duration_sec')} s, cost "
@@ -881,7 +938,8 @@ def summary_report(view: RunView) -> str:
             n_scored = len(f.get("scored") or []) if f else 0
             vs = (f"{f.get('total')} / {f.get('parent_mean_on_scored')} of {n_scored} "
                   f"({_pct(f.get('total'), n_scored)} vs {_pct(f.get('parent_mean_on_scored'), n_scored)})") if f else "-"
-            L.append(f"| {m['round']} | {view.name(m['id'])} | {m['parent']} | "
+            name = view.name(m["id"]) + (f", re-test of {m['retest_of']}'s proposal" if m.get("retest_of") else "")
+            L.append(f"| {m['round']} | {name} | {m['parent']} | "
                      f"{d['outcome'] if d else 'in progress: ' + m['stage']} | {vs} | {_usd(view.cost({m['id']}))} | "
                      f"[round-{m['round']}.md](round-{m['round']}.md) |")
     best, score = view.best()
@@ -929,6 +987,29 @@ proposer turns. --trial-cost-usd is the ASSUMED cost of one trial ({DEFAULT_TRIA
 forum trials of phase 1's base-1). The cost of a trial of another model (e.g. gpt-6-luna) is UNKNOWN: the stage
 caps (trial cost x planned trials x {CAP_MARGIN}) and the default budget scale with it, so set it high enough
 or a call stops at its cap (void:budget, the run stops; raise it with evolve-continue.sh --budget-usd).
+
+Credit check: before a base pass run for real and before every round, one tiny request (a few tokens, well under a
+cent) per (provider, key) of the trial and proposer models (openai, moonshotai; others skipped with a note). No
+credits or a refused key stop with exit 2 before anything is spent; --skip-credit-check skips it.
+"""
+
+
+CREDIT_HELP = ("skip the credit and key check: before a base pass run for real and before every round, one tiny "
+               "request (a few tokens, well under a cent) per (provider, key) of the trial and proposer models "
+               "(openai, moonshotai); no credits or a refused key stop with exit 2 before anything is spent")
+CONTINUE_HELP = """\
+Resume an explore run: raise its cap if asked, finish a round left mid-way, run N more rounds, and rebuild the
+reports.
+
+--retest cNNN: the first of the N rounds re-tests the proposal of cNNN, a round that was voided (for example
+void:canary_infra when the trial account ran out of credits), so its change was never measured. The new candidate
+reuses cNNN's version (renamed), proposal.md and check_plan.json on cNNN's parent: no proposer session, no proposer
+cost; then stage 0, canary, full pass and the decision as in any round (a stage 0 finding rejects it: there is no
+session to repair). With --rounds N, N-1 normal rounds follow. cNNN's own decision and files are never changed.
+
+Credit check: before a base pass run for real and before every round, one tiny request (a few tokens, well under a
+cent) per (provider, key) of the trial and proposer models (openai, moonshotai; others skipped with a note). No
+credits or a refused key stop with exit 2 before anything is spent; network trouble is a warning.
 """
 
 
@@ -968,14 +1049,19 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--seed", type=int, help="run.seed (default: the base yaml's)")
     s.add_argument("--workspace-root", help="proposer workspaces (default: the base yaml's)")
     s.add_argument("--out", help="run folder <tree>/decorum/evolver/runs/<id> (default runs/explore-<UTC stamp>)")
+    s.add_argument("--skip-credit-check", action="store_true", help=CREDIT_HELP)
     s.set_defaults(func=cmd_start)
-    c = sub.add_parser("continue", prog="evolve-continue.sh",
-                       description="Resume an explore run: raise its cap if asked, finish a round left mid-way, run "
-                                   "N more rounds, and rebuild the reports.")
+    c = sub.add_parser("continue", prog="evolve-continue.sh", description=CONTINUE_HELP,
+                       formatter_class=argparse.RawDescriptionHelpFormatter)
     c.add_argument("--run", required=True, help="the run folder (or its id under decorum/evolver/runs/)")
     c.add_argument("--rounds", type=int, default=1, help="more rounds to start (default 1)")
     c.add_argument("--budget-usd", type=float, help="raise the run's cap to this (evolve.py raise-cap)")
     c.add_argument("--release-hold", metavar="REASON", help="clear a hold first (evolve.py release-hold)")
+    c.add_argument("--retest", metavar="cNNN", help="the first of the --rounds rounds re-tests the proposal of cNNN, a "
+                   "round that was voided (outcome void:...): no proposer session and no proposer cost; then stage 0, "
+                   "canary, full pass and the decision as usual. Refused for a rejected or flagged candidate and while "
+                   "a round is in progress")
+    c.add_argument("--skip-credit-check", action="store_true", help=CREDIT_HELP)
     c.set_defaults(func=cmd_continue)
     return top
 

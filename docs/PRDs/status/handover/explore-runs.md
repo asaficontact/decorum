@@ -26,6 +26,9 @@ SWEPRO_DIR=decorum/evolver/loop/tests/fixtures/swebench-pro decorum/evolver/evol
 
 `start` prints the report path and the exact `continue` command last. `--help` on either script lists every flag.
 
+The flags of `continue`: `--run` (required), `--rounds N` (default 1), `--budget-usd X`, `--release-hold "<reason>"`,
+`--retest cNNN` and `--skip-credit-check` (both below).
+
 The flags of `start`:
 
 - `--version`: c000, the version folder name under `decorum/versions/` or a path to one.
@@ -46,6 +49,68 @@ The flags of `start`:
 - `--trial-cost-usd`, `--budget-usd`: see Costs.
 - `--config`: the base yaml. The default is `loop/configs/pilot.yaml`; the limits and gates come from it.
 - `--out`: the run folder. It must be `decorum/evolver/runs/<id>`.
+- `--skip-credit-check`: skip the credit check (see "Credit and key check").
+
+## Re-test a voided round's change (`--retest`)
+
+A round that ends `void:...` was never judged: for example `void:canary_infra` when the trial account ran out of
+credits during the canary, so the proposal never got measured. Re-test it instead of paying for a new proposal:
+
+```sh
+/Users/tawab/Projects/decorum/decorum/evolver/evolve-continue.sh --run /Users/tawab/Projects/decorum/decorum/evolver/runs/explore-20261202-001030 --retest c004
+```
+
+- It starts **one** new round. Its candidate reuses c004's proposal: c004's version folder, copied and renamed to the
+  new candidate's version name (`manifest.json` `name`; the rest of the manifest and every rule file are unchanged),
+  c004's `proposal.md` and `check_plan.json`, and the diff guard's record of c004's last proposer turn (paths renamed).
+  The parent is c004's parent, its task classes taken now. No proposer session runs and no proposer cost is charged.
+- Then the round goes on as any round: stage 0 on the new candidate, canary, full pass with sentinels, confirmation,
+  decision, a fresh pass if accepted, record. One difference: there is no session to repair, so a stage 0 finding
+  rejects the re-test (no repair turn).
+- `--retest` is the one round of the command. With `--rounds N` it is the first of the N: N-1 normal rounds follow.
+  `--rounds 0` is refused.
+- Refused (exit 2, nothing changed): a candidate whose outcome is not `void:...` (a rejected or flagged change was
+  judged and its decision stands), c000, a candidate that left no proposal (its proposer turn never finished), a
+  candidate of another run, and any time a round is in progress (finish it first with `evolve-continue.sh --run ...
+  --rounds 1`, without `--retest`).
+- c004's own files and its `decision.json` are never changed (decisions are written once); `evolve.py audit` passes on
+  the run afterwards.
+- The new candidate's `meta.json` has `retest_of: c004`; `host/<cNNN>/proposer/retest.json` says what was copied.
+  `round-<n>.md` and the summary table say "re-test of c004's proposal".
+- A kill during the re-test resumes like any round: `evolve-continue.sh --run <run> --rounds 1` (without `--retest`).
+- The same from `evolve.py`: `evolve.py run --run <run> --rounds 1 --retest c004` (explore runs only).
+
+## Credit and key check
+
+Before the paid steps, the scripts make one tiny request per distinct (provider, key) the run uses: the trial models
+(unless `--backend fake`) and the proposer model (unless `--proposer fake`; the Codex proposer's `gpt-6.2-sol` on
+`proposer.key_env`, `OPENAI_API_KEY`). It runs once before a base pass run for real (on `start`, before the run folder
+is created; on `continue` when the base pass is not finished), and again **before every round**, so a multi-round run
+that runs dry stops before the next round instead of voiding it.
+
+- openai: `POST https://api.openai.com/v1/responses` with `{"model": <model>, "input": "ping", "max_output_tokens": 16}`.
+- moonshotai: `POST https://api.moonshot.ai/v1/chat/completions` with one `ping` message and `"max_tokens": 1`.
+- Other providers are skipped with a one-line note. The cost is a few tokens: well under a cent.
+- The keys are read by name, as the loop reads them: the environment, else `ENV_FILE`. They are never printed; an
+  error text from the API is printed with anything that looks like a key masked.
+- HTTP 401 or 403, 402, or an answer that says the account has no credits (OpenAI's `insufficient_quota`, a message
+  about credits, billing or the balance), or a missing key: **refused, exit 2, before anything is spent**. The message
+  names the provider, the model, the key variable and the API's own text, for example
+  `OpenAI (model gpt-6-luna, key OPENAI_API_KEY): the account has no credits left: HTTP 429 insufficient_quota: You
+  have no credits remaining...`, and says what to do (add credits, or fix the key).
+- Network errors, timeouts, 5xx, a plain rate limit (429) and other answers: a printed warning; the run goes on.
+- `--skip-credit-check` (on both scripts) skips it.
+
+## Docker that is asleep
+
+Docker Desktop's Resource Saver stops its VM after about 45 minutes idle; then `docker version` and `docker image
+inspect` fail at once until some call wakes it. Before each paid state the loop measures the proposer's isolation
+level (`proposer.probe_isolation`); when those two calls fail it now makes one wake-up call (`docker info`) and asks
+again every 5 s for up to 120 s. Only then is the level `host_user` and the round refused (exit 2); the refusal ends
+with Docker's last error text, for example: Docker's last error, after waiting up to 120 s for it to wake:
+docker version exited 1: Cannot connect to the Docker daemon at unix:///...docker.sock. Is the docker daemon
+running?
+A missing image (`No such image`) while Docker answers is not waited for.
 
 ## Costs
 
