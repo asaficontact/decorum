@@ -19,7 +19,7 @@ import sys
 import time
 from pathlib import Path
 
-from e1_support import EVOLVE_PY, NEVER, SCENARIO_ENV, TASKS, Env, config
+from e1_support import BASE_VERSION, EVOLVE_PY, NEVER, SCENARIO_ENV, TASKS, Env, config
 from e9_support import add_c_hand, add_candidate, stop_rounds
 from loop import audit, hashes
 from loop.archive import money, read_json
@@ -33,7 +33,7 @@ def faux_run(root: Path) -> tuple[Env, dict]:
     exists in the tree."""
     env = Env(root, None, config(root, backend="faux"), {"seed": 3}, faux=True)
     rewards = root / "rewards.json"
-    base = hashes.hash_version(env.tree / "decorum" / "versions" / "v000-base")
+    base = hashes.hash_version(env.tree / "decorum" / "evolver_prompt" / "versions" / BASE_VERSION)  # c000
     passing = {t: [{"reward": 1, "cost_usd": COST}] * 3 for t in TASKS}
     rewards.write_text(json.dumps({"*": passing, base: {**passing, **{t: [{"reward": 0, "cost_usd": COST}] * 3
                                                                        for t in NEVER}}}))
@@ -42,9 +42,9 @@ def faux_run(root: Path) -> tuple[Env, dict]:
         done = env.evolve_proc(command, *args, env=extra)
         assert done.returncode == 0, done.stderr
     add_candidate(env, "c001", fresh={t: "1" for t in TASKS},
-                  files={"rules/task.verify.ts": "export default rule;\n// c001\n"})
+                  files={"playbook/lead.md": "Delegate the tests to a tester subagent.\n"})
     add_candidate(env, "c002", fresh={t: "1" for t in TASKS[:15]} | {t: "0" for t in TASKS[15:]},
-                  files={"rules/task.verify.ts": "export default rule;\n// c002\n"})
+                  files={"playbook/lead.md": "Delegate each part of the change to a subagent.\n"})
     stop_rounds(env)
     add_c_hand(env)
     return env, extra

@@ -260,7 +260,7 @@ def test_finalists_test_and_report_with_an_evolved_winner(tmp_path, monkeypatch,
     for a in plan["arms"]:
         assert set(a) == {"name", "version", "version_sha256", "mode", "rule_modes", "attempts", "concurrency",
                           "cap_usd", "out"}
-        assert a["attempts"] == 3 and a["concurrency"] == 1 and a["cap_usd"] == 175.5
+        assert a["attempts"] == 3 and a["concurrency"] == 2 and a["cap_usd"] == 175.5  # floor(5 / 2 arms), EA-52
         assert a["out"] == f"finalists/test/{a['name']}"
     assert "winner c002" in capsys.readouterr().out
 
@@ -461,7 +461,7 @@ def test_a_model_change_during_the_test_holds_without_stopping_the_window(tmp_pa
     tb = backend_for(env, models_returned=[[n + 1, ["other/x"]]])
     assert finalists.cmd_test(Args(env.run_dir), backend=tb) == 0
     assert env.state()["hold"]["reason"] == "model_changed"
-    assert len(tb.calls) == 4 and read_json(env.run_dir / "finalists" / "plan.json")["test"]["completed_at"]
+    assert len(tb.calls) == 2 and read_json(env.run_dir / "finalists" / "plan.json")["test"]["completed_at"]
     # T12 reports a changed model per pass, from the trials' session files
     results = read_json(env.run_dir / "finalists" / "test" / "winner" / "results.json")
     session = next(Path(results["attempts"][1]["trials"][0]["trial_dir"]).glob("sessions/*/*.jsonl"))
@@ -548,7 +548,7 @@ def test_finalist_order_agrees_with_sel2_of_select_py(tmp_path, monkeypatch):
 def test_admission_refuses_when_money_left_is_below_the_reserve(tmp_path, monkeypatch):
     env = stopped_run(tmp_path, monkeypatch)
     _three_flagged(env)
-    Archive(env.run_dir).update_state(run_cap_usd=500.0)  # 500 - 360 (the TEST share) = 140 < 3 x 40 x 1.50
+    Archive(env.run_dir).update_state(run_cap_usd=300.0)  # 300 - 180 (the TEST share, 2 arms) = 120 < 3 x 40 x 1.50
     backend = backend_for(env)
     assert finalists.cmd_finalists(Args(env.run_dir), backend=backend) == 3
     assert backend.calls == []
@@ -557,7 +557,7 @@ def test_admission_refuses_when_money_left_is_below_the_reserve(tmp_path, monkey
 def test_caps_shrink_with_the_money_left(tmp_path, monkeypatch):
     env = stopped_run(tmp_path, monkeypatch)
     _three_flagged(env)
-    Archive(env.run_dir).update_state(run_cap_usd=800.0)  # 800 - 270 (the TEST share) = 530: 176.67 each > 78
+    Archive(env.run_dir).update_state(run_cap_usd=800.0)  # 800 - 180 (the TEST share, 2 arms) = 620: 206.67 each > 78
     backend = backend_for(env, outcomes={"c002": {"*": "11"}, "c003": {"*": "10"}, "c000": {"*": "10"}})
     assert finalists.cmd_finalists(Args(env.run_dir), backend=backend) == 0
     assert [c["max_cost_usd"] for c in backend.calls] == [78.0, 78.0, 78.0]

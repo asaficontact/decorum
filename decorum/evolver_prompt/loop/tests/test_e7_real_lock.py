@@ -15,7 +15,7 @@ import pytest
 from e1_support import Env, config
 from e5_support import FIXTURE_2, clean_env, evaluate_sh
 from e7_support import cli, git, preregistration, real_tree, record, setup3, setup_config, sig1, sig2
-from loop import evolve, hashes, order_gate, setup_check
+from loop import evolve, hashes, order_gate
 from loop.archive import read_json
 
 pytestmark = pytest.mark.needs_m6a
@@ -132,15 +132,3 @@ def test_q_e7_2_and_q_e7_8_at_the_real_lock_and_tag(tmp_path, monkeypatch, capsy
     preregistration(tree, sig1=sig1(tree, date=today), sig2=sig2(tree, date=today, setup_check_passed=today))
     assert cli(env, "run") == evolve.OK
     assert env.state()["round"] == 1
-
-
-def test_the_full_test_plan_needs_c_hand_which_the_real_tree_lacks_yet(tmp_path):
-    """The full protocol's test plan names `c-hand`; the real tree holds `c-star` and `c-open` but no `c-hand` yet,
-    so the order gate of a full-protocol round names it (05 XP-42)."""
-    tree = real_tree(tmp_path)
-    full = {"backend": "local", "test": {"arms": ["winner", "base", "winner-describe", "c-hand"],
-                                         "optional_arms": [], "comparison_version": "c-hand"}}
-    assert setup_check.comparison_rulebooks(tree)  # c-star, c-open
-    preregistration(tree)
-    found = order_gate.comparison_problems(tree, full)
-    assert any("decorum/versions/c-hand is missing" in f for f in found)
