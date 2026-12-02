@@ -147,10 +147,14 @@ def behaviour_activity_path(run_dir: Path) -> Path:
     return Path(run_dir) / "host" / "behaviour-activity.md"
 
 
+BEHAVIOUR_ROWS = (("spawns", "all"), ("spawns", "forks"), ("follow-ups", "all"), ("bash commands", "lead"),
+                  ("bash commands", "subagents"), ("test commands", "lead"), ("test commands", "subagents"))
+
+
 def behaviour_rows(profiles: list[dict]) -> Counter:
     """(measure, scope) -> the sum over the trials' `behaviour.profile`s: spawns (all, by role, forks), follow-up
     messages, and bash and test commands of the lead and of the subagents."""
-    total: Counter = Counter()
+    total: Counter = Counter({k: 0 for k in BEHAVIOUR_ROWS})  # the standard rows, shown even when 0
     for p in profiles:
         total[("spawns", "all")] += p["spawns"]
         total.update({("spawns", f"role {role}"): n for role, n in p["by_role"].items()})
@@ -176,7 +180,10 @@ def write_behaviour_activity(run_dir: Path, cid: str, dest: Path, stage: str | N
     natural = lambda text: [int(x) if x.isdigit() else x for x in re.split(r"([0-9]+)", text)]  # noqa: E731
     passes = [(out, behaviour_rows([behaviour.profile(a.folder) for a in calls[out]]))
               for out in sorted(calls, key=natural)]
-    total = sum((counts for _, counts in passes), Counter())
+    total: Counter = Counter({k: 0 for k in BEHAVIOUR_ROWS})
+    for _, counts in passes:
+        for key, n in counts.items():
+            total[key] += n
     measures = ("spawns", "follow-ups", "bash commands", "test commands")
     keys = sorted(total, key=lambda k: (measures.index(k[0]), k[1] != "all", k[1]))
     header = ["measure", "scope", *(out for out, _ in passes), "total"]
