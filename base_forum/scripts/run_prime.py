@@ -19,7 +19,8 @@ Settings (environment variables, the names of run_baseline.sh; decorum/evolver/c
   CONCURRENCY [2]       trials at once, 1 to PRIME_MAX_CONCURRENCY
   RULE_MODE             space-separated all=enforce | all=describe_only | <rule-key>=describe_only
   MODE [forum]          forum | single | vote | peer-review
-  AUTHORITY_MODEL, WORKER_MODEL, AUTHORITY_THINKING, WORKER_THINKING   the manager's and the members' models
+  AUTHORITY_MODEL, WORKER_MODEL, AUTHORITY_THINKING, WORKER_THINKING   the manager's and the members' models and
+                        thinking levels, as run_baseline.sh [openai/gpt-6-luna at low for both]
   MIN_WORKERS, MAX_WORKERS, MAX_LIVE_WORKERS, BUDGET_USD, WORKERS, AGGREGATOR_RESERVE   as run_baseline.sh
   JOBS_DIR [base_forum/jobs], JOB_NAME [prime-<UTC time>]   the job folder, which must not exist yet
   DRY_RUN               check everything, print the job and plan lines, exit 0; no job folder, no Prime call
@@ -263,9 +264,9 @@ def agent_config(e, version, rule_entries):
     if mode not in AGENT_CLASSES:
         raise ValueError("MODE must be forum, single, vote or peer-review")
     kw = {"version": str(version),
-          "worker_model": e.get("WORKER_MODEL", "moonshotai/kimi-k2.7-code"),
-          "authority_thinking": e.get("AUTHORITY_THINKING", "max"),
-          "worker_thinking": e.get("WORKER_THINKING", "high"), "commit": False}
+          "worker_model": e.get("WORKER_MODEL", "openai/gpt-6-luna"),
+          "authority_thinking": e.get("AUTHORITY_THINKING", "low"),
+          "worker_thinking": e.get("WORKER_THINKING", "low"), "commit": False}
     # The same settings in the same modes as run_baseline.sh.
     keys = ["BUDGET_USD"]
     if mode == "forum":
@@ -284,7 +285,7 @@ def agent_config(e, version, rule_entries):
     if e.get("DATASET_REF"):
         kw["dataset"] = e["DATASET_REF"]
     return {"import_path": "decorum_pier:" + AGENT_CLASSES[mode],
-            "model_name": e.get("AUTHORITY_MODEL", "moonshotai/kimi-k3"), "kwargs": kw}
+            "model_name": e.get("AUTHORITY_MODEL", "openai/gpt-6-luna"), "kwargs": kw}
 
 
 def overrides_of(kwargs):

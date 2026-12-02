@@ -15,7 +15,7 @@ import re
 from fractions import Fraction
 from pathlib import Path
 
-from loop import dataset_file, digest, gates, leak
+from loop import dataset_file, digest, explore_settings, gates, grading, leak
 from loop import select as selection
 from loop.archive import Archive, read_json
 from loop.backend import read_results
@@ -54,6 +54,12 @@ def attempts(archive: Archive, cid: str, cut: dict | None = None) -> list[dict]:
     return [a for a in found if a["attempt"] <= limit.get(a["task"], 0)]
 
 
+def own_full_score(archive: Archive) -> bool:
+    """Explore runs (owner decision, 2026-12-02): a version's own full-pass attempts are its score (SC-1 with
+    `own_full`, `select.is_score_attempt`), and a flagged child gets no fresh pass. Main and setup runs: never."""
+    return archive.config()["run"]["kind"] == "explore"
+
+
 def is_flagged(archive: Archive, cid: str) -> bool:
     """`c000`, a version with status `flagged`, or a candidate whose decision is `flagged` (before its RECORD)."""
     if cid == selection.BASE or archive.get(cid)["status"] == "flagged":
@@ -63,11 +69,12 @@ def is_flagged(archive: Archive, cid: str) -> bool:
 
 
 def version_score(archive: Archive, cid: str) -> digest.Score | None:
-    """SC-2 of a flagged version (provisional while it has no score attempt on some task); None otherwise."""
+    """SC-2 of a flagged version (provisional while it has no score attempt on some task); None otherwise. In an
+    explore run its own full pass is score (`own_full_score`), so a flagged child is scored on it, not provisional."""
     if not is_flagged(archive, cid):
         return None
-    own, tasks = archive.attempts(cid), tasks_of(archive)
-    return digest.Score(selection.score(own, tasks), selection.provisional(own, tasks))
+    own, tasks, own_full = archive.attempts(cid), tasks_of(archive), own_full_score(archive)
+    return digest.Score(selection.score(own, tasks, own_full), selection.provisional(own, tasks, own_full))
 
 
 def write_evidence(archive: Archive, *cids: str) -> None:
@@ -93,6 +100,30 @@ def proposer_inputs(archive: Archive, cid: str) -> dict:
                                                         {c: s for c, s in scores.items() if s is not None})}
 
 
+def sentinel_results(archive: Archive, cid: str, parent: str, start: dict) -> list[dict]:
+    """The parent's sentinel trials of `cid`'s round against the parent's classes at selection (`meta.s_snapshot`):
+    one `{task, kind, parent_class, result}` per sentinel task, `result` pass, fail, rule error, infra error or
+    none (no trial). An always sentinel that fails is a flip; a treatment sentinel that passes is the parent passing
+    a task it never passed. Recorded in `meta.sentinel.results` when the sentinels only monitor (explore runs)."""
+    snap = archive.get(cid)["s_snapshot"] or {}
+    classes = {t: c for c, tasks in snap.items() for t in tasks}
+    trials = {a["task"]: a for a in archive.attempts(parent)
+              if a["stage"] == "sentinel" and a["for_candidate"] == cid}
+
+    def result(a: dict | None) -> str:
+        if a is None:
+            return "none"
+        if a["validity"] == "rule_invalid":
+            return "rule error"
+        if not a["scored"]:
+            return "infra error"
+        return "pass" if selection.passed(a) else "fail"
+
+    kinds = [(t, "treatment") for t in start["sentinel_treatment"]] + [(t, "always") for t in start["sentinel_always"]]
+    return [{"task": t, "kind": k, "parent_class": classes.get(t, "unknown"), "result": result(trials.get(t))}
+            for t, k in kinds]
+
+
 def class_minimums(cfg: dict) -> tuple[int, int]:
     """05 XP-13: the never-passed and always-passed tasks the noise run must find before rounds start: 2 and 5; in an
     explore run (owner decision) 1 and `gates.sentinels_always`, so a base that solves most tasks still evolves
@@ -105,9 +136,13 @@ def class_minimums(cfg: dict) -> tuple[int, int]:
 def noise_health(archive: Archive, classes: dict[str, str]) -> dict:
     """The health checks of `05` XP-13 over `c000`'s noise attempts: `{ checks[], passed }`."""
     noise = [a for a in archive.attempts(selection.BASE) if a["stage"] == "noise"]
-    outs = sorted({a["source"]["out"] for a in noise})
-    infra = [Fraction(sum(not a["scored"] for a in noise if a["source"]["out"] == out),
-                      sum(a["source"]["out"] == out for a in noise)) for out in outs]
+    explore = own_full_score(archive)
+
+    def pass_of(a: dict) -> tuple[str, int]:  # a call; in an explore run (one base call) also its attempt index
+        return a["source"]["out"], int(a["source"].get("attempt_index") or 1) if explore else 1
+    outs = sorted({pass_of(a) for a in noise})
+    infra = [Fraction(sum(not a["scored"] for a in noise if pass_of(a) == out),
+                      sum(pass_of(a) == out for a in noise)) for out in outs]
     counts = {c: sum(v == c for v in classes.values()) for c in selection.SNAPSHOT_KEYS}
     costs = [Fraction(str(a["cost_usd"])) for a in noise]
     per_trial = float(sum(costs) / len(costs)) if costs else 0.0
@@ -131,7 +166,8 @@ def write_task_classes(archive: Archive) -> dict:
     health checks; then the rule-activity table of the noise run (WE3.6) for the hand-over. Returns the record."""
     noise = [a for a in archive.attempts(selection.BASE) if a["stage"] == "noise"]
     classes = selection.classes(noise, [], tasks_of(archive), min_attempts=min_attempts(archive))
-    path = digest.write_task_classes(archive.run_dir, classes, noise_health(archive, classes))
+    path = digest.write_task_classes(archive.run_dir, classes, noise_health(archive, classes),
+                                     by_attempt=own_full_score(archive))  # explore: one base call of N attempts
     digest.write_rule_activity(archive.run_dir, selection.BASE, rule_activity_path(archive.run_dir), stage="noise")
     return read_json(path)
 
@@ -201,19 +237,38 @@ class GateDecisions:
         broken = not usable or (not results["complete"] and results["stopped"] is None)
         stopped = usable and results["stopped"] == "too_many_invalid"
         mine = [a for a in self.archive.attempts(owner) if a["source"]["out"] == out]
-        folders = {a.data["task"]: a for a in digest.read_attempts(self.archive.candidates_dir / owner)
-                   if a.data["source"]["out"] == out}
+        read = [a for a in digest.read_attempts(self.archive.candidates_dir / owner) if a.data["source"]["out"] == out]
+        folders = {a.data["task"]: a for a in read}
         summaries = {t: (a.summary() if a.traced else None) for t, a in folders.items()}
-        return gates.Trials(mine, summaries, broken, stopped)
+        by_attempt = {}
+        if len(read) > len(folders):  # N attempts per task (an explore run's full pass): each attempt's own summary
+            by_attempt = {(a.data["task"], a.data["attempt"]): (a.summary() if a.traced else None) for a in read}
+        return gates.Trials(mine, summaries, broken, stopped, by_attempt)
 
     def corpus(self) -> leak.Corpus:
-        """G0.7: the task text of every split the run names (EVOLVE alone in a setup run), loaded once."""
+        """G0.7: the task text of every split the run names (EVOLVE alone in a setup run), loaded once, with the
+        grading output in the evidence as it stands now (`grading_material`), read again on every call."""
         if self._corpus is None:
-            gate_cfg = self.cfg["gates"]
-            self._corpus = leak.load_corpus({k: dataset_file.resolve(self.tree, v)
-                                             for k, v in self.cfg["datasets"].items()},
-                                            span=gate_cfg["leak_span_tokens"], allow=gate_cfg["leak_allow_tokens"])
-        return self._corpus
+            self._corpus = self.task_corpus()
+        return leak.with_grading(self._corpus, self.grading_material())
+
+    def task_corpus(self) -> leak.Corpus:
+        gate_cfg = self.cfg["gates"]
+        return leak.load_corpus({k: dataset_file.resolve(self.tree, v) for k, v in self.cfg["datasets"].items()},
+                                span=gate_cfg["leak_span_tokens"], allow=gate_cfg["leak_allow_tokens"])
+
+    def grading_material(self) -> dict[str, tuple[list[str], list[str]]]:
+        """Per task, the failing test names and failure excerpt lines of every `tests.md` in the archive (all
+        candidates, all attempts): what a proposer can read in its evidence."""
+        material: dict[str, tuple[list[str], list[str]]] = {}
+        for path in sorted(self.archive.candidates_dir.glob(f"c*/tasks/*/attempt-*/{grading.TESTS_MD}")):
+            if path.is_symlink() or not path.is_file():
+                continue
+            names, lines = grading.leak_material(path.read_text(encoding="utf-8", errors="replace"))
+            task_names, task_lines = material.setdefault(path.parents[1].name, ([], []))
+            task_names += names
+            task_lines += lines
+        return material
 
     def hook_effects(self) -> dict:
         if self._hook_effects is None:
@@ -236,7 +291,8 @@ class GateDecisions:
         chosen = selection.select_parent(metas, {m["id"]: self.archive.attempts(m["id"]) for m in metas},
                                          tasks_of(self.archive), min_attempts=min_attempts(self.archive),
                                          stall_children=gate_cfg["stall_children"],
-                                         stall_window_tasks=gate_cfg["stall_window_tasks"])
+                                         stall_window_tasks=gate_cfg["stall_window_tasks"],
+                                         own_full=own_full_score(self.archive))
         if chosen.parent is None:
             return None
         return {"parent": chosen.parent, "selection": chosen.record(),
@@ -269,7 +325,8 @@ class GateDecisions:
     def canary_plan(self, cid: str) -> dict:
         """PRES-1 and G1.1: `meta.canary` without `form` and `activation`."""
         meta, treatment = self.archive.get(cid), self.plan(cid)["treatment_tasks"]
-        rates = selection.rates(self.archive.attempts(meta["parent"]), tasks_of(self.archive))
+        rates = selection.rates(self.archive.attempts(meta["parent"]), tasks_of(self.archive),
+                                own_full_score(self.archive))
         task, fallback = selection.pick_preservation(meta["s_snapshot"]["always"], self.cfg["run"]["seed"], cid,
                                                      rates, treatment)
         return {"preservation_task": task, "preservation_fallback": fallback,
@@ -303,7 +360,8 @@ class GateDecisions:
                                        drift_rate_min=gate_cfg["drift_rate_min"])
         outcome = gates.full_pass_outcome(self.trials(cid, cid, "full-1", ran=True),
                                           self.plan(cid)["treatment_tasks"],
-                                          abort_after_invalid=self.cfg["eval"]["abort_after_invalid"])
+                                          abort_after_invalid=self.cfg["eval"]["abort_after_invalid"]
+                                          * explore_settings.of_meta(meta)["full_attempts"])
         if outcome is not None:  # 03 literally: G2.6 is reached only when G2.3 to G2.5 did not end the round; the
             record = {**record, "trigger": None}  # round's flips still enter the cumulative window
         return {"outcome": outcome, "sentinel": {**record, "drift_rerun": False}}
@@ -321,7 +379,8 @@ class GateDecisions:
         parent = self.archive.get(cid)["parent"]
         pairing = gates.pair(self.trials(cid, cid, "full-1", ran=True), version_classes(self.archive, parent),
                              self.plan(cid))
-        return pairing, selection.parent_mean(self.archive.attempts(parent), pairing.scored)
+        return pairing, selection.parent_mean(self.archive.attempts(parent), pairing.scored,
+                                              own_full_score(self.archive))
 
     def confirm_record(self, cid: str) -> dict:
         """G3.1, G3.2: `meta.confirm` on the D-snapshot, written before the confirmation call."""
@@ -335,26 +394,35 @@ class GateDecisions:
         first = self.trials(cid, cid, "confirm-1", ran=True)
         return [] if first.broken else gates.retry_tasks(first, self.archive.get(cid)["confirm"]["tasks"])
 
-    def cut(self, cid: str) -> dict:
-        """The attempts of the parent and its ancestors that `decide` reads, as task -> highest attempt number per
-        lineage member: recorded at the first decision, read back after it."""
+    def inputs_record(self, cid: str) -> dict:
+        """`host/<id>/decision-inputs.json`, recorded at the first decision and read back after it: `attempts`, the
+        attempts of the parent and its ancestors that `decide` reads (task -> highest attempt number per lineage
+        member), and in an explore run `own_full_score: true` (its scoring rule, so `readjudicate` decides again by
+        the rule the decision was made under; a record without it was made under SC-1 as written)."""
         recorded = self.archive.decision_inputs(cid)
         if recorded is not None:
-            return recorded["attempts"]
+            return recorded
         parent = self.archive.get(cid)["parent"]
         cut = {}
         for member in self.archive.lineage(parent):
             for a in self.archive.attempts(member):
                 cut.setdefault(member, {})[a["task"]] = max(cut.get(member, {}).get(a["task"], 0), a["attempt"])
-        self.archive.write_decision_inputs(cid, {"attempts": cut})
-        return cut
+        record = {"attempts": cut, **({"own_full_score": True} if own_full_score(self.archive) else {})}
+        self.archive.write_decision_inputs(cid, record)
+        return record
+
+    def cut(self, cid: str) -> dict:
+        """The attempts of the parent and its ancestors that `decide` reads (`inputs_record`)."""
+        return self.inputs_record(cid)["attempts"]
 
     def decide(self, cid: str, host_void: tuple[str, str] | None = None) -> dict:
         """ACC-1 to ACC-4 and every early end (`02` section 5.5, without `decided_at`), on the D-snapshot."""
-        meta, cut = self.archive.get(cid), self.cut(cid)
+        meta, record = self.archive.get(cid), self.inputs_record(cid)
+        cut, settings = record["attempts"], explore_settings.of_meta(meta)
         parent = meta["parent"]
         records = _read_records(self.archive.candidates_dir / cid / "stage0" / "check-result.json")
         confirm = meta["confirm"] or {}
+        no_confirm = not (meta.get("round_shape") or {}).get("confirm", True)  # explore at N >= 2 (evolve.round_shape)
         return gates.decide(gates.DecisionInputs(
             id=cid, parent=parent, tasks=tasks_of(self.archive),
             parent_attempts=attempts(self.archive, parent, cut),
@@ -368,7 +436,9 @@ class GateDecisions:
             parent_rerun_broken=self._rerun_broken(cid, parent, bool((meta["sentinel"] or {}).get("drift_rerun"))),
             confirm=None if confirm.get("skipped", True) else self.trials(cid, cid, "confirm-1", ran=True),
             confirm_retry=self.trials(cid, cid, "confirm-2"),
-            min_attempts=min_attempts(self.archive), abort_after_invalid=self.cfg["eval"]["abort_after_invalid"]))
+            min_attempts=min_attempts(self.archive), abort_after_invalid=self.cfg["eval"]["abort_after_invalid"],
+            own_full_score=bool(record.get("own_full_score")), full_attempts=settings["full_attempts"],
+            canary_skipped=not settings["canary"], confirm_skipped=no_confirm))
 
     def score(self, cid: str) -> str:
         """SC-2 as `status` prints it, `*` when provisional."""

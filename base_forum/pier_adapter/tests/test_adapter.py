@@ -204,6 +204,7 @@ def test_command_carries_both_models_and_the_version(tmp_path):
     assert "--authority-model moonshotai/kimi-k3" in cmd
     assert "--worker-model moonshotai/kimi-k2.7-code" in cmd
     assert "--authority-thinking max" in cmd
+    assert "--worker-thinking low" in cmd  # the default for both roles
     # Q-M3-3: `_command` uses --version-dir, the uploaded version folder, and never --rulebook (B-1, W3.1).
     assert "--version-dir /installed-agent/decorum/version " in cmd and "--rulebook" not in cmd
     # whatever the version is called, the kernel runs the one staged as version/

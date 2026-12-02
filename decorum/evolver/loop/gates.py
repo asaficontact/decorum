@@ -516,17 +516,32 @@ def proposal_findings(proposal: bytes) -> list[Finding]:
 
 @dataclass(frozen=True)
 class Trials:
-    """The trials of one `evaluate.sh` call: attempt dicts (one per task), each task's `summary.json` (None
-    when the trial folder has none), whether the call was infra-broken (`02` EA-17) and, for a full pass,
-    whether it stopped with `too_many_invalid`."""
+    """The trials of one `evaluate.sh` call: attempt dicts (one per task, or N per task for an explore run's full
+    pass of `--attempts N`), each task's `summary.json` (None when the trial folder has none; with N attempts the
+    last one's), whether the call was infra-broken (`02` EA-17) and, for a full pass, whether it stopped with
+    `too_many_invalid`. `attempt_summaries` holds each attempt's summary by (task, attempt number) when a task has
+    more than one attempt."""
 
     attempts: Sequence[Attempt]
     summaries: Mapping[str, Summary | None] = field(default_factory=dict)
     broken: bool = False
     stopped: bool = False
+    attempt_summaries: Mapping[tuple[str, int], Summary | None] = field(default_factory=dict)
 
     def by_task(self) -> dict[str, Attempt]:
         return {a["task"]: a for a in self.attempts}
+
+    def groups(self) -> dict[str, list[Attempt]]:
+        """Task -> its attempts in this call (one each, except in a full pass of N attempts)."""
+        out: dict[str, list[Attempt]] = {}
+        for a in self.attempts:
+            out.setdefault(a["task"], []).append(a)
+        return out
+
+    def summary_of(self, attempt: Attempt) -> Summary | None:
+        """The summary of one attempt: its own when recorded by attempt, else its task's."""
+        key = (attempt["task"], attempt.get("attempt"))
+        return self.attempt_summaries[key] if key in self.attempt_summaries else self.summaries.get(attempt["task"])
 
 
 @dataclass(frozen=True)
@@ -652,27 +667,41 @@ class Pairing:
     qualifying_fixes: list[str]
     lost: list[str]
     unscored_always: list[str]
+    rates: Mapping[str, Fraction] = field(default_factory=dict)  # scored task -> the child's pass rate on it
 
     @property
-    def total(self) -> int:
-        return len(self.passed)
+    def total(self) -> Fraction:
+        """The child's total: the sum of its pass rates over the scored tasks (the count of passed tasks when
+        every task has one attempt)."""
+        return sum(self.rates.values(), Fraction(0)) if self.rates else Fraction(len(self.passed))
 
 
 def pair(full: Trials, parent_classes: Mapping[str, str], plan: Mapping) -> Pairing:
-    """G2.8 against the parent's D-snapshot (pooled never, CLS-6)."""
-    by_task = full.by_task()
-    scored = sorted(t for t, a in by_task.items() if a["scored"])
-    passed = sorted(t for t, a in by_task.items() if selection.passed(a))
+    """G2.8 against the parent's D-snapshot (pooled never, CLS-6).
+
+    With one attempt per task (every main and setup run, and an explore run at `full_attempts` 1) this is G2.8 as
+    written. With N attempts per task (an explore run's full pass of `--attempts N`), per task: scored when any
+    attempt is scored; its rate is passes over scored attempts (the total sums the rates, as the parent's mean does);
+    passed (so a fix, when the parent never passed it) when any attempt passed; a qualifying fix when a passing
+    attempt shows the plan's signature; lost (a parent-always task) when the child passed fewer than half of its
+    scored attempts; rule or infra invalid when any attempt is. Each reduces to G2.8 when N is 1."""
+    groups = full.groups()
+    scored = sorted(t for t, g in groups.items() if any(a["scored"] for a in g))
+    rates = {t: Fraction(sum(map(selection.passed, groups[t])), sum(bool(a["scored"]) for a in groups[t]))
+             for t in scored}
+    passed = sorted(t for t, g in groups.items() if any(map(selection.passed, g)))
     fixes = [t for t in passed if parent_classes.get(t) == selection.NEVER]
     return Pairing(
         scored=scored, passed=passed,
-        rule_invalid=sorted(t for t, a in by_task.items() if a["validity"] == "rule_invalid"),
-        infra_invalid=sorted(t for t, a in by_task.items() if a["validity"] == "infra_invalid"),
+        rule_invalid=sorted(t for t, g in groups.items() if any(a["validity"] == "rule_invalid" for a in g)),
+        infra_invalid=sorted(t for t, g in groups.items() if any(a["validity"] == "infra_invalid" for a in g)),
         fixes=fixes,
         qualifying_fixes=[t for t in fixes if t in plan["treatment_tasks"]
-                          and signature(full.summaries.get(t), plan["expected"])],
-        lost=[t for t in scored if parent_classes.get(t) == selection.ALWAYS and t not in passed],
-        unscored_always=sorted(t for t, c in parent_classes.items() if c == selection.ALWAYS and t not in scored))
+                          and any(selection.passed(a) and signature(full.summary_of(a), plan["expected"])
+                                  for a in groups[t])],
+        lost=[t for t in scored if parent_classes.get(t) == selection.ALWAYS and rates[t] < Fraction(1, 2)],
+        unscored_always=sorted(t for t, c in parent_classes.items() if c == selection.ALWAYS and t not in scored),
+        rates=rates)
 
 
 # ------------------------------------------------------------------------------------ stage 3: G3.1 to G3.4
@@ -681,7 +710,8 @@ def pair(full: Trials, parent_classes: Mapping[str, str], plan: Mapping) -> Pair
 def stage2_conditions(pairing: Pairing, mean: Fraction) -> tuple[str | None, dict]:
     """G3.1: ACC-1 to ACC-3 in order, stopping at the first that fails: (its code or None, conditions c1 to c3,
     a condition not evaluated having `pass: null`)."""
-    checks = (("c1", "below_parent_mean", pairing.total >= mean, {"total": pairing.total, "parent_mean": _num(mean)}),
+    checks = (("c1", "below_parent_mean", pairing.total >= mean,
+               {"total": _num(pairing.total), "parent_mean": _num(mean)}),
               ("c2", "no_qualifying_fix", len(pairing.qualifying_fixes) >= 1,
                {"qualifying_fixes": pairing.qualifying_fixes}),
               ("c3", "too_many_losses", len(pairing.lost) <= 1, {"lost": pairing.lost}))
@@ -768,7 +798,14 @@ class DecisionInputs:
     only the parts it reached. `host_void` is `(reason, stage)` for a void the host raised itself
     (`interrupted`, `workspace_failed`, `proposer_failed`, `evidence_modified`, `budget`). `stage0` holds the
     findings of the last stage 0 try. `parent_attempts` and `ancestor_attempts` are all attempts of the parent
-    and of its ancestors at decision time, so the classes computed from them are the D-snapshot (CLS-5)."""
+    and of its ancestors at decision time, so the classes computed from them are the D-snapshot (CLS-5).
+
+    Explore runs only (owner decision): `own_full_score` makes a version's own full-pass attempts its score (SC-1
+    with `own_full`: the parent's score and mean count its own full pass); `full_attempts` is N of the child's full
+    pass (G2.4's invalid-trial limit is `abort_after_invalid` x N, as the call's own limit is); `canary_skipped`:
+    the round ran no canary (`--no-canary`), so G1 is not applied; `confirm_skipped`: the round ran no confirmation
+    (an explore round started with `full_attempts` 2 or more, `evolve.round_shape`), so ACC-4 is not applied and the
+    decision judges the N attempts (ACC-1 to ACC-3 on them). The defaults are every main and setup run."""
 
     id: str
     parent: str
@@ -786,6 +823,10 @@ class DecisionInputs:
     confirm_retry: Trials | None = None
     min_attempts: int = 2
     abort_after_invalid: int = 3
+    own_full_score: bool = False
+    full_attempts: int = 1
+    canary_skipped: bool = False
+    confirm_skipped: bool = False
 
 
 def _num(x: Fraction | int) -> float | int:
@@ -802,13 +843,15 @@ def decide(inputs: DecisionInputs) -> dict:
     """The `decision.json` content (`02` section 5.5) for a round, every outcome of `03` section 7 included.
     `decided_at` is left to the writer: this function reads no clock."""
     tasks = list(inputs.tasks)
+    own_full = inputs.own_full_score
     parent_classes = selection.classes(inputs.parent_attempts, inputs.ancestor_attempts, tasks,
                                        min_attempts=inputs.min_attempts)
     doc: dict = {
         "schema_version": 1, "id": inputs.id, "outcome": None, "stage": None, "summary": None,
         "failed_checks": [],
-        "parent": {"id": inputs.parent, "passes": selection.score_passes(inputs.parent_attempts),
-                   "mean": _num(selection.score(inputs.parent_attempts, tasks)), **selection.snapshot(parent_classes)},
+        "parent": {"id": inputs.parent, "passes": selection.score_passes(inputs.parent_attempts, own_full),
+                   "mean": _num(selection.score(inputs.parent_attempts, tasks, own_full)),
+                   **selection.snapshot(parent_classes)},
         "full": None, "conditions": None, "fixes": [], "qualifying_fixes": [], "lost": [], "late_losses": [],
         "confirm": {}, "confirm_signature": {}, "sentinel": dict(inputs.sentinel) if inputs.sentinel else None,
     }
@@ -826,13 +869,14 @@ def decide(inputs: DecisionInputs) -> dict:
                     f"Stage 0 rejected the candidate: {first[0].code} ({first[0].message}); "
                     f"{len(first)} finding(s) in all.", failed_checks=[f.failed_check() for f in first])
     plan = inputs.plan
-    canary = canary_gate(inputs.canary, plan)
-    if canary.outcome:
+    canary = None if inputs.canary_skipped and inputs.canary is None else canary_gate(inputs.canary, plan)
+    if canary is not None and canary.outcome:
         counts = ", ".join(f"{t} {n}" for t, n in canary.activation.items())
         return done(canary.outcome, "canary", f"Canary: {canary.findings[0].message} (activation {counts}).",
                     failed_checks=[f.failed_check() for f in canary.findings])
     full = inputs.full
-    early = full_pass_outcome(full, plan["treatment_tasks"], abort_after_invalid=inputs.abort_after_invalid)
+    early = full_pass_outcome(full, plan["treatment_tasks"],
+                              abort_after_invalid=inputs.abort_after_invalid * inputs.full_attempts)
     if early:
         invalid = [a for a in full.attempts if a["validity"] != "valid"]
         return done(early, "full", f"Full pass: {early} ({len(invalid)} invalid trials, "
@@ -841,21 +885,27 @@ def decide(inputs: DecisionInputs) -> dict:
         return done("void:parent_rerun_infra", "parent_rerun", "The drift re-run of the parent was infra-broken.")
 
     pairing = pair(full, parent_classes, plan)
-    mean = selection.parent_mean(inputs.parent_attempts, pairing.scored)
-    doc["full"] = {"scored": pairing.scored, "passed": pairing.passed, "total": pairing.total,
+    mean = selection.parent_mean(inputs.parent_attempts, pairing.scored, own_full)
+    doc["full"] = {"scored": pairing.scored, "passed": pairing.passed, "total": _num(pairing.total),
                    "parent_mean_on_scored": _num(mean), "rule_invalid": pairing.rule_invalid,
                    "infra_invalid": pairing.infra_invalid}
     failed, conditions = stage2_conditions(pairing, mean)
     conditions["c4"] = {"pass": None, "fix_repeats": [], "loss_repeats": []}
     doc.update(conditions=conditions, fixes=pairing.fixes, qualifying_fixes=pairing.qualifying_fixes,
                lost=list(pairing.lost))
-    head = (f"Total {pairing.total} {'>=' if pairing.total >= mean else '<'} parent mean {_shown(mean)} "
-            f"on {len(pairing.scored)} scored tasks")
+    head = (f"Total {_shown(pairing.total)} {'>=' if pairing.total >= mean else '<'} parent mean {_shown(mean)} "
+            f"on {len(pairing.scored)} scored tasks"
+            + (f" ({inputs.full_attempts} attempts per task)" if inputs.full_attempts > 1 else ""))
     if failed:
         return done(f"rejected:{failed}", "decide",
                     f"{head}; {len(pairing.qualifying_fixes)} qualifying fix(es) of {len(pairing.fixes)} fix(es); "
                     f"{len(pairing.lost)} loss(es); no confirmation bought.")
 
+    if inputs.confirm_skipped:  # explore, N >= 2 attempts per task: the N attempts are the evidence, no ACC-4
+        conditions["c4"] = {"pass": None, "fix_repeats": [], "loss_repeats": [], "skipped": "no_confirmation"}
+        return done("flagged", "decide",
+                    f"{head}; qualifying fix(es) {', '.join(pairing.qualifying_fixes)}; {len(pairing.lost)} loss(es); "
+                    f"no confirmation stage at {inputs.full_attempts} attempts per task: judged on the N attempts.")
     if inputs.confirm is None:
         raise ValueError(f"{inputs.id}: ACC-1 to ACC-3 hold, so deciding needs the confirmation trials")
     if inputs.confirm.broken:

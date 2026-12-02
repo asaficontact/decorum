@@ -51,9 +51,17 @@ def env(scenario: Path | None = None) -> dict:
     return e
 
 
+# The contract fixture trials ran Kimi at max/high; importing them needs these trial settings (the defaults are Luna
+# at low).
+KIMI_ARGS = ("--manager-model", "moonshotai/kimi-k3", "--worker-model", "moonshotai/kimi-k2.7-code",
+             "--manager-thinking", "max", "--worker-thinking", "high")
+
+
 def start_args(tree: Path, *extra: str, out: str = "explore-t1") -> list[str]:
+    """The tests exercise the canary unless they ask for `--no-canary` (a new explore run's default is no canary)."""
+    canary = [] if "--no-canary" in extra or "--canary" in extra else ["--canary"]
     return ["--version", "v000-base", "--dataset", str(DATASET), "--backend", "fake", "--proposer", "fake",
-            "--out", str(run_dir(tree, out)), "--workspace-root", str(tree.parent / "ws"), *extra]
+            "--out", str(run_dir(tree, out)), "--workspace-root", str(tree.parent / "ws"), *canary, *extra]
 
 
 def explore_proc(*args: str, scenario: Path | None = None) -> subprocess.CompletedProcess:
@@ -110,7 +118,7 @@ def make_job(root: Path, tree: Path, name: str = "base1-x", **kw) -> Path:
 def test_start_with_imported_base_runs_round_one_through_the_decision(tree, tmp_path):
     job = make_job(tmp_path / "jobs", tree)
     before = sorted(p.relative_to(job) for p in job.rglob("*"))
-    done = explore_proc("start", *start_args(tree, "--base-results", str(job)))
+    done = explore_proc("start", *start_args(tree, "--base-results", str(job), *KIMI_ARGS))
     assert done.returncode == 0, done.stderr
     run = run_dir(tree)
     cfg = yaml.safe_load((run / "config.yaml").read_text())
@@ -145,7 +153,7 @@ def test_imported_base_from_a_phase1_summary(tree, tmp_path):
     summary = tmp_path / "summary.md"
     summary.write_text("# base-1\n\n## Trial folders\n\n" + "\n".join(
         f"- {job}/instance_t{i}__abc" for i in range(len(TASKS))) + "\n")
-    done = explore_proc("start", *start_args(tree, "--base-results", str(summary), "--rounds", "0"))
+    done = explore_proc("start", *start_args(tree, "--base-results", str(summary), "--rounds", "0", *KIMI_ARGS))
     assert done.returncode == 0, done.stderr
     run = run_dir(tree)
     assert (run / "task_classes.json").is_file() and state(run)["round"] == 0
@@ -177,7 +185,7 @@ def test_imported_trials_of_other_models_are_refused(tree, tmp_path, capsys):
     assert "ran other models" in err and "moonshotai/kimi-k3" in err and "openai/gpt-6-luna" in err
     assert not run_dir(tree).exists()
     other = make_job(tmp_path / "jobs2", tree, models={"manager": "openai/gpt-6-luna"})
-    assert explore.main(["start", *start_args(tree, "--base-results", str(other))]) == 2
+    assert explore.main(["start", *start_args(tree, "--base-results", str(other), *KIMI_ARGS)]) == 2
     assert "ran other models" in capsys.readouterr().err and not run_dir(tree).exists()
 
 
@@ -185,7 +193,7 @@ def test_imported_trials_of_another_version_are_refused(tree, tmp_path, capsys):
     job = tmp_path / "jobs" / "j"
     for i, task in enumerate(TASKS):
         make_trial(job / f"t{i}", task, 1, "0" * 64)
-    assert explore.main(["start", *start_args(tree, "--base-results", str(job))]) == 2
+    assert explore.main(["start", *start_args(tree, "--base-results", str(job), *KIMI_ARGS)]) == 2
     assert "not v000-base" in capsys.readouterr().err and not run_dir(tree).exists()
 
 
@@ -194,8 +202,10 @@ def test_start_with_a_fresh_base_pass(tree, passes):
     done = explore_proc("start", *start_args(tree, "--base-passes", str(passes)))
     assert done.returncode == 0, done.stderr
     run = run_dir(tree)
-    assert sorted(p.name for p in (run / "host" / "c000" / "eval").iterdir()) == [f"noise-{n}" for n in
-                                                                                  range(1, passes + 1)]
+    # the base passes run as one call of --attempts passes (owner decision 2026-12-02)
+    assert sorted(p.name for p in (run / "host" / "c000" / "eval").iterdir()) == ["noise-1"]
+    noise = read_json(run / "host" / "c000" / "eval" / "noise-1" / "results.json")
+    assert [e["attempt"] for e in noise["attempts"]] == list(range(1, passes + 1))
     classes = read_json(run / "task_classes.json")
     assert classes["passes"] == passes and classes["counts"]["never"] == 2 and classes["counts"]["flaky"] == 0
     assert decision(run, "c001")["outcome"] == "flagged" and state(run)["round"] == 1
@@ -254,16 +264,19 @@ def test_the_config_of_an_explore_run():
     args = explore.parser().parse_args(["start", "--version", "v000-base", "--dataset", "x", "--parallel", "6",
                                         "--trial-cost-usd", "2", "--rounds", "2", "--base-passes", "2"])
     cfg, warnings = explore.build_config(base, args, dataset, "base_forum/tasks/datasets/x.json", "20261201-223015")
-    assert warnings == [] and "allow_shared_trial_key" not in cfg["proposer"]
+    # the default trials (Luna) use the codex proposer's key: the shared-key flag is set, with a warning
+    assert len(warnings) == 1 and "OPENAI_API_KEY" in warnings[0] and cfg["proposer"]["allow_shared_trial_key"] is True
     assert cfg["run"]["kind"] == "explore" and cfg["run"]["slug"] == "fixture-20-12012230"
     assert cfg["trials"] == explore.DEFAULT_TRIALS and cfg["noise"]["passes"] == 2
     ev = cfg["eval"]
+    # the sentinels run all at once beside the full pass (they only monitor)
     assert (ev["concurrency_full"], ev["concurrency_sentinel"], ev["concurrency_small"], ev["concurrency_total"]) == \
-        (6, 1, 3, 7)
+        (6, 5, 3, 11)
     caps = cfg["budget"]["stage_caps_usd"]
     assert (caps["canary"], caps["full"], caps["sentinel"], caps["noise"]) == (9.0, 60.0, 15.0, 120.0)
-    # base 2 x 20 trials, then 2 rounds of (3 + 20 + 5 + 3 + 20) trials and two $10 proposer turns, at $2 a trial
-    assert cfg["budget"]["run_usd"] == 330.0 and cfg["budget"]["rounds_usd"] == 3300.0
+    # base 2 x 20 trials, then 2 rounds of (20 + 5 + 3) trials (no canary by default, no fresh pass in an explore
+    # run) and two $10 proposer turns, at $2 a trial: 80 + 2 x 76 = 232, rounded up to 240
+    assert cfg["budget"]["run_usd"] == 240.0 and cfg["budget"]["rounds_usd"] == 2400.0
     p = cfg["proposer"]
     assert (p["kind"], p["cli"], p["model"], p["key_env"], p["container_image"], p["fallback_cost_usd"]) == \
         ("claude_code", "codex", "gpt-6.2-sol", "OPENAI_API_KEY", "decorum-proposer:latest", 10.0)
@@ -318,7 +331,7 @@ def test_smoke_both_scripts_end_to_end_on_the_fakes(tree, tmp_path):
     # progress while a call runs (done/planned, passed, cost) and one scoreboard line per finished round
     assert re.search(r"^r1 c001 full-1: \d+/20 done, \d+ passed \(\d+%\), \$\d+\.\d\d so far$", done.stdout, re.M)
     assert re.search(r"^round 1: c001 [\d.]+/\d+ \(\d+%\) vs parent c000 [\d.]+/\d+ \(\d+%\), \S+ \| base [\d.]+/20 "
-                     r"\(\d+%\) \| best so far c\d{3} [\d.]+/20 \(\d+%\) \| spent \$\d+\.\d\d$", done.stdout, re.M), done.stdout
+                     r"\(\d+%\) \| best so far c\d{3} [\d.]+/20 \(\d+%\) \| spent \$\d+\.\d\d \| sentinels ok$", done.stdout, re.M), done.stdout
     assert f"continue: {explore.continue_command(run)}" in done.stdout
     again = subprocess.run([str(EVOLVER / "evolve-continue.sh"), "--run", str(run), "--rounds", "1"],
                            capture_output=True, text=True, env=e, timeout=600)
@@ -328,16 +341,17 @@ def test_smoke_both_scripts_end_to_end_on_the_fakes(tree, tmp_path):
 
 @pytest.mark.needs_phase1_jobs
 def test_phase1_base1_summary_imports_for_kimi_and_is_refused_for_luna():
-    """The real base-1 summary (read in place): one trial per hard-20 task, Kimi's models, v000-base; a Luna run
-    refuses them."""
+    """The real base-1 summary (read in place): one trial per hard-20 task, Kimi's models, v000-base; a run on the
+    default trials (Luna, low) refuses them."""
     dataset = explore.dataset_file.load(explore.replay.DEFAULT_DATASET)
     trials = explore.select_base_trials([str(explore.replay.DEFAULT_SUMMARY)], dataset.tasks, None)
     assert len(trials) == 20 and len({t.task for t in trials}) == 20
-    explore.check_trial_models(trials, explore.DEFAULT_TRIALS)
+    kimi = {"manager_model": "moonshotai/kimi-k3", "worker_model": "moonshotai/kimi-k2.7-code",
+            "manager_thinking": "max", "worker_thinking": "high"}
+    explore.check_trial_models(trials, kimi)
     explore.check_trial_version(trials, EVOLVER.parent / "versions" / "v000-base")
-    luna = {**explore.DEFAULT_TRIALS, "manager_model": "openai/gpt-6-luna", "worker_model": "openai/gpt-6-luna"}
     with pytest.raises(explore.ExploreError, match="ran other models"):
-        explore.check_trial_models(trials, luna)
+        explore.check_trial_models(trials, explore.DEFAULT_TRIALS)
 
 
 def _git_tree(tmp_path: Path) -> Path:
@@ -392,3 +406,28 @@ def test_continue_counts_a_round_left_half_done_as_one_of_its_rounds(tree, tmp_p
     assert decision(run, "c001")["outcome"] == "flagged" and state(run)["round"] == 1
     assert not (run / "candidates" / "c002").exists()
     assert str(explore.EVOLVER / "evolve-continue.sh") in resumed.stdout  # the printed command has full paths
+
+
+def test_continue_refuses_rounds_the_cap_cannot_cover_before_anything_is_spent(tree):
+    assert explore_proc("start", *start_args(tree)).returncode == 0
+    run = run_dir(tree)
+    spent = read_json(run / "spend.json")
+    refused = explore_proc("continue", "--run", str(run), "--rounds", "1", "--full-attempts", "4")
+    assert refused.returncode == 2, (refused.stdout, refused.stderr)
+    assert "r2 c002" not in refused.stdout  # refused before the round's select
+    assert "Nothing was started" in refused.stderr and "--budget-usd" in refused.stderr
+    assert not (run / "candidates" / "c002").exists() and read_json(run / "spend.json") == spent
+    suggest = re.search(r"--budget-usd (\d+)", refused.stderr).group(1)
+    done = explore_proc("continue", "--run", str(run), "--rounds", "1", "--budget-usd", suggest)
+    assert done.returncode == 0, done.stderr
+    # the full pass of 4 attempts and the parent's sentinels share the money left: no void on the budget
+    assert decision(run, "c002")["outcome"] == "flagged", decision(run, "c002")
+
+
+def test_a_new_explore_run_has_no_canary_unless_asked(tree):
+    done = explore_proc("start", "--version", "v000-base", "--dataset", str(DATASET), "--backend", "fake",
+                        "--proposer", "fake", "--out", str(run_dir(tree)), "--workspace-root", str(tree.parent / "ws"))
+    assert done.returncode == 0, done.stderr
+    run = run_dir(tree)
+    assert read_json(run / "host" / "explore" / "settings.json")["canary"] is False
+    assert "stage0 -> full" in done.stdout and not (run / "host" / "c001" / "eval" / "canary-1").exists()

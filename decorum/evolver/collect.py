@@ -54,10 +54,14 @@ MODES = ("forum", "single", "vote", "peer-review")
 BACKENDS = ("local", "prime", "faux")
 DEFAULT_CONCURRENCY = {"local": 2, "prime": 10, "faux": 1}
 THINKING = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
-# The launcher's model and thinking defaults (B-8). A faux call records them (cli.md 5.3); a real call records
-# what it launched with until the job's config.json says what was used.
-LAUNCHER_DEFAULTS = {"AUTHORITY_MODEL": "moonshotai/kimi-k3", "WORKER_MODEL": "moonshotai/kimi-k2.7-code",
-                     "AUTHORITY_THINKING": "max", "WORKER_THINKING": "high"}
+# The launcher's model and thinking defaults (B-8): a real call records what it launched with (the environment,
+# else these) until the job's config.json says what was used.
+LAUNCHER_DEFAULTS = {"AUTHORITY_MODEL": "openai/gpt-6-luna", "WORKER_MODEL": "openai/gpt-6-luna",
+                     "AUTHORITY_THINKING": "low", "WORKER_THINKING": "low"}
+# A faux call records the launcher defaults of cli.md 5.3 as the contract states them (Kimi K3 at max, K2.7-code at
+# high): the contract fixture trials it copies name those models, so a faux call and its trials agree.
+FAUX_DEFAULTS = {"AUTHORITY_MODEL": "moonshotai/kimi-k3", "WORKER_MODEL": "moonshotai/kimi-k2.7-code",
+                 "AUTHORITY_THINKING": "max", "WORKER_THINKING": "high"}
 VERSION_NAME = re.compile(r"v[0-9]{3}-[a-z0-9-]+|c-[a-z0-9-]+")
 RULE_KEY = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*")
 HEX64 = re.compile(r"[0-9a-f]{64}")
@@ -370,7 +374,7 @@ def check_kernel_lock(kernel_sha256: str, allow_unlocked: bool) -> bool:
 def launch_models(backend: str, mode: str) -> tuple[dict, dict]:
     """The models and thinking levels a call launches with (B-8); `member` is null under --mode single."""
     def setting(name: str) -> str:
-        return (os.environ.get(name) if backend != "faux" else None) or LAUNCHER_DEFAULTS[name]
+        return FAUX_DEFAULTS[name] if backend == "faux" else os.environ.get(name) or LAUNCHER_DEFAULTS[name]
 
     single = mode == "single"
     thinking = {"manager": setting("AUTHORITY_THINKING"), "member": None if single else setting("WORKER_THINKING")}
