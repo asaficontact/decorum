@@ -240,12 +240,12 @@ test("team.max: three parallel spawns under a cap of 2 start two; the third is r
 	assert.deepEqual(res.map((r) => r.isError), [false, false, true, true]);
 	assert.match(res[0]!.text, /^subagent sub-1 \(general\) finished:\nWrote sub-1\.txt\./);
 	assert.match(res[1]!.text, /^subagent sub-2 \(general\) finished:\nWrote sub-2\.txt\./);
-	assert.match(res[2]!.text, /Refused \(team\.max\): this trial has started 2 subagents and the limit is 2\./);
-	assert.match(res[3]!.text, /Refused \(team\.max\)/, "the cap holds after the first subagents finished");
+	assert.match(res[2]!.text, /Refused \(max_subagents\): this trial has started 2 subagents and the limit is 2\./);
+	assert.match(res[3]!.text, /Refused \(max_subagents\)/, "the cap holds after the first subagents finished");
 	assert.equal(summary.lead.spawns, 2);
 	assert.equal(summary.lead.max_subagents, 2);
 	assert.deepEqual(Object.keys(sessionFiles(outDir)), ["lead", "sub-1", "sub-2"]);
-	assert.deepEqual(summary.refusals.map((r) => [r.agent, r.tool, r.rule]), [["lead", "spawn_subagent", "team.max"], ["lead", "spawn_subagent", "team.max"]], "refusals are rows of the legacy trace");
+	assert.deepEqual(summary.refusals.map((r) => [r.agent, r.tool, r.rule]), [["lead", "spawn_subagent", "lead.max_subagents"], ["lead", "spawn_subagent", "lead.max_subagents"]], "refusals are rows of the legacy trace");
 	assert.equal(summary.valid, true);
 });
 
@@ -268,7 +268,7 @@ test("team.max_live: two parallel spawns under a live cap of 1 run one; the sibl
 		{ budget: { max_live_workers: 1 } },
 	);
 	assert.deepEqual(first.map((r) => r.isError), [false, true]);
-	assert.match(first[1]!.text, /Refused \(team\.max_live\): 1 subagents are running and the limit is 1 at once\./);
+	assert.match(first[1]!.text, /Refused \(max_live\): 1 subagents are running and the limit is 1 at once\./);
 	assert.deepEqual(second.map((r) => r.isError), [false]);
 	assert.deepEqual(summary.lead.subagents.map((x) => x.name), ["sub-1", "sub-2"]);
 	assert.equal(summary.lead.max_live, 1);

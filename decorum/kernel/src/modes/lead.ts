@@ -136,15 +136,19 @@ export async function leadTrial(rt: ForumRuntime): Promise<string> {
 // A thrown Error is the tool's error result.
 // ---------------------------------------------------------------------------------------------------------
 
-/** A refusal by a cap: a tool error naming it, and a refusal row in the legacy trace (forum.jsonl). */
-function refuseCap(rt: ForumRuntime, tool: string, cap: "team.max" | "team.max_live", reason: string): never {
-	rt.legacy?.refusal(LEAD, tool, cap, reason);
+/**
+ * A refusal by a cap: a tool error naming it (`Refused (max_subagents): ...`, `Refused (max_live): ...`, the summary's
+ * names of the caps) and a refusal row in the legacy trace (forum.jsonl) with rule `lead.max_subagents` or
+ * `lead.max_live`.
+ */
+function refuseCap(rt: ForumRuntime, tool: string, cap: "max_subagents" | "max_live", reason: string): never {
+	rt.legacy?.refusal(LEAD, tool, `lead.${cap}`, reason);
 	throw new Error(`Refused (${cap}): ${reason}`);
 }
 
 function checkLive(rt: ForumRuntime, team: LeadTeam, tool: string): void {
 	if (team.live >= team.maxLive)
-		refuseCap(rt, tool, "team.max_live", `${team.live} subagents are running and the limit is ${team.maxLive} at once. Wait for one to finish, then call again.`);
+		refuseCap(rt, tool, "max_live", `${team.live} subagents are running and the limit is ${team.maxLive} at once. Wait for one to finish, then call again.`);
 }
 
 /** spawn_subagent(task, role?, fork?): start a subagent, run the task to its end, return its report. */
@@ -165,7 +169,7 @@ export function spawnSubagent(rt: ForumRuntime, team: LeadTeam, p: { task?: unkn
 	}
 	// the caps, checked and reserved before any await (parallel siblings are counted)
 	if (team.subagents.size >= team.max)
-		refuseCap(rt, "spawn_subagent", "team.max", `this trial has started ${team.subagents.size} subagents and the limit is ${team.max}. Continue a finished one with message_subagent, or do the work yourself.`);
+		refuseCap(rt, "spawn_subagent", "max_subagents", `this trial has started ${team.subagents.size} subagents and the limit is ${team.max}. Continue a finished one with message_subagent, or do the work yourself.`);
 	checkLive(rt, team, "spawn_subagent");
 	const rec: SubagentRecord = { name: subagentName(team.subagents.size + 1), role, fork_of: fork, tasks: 1, status: "running", running: true, handle: null };
 	team.subagents.set(rec.name, rec);
