@@ -34,6 +34,8 @@ storage_mb=10240
         (task / "instruction.md").write_text("Do the task")
         (task / "tests/config.json").write_text(json.dumps({"fail_to_pass": ["target"], "pass_to_pass": ["regression"]}))
         (task / "tests/test.sh").write_text("echo verifier")
+        (task / "solution").mkdir()
+        (task / "solution/gold_patch.diff").write_text(f"diff --git a/fix{i}.py b/fix{i}.py\n")
     return root
 
 
@@ -656,6 +658,9 @@ def run_main(monkeypatch, env, argv=()):
         if key in launcher or key.endswith("_API_KEY"):
             monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("ENV_FILE", "/nonexistent/decorum.env")
+    import tempfile
+    # never the developer's own ~/.cache/decorum (the image cache, its pins and the capacity lock)
+    monkeypatch.setenv("PRIME_IMAGE_CACHE", env.get("PRIME_IMAGE_CACHE") or str(Path(tempfile.mkdtemp()) / "prime-images.json"))
     for key, value in env.items():
         monkeypatch.setenv(key, value)
     return rp.main(list(argv))
@@ -1830,3 +1835,188 @@ def test_an_abort_never_waits_on_a_held_build_lock(tmp_path, monkeypatch):
     assert asyncio.run(rp.main_async(job, env, poll=0)) == rp.ABORT_EXIT
     assert clock.monotonic() - began < 0.6 + 1.0
     assert holder["c"].pin_keeper_task.cancelled() or holder["c"].pin_keeper_task.done()
+
+
+# ---------------------------------------------------------------------------------------------------- concurrency, oracle, quota
+
+
+@pytest.mark.parametrize("changes,message", [({"CONCURRENCY": "31"}, "PRIME_MAX_CONCURRENCY"),
+                                             ({"PRIME_MAX_CONCURRENCY": "257"}, "1 to 256"),
+                                             ({"PRIME_MAX_CONCURRENCY": "0"}, "1 to 256"),
+                                             ({"PRIME_MAX_CONCURRENCY": "lots"}, "1 to 256"),
+                                             ({"PRIME_MAX_CONCURRENCY": "80", "CONCURRENCY": "81"}, "1 to 80"),
+                                             ({"PRIME_MAX_CONCURRENCY": "40", "PRIME_IMAGE_BUILDS": "41"}, "PRIME_IMAGE_BUILDS")])
+def test_max_concurrency_refusals_leave_no_job_folder(tmp_path, changes, message):
+    with pytest.raises(ValueError, match=message):
+        plan(tmp_path, **changes)
+    assert not (tmp_path / "jobs/prime-test").exists()
+
+
+def test_max_concurrency_raises_every_limit_and_is_recorded(tmp_path, monkeypatch, capsys):
+    job, env = plan(tmp_path, n=2, concurrency=2, PRIME_MAX_CONCURRENCY="160", PRIME_IMAGE_BUILDS="80")
+    assert rp.read_json(job / "config.json")["prime"]["max_concurrency"] == 160
+    rp.create_plan({**env, "JOB_NAME": "wide", "CONCURRENCY": "160"})
+    # 35 sandboxes already live elsewhere: under the default 30 nothing could start; under 40 the job runs
+    env = {**env, "PRIME_MAX_CONCURRENCY": "40", "PRIME_IMAGE_BUILDS": "10", "JOB_NAME": "forty"}
+    job = rp.create_plan(env)
+    client = FakePrime()
+    client.active = 35
+    resumed = {k: v for k, v in env.items() if k != "PRIME_MAX_CONCURRENCY"}
+    c = rp.Coordinator(job, client, None, resumed, poll=0)
+    assert c.max_concurrency == 40, "a resume keeps the job's recorded limit"
+    assert rp.Coordinator(job, client, None, {**resumed, "PRIME_MAX_CONCURRENCY": "50"}, poll=0).max_concurrency == 50
+    assert run(job, resumed, client) == 0 and len(client.requests) == 4
+    root = tmp_path / "source/v2/tasks"
+    dry = {"DRY_RUN": "1", "SWEPRO_DIR": str(root.parents[1]), "DATASET": str(write_dataset(tmp_path, ["instance_task0"])),
+           "FAUX": "smoke", "JOBS_DIR": str(tmp_path / "jobs"), "JOB_NAME": "dry", "PRIME_MAX_CONCURRENCY": "160",
+           "CONCURRENCY": "80"}
+    assert run_main(monkeypatch, dry) == 0
+    line = json.loads(capsys.readouterr().out.splitlines()[1].removeprefix("plan: "))
+    assert line["max_concurrency"] == 160 and line["concurrency"] == 80
+
+
+def oracle_env(tmp_path, n=2, **extra):
+    root = make_tasks(tmp_path, n)
+    ds = write_dataset(tmp_path, sorted(p.name for p in root.iterdir()))
+    return {"PRIME_API_KEY": "k", "SWEPRO_DIR": str(root.parents[1]), "DATASET": str(ds), "JOBS_DIR": str(tmp_path / "jobs"),
+            "JOB_NAME": "oracle", "CONCURRENCY": "2", "PRIME_IMAGE_CACHE": str(tmp_path / "user-cache/prime-images.json"), **extra}
+
+
+def test_oracle_grades_each_reference_patch_with_no_agent_sandbox_and_no_model(tmp_path):
+    env = oracle_env(tmp_path)
+    job = rp.create_plan(env, oracle=True)
+    cfg = rp.read_json(job / "config.json")
+    assert cfg["oracle"] is True and cfg["agents"][0]["import_path"] == "oracle" and "decorum" not in cfg
+    assert not (job / ".runtime").exists()
+    client = FakePrime()
+    assert run(job, env, client) == 0
+    assert len(client.requests) == 2 and all(r.secrets == {} for r in client.requests)
+    assert all("bash /tests/test.sh" in cmd for _, cmd, _ in client.background), "no agent ran"
+    assert not any(remote.startswith(rp.REMOTE) for _, remote in client.uploads)
+    for trial in visible_trials(job):
+        result, state = rp.read_json(trial / "result.json"), rp.read_json(trial / "prime.json")
+        task = Path(rp.read_json(trial / "config.json")["task"]["path"])
+        assert result["oracle"] is True and result["verifier_result"]["rewards"]["reward"] == 1
+        assert rp.read_json(trial / "config.json")["agent"]["import_path"] == "oracle"
+        assert (trial / "model.patch").read_bytes() == (task / "solution/gold_patch.diff").read_bytes()
+        assert list(state["sandboxes"]) == ["verifier"] and state["sandboxes"]["verifier"]["seconds"] is not None
+        assert rp.read_json(trial / "verifier/reward.json")["graded_by"] == "prime-oracle"
+    assert rp.read_json(job / "result.json")["sandbox_usage"]["verifier"]["sandboxes"] == 2
+
+
+def test_oracle_launch_needs_only_the_prime_key_and_runs_the_preflight(tmp_path, monkeypatch, capsys):
+    env = oracle_env(tmp_path)
+    client = FakePrime()
+    calls = []
+    real = client.list
+    async def listing(**kw):
+        calls.append(kw)
+        return await real(**kw)
+    client.list = listing
+    monkeypatch.setattr(rp, "prime_clients", fake_clients(client))
+    monkeypatch.setattr(rp, "main_async", (lambda real: lambda job, e: real(job, e, poll=0))(rp.main_async))
+    assert run_main(monkeypatch, env, ["--oracle"]) == 0
+    assert calls[0] == {"team_id": None, "per_page": 1}
+    assert f"job: {tmp_path / 'jobs/oracle'}" in capsys.readouterr().out
+    assert len(list((tmp_path / "jobs/oracle").glob("*/result.json"))) == 2
+
+
+def test_oracle_dry_run_makes_no_prime_call_and_a_missing_gold_patch_is_refused(tmp_path, monkeypatch, capsys):
+    def forbidden(*a, **k):
+        raise AssertionError("a dry run made a Prime call")
+    monkeypatch.setattr(rp, "prime_clients", forbidden)
+    env = {**oracle_env(tmp_path), "DRY_RUN": "1"}
+    env.pop("PRIME_API_KEY")
+    assert run_main(monkeypatch, env, ["--oracle"]) == 0
+    out = capsys.readouterr().out.splitlines()
+    line = json.loads(out[1].removeprefix("plan: "))
+    assert line["oracle"] is True and len(line["tasks"]) == 2 and line["credentials"] == {"PRIME_API_KEY": False}
+    assert not (tmp_path / "jobs").exists()
+    (tmp_path / "source/v2/tasks/instance_task1/solution/gold_patch.diff").unlink()
+    with pytest.raises(ValueError, match="instance_task1"):
+        run_main(monkeypatch, env, ["--oracle"])
+
+
+def test_oracle_abort_deletes_the_verifier_sandbox(tmp_path, monkeypatch):
+    import signal
+    env = oracle_env(tmp_path, n=1)
+    job = rp.create_plan(env, oracle=True)
+    client = FakePrime()
+    async def running(sandbox, bg):
+        os.kill(os.getpid(), signal.SIGTERM)
+        await asyncio.sleep(0)
+        return BackgroundJobStatus(job_id=bg.job_id, completed=False)
+    client.get_background_job = running
+    monkeypatch.setattr(rp, "prime_clients", fake_clients(client))
+    assert asyncio.run(rp.main_async(job, env, poll=0)) == rp.ABORT_EXIT
+    assert client.deleted == ["sb-1"]
+    assert rp.read_json(visible_trials(job)[0] / "result.json")["exception_info"]["exception_type"] == "CancelledError"
+
+
+def test_the_image_quota_is_reported_once_and_recorded(tmp_path, monkeypatch, capsys):
+    job, env, images, client, unused, other = eviction_setup(tmp_path, monkeypatch)
+    c = rp.Coordinator(job, client, images, env, poll=0)
+    asyncio.run(c.image("ghcr.io/org/new:tag"))
+    images.refs.add("prime/account/decorum-" + "d" * 24 + ":v1")  # full again
+    asyncio.run(c.image("ghcr.io/org/newer:tag"))
+    err = capsys.readouterr().err
+    assert err.count("Prime image quota reached") == 1 and "at most 2 images" in err
+    assert rp.read_json(job / "result.json")["image_quota"]["max_images"] == 2
+
+
+def test_image_builds_go_up_to_the_max_concurrency(tmp_path):
+    job, env = plan(tmp_path, PRIME_MAX_CONCURRENCY="80", PRIME_IMAGE_BUILDS="40")
+    assert rp.Coordinator(job, FakePrime(), None, env).builds_limit == 40
+
+
+def test_a_throttled_import_backs_off_and_retries_and_is_recorded(tmp_path, monkeypatch, capsys):
+    from prime_sandboxes import APIError
+    monkeypatch.setattr(rp, "pinned_source", lambda s: s)
+    waits = []
+    async def no_delay(seconds=0, *a):
+        waits.append(seconds)
+    monkeypatch.setattr(rp.asyncio, "sleep", no_delay)
+    job, env = plan(tmp_path)
+    class Images:
+        def __init__(self): self.calls = 0; self.polls = 0
+        async def transfer_image(self, source, **kw):
+            self.calls += 1
+            if self.calls <= 2:
+                raise APIError("HTTP 429: Too many concurrent builds")
+            return NS(full_image_path="prime/account/x:v1", build_id="b")
+        async def get_build_status(self, build):
+            self.polls += 1
+            if self.polls == 1:
+                raise APIError("HTTP 429: rate limited")
+            return {"status": "COMPLETED"}
+    images = Images()
+    assert asyncio.run(rp.Coordinator(job, FakePrime(), images, env, poll=0).image("ghcr.io/org/a:tag")) == "prime/account/x:v1"
+    assert images.calls == 3 and 10 in waits and 20 in waits, "backs off, longer each time"
+    t = rp.read_json(job / "result.json")["image_throttles"]
+    assert t["count"] == 3 and t["image_builds"] == 10 and "429" in t["last_message"]
+    assert capsys.readouterr().err.count("Prime throttled an image import") == 1
+
+
+def test_two_jobs_in_different_jobs_dirs_share_the_live_sandbox_limit(tmp_path):
+    """Two screen passes launched together: each job's check counts every "decorum" sandbox on the account, and
+    one capacity lock (beside the shared image cache) serializes the creates of both coordinators."""
+    import shutil
+    job_a, env = plan(tmp_path, n=3, concurrency=3, PRIME_MAX_CONCURRENCY="3")
+    other = tmp_path / "evolver/jobs"
+    job_b = rp.create_plan({**env, "JOBS_DIR": str(other), "JOB_NAME": "pass-2"})
+    client = FakePrime()
+    original = client.get_background_job
+    async def overlap(sandbox, bg):
+        for _ in range(3):
+            await asyncio.sleep(0.01)
+        return await original(sandbox, bg)
+    client.get_background_job = overlap
+    async def both():
+        coordinators = [rp.Coordinator(j, client, None, env, poll=0) for j in (job_a, job_b)]
+        for c in coordinators:
+            c.monitor_patience, c.stop_settle = 0.05, 0
+        return await asyncio.gather(*(c.run() for c in coordinators))
+    assert asyncio.run(both()) == [0, 0]
+    assert client.peak <= 3 and len(client.requests) == 12
+    assert (Path(env["PRIME_IMAGE_CACHE"]).parent / ".prime-capacity.lock").exists()
+    assert len(list(job_a.glob("*/result.json"))) == len(list(job_b.glob("*/result.json"))) == 3

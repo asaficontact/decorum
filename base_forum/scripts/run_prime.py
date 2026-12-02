@@ -4,6 +4,7 @@
     base_forum/.venv-prime/bin/python base_forum/scripts/run_prime.py            # a new job (settings below)
     base_forum/.venv-prime/bin/python base_forum/scripts/run_prime.py --resume <job folder>
     base_forum/.venv-prime/bin/python base_forum/scripts/run_prime.py --regrade <job>/<trial> [...]   # verifier only
+    base_forum/.venv-prime/bin/python base_forum/scripts/run_prime.py --oracle   # grade each task's gold patch
 
 Uses the same installer, version folder, setup check, kernel command, pi models file and final-diff record as the
 local Pier adapter (base_forum/pier_adapter/decorum_pier/agent.py). State and incremental traces use the existing
@@ -15,7 +16,7 @@ Settings (environment variables, the names of run_baseline.sh; decorum/evolver/c
                         <job>/.runtime/version with the kernel and prompts (B-4). RULEBOOK is refused.
   DATASET, TASK_IDS     a dataset name or dataset file, and optionally some of its task ids (comma or space separated)
   TASKS, N_TASKS        a TSV task list (first column) and its first N tasks, instead of DATASET
-  CONCURRENCY [2]       trials at once, 1 to 30
+  CONCURRENCY [2]       trials at once, 1 to PRIME_MAX_CONCURRENCY
   RULE_MODE             space-separated all=enforce | all=describe_only | <rule-key>=describe_only
   MODE [forum]          forum | single | vote | peer-review
   AUTHORITY_MODEL, WORKER_MODEL, AUTHORITY_THINKING, WORKER_THINKING   the manager's and the members' models
@@ -25,7 +26,8 @@ Settings (environment variables, the names of run_baseline.sh; decorum/evolver/c
   SWEPRO_DIR [base_forum/.swebench-pro]   the SWE-bench Pro task folders (v2/tasks)
   PRIME_API_KEY, PRIME_TEAM_ID, PRIME_REGION   from the environment or ENV_FILE [base_forum/.env]; a real launch
                         checks the key with one read-only call before it makes the job folder
-  PRIME_IMAGE_BUILDS [10]   image imports at once (1 to 30)
+  PRIME_MAX_CONCURRENCY [30]   trials and live sandboxes at once (1 to 256); bounds CONCURRENCY and image imports
+  PRIME_IMAGE_BUILDS [10]   image imports at once (1 to PRIME_MAX_CONCURRENCY)
   PRIME_IMAGE_CACHE [~/.cache/decorum/prime-images.json]   the image cache, shared by every JOBS_DIR
   PRIME_KEEP_ON_INTERRUPT=1   when the Prime API stays unreachable past MONITOR_PATIENCE_SEC, keep that trial's
                         sandboxes and write no result (for --resume) instead of deleting them
@@ -74,7 +76,11 @@ OUT = "/logs/agent/decorum"
 PID_FILE = "/tmp/decorum-agent.pid"
 POLL = 3
 CHUNK = 512 * 1024
+# Trials (and so sandboxes) at once: PRIME_MAX_CONCURRENCY, default MAX_CONCURRENCY, at most MAX_CONCURRENCY_LIMIT
+# (Prime's account sandbox limit is 512 or more). It bounds CONCURRENCY, PRIME_IMAGE_BUILDS and the live-sandbox
+# check before each create.
 MAX_CONCURRENCY = 30
+MAX_CONCURRENCY_LIMIT = 256
 DEFAULT_VERSION = "v000-base"
 AGENT_CLASSES = {"forum": "DecorumForum", "single": "DecorumSingle", "vote": "DecorumVote", "peer-review": "DecorumPeerReview"}
 # The stop file (cli.md 7.5) and the wait after a trial ends before a later start checks it.
@@ -157,8 +163,12 @@ def settings(env=None):
 def connection_status(env=None):
     e = settings(env)
     python = Path(e.get("DECORUM_PRIME_PYTHON", BASE / ".venv-prime/bin/python"))
+    try:
+        top = max_concurrency(e)
+    except ValueError:
+        top = MAX_CONCURRENCY
     return {"configured": bool(e.get("PRIME_API_KEY")), "installed": python.is_file(),
-            "max_concurrency": MAX_CONCURRENCY, "benchmarks": ["swebenchpro"]}
+            "max_concurrency": top, "benchmarks": ["swebenchpro"]}
 
 
 def selected_dataset(e):
@@ -271,31 +281,26 @@ def overrides_of(kwargs):
     return {key: job_record.override_value(str(kwargs[k])) for k, key in names.items() if kwargs.get(k) not in (None, "")}
 
 
-def prepare(e):
+def prepare(e, oracle=False):
     """Every check of a launch, with no side effect (no job folder, no network): the plan a launch or a dry run uses.
 
     Raises ValueError (exit 2) on a bad setting: RULEBOOK, VERSION, RULE_MODE, MODE, the models and thinking levels
-    (checked by constructing the adapter), CONCURRENCY, RETRIES, DATASET / TASK_IDS / TASKS / N_TASKS, a missing
-    task, JOB_NAME, an existing job folder."""
+    (checked by constructing the adapter), CONCURRENCY, PRIME_MAX_CONCURRENCY, PRIME_IMAGE_BUILDS, RETRIES, DATASET /
+    TASK_IDS / TASKS / N_TASKS, a missing task, JOB_NAME, an existing job folder. An oracle job (--oracle) runs no
+    agent: no version, mode, model or credential is checked, and every task needs solution/gold_patch.diff."""
     from decorum_pier import agent
+    if oracle:
+        return prepare_oracle(e)
     if e.get("RULEBOOK"):
         raise ValueError(f"RULEBOOK is no longer read: set VERSION to a version name under decorum/versions/ or the "
                          f"path of a version folder (RULEBOOK {e['RULEBOOK']!r})")
-    try:
-        concurrency = int(e.get("CONCURRENCY", 2))
-    except ValueError:
-        raise ValueError(f"CONCURRENCY must be a whole number, got {e.get('CONCURRENCY')!r}") from None
-    if not 1 <= concurrency <= MAX_CONCURRENCY:
-        raise ValueError(f"Prime concurrency must be from 1 to {MAX_CONCURRENCY}")
-    if int(e.get("RETRIES", 0) or 0):
-        raise ValueError("Prime does not rerun solution attempts; set crash retries to 0")
+    concurrency, top, builds = launch_limits(e)
     version_dir = agent.resolve_version(e.get("VERSION") or DEFAULT_VERSION, agent.VERSIONS_DIR)
     version_name = agent.version_name(version_dir)
     mode = e.get("MODE", "forum")
     if mode not in AGENT_CLASSES:
         raise ValueError("MODE must be forum, single, vote or peer-review")
     rule_entries = agent.parse_rule_mode(e.get("RULE_MODE") or "", mode, version_dir)
-    builds = image_builds(e)
     dataset = selected_dataset(e)
     dataset_ref = None
     if dataset:
@@ -311,21 +316,65 @@ def prepare(e):
             logs_dir=Path(tmp), model_name=ag["model_name"], **ag["kwargs"])
         models = adapter._models()
     keys = [] if e.get("FAUX") else list(dict.fromkeys(k for m in models for k in agent.PROVIDERS[m.split("/")[0]][1]))
-    name = e.get("JOB_NAME") or "prime-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    name, job = job_folder(e)
+    single = mode == "single"
+    return {"e": e, "job": job, "name": name, "concurrency": concurrency, "mode": mode, "version_dir": version_dir,
+            "version_name": version_name, "rule_entries": rule_entries,
+            "rule_record": agent.rule_modes_record(rule_entries, version_dir), "image_builds": builds,
+            "max_concurrency": top, "oracle": False,
+            "dataset": dataset, "dataset_ref": dataset_ref, "tasks": tasks, "agent": ag, "credentials": keys,
+            "models": {"manager": ag["model_name"], "member": None if single else ag["kwargs"]["worker_model"]},
+            "thinking": {"manager": ag["kwargs"]["authority_thinking"],
+                         "member": None if single else ag["kwargs"]["worker_thinking"]}}
+
+
+def launch_limits(e):
+    """(CONCURRENCY, PRIME_MAX_CONCURRENCY, PRIME_IMAGE_BUILDS), checked; RETRIES must be 0."""
+    top = max_concurrency(e)
+    try:
+        concurrency = int(e.get("CONCURRENCY", 2))
+    except ValueError:
+        raise ValueError(f"CONCURRENCY must be a whole number, got {e.get('CONCURRENCY')!r}") from None
+    if not 1 <= concurrency <= top:
+        raise ValueError(f"Prime concurrency must be from 1 to {top} (PRIME_MAX_CONCURRENCY), got {concurrency}")
+    if int(e.get("RETRIES", 0) or 0):
+        raise ValueError("Prime does not rerun solution attempts; set crash retries to 0")
+    return concurrency, top, image_builds(e)
+
+
+def job_folder(e, prefix="prime"):
+    name = e.get("JOB_NAME") or f"{prefix}-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,120}", name):
         raise ValueError(f"JOB_NAME must match [A-Za-z0-9][A-Za-z0-9_-]{{0,120}}, got {name!r}")
     jobs_dir = Path(e.get("JOBS_DIR") or BASE / "jobs").expanduser()
     job = (jobs_dir if jobs_dir.is_absolute() else Path.cwd() / jobs_dir) / name
     if job.exists() or job.is_symlink():
         raise ValueError(f"the job folder {job} already exists: give another JOB_NAME (or --resume it)")
-    single = mode == "single"
-    return {"e": e, "job": job, "name": name, "concurrency": concurrency, "mode": mode, "version_dir": version_dir,
-            "version_name": version_name, "rule_entries": rule_entries,
-            "rule_record": agent.rule_modes_record(rule_entries, version_dir), "image_builds": builds,
-            "dataset": dataset, "dataset_ref": dataset_ref, "tasks": tasks, "agent": ag, "credentials": keys,
-            "models": {"manager": ag["model_name"], "member": None if single else ag["kwargs"]["worker_model"]},
-            "thinking": {"manager": ag["kwargs"]["authority_thinking"],
-                         "member": None if single else ag["kwargs"]["worker_thinking"]}}
+    return name, job
+
+
+# The agent config of an oracle trial: no adapter, no model; the task's reference patch is graded.
+ORACLE_AGENT = {"import_path": "oracle", "name": "oracle", "model_name": None, "kwargs": {}}
+GOLD_PATCH = "solution/gold_patch.diff"
+
+
+def prepare_oracle(e):
+    """The checks of an oracle job (--oracle): the task selection, the limits and the job folder, and every task's
+    solution/gold_patch.diff. No version, mode, model or credential other than PRIME_API_KEY."""
+    concurrency, top, builds = launch_limits(e)
+    dataset = selected_dataset(e)
+    dataset_ref = None
+    if dataset:
+        import datasets
+        dataset_ref = datasets.ref_of(dataset)
+    tasks = task_paths(e, dataset)
+    missing = [t.name for t in tasks if not (t / GOLD_PATCH).is_file()]
+    if missing:
+        raise ValueError(f"--oracle grades each task's {GOLD_PATCH}; these tasks have none: {', '.join(missing)}")
+    name, job = job_folder(e, "prime-oracle")
+    return {"e": e, "job": job, "name": name, "concurrency": concurrency, "max_concurrency": top,
+            "image_builds": builds, "dataset": dataset, "dataset_ref": dataset_ref, "tasks": tasks,
+            "agent": dict(ORACLE_AGENT), "credentials": [], "oracle": True}
 
 
 def decorum_record(p, hashes):
@@ -350,10 +399,20 @@ def snapshot(stage, version_dir):
     return agent.stage_tree(stage, agent.DECORUM_DIR, version_dir)
 
 
-def dry_run(e):
+def dry_run(e, oracle=False):
     """DRY_RUN=1 (cli.md 7.2): every check, the snapshot built and hashed in a temporary folder, then the job and plan
     lines. No job folder, no Prime call, no PRIME_API_KEY needed; credentials are reported by name only."""
     from decorum_pier import agent
+    if oracle:
+        p = prepare(e, oracle=True)
+        if not e.get("PRIME_API_KEY"):
+            print("run_prime: warning: PRIME_API_KEY is not set (environment or ENV_FILE); a real launch needs it", file=sys.stderr)
+        print(f"job: {p['job']}", flush=True)
+        print("plan: " + json.dumps({"oracle": True, "dataset": p["dataset_ref"], "tasks": [t.name for t in p["tasks"]],
+                                     "concurrency": p["concurrency"], "max_concurrency": p["max_concurrency"],
+                                     "image_builds": p["image_builds"], "job": str(p["job"]),
+                                     "credentials": {"PRIME_API_KEY": bool(e.get("PRIME_API_KEY"))}}), flush=True)
+        return 0
     p = prepare(e)
     hashes = agent.host_hashes(p["version_dir"], agent.DECORUM_DIR)
     with tempfile.TemporaryDirectory() as tmp:
@@ -369,15 +428,17 @@ def dry_run(e):
             "job": str(p["job"]), "mode": p["mode"], "models": p["models"], "thinking": p["thinking"],
             "credentials": credentials, **hashes, "snapshot_files": len(files),
             "pi_models_file": bool(agent.pi_models_json([m for m in p["models"].values() if m])),
-            "image_builds": p["image_builds"]}
+            "image_builds": p["image_builds"], "max_concurrency": p["max_concurrency"]}
     print("plan: " + json.dumps(plan), flush=True)
     return 0
 
 
-def create_plan(e):
-    p = prepare(e)
+def create_plan(e, oracle=False):
+    p = prepare(e, oracle=oracle)
     if not e.get("PRIME_API_KEY"):
         raise ValueError("PRIME_API_KEY is not configured in base_forum/.env or the environment")
+    if oracle:
+        return create_oracle_plan(e, p)
     from decorum_pier import agent
     # Hash first: a failed hash leaves no job folder.
     hashes = agent.host_hashes(p["version_dir"], agent.DECORUM_DIR)
@@ -399,7 +460,7 @@ def create_plan(e):
                "agents": [ag], "datasets": [{"path": str(tasks[0].parent), "task_names": [t.name for t in tasks]}],
                "prime": {"team_id": e.get("PRIME_TEAM_ID") or None, "region": e.get("PRIME_REGION") or None,
                          # labels this job's sandboxes, so an abort can find one whose create reply never came
-                         "job_label": "decorum-job-" + uuid.uuid4().hex[:16]},
+                         "job_label": "decorum-job-" + uuid.uuid4().hex[:16], "max_concurrency": p["max_concurrency"]},
                "retry": {"max_retries": 0}, "n_attempts": 1}
         cfg["runtime_sha256"] = package_hash(runtime)
         cfg["kernel_sha256"], cfg["version_sha256"] = hashes["kernel_sha256"], hashes["version_sha256"]
@@ -411,15 +472,43 @@ def create_plan(e):
             save(job / "dataset.json", p["dataset"])
         save(job / "result.json", {"started_at": now(), "finished_at": None, "n_total_trials": len(tasks),
                                   "stats": {"n_pending_trials": len(tasks)}})
-        for task in tasks:
-            trial = job / QUEUED_DIR / (task.name[:55] + "__" + uuid.uuid4().hex[:8])
-            trial.mkdir(parents=True)
-            # Snapshot the task package, so a later source refresh cannot change a running evaluation.
-            snap = job / ".tasks" / task.name
-            shutil.copytree(task, snap, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-            save(trial / "config.json", {"task": {"path": str(snap.resolve())}, "agent": ag, "backend": "prime"})
-            save(trial / "prime.json", {"phase": "queued", "created_at": now(), "started_at": None,
-                                       "task_sha256": package_hash(snap), "sandboxes": {}, "jobs": {}})
+        write_trials(job, tasks, ag)
+    except BaseException:
+        shutil.rmtree(job, ignore_errors=True)
+        raise
+    return job
+
+
+def write_trials(job, tasks, agent_cfg):
+    """One queued trial folder per task, with the task's snapshot (<job>/.tasks/<id>)."""
+    for task in tasks:
+        trial = job / QUEUED_DIR / (task.name[:55] + "__" + uuid.uuid4().hex[:8])
+        trial.mkdir(parents=True)
+        # Snapshot the task package, so a later source refresh cannot change a running evaluation.
+        snap = job / ".tasks" / task.name
+        shutil.copytree(task, snap, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        save(trial / "config.json", {"task": {"path": str(snap.resolve())}, "agent": agent_cfg, "backend": "prime"})
+        save(trial / "prime.json", {"phase": "queued", "created_at": now(), "started_at": None,
+                                   "task_sha256": package_hash(snap), "sandboxes": {}, "jobs": {}})
+
+
+def create_oracle_plan(e, p):
+    """An oracle job: the normal job layout with agent `oracle`; each trial grades its task's reference patch."""
+    job, tasks = p["job"], p["tasks"]
+    job.mkdir(parents=True, exist_ok=False)
+    try:
+        cfg = {"backend": "prime", "oracle": True, "job_name": p["name"], "n_concurrent_trials": p["concurrency"],
+               "agents": [p["agent"]], "datasets": [{"path": str(tasks[0].parent), "task_names": [t.name for t in tasks]}],
+               "prime": {"team_id": e.get("PRIME_TEAM_ID") or None, "region": e.get("PRIME_REGION") or None,
+                         "job_label": "decorum-job-" + uuid.uuid4().hex[:16], "max_concurrency": p["max_concurrency"]},
+               "dataset": p["dataset_ref"], "retry": {"max_retries": 0}, "n_attempts": 1,
+               "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), "prime_sdk_version": "0.5.1"}
+        save(job / "config.json", cfg)
+        if p["dataset"]:
+            save(job / "dataset.json", p["dataset"])
+        save(job / "result.json", {"started_at": now(), "finished_at": None, "n_total_trials": len(tasks), "oracle": True,
+                                  "stats": {"n_pending_trials": len(tasks)}})
+        write_trials(job, tasks, p["agent"])
     except BaseException:
         shutil.rmtree(job, ignore_errors=True)
         raise
@@ -490,11 +579,32 @@ def live_pins(pins, clock=None):
             and (v.get("host") != host or pid_alive(v.get("pid")))}
 
 
+def max_concurrency(e):
+    """PRIME_MAX_CONCURRENCY: trials and sandboxes at once, a whole number from 1 to MAX_CONCURRENCY_LIMIT (default
+    MAX_CONCURRENCY)."""
+    value = str(e.get("PRIME_MAX_CONCURRENCY") or MAX_CONCURRENCY).strip()
+    if not value.isdigit() or not 1 <= int(value) <= MAX_CONCURRENCY_LIMIT:
+        raise ValueError(f"PRIME_MAX_CONCURRENCY must be a whole number from 1 to {MAX_CONCURRENCY_LIMIT}, got {value!r}")
+    return int(value)
+
+
+IMPORT_BACKOFF_MAX_SEC = 120.0
+
+
+def throttled(exc):
+    """Prime refusing work for now (HTTP 429, too many builds, rate limit), not a real failure."""
+    text = str(exc)
+    return getattr(exc, "status_code", None) == 429 or bool(re.match(r"HTTP 429\b", text)) or \
+        bool(re.search(r"too many|rate.?limit|throttl", text, re.I))
+
+
 def image_builds(e):
-    """PRIME_IMAGE_BUILDS: image imports at once, a whole number from 1 to MAX_CONCURRENCY (default 10)."""
-    builds = str(e.get("PRIME_IMAGE_BUILDS") or DEFAULT_IMAGE_BUILDS).strip()
-    if not builds.isdigit() or not 1 <= int(builds) <= MAX_CONCURRENCY:
-        raise ValueError(f"PRIME_IMAGE_BUILDS must be a whole number from 1 to {MAX_CONCURRENCY}, got {builds!r}")
+    """PRIME_IMAGE_BUILDS: image imports at once, a whole number from 1 to PRIME_MAX_CONCURRENCY (default 10, or
+    PRIME_MAX_CONCURRENCY when lower)."""
+    top = max_concurrency(e)
+    builds = str(e.get("PRIME_IMAGE_BUILDS") or min(DEFAULT_IMAGE_BUILDS, top)).strip()
+    if not builds.isdigit() or not 1 <= int(builds) <= top:
+        raise ValueError(f"PRIME_IMAGE_BUILDS must be a whole number from 1 to {top} (PRIME_MAX_CONCURRENCY), got {builds!r}")
     return int(builds)
 
 
@@ -636,7 +746,13 @@ class Coordinator:
         self.job, self.client, self.images, self.env, self.poll = Path(job), client, images, e, poll
         self.cfg = read_json(self.job / "config.json")
         self.build_lock = asyncio.Lock()
-        self.builds = asyncio.Semaphore(image_builds(e))
+        # PRIME_MAX_CONCURRENCY from the environment, else as the job recorded it (a resume), else the default.
+        limits = e if e.get("PRIME_MAX_CONCURRENCY") else {**e, "PRIME_MAX_CONCURRENCY":
+                                                           (self.cfg.get("prime") or {}).get("max_concurrency") or MAX_CONCURRENCY}
+        self.max_concurrency = max_concurrency(limits)
+        self.builds_limit = image_builds(limits)
+        self.builds = asyncio.Semaphore(self.builds_limit)
+        self.quota_reported = False
         # Verifications at once: never fewer than the trials, so a finished batch does not queue for grading.
         self.grades = asyncio.Semaphore(max(5, int(self.cfg.get("n_concurrent_trials") or 1)))
         self.image_cache = Path(e.get("PRIME_IMAGE_CACHE") or DEFAULT_IMAGE_CACHE).expanduser()
@@ -758,6 +874,34 @@ class Coordinator:
             await asyncio.sleep(PIN_REFRESH_SEC)
             await self.refresh_pins()
 
+    def note_throttle(self, exc, wait):
+        """An import or build-status call Prime throttled or refused for now: counted in the job's result.json
+        (`image_throttles`), named once on stderr; the import is retried after `wait` seconds."""
+        r = read_json(self.job / "result.json") or {}
+        t = r.get("image_throttles") or {"count": 0}
+        t.update(count=t["count"] + 1, last_at=now(), last_message=self.redact(str(exc), limit=300),
+                 image_builds=self.builds_limit)
+        r["image_throttles"] = t
+        save(self.job / "result.json", r)
+        if t["count"] == 1:
+            print(f"run_prime: Prime throttled an image import ({self.redact(str(exc), limit=200)}); backing off and "
+                  f"retrying (PRIME_IMAGE_BUILDS {self.builds_limit}; result.json image_throttles counts these)",
+                  file=sys.stderr, flush=True)
+
+    def report_quota(self):
+        """The account's image quota, once per run: one stderr line, and `image_quota` in the job's result.json, so
+        the owner sees when it is below the trials wanted live (each trial needs its own task image)."""
+        if self.quota_reported or self.image_limit is None:
+            return
+        self.quota_reported = True
+        n = self.image_limit
+        print(f"run_prime: Prime image quota reached: this account holds at most {n} images; with more than {n} "
+              f"different task images live, trials wait for an image slot (CONCURRENCY {self.cfg.get('n_concurrent_trials')})",
+              file=sys.stderr, flush=True)
+        r = read_json(self.job / "result.json") or {}
+        r["image_quota"] = {"max_images": n, "at": now()}
+        save(self.job / "result.json", r)
+
     def note_build(self, trial, state, record):
         if trial is not None and state is not None:
             state.setdefault("image_builds", []).append(record)
@@ -773,8 +917,10 @@ class Coordinator:
         key = account + ":" + (self.cfg["prime"].get("team_id") or "personal") + ":" + source
         async with self.builds:
             for attempt in range(1, IMAGE_IMPORT_ATTEMPTS + 1):
+                throttles = 0
                 while True:
                     self.check_cancel()
+                    wait = max(self.poll, 5)
                     async with self.build_lock, self.lease(self.image_lock()):
                         cache = self.read_image_cache()
                         if key not in cache:
@@ -788,11 +934,20 @@ class Coordinator:
                                         team_id=self.cfg["prime"].get("team_id"), platform="linux/amd64")
                                 except Exception as exc:
                                     match = re.search(r"Image limit exceeded.*maximum of (\d+)", str(exc), re.I)
-                                    if not match:
+                                    if not match and throttled(exc):
+                                        # Prime refuses imports at this rate: back off and import again; never a
+                                        # failed trial. Recorded, so PRIME_IMAGE_BUILDS can be lowered next time.
+                                        throttles += 1
+                                        wait = min(IMPORT_BACKOFF_MAX_SEC, 5 * 2 ** min(throttles, 6))
+                                        self.note_throttle(exc, wait)
+                                        match = None
+                                    elif not match:
                                         raise
-                                    # A storage quota is admission control, not a failed
-                                    # solver attempt. Wait for an unused image slot.
-                                    self.image_limit = int(match.group(1))
+                                    if match:
+                                        # A storage quota is admission control, not a failed
+                                        # solver attempt. Wait for an unused image slot.
+                                        self.image_limit = int(match.group(1))
+                                        self.report_quota()
                                 else:
                                     cache[key] = {"source": source, "image": response.full_image_path, "tag": tag,
                                                   "build_id": response.build_id, "imported_at": now()}
@@ -807,7 +962,7 @@ class Coordinator:
                             break
                     # Never hold the cache lock while waiting: completed builds and
                     # agent/verifier cleanup must be able to release their image pins.
-                    await asyncio.sleep(max(self.poll, 5))
+                    await asyncio.sleep(wait)
                 if entry.get("ready"):
                     return entry["image"]
                 # Image import returns before the VM artifact is built. Never try
@@ -815,7 +970,14 @@ class Coordinator:
                 async with asyncio.timeout(2700):
                     while True:
                         self.check_cancel()
-                        status = await self.images.get_build_status(entry["build_id"])
+                        try:
+                            status = await self.images.get_build_status(entry["build_id"])
+                        except Exception as exc:
+                            if not transient(exc):
+                                raise
+                            self.note_throttle(exc, 5)  # a throttled or failed status poll: poll again
+                            await asyncio.sleep(max(self.poll, 5))
+                            continue
                         if status.get("status") in {"COMPLETED", "FAILED", "CANCELLED"}:
                             break
                         await asyncio.sleep(self.poll or 0)
@@ -949,10 +1111,12 @@ class Coordinator:
                 team_id=self.cfg["prime"].get("team_id"), region=self.cfg["prime"].get("region"),
                 idempotency_key=hashlib.sha256(key.encode()).hexdigest())
             while True:
-                async with self.lease(".prime-capacity.lock"):
+                # One lock for every coordinator of this user (any JOBS_DIR): the check counts every live sandbox
+                # labelled "decorum" on the account, so jobs launched together share PRIME_MAX_CONCURRENCY.
+                async with self.lease(self.image_cache.with_name(".prime-capacity.lock")):
                     fleet = await self.client.list(team_id=self.cfg["prime"].get("team_id"),
                                                    labels=["decorum"], exclude_terminated=True, per_page=100)
-                    if fleet.total < MAX_CONCURRENCY:
+                    if fleet.total < self.max_concurrency:
                         # The billing window for the owner's cost estimate: create request to confirmed delete.
                         requested = now()
                         # Shielded: an abort cancelling this trial never loses the id of a sandbox being created;
@@ -1182,6 +1346,42 @@ class Coordinator:
             "/logs/verifier", folder / "verifier")
         return state.get("verifier_apply") or {"excluded": []}
 
+    def agent_of(self, trial, cfg, tc, runtime_dir):
+        """The trial's adapter (its kernel from the job's snapshot) and the model keys its sandbox gets."""
+        import decorum_pier
+        from decorum_pier.agent import PROVIDERS
+        ag = cfg["agent"]
+        kw = dict(ag["kwargs"])
+        if "rulebook" in kw:
+            raise ValueError("Pre-phase-1 trial config (kwarg rulebook): the current kernel runs version folders")
+        kw["wall_clock_sec"] = tc["agent"]["timeout_sec"] - 120
+        class_name = ag["import_path"].split(":")[-1]
+        if class_name not in AGENT_CLASSES.values():
+            raise ValueError("Unsupported Prime agent class: " + class_name)
+        adapter = getattr(decorum_pier, class_name)(logs_dir=trial / "agent", model_name=ag["model_name"], **kw)
+        adapter.runtime_dir = runtime_dir / "kernel"
+        model_env = {}
+        if not kw.get("faux"):
+            for model in adapter._models():
+                for key in PROVIDERS[model.split("/")[0]][1]:
+                    if not self.env.get(key):
+                        raise ValueError(f"Missing credential: {key}")
+                    model_env[key] = self.env[key]
+        return adapter, model_env
+
+    async def oracle_patch(self, trial, state, task):
+        """An oracle trial's model.patch: the task's reference patch, copied from the job's task snapshot. No agent
+        sandbox and no model call follow; the verifier grades it as it grades an agent's patch."""
+        gold = task / GOLD_PATCH
+        if not gold.is_file():
+            raise RuntimeError(f"the task has no {GOLD_PATCH}")
+        if not state.get("patch_saved"):
+            shutil.copyfile(gold, trial / "model.patch")
+            state["patch_sha256"] = hashlib.sha256((trial / "model.patch").read_bytes()).hexdigest()
+            state["patch_saved"] = True
+            state["oracle"] = True
+            save(trial / "prime.json", state)
+
     def check_snapshot(self, runtime_dir):
         if package_hash(runtime_dir) != self.cfg["runtime_sha256"]:
             raise RuntimeError("Runtime snapshot changed; refusing to run different code")
@@ -1216,31 +1416,21 @@ class Coordinator:
                                         **({"cause": cause} if cause else {})}
             state["aborted"] = {"signal": self.aborted, "at": now()}
             phase("aborted")
+        oracle = cfg["agent"].get("import_path") == "oracle"
+        if oracle:
+            result["oracle"] = True
         try:
             self.check_cancel()
-            self.check_snapshot(runtime_dir)
+            if not oracle:
+                self.check_snapshot(runtime_dir)
             if package_hash(task) != state["task_sha256"]:
                 raise RuntimeError("Task snapshot changed; refusing to evaluate different inputs")
             tc = tomllib.loads((task / "task.toml").read_text())
             resources = tc["environment"]
-            ag = cfg["agent"]
-            kw = dict(ag["kwargs"])
-            if "rulebook" in kw:
-                raise ValueError("Pre-phase-1 trial config (kwarg rulebook): the current kernel runs version folders")
-            kw["wall_clock_sec"] = tc["agent"]["timeout_sec"] - 120
-            class_name = ag["import_path"].split(":")[-1]
-            if class_name not in AGENT_CLASSES.values():
-                raise ValueError("Unsupported Prime agent class: " + class_name)
-            cls = getattr(decorum_pier, class_name)
-            adapter = cls(logs_dir=trial / "agent", model_name=ag["model_name"], **kw)
-            adapter.runtime_dir = runtime_dir / "kernel"
-            model_env = {}
-            if not kw.get("faux"):
-                for model in adapter._models():
-                    for key in PROVIDERS[model.split("/")[0]][1]:
-                        if not self.env.get(key):
-                            raise ValueError(f"Missing credential: {key}")
-                        model_env[key] = self.env[key]
+            if oracle:
+                await self.oracle_patch(trial, state, task)
+            else:
+                adapter, model_env = self.agent_of(trial, cfg, tc, runtime_dir)
             phase("preparing image")
             if state.get("image") and not direct_image(resources["docker_image"]):
                 await self.pin(trial, state["image"])  # a resumed trial still needs its image
@@ -1292,7 +1482,7 @@ class Coordinator:
                 result["verifier"] = {k: state["jobs"]["verifier"][k] for k in ["started_at", "finished_at"]}
                 reward, counts = verified_reward(task, trial / "verifier")
                 result["verifier_result"] = {"rewards": {"reward": reward}}
-                save(trial / "verifier/reward.json", {"reward": reward, "graded_by": "prime", **counts})
+                save(trial / "verifier/reward.json", {"reward": reward, "graded_by": "prime-oracle" if oracle else "prime", **counts})
                 phase("finished")
         except MonitoringInterrupted as exc:
             self.monitoring_interrupted = True
@@ -1858,6 +2048,8 @@ async def main_async(job, e, *, poll=POLL):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--resume", type=Path)
+    parser.add_argument("--oracle", action="store_true",
+                        help="grade each task's reference patch (solution/gold_patch.diff) instead of running an agent")
     parser.add_argument("--regrade", type=Path, nargs="+", metavar="TRIAL",
                         help="grade these finished trials again from their saved model.patch, into <trial>/regrade/")
     parser.add_argument("--recover-unstarted-images", action="store_true", help="Explicitly requeue only image-quota failures that never started an agent; requires --resume")
@@ -1875,16 +2067,18 @@ def main(argv=None):
             raise ValueError("PRIME_API_KEY is not configured")
         asyncio.run(preflight(e))
         return asyncio.run(regrade_async(targets, e))
+    if args.oracle and (args.resume or args.regrade):
+        parser.error("--oracle starts a new job: --resume an oracle job without it")
     if e.get("DRY_RUN"):
-        return dry_run_resume(args.resume) if args.resume else dry_run(e)
+        return dry_run_resume(args.resume) if args.resume else dry_run(e, oracle=args.oracle)
     if not e.get("PRIME_API_KEY"):
         raise ValueError("PRIME_API_KEY is not configured")
     if args.resume:
         check_resumable(args.resume)
     else:
-        prepare(e)  # every local check before the network
+        prepare(e, oracle=args.oracle)  # every local check before the network
     asyncio.run(preflight(e))
-    job = args.resume.resolve() if args.resume else create_plan(e)
+    job = args.resume.resolve() if args.resume else create_plan(e, oracle=args.oracle)
     print(f"job: {job}", flush=True)
     if args.recover_unstarted_images:
         print("Recovered pre-agent image admission failures: " + json.dumps(recover_unstarted_image_quota(job)), flush=True)
