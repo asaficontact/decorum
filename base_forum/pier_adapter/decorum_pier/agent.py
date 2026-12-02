@@ -38,6 +38,7 @@ import asyncio
 import base64
 import gzip
 import json
+import logging
 import math
 import os
 import re
@@ -219,6 +220,49 @@ def node_executable() -> str:
         raise RuntimeError("node is not on PATH (or set DECORUM_NODE): the adapter hashes the kernel and the version "
                            "with `node decorum/kernel/src/main.ts hash` on the host")
     return node
+
+
+# Each agent's exact system prompt, saved into the trial after the kernel ran (base_forum/scripts/render_prompts.mjs):
+# agent/decorum/prompts/<agent>.md when it hashes to summary.json's system_prompt_sha256, and prompts/index.json.
+RENDER_PROMPTS = BASE_FORUM_DIR / "scripts" / "render_prompts.mjs"
+RENDER_PROMPTS_TIMEOUT_SEC = 300
+
+
+def render_prompt_files(
+    trial_dir: str | os.PathLike[str],
+    version_dir: str | os.PathLike[str] | None = None,
+    *,
+    extra_args: list[str] | tuple[str, ...] = (),
+    timeout: float = RENDER_PROMPTS_TIMEOUT_SEC,
+    logger: logging.Logger | None = None,
+) -> bool:
+    """Run render_prompts.mjs on one trial folder (one with agent/decorum/summary.json), on the host, with the host
+    repository's kernel. Best effort: never raises, never fails a trial. True when the renderer ran and exited 0
+    (which agents it verified is in prompts/index.json)."""
+    log = logger or logging.getLogger(__name__)
+    trial = Path(trial_dir)
+    try:
+        summary_path = trial / "agent" / "decorum" / "summary.json"
+        if not summary_path.exists():
+            return False
+        summary = json.loads(summary_path.read_text())
+        if summary.get("mode") != "forum" or summary.get("schema_version") != 2:
+            return False  # only forum mode (schema 2) records the agents' system-prompt hashes
+        args = [node_executable(), str(RENDER_PROMPTS), str(trial), "--quiet"]
+        if version_dir is not None:
+            args += ["--version-dir", str(version_dir)]
+        args += list(extra_args)
+        env = {**os.environ, "DECORUM_ROOT": str(DECORUM_ROOT)}
+        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=env)
+        if r.returncode != 0:
+            log.warning(f"decorum: render_prompts exited {r.returncode}: {(r.stderr or r.stdout).strip()[-500:]}")
+            return False
+        line = r.stdout.strip().splitlines()[-1:] or [""]
+        log.info(f"decorum: {line[0]}")
+        return True
+    except Exception as e:
+        log.warning(f"decorum: agent/decorum/prompts not rendered ({e})")
+        return False
 
 
 def host_hashes(version_dir: Path, decorum_dir: Path = DECORUM_DIR) -> dict[str, str]:
@@ -756,6 +800,9 @@ chmod a+r {FINAL_DIFF} {FINAL_DIFF_META}
         if not summary_path.exists():
             self.logger.warning(f"decorum: no {summary_path}; the runtime did not finish")
             return
+        if self.MODE == "forum":
+            # each agent's system prompt, verified against the summary's hashes (best effort, on the host)
+            render_prompt_files(self.logs_dir.parent, self.version_dir, logger=self.logger)
         try:
             summary = json.loads(summary_path.read_text())
             trajectory = build_trajectory(summary, out, agent_name=self.name(), version=self.version() or "unknown")

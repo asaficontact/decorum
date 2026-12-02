@@ -970,3 +970,79 @@ def test_the_kernels_pi_resolves_luna_from_the_models_file(tmp_path):
         probe.unlink(missing_ok=True)
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout.strip().splitlines()[-1]) == {"api": "openai-responses", "input": 0.1, "output": 0.5, "kept": True}
+
+
+# ---------- agent/decorum/prompts (render_prompts.mjs, run on the host after the kernel) ----------
+
+
+def test_render_prompt_files_leaves_trials_without_a_schema_2_forum_summary_alone(tmp_path, monkeypatch):
+    def no_node(*a, **k):
+        raise AssertionError("render_prompts.mjs must not run")
+
+    monkeypatch.setattr(agent_module.subprocess, "run", no_node)
+    assert agent_module.render_prompt_files(tmp_path) is False
+    out = tmp_path / "agent" / "decorum"
+    out.mkdir(parents=True)
+    (out / "summary.json").write_text(json.dumps({"mode": "single", "schema_version": 2}))
+    assert agent_module.render_prompt_files(tmp_path) is False
+    (out / "summary.json").write_text(json.dumps({"mode": "forum"}))  # the legacy summary records no prompt hash
+    assert agent_module.render_prompt_files(tmp_path) is False
+
+
+def test_render_prompt_files_never_raises(tmp_path, monkeypatch):
+    out = tmp_path / "agent" / "decorum"
+    out.mkdir(parents=True)
+    (out / "summary.json").write_text(json.dumps({"mode": "forum", "schema_version": 2}))
+    monkeypatch.setattr(agent_module, "node_executable", lambda: (_ for _ in ()).throw(RuntimeError("node is not on PATH")))
+    assert agent_module.render_prompt_files(tmp_path) is False
+    monkeypatch.undo()
+    if shutil.which("node"):
+        monkeypatch.setattr(agent_module, "RENDER_PROMPTS", tmp_path / "missing.mjs")
+        assert agent_module.render_prompt_files(tmp_path) is False
+
+
+def test_populate_context_post_run_renders_the_prompts_of_a_forum_trial(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent_module, "host_hashes", fake_hashes([]))
+    calls: list = []
+    monkeypatch.setattr(agent_module, "render_prompt_files", lambda trial, version_dir, logger=None: calls.append((trial, version_dir)) or True)
+    logs = tmp_path / "trial__1" / "agent"
+    (logs / "decorum").mkdir(parents=True)
+    (logs / "decorum" / "summary.json").write_text(json.dumps({"mode": "forum", "schema_version": 2}))
+    forum = make(logs)
+    forum._compute_hashes()
+    forum.populate_context_post_run(SimpleNamespace(metadata=None))
+    assert calls == [(tmp_path / "trial__1", forum.version_dir)]
+    single = make(logs, cls=DecorumSingle)
+    single._compute_hashes()
+    single.populate_context_post_run(SimpleNamespace(metadata=None))
+    assert len(calls) == 1, "single mode records no prompt hash"
+
+
+@pytest.mark.skipif(shutil.which("node") is None or not (RUNTIME_DIR / "node_modules").exists(), reason="needs node and npm ci in decorum/kernel/")
+def test_render_prompt_files_verifies_every_agent_of_a_faux_trial(tmp_path):
+    """A faux forum trial run by the kernel, rendered by the adapter's hook: every agent verified, one .md each. On the
+    host pi's package folder is the host's, so it is passed (the sandbox's is the renderer's default)."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    g = lambda *a: subprocess.run(["git", *a], cwd=repo, check=True, capture_output=True)
+    g("init", "-q")
+    (repo / "README").write_text("x\n")
+    g("add", "-A")
+    g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
+    (tmp_path / "instruction.md").write_text("Write smoke files.\n")
+    trial = tmp_path / "job" / "task__1"
+    out = trial / "agent" / "decorum"
+    version = VERSIONS_DIR / "v000-base"
+    r = subprocess.run([shutil.which("node"), str(RUNTIME_DIR / "src" / "main.ts"), "run", "--instruction-file", str(tmp_path / "instruction.md"),
+                        "--repo", str(repo), "--out", str(out), "--mode", "forum", "--version-dir", str(version),
+                        "--work-dir", str(tmp_path / "work"), "--commit-policy", "leave", "--faux", "smoke"],
+                       capture_output=True, text=True, timeout=300,
+                       env={**os.environ, "GIT_CONFIG_GLOBAL": str(tmp_path / "gitconfig")})  # fmt: skip
+    assert r.returncode == 0, r.stdout + r.stderr
+    pi = os.path.realpath(RUNTIME_DIR / "node_modules" / "@earendil-works" / "pi-coding-agent")
+    assert agent_module.render_prompt_files(trial, version, extra_args=["--pi-package-dir", pi]) is True
+    summary = json.loads((out / "summary.json").read_text())
+    index = json.loads((out / "prompts" / "index.json").read_text())
+    names = ["manager", *(m["name"] for m in summary["members"])]
+    assert sorted(index) == sorted(names) and all(e["verified"] for e in index.values())
+    assert sorted(p.name for p in (out / "prompts").glob("*.md")) == sorted(f"{n}.md" for n in names)

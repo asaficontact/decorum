@@ -155,6 +155,15 @@ A forum trial writes **trace schema 2** (`decorum/kernel/test/trace.schema.json`
   and tokens.
 - `decorum/sessions/<agent>/*.jsonl` — each agent's full pi session (`manager`, `m1`, `m2`, ...).
 - `decorum/kernel_exit.json` — the kernel's exit code; `decorum/runtime.log` and `decorum/stdout.txt` — its log.
+- `decorum/prompts/` (forum mode) — each agent's exact system prompt (pi's preamble and tool list, then the forum
+  prompt), `manager.md`, `m1.md`, ..., written only when it hashes to the `system_prompt_sha256` the summary
+  records, and `index.json`, `{agent: {sha256, verified, reason?}}`. The Pier adapter and `run_prime.py` write it on
+  the host after the trial; `base_forum/scripts/render_prompts.mjs` rebuilds it for older trials, any mix of job and
+  trial folders, skipping trials already verified:
+
+  ```text
+  node base_forum/scripts/render_prompts.mjs <job-or-trial>... [--version-dir DIR] [--force]
+  ```
 - `trajectory.json` — ATIF v1.7 for Pier's viewer (`pier view`): the manager as the root, each member an embedded
   subagent trajectory linked from the tool call that started it. In a vote or a peer review the aggregator is the
   root.

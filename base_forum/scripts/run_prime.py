@@ -1275,6 +1275,19 @@ class Coordinator:
             await self.checked(sandbox, f"chmod a+r {PI_MODELS_FILE}")
         return True
 
+    async def render_prompts(self, trial, runtime_dir):
+        """agent/decorum/prompts/: each agent's exact system prompt, rebuilt on the host by render_prompts.mjs (the
+        job's .runtime kernel and version) and written only where it hashes to summary.json's system_prompt_sha256,
+        with prompts/index.json. Run after the last sync of agent/decorum. Best effort: never raised, never fails the
+        trial (a trial without summary.json is left alone)."""
+        if not (trial / "agent/decorum/summary.json").exists():
+            return
+        try:
+            from decorum_pier.agent import render_prompt_files
+            await asyncio.to_thread(render_prompt_files, trial, runtime_dir / "version")
+        except Exception as exc:
+            print(f"run_prime: {trial.name}: prompts not rendered ({self.redact(str(exc), limit=200)})", file=sys.stderr)
+
     async def record_final_diff(self, trial, state, sandbox, adapter, kernel):
         """agent/final.diff and agent/final_diff.json, written in the sandbox by the adapter's own command (so the
         format is the local one) and downloaded. Best effort: a failure is recorded in prime.json, never raised."""
@@ -1501,6 +1514,7 @@ class Coordinator:
                     OUT, trial / "agent/decorum", env={"PI_OFFLINE": "1", "PI_TELEMETRY": "0"})
                 result["agent_execution"] = {k: state["jobs"]["agent"][k] for k in ["started_at", "finished_at"]}
                 await self.record_final_diff(trial, state, sandbox, adapter, "ok" if rc == 0 else "failed")
+                await self.render_prompts(trial, runtime_dir)
                 if rc:
                     raise RuntimeError(f"Decorum exited {rc}; see agent/decorum/stdout.txt")
                 phase("capturing patch")
@@ -1545,6 +1559,7 @@ class Coordinator:
                             f'[ -f {OUT}/summary.json ] && break; kill -0 "$pid" 2>/dev/null || {{ sleep 1; break; }}; '
                             f'sleep 1; done; fi', timeout=60)
                         await self.sync(agent["id"], OUT, trial / "agent/decorum")
+                        await self.render_prompts(trial, runtime_dir)
                         if adapter is not None:
                             await self.record_final_diff(trial, state, agent["id"], adapter,
                                                          "cancelled" if isinstance(exc, (Cancelled, TimeoutError)) else "failed")
