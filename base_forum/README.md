@@ -51,14 +51,14 @@ git, ripgrep, fd, and a pinned Node under `/opt/decorum`) before the network clo
 
 Inside, one Node process hosts every agent as a pi session:
 
-1. **The manager** (`-m`, e.g. Kimi K3 at `max` thinking) gets the instruction, pi's coding tools (`read`, `bash`,
+1. **The manager** (`-m`, e.g. GPT-6 Luna at `medium` thinking, the launchers' default) gets the instruction, pi's coding tools (`read`, `bash`,
    `edit`, `write`, `grep`, `find`, `ls`) and the forum tools. It submits the plan once with `submit_plan` (tasks
    `K1..Kn`, the team with a role card each, and threads), changes it with `amend_plan`, gives a task to a member
    with `assign_task`, sends work back with `reopen_task`, answers a member's request with `decide`, and closes
    threads with `close_thread` (and `merge_member` when the workspace is isolated). Under base-1 it does not edit
    files (`manager.edits: false`), and it cannot end the trial before 3 members have been started (`team.min`): it
    is sent back with the reason.
-2. **Members** (`worker_model`, e.g. Kimi K2.7-code at `high`) are started by the kernel when their first task starts
+2. **Members** (`worker_model`, e.g. GPT-6 Luna at `medium`, the default) are started by the kernel when their first task starts
    (`team.spawn: on_assign`), each with its role card (`team/implementer.md`, `tester.md`, `reviewer.md`,
    `investigator.md`) and a brief of its task. Besides pi's coding tools they have `claim_task`, `close_task` and
    `propose_task`. Both roles have `post`, `read_thread`, `list_threads`, `list_tasks`, `open_thread`, `join_thread`
@@ -184,7 +184,8 @@ Node 24 (the launcher computes the two content hashes with the kernel).
 git clone https://github.com/asaficontact/decorum && cd decorum
 uv tool install datacurve-pier==0.3.1 --with-editable ./base_forum/pier_adapter   # pinned: see pier_adapter/pier-launch
 cd decorum/kernel && npm ci && cd ../..
-printf 'MOONSHOT_API_KEY=%s\n' "<your key>" > base_forum/.env                     # gitignored
+printf 'OPENAI_API_KEY=%s\n' "<your key>" > base_forum/.env    # gitignored; the default models are openai/gpt-6-luna
+                                                                 # (Kimi models need MOONSHOT_API_KEY)
 ```
 
 A dry run checks every setting, prints the job, the version, the rule mode and the Pier command, and stops (no
@@ -205,7 +206,7 @@ N_TASKS=1 base_forum/scripts/run_baseline.sh              # one real task: check
 base_forum/scripts/run_baseline.sh                        # the 10 baseline tasks, forum mode, version v000-base
 VERSION=v001-example base_forum/scripts/run_baseline.sh   # another version (a name, or a folder's path)
 RULE_MODE=all=describe_only base_forum/scripts/run_baseline.sh   # every rule described, none enforced
-MODE=single base_forum/scripts/run_baseline.sh            # the same 10, one Kimi K3 agent and no forum
+MODE=single base_forum/scripts/run_baseline.sh            # the same 10, one GPT-6 Luna agent and no forum
 MODE=vote WORKERS=5 base_forum/scripts/run_baseline.sh    # EvoMAS's majority vote: 5 workers, an aggregator
 MODE=peer-review base_forum/scripts/run_baseline.sh       # EvoMAS's peer review: 6 per stage, an aggregator
 DATASET=hard-51 MODE=single base_forum/scripts/run_baseline.sh   # a named dataset sets the tasks and the benchmark

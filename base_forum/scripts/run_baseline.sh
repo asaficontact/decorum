@@ -19,11 +19,11 @@
 # Settings (environment variables, defaults in brackets):
 #   BENCHMARK [deepswe]                deepswe | swebenchpro (SWE-bench Pro V2, Scale's Harbor tasks)
 #   MODE [forum]                       forum | single | vote | peer-review
-#   AUTHORITY_MODEL [moonshotai/kimi-k3]  in vote and peer-review mode, the aggregator's model (AUTHORITY_THINKING its
+#   AUTHORITY_MODEL [openai/gpt-6-luna]  in vote and peer-review mode, the aggregator's model (AUTHORITY_THINKING its
 #                                      thinking); the other agents run on WORKER_MODEL
-#   WORKER_MODEL [moonshotai/kimi-k2.7-code]
-#   AUTHORITY_THINKING [max]           off | minimal | low | medium | high | xhigh | max (the leaderboard ran K3 at max)
-#   WORKER_THINKING [high]
+#   WORKER_MODEL [openai/gpt-6-luna]  a model's provider names the key the env file must hold (openai: OPENAI_API_KEY)
+#   AUTHORITY_THINKING [medium]        off | minimal | low | medium | high | xhigh | max (the leaderboard ran K3 at max)
+#   WORKER_THINKING [medium]
 #   VERSION [v000-base]                the version the kernel runs: a name under decorum/versions/, or the path of a
 #                                      version folder (RULEBOOK is gone: setting it is an error that names VERSION)
 #   TASKS [per benchmark]              a TSV whose first column is the task id (# lines and the header are skipped)
@@ -128,10 +128,10 @@ if [ -n "${DATASET:-}" ]; then
 fi
 BENCHMARK="${BENCHMARK:-deepswe}"
 MODE="${MODE:-forum}"
-AUTHORITY_MODEL="${AUTHORITY_MODEL:-moonshotai/kimi-k3}"
-WORKER_MODEL="${WORKER_MODEL:-moonshotai/kimi-k2.7-code}"
-AUTHORITY_THINKING="${AUTHORITY_THINKING:-max}"
-WORKER_THINKING="${WORKER_THINKING:-high}"
+AUTHORITY_MODEL="${AUTHORITY_MODEL:-openai/gpt-6-luna}"
+WORKER_MODEL="${WORKER_MODEL:-openai/gpt-6-luna}"
+AUTHORITY_THINKING="${AUTHORITY_THINKING:-medium}"
+WORKER_THINKING="${WORKER_THINKING:-medium}"
 VERSION="${VERSION:-v000-base}"
 # <name> TAB <absolute folder> TAB <the adapter kwarg: the name, or the absolute folder for a path>
 version_line="$(python3 "$BASE/scripts/job_record.py" version "$VERSION" 2>&1)" || die "VERSION: ${version_line#job_record: }"
@@ -213,7 +213,7 @@ if [ -z "${DRY_RUN:-}" ]; then
   "$PIER_LAUNCH" --check || die "the Pier entry point cannot start this Pier (above)"
   command -v docker >/dev/null && docker info >/dev/null 2>&1 || die "Docker is not running"
   if [ -z "${FAUX:-}" ]; then
-    [ -f "$ENV_FILE" ] || die "no env file at $ENV_FILE: create it with MOONSHOT_API_KEY=... (see base_forum/README.md)"
+    [ -f "$ENV_FILE" ] || die "no env file at $ENV_FILE: create it with the models' key, e.g. OPENAI_API_KEY=... (see base_forum/README.md)"
     for model in "$AUTHORITY_MODEL" $([ "$MODE" != single ] && echo "$WORKER_MODEL"); do
       case "${model%%/*}" in
         moonshotai|moonshotai-cn) key=MOONSHOT_API_KEY ;;

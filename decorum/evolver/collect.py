@@ -56,8 +56,8 @@ DEFAULT_CONCURRENCY = {"local": 2, "prime": 10, "faux": 1}
 THINKING = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
 # The launcher's model and thinking defaults (B-8). A faux call records them (cli.md 5.3); a real call records
 # what it launched with until the job's config.json says what was used.
-LAUNCHER_DEFAULTS = {"AUTHORITY_MODEL": "moonshotai/kimi-k3", "WORKER_MODEL": "moonshotai/kimi-k2.7-code",
-                     "AUTHORITY_THINKING": "max", "WORKER_THINKING": "high"}
+LAUNCHER_DEFAULTS = {"AUTHORITY_MODEL": "openai/gpt-6-luna", "WORKER_MODEL": "openai/gpt-6-luna",
+                     "AUTHORITY_THINKING": "medium", "WORKER_THINKING": "medium"}
 VERSION_NAME = re.compile(r"v[0-9]{3}-[a-z0-9-]+|c-[a-z0-9-]+")
 RULE_KEY = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*")
 HEX64 = re.compile(r"[0-9a-f]{64}")

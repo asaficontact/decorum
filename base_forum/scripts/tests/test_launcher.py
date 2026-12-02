@@ -446,8 +446,8 @@ def test_a_real_launch_adds_the_decorum_record_to_the_job_config(tmp_path: Path)
     assert d["dataset"] == f"fixture-2@{D.content_hash('deepswe', IDS)}"
     assert d["tasks"] == ["c-3", "a-1"] and d["task_images"] == {"c-3": None, "a-1": None}
     assert d["concurrency"] == 3
-    assert d["models"] == {"manager": "moonshotai/kimi-k3", "member": "moonshotai/kimi-k2.7-code"}
-    assert d["thinking"] == {"manager": "high", "member": "high"}
+    assert d["models"] == {"manager": "openai/gpt-6-luna", "member": "openai/gpt-6-luna"}  # the defaults
+    assert d["thinking"] == {"manager": "high", "member": "medium"}  # AUTHORITY_THINKING set; WORKER_THINKING defaults
     assert d["host_arch"] == os.uname().machine and d["pi_version"] == json.loads(
         (ROOT / "decorum/kernel/package-lock.json").read_text())["packages"]["node_modules/@earendil-works/pi-coding-agent"]["version"]
     assert d["created_at"].endswith("Z")

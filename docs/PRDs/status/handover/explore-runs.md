@@ -12,8 +12,11 @@ only find node, `ENV_FILE` and `SWEPRO_DIR`, then call it.
 # start: create the run, run the base, run round 1 through its decision, write the reports
 decorum/evolver/evolve-start.sh --version v000-base --dataset swe-pro-hard-mix-20-14vh-4h-2m
 
-# the same base, imported from phase 1's base-1 trials (Kimi): the base costs nothing
+# the same base, imported from phase 1's base-1 trials (Kimi K3 at max, K2.7-code at high): the base costs
+# nothing; the trial models must be set to theirs, since the defaults are Luna at medium
 decorum/evolver/evolve-start.sh --version v000-base --dataset swe-pro-hard-mix-20-14vh-4h-2m \
+    --manager-model moonshotai/kimi-k3 --manager-thinking max \
+    --worker-model moonshotai/kimi-k2.7-code --worker-thinking high \
     --base-results /Users/tawab/Projects/decorum-phase1-notes/base1-hard20-results.md
 
 # continue: finish a round left half done, run 2 more rounds, raise the cap to $400
@@ -38,7 +41,7 @@ The flags of `start`:
 - `--base-passes N`: without `--base-results`, N real base passes. The default is 1. With one pass every task is
   `always` or `never`; with two or more, `flaky` applies.
 - `--manager-model`, `--worker-model`, `--manager-thinking`, `--worker-thinking`: the trial models. They default to
-  the launcher's: `moonshotai/kimi-k3` at `max` and `moonshotai/kimi-k2.7-code` at `high`.
+  the launcher's: `openai/gpt-6-luna` for both, at `medium`.
 - `--backend local|prime|fake`, `--parallel N`: N trials at once in a full pass, plus 1 sentinel. The default is 4.
 - `--rounds N`: the default is 1. `--rounds 0` runs the base only. An explore run ignores `stop.max_rounds`.
 - `--proposer codex|fake`: Codex `gpt-6.2-sol` in the `decorum-proposer:latest` container, or the free canned patch.
@@ -67,14 +70,16 @@ base-1. It sets two things:
 `--budget-usd` is the run's hard cap. `evolve-continue.sh --budget-usd X` raises it through `evolve.py raise-cap`;
 it never lowers it. The cap can go up to 10 x the starting cap.
 
-## Kimi or Luna
+## Luna or Kimi
 
-- **Kimi** (the default): base-1's trials can be imported, and the cost per trial is known (about $1.65).
-- **Luna** (`--manager-model openai/gpt-6-luna --worker-model openai/gpt-6-luna`): the base must run for real,
-  because the tool refuses Kimi trials for a Luna run. The cost of a Luna trial is **unknown**. Pi lists gpt-6-luna at
-  $0.10 / $0.50 per million tokens, but how many tokens a forum trial uses is not measured. Start with
-  `--rounds 0`, read the base pass's cost per trial in `report/summary.md`, then continue. Or set
-  `--trial-cost-usd` high: it is only a cap, not a charge.
+- **Luna** (the default: `openai/gpt-6-luna` for manager and workers, both at `medium` thinking): the base must run
+  for real, because the tool refuses Kimi trials (and trials of other thinking levels) for a Luna run. The cost of a
+  Luna forum trial at `medium` is not measured; phase 1's Prime run of base-1 at max/high cost about $0.19 a trial.
+  `--trial-cost-usd` still defaults to the Kimi figure (1.65), which over-caps a Luna run: it is only a cap, not a
+  charge. Start with `--rounds 0`, read the base pass's cost per trial in `report/summary.md`, then continue.
+- **Kimi** (`--manager-model moonshotai/kimi-k3 --worker-model moonshotai/kimi-k2.7-code`): base-1's trials can be
+  imported when the thinking levels match theirs (`--manager-thinking max --worker-thinking high`), and the cost per
+  trial is known (about $1.65).
 - Luna trials use the OpenAI key, and so does the Codex proposer. The tool sees that the two share
   `OPENAI_API_KEY`, sets `proposer.allow_shared_trial_key: true` and prints a warning. The session can then read the
   key that the trials spend. Without the flag the loop refuses the session (EA-32 b).

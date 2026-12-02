@@ -21,8 +21,8 @@ from conftest import EVOLVER, FIXTURES, REPO_ROOT
 import collect
 from loop import hashes
 
-DEFAULT_MODELS = {"manager": "moonshotai/kimi-k3", "member": "moonshotai/kimi-k2.7-code"}
-DEFAULT_THINKING = {"manager": "max", "member": "high"}
+DEFAULT_MODELS = {"manager": "openai/gpt-6-luna", "member": "openai/gpt-6-luna"}
+DEFAULT_THINKING = {"manager": "medium", "member": "medium"}
 
 
 class Faux:

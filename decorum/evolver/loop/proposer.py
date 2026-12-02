@@ -1367,7 +1367,7 @@ def _read_env_file(path: Path) -> dict[str, str]:
 # The trial models' providers and their key variables, as phase 1's launcher reads them (run_baseline.sh: the env-file
 # check of AUTHORITY_MODEL and WORKER_MODEL; contracts/cli.md section 7.2, B-8). The launcher's own defaults apply when
 # neither the run's `trials` block nor the host environment sets a model.
-TRIAL_MODEL_DEFAULTS = {"AUTHORITY_MODEL": "moonshotai/kimi-k3", "WORKER_MODEL": "moonshotai/kimi-k2.7-code"}
+TRIAL_MODEL_DEFAULTS = {"AUTHORITY_MODEL": "openai/gpt-6-luna", "WORKER_MODEL": "openai/gpt-6-luna"}
 PROVIDER_KEYS = {"moonshotai": "MOONSHOT_API_KEY", "moonshotai-cn": "MOONSHOT_API_KEY",
                  "openrouter": "OPENROUTER_API_KEY", "kimi-coding": "KIMI_API_KEY", "openai": "OPENAI_API_KEY",
                  "anthropic": "ANTHROPIC_API_KEY", "fireworks": "FIREWORKS_API_KEY", "together": "TOGETHER_API_KEY"}
