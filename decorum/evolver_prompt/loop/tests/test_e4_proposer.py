@@ -164,11 +164,11 @@ def test_q_e4_4_container_timeout_kills_the_container_by_name(ws, tmp_path, key,
     calls = [json.loads(line) for line in (docker_state / "calls.jsonl").read_text().splitlines()]
     argvs = [c["argv"] for c in calls]
     at = next(i for i, a in enumerate(argvs) if a[0] == "run" and "--env-file" in a)
-    name, net = "decorum-proposer-t1-c002", "decorum-net-t1-c002"
+    name, net = "decorum-proposer-prompt-t1-c002", "decorum-net-prompt-t1-c002"
     assert ["network", "create", "--internal", net] in argvs[:at]
     assert argvs[at + 1] == ["kill", name]  # the timeout stops the container by name
     after = argvs[at + 2:]
-    assert ["rm", "-f", name] in after and ["rm", "-f", "decorum-egress-t1-c002"] in after
+    assert ["rm", "-f", name] in after and ["rm", "-f", "decorum-egress-prompt-t1-c002"] in after
     assert after[-2:] == [["network", "rm", net], ["inspect", "--type", "container", name]]  # confirmed gone
     session = calls[at]
     assert session["env_names"] == sorted(ALLOW_LIST) and session["env_file_mode"] == "0o600"

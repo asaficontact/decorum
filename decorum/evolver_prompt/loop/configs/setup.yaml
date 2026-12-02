@@ -1,7 +1,7 @@
 # The setup run's configuration (`evolve.py setup-check`, parts b1 and b2, later part c; 05 section 5; 06 WE7.3,
 # WE7.6, WE8.5). 02-architecture.md section 5.1 prints its changed keys and says "keys not shown keep the values of
 # the main run's configuration"; this file is that configuration written out whole, so it can be passed to init as
-# it is: `evolve.py init --run setup --config decorum/evolver/loop/configs/setup.yaml`.
+# it is: `evolve.py init --run setup --config decorum/evolver_prompt/loop/configs/setup.yaml`.
 #
 # Taken from 02 section 5.1 (the printed setup block): run, datasets, noise, stop, budget. Everything else has the
 # value of loop/config.yaml (loop/tests/test_e8_configs.py checks this). The one key-set difference from
@@ -43,5 +43,5 @@ test: { attempts: 3, arms: [winner, base, winner-describe, c-hand],   # unused: 
         optional_arms: [],
         comparison_version: c-hand }
 stats: { bootstrap_resamples: 10000, ci_level: 0.95 }
-workspace: { root: ~/decorum-evolver-work, keep: false }
+workspace: { root: ~/decorum-evolver-prompt-work, keep: false }
 stage0: { gate_timeout_sec: 1800 }

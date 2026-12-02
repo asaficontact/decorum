@@ -38,7 +38,7 @@ def test_q_e4_9_mounts_only_the_workspace_with_four_writable_folders(ws, tmp_pat
     env_file, node_modules = tmp_path / "private" / "session.env", tmp_path / "node_modules"
     inner = proposer.build_command(cfg, "the prompt", SID, resume=False, sandbox=False)
     argv = proposer.container_command(cfg, ws, inner, env_file=env_file, node_modules=node_modules,
-                                      network="decorum-net-t1-c002", egress_ip="172.30.0.2")
+                                      network="decorum-net-prompt-t1-c002", egress_ip="172.30.0.2")
     child = f"/work/repo/decorum/versions/{ws.child}"
     assert sorted(_mounts(argv)) == sorted([
         (str(ws.path), "/work", "ro"), (str(ws.child_dir), child, "rw"), (str(ws.out), "/work/out", "rw"),
@@ -50,8 +50,8 @@ def test_q_e4_9_mounts_only_the_workspace_with_four_writable_folders(ws, tmp_pat
             assert Path(src) in ws.writable
             assert ws.evidence not in Path(src).parents and Path(src) != ws.evidence
     assert argv[:3] == ["docker", "run", "--rm"]
-    assert _flag(argv, "--name") == "decorum-proposer-t1-c002"
-    assert _flag(argv, "--network") == "decorum-net-t1-c002"
+    assert _flag(argv, "--name") == "decorum-proposer-prompt-t1-c002"
+    assert _flag(argv, "--network") == "decorum-net-prompt-t1-c002"
     assert _flag(argv, "--add-host") == "api.anthropic.com:172.30.0.2"  # egress only to the model API endpoint
     assert _flag(argv, "--user") == f"{os.getuid()}:{os.getgid()}"
     assert _flag(argv, "--cap-drop") == "ALL" and "--read-only" in argv
@@ -147,21 +147,21 @@ def test_q_e4_9_egress_forwarder_setup_and_teardown():
     verbs = [" ".join(c[:2]) if c[0] == "network" else c[0] for c in docker.calls]
     assert verbs == ["version", "image", "rm", "rm", "network rm", "network create", "run", "network connect",
                      "inspect", "run", "rm", "network rm", "rm"]  # names a crashed host left are removed first
-    assert docker.calls[2] == docker.calls[-1] == ["rm", "-f", "decorum-probe-t1"]  # the probe container too
+    assert docker.calls[2] == docker.calls[-1] == ["rm", "-f", "decorum-probe-prompt-t1"]  # the probe container too
     create, forwarder, probe = docker.calls[5], docker.calls[6], docker.calls[9]
-    assert create == ["network", "create", "--internal", "decorum-net-t1-probe"]
+    assert create == ["network", "create", "--internal", "decorum-net-prompt-t1-probe"]
     assert _flag(forwarder, "--network") == "bridge" and forwarder[-1] == "api.anthropic.com"
     assert (_flag(forwarder, "--pids-limit"), _flag(forwarder, "--memory")) == ("64", "128m")
     assert "server.maxConnections = 64" in forwarder[forwarder.index("-e") + 1]
     assert forwarder[forwarder.index("-e") + 1] == (proposer.CONTAINER_DIR / "egress_forwarder.js").read_text()
-    assert _flag(probe, "--network") == "decorum-net-t1-probe"
+    assert _flag(probe, "--network") == "decorum-net-prompt-t1-probe"
     assert _flag(probe, "--add-host") == "api.anthropic.com:172.30.0.2"
     assert probe[-3:] == ["api.anthropic.com", "1.1.1.1", "example.com"]
     failing = FakeDocker(fail=("network connect",))
     with pytest.raises(proposer.EgressError):
         with proposer._egress(support.config(), "t1-c002", failing):
             pass
-    assert failing.calls[-2:] == [["rm", "-f", "decorum-egress-t1-c002"], ["network", "rm", "decorum-net-t1-c002"]]
+    assert failing.calls[-2:] == [["rm", "-f", "decorum-egress-prompt-t1-c002"], ["network", "rm", "decorum-net-prompt-t1-c002"]]
 
 
 def test_q_e4_9_a_weaker_level_records_itself_and_runs_with_the_cli_sandbox(ws, tmp_path, monkeypatch):
@@ -181,7 +181,7 @@ def test_q_e4_9_a_weaker_level_records_itself_and_runs_with_the_cli_sandbox(ws, 
     session = calls[0]
     assert _flag(session, "--network") == "bridge" and "--add-host" not in session
     assert json.loads(_flag(session, "--settings"))["sandbox"]["enabled"] is True
-    assert calls[1] == ["rm", "-f", "decorum-proposer-t1-c002"]
+    assert calls[1] == ["rm", "-f", "decorum-proposer-prompt-t1-c002"]
 
 
 PAID, FREE = "local", ("fake", "faux")
@@ -214,7 +214,7 @@ def test_q_e4_9_container_open_net_refusal_says_why():
     assert not hasattr(proposer, "NESTED_SANDBOX")
 
 
-@pytest.mark.parametrize("stderr, gone", [("Error: No such container: decorum-proposer-t1-c002", True),
+@pytest.mark.parametrize("stderr, gone", [("Error: No such container: decorum-proposer-prompt-t1-c002", True),
                                           ("Error response from daemon: No such object: x", True),
                                           ("Cannot connect to the Docker daemon at unix:///var/run/docker.sock", False),
                                           ("no answer in 30 s", False), ("", False),

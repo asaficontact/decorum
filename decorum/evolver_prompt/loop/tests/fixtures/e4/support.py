@@ -23,8 +23,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-EVOLVER = HERE.parents[3]
-CONTRACT_FIXTURES = EVOLVER / "contracts" / "fixtures"
+EVOLVER = HERE.parents[3]  # decorum/evolver_prompt (this clone)
+CONTRACT_FIXTURES = EVOLVER.parent / "evolver" / "contracts" / "fixtures"  # shared (phase 1's)
 
 GIT_ENV = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
            "GIT_CONFIG_GLOBAL": os.devnull, "LC_ALL": "C"}
@@ -159,7 +159,7 @@ def config(*, timeout_sec: int = 2700, repair_timeout_sec: int = 900, isolation_
                      "isolation_level": isolation_level, "isolation_accepted": isolation_accepted,
                      "container_image": "decorum-proposer:test", "api_host": "api.anthropic.com"},
         "limits": {"rule_files": 3, "rulebook_keys": 5, "changed_lines": 400},
-        "workspace": {"root": str(root) if root else "~/decorum-evolver-work", "keep": False},
+        "workspace": {"root": str(root) if root else "~/decorum-evolver-prompt-work", "keep": False},
         "stage0": {"gate_timeout_sec": 1800},
     }
 

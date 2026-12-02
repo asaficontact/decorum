@@ -304,8 +304,13 @@ def _codex_command(cfg: dict, prompt: str, session_id: str | None, *, resume: bo
     return ["codex", "exec", "resume", *CODEX_COMMON, *model, *mode, "--", session_id, prompt]
 
 
+# Docker names of this clone (docs/PRDs/evolver-prompt/PLAN.md 4.1): never the rules Evolver's `decorum-proposer-*`,
+# so a run of each with the same run id and candidate cannot remove the other's container or network.
+CONTAINER_PREFIX = "decorum-proposer-prompt"
+
+
 def container_name(ws: Workspace) -> str:
-    return f"decorum-proposer-{_tag(ws)}"
+    return f"{CONTAINER_PREFIX}-{_tag(ws)}"
 
 
 def _tag(ws: Workspace) -> str:
@@ -358,7 +363,7 @@ def probe_isolation(cfg: dict, run_id: str, docker: Docker | None = None) -> str
     if not answers(["version"]) or not answers(["image", "inspect", image]):
         return "host_user"
     api = _api_host(cfg)
-    probe_name = f"decorum-probe-{run_id}"
+    probe_name = f"decorum-probe-prompt-{run_id}"
     docker(["rm", "-f", probe_name], 30)
     try:
         with _egress(cfg, f"{run_id}-probe", docker) as (network, ip):
@@ -1261,7 +1266,7 @@ def cleanup(ws: Workspace, docker: Docker | None = None) -> bool:
 
 
 def _egress_names(tag: str) -> tuple[str, str]:
-    return f"decorum-net-{tag}", f"decorum-egress-{tag}"
+    return f"decorum-net-prompt-{tag}", f"decorum-egress-prompt-{tag}"
 
 
 def _remove(docker: Docker, containers: list[str], network: str) -> None:

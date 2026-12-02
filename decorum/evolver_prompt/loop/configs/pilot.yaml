@@ -4,11 +4,11 @@
 # value of loop/config.yaml (loop/tests/test_e8_configs.py checks this).
 #
 # The proposer is the Codex CLI on gpt-6.2-sol (owner decision O-6). Before `evolve.py init --run r1 --config
-# decorum/evolver/loop/configs/pilot.yaml` the operator fills the one proposer placeholder, proposer.container_image
+# decorum/evolver_prompt/loop/configs/pilot.yaml` the operator fills the one proposer placeholder, proposer.container_image
 # (the image built from loop/container/). init freezes this file; after that nothing in it changes (02 section 5.1).
 run: { slug: r1, seed: 20261201, kind: main,
        tier: pilot }                            # signed deviation (05 XP-43; P1-N3)
-datasets: { evolve: evolve-20, validation: validation-20, test: test-30 }   # dataset files under decorum/evolver/splits/
+datasets: { evolve: evolve-20, validation: validation-20, test: test-30 }   # dataset files under decorum/evolver_prompt/splits/
 # 06 WE8.1 plans `backend: prime`. Prime is deferred (phase 1 notice P1-N1): phase 1's run_prime.py launcher does not
 # arrive before one evolution run works locally, so paid runs go through `evaluate.sh --backend local` on one host
 # (about 5 h per 20-task pass instead of about 83 min, 06 section 10). Switching back is this one line: `backend: prime`
@@ -46,5 +46,5 @@ test: { attempts: 2, arms: [winner, base],      # winner-describe is the first a
         optional_arms: [],
         comparison_version: c-hand }
 stats: { bootstrap_resamples: 10000, ci_level: 0.95 }
-workspace: { root: ~/decorum-evolver-work, keep: false }
+workspace: { root: ~/decorum-evolver-prompt-work, keep: false }
 stage0: { gate_timeout_sec: 1800 }
