@@ -10,6 +10,7 @@ const BANDS = ["easy", "medium", "hard", "very hard"];
 const LANG_WORD = { js: "JavaScript", ts: "TypeScript", javascript: "JavaScript", typescript: "TypeScript", go: "Go", python: "Python", rust: "Rust" };
 const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const MODELS = [
+  { id: "openai/gpt-6-luna", name: "GPT-6 Luna", maker: "OpenAI" },
   { id: "moonshotai/kimi-k3", name: "Kimi K3", maker: "Moonshot" },
   { id: "moonshotai/kimi-k2.7-code", name: "Kimi K2.7 Code", maker: "Moonshot" },
   { id: "openai/gpt-5.6-luna", name: "GPT-5.6 Luna", maker: "OpenAI" },
@@ -187,7 +188,7 @@ const ST = {
   mode: "random", n: 10, seed: 7, order: "first", paste: "", picked: new Set(), sameRun: 0, dataset: "",
   filters: { repo: "", language: "", band: "", category: "", hard51: false, q: "" },
   mix: "match", custom: { easy: 3, medium: 3, hard: 2, "very hard": 2 }, spread: true,
-  team: { mode: "forum", authority: "moonshotai/kimi-k3", athink: "max", worker: "moonshotai/kimi-k2.7-code", wthink: "high", min: 3, max: 6, live: 4, n: 5 },
+  team: { mode: "forum", authority: "openai/gpt-6-luna", athink: "low", worker: "openai/gpt-6-luna", wthink: "low", min: 3, max: 6, live: 4, n: 5 },
   run: { name: "", backend: "local", concurrency: 3, retries: 0, budget: 10, version: "" },
 };
 // A version that is not (or no longer) under decorum/versions/ falls back to the default one.

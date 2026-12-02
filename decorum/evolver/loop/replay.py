@@ -21,7 +21,7 @@ up to the end of stage 0, through the Evolver's own code (nothing below re-imple
    report folder.
 
 Two overrides, both because the replay's EVOLVE split is not a file under `decorum/evolver/splits/` (which holds the
-real run's frozen splits and is not touched): `ReplayArchive.evolve_dataset` and `ReplayDecisions.corpus` read the
+real run's frozen splits and is not touched): `ReplayArchive.evolve_dataset` and `ReplayDecisions.task_corpus` read the
 hard-20 dataset file instead. Nothing of phase 1's job folders is ever written; they are copied (APFS clones on macOS).
 
     python decorum/evolver/loop/replay.py --proposer fake|stub-container|claude|codex [options]
@@ -183,12 +183,10 @@ class ReplayDecisions(decisions.GateDecisions):
         super().__init__(archive, tree)
         self.dataset_path = Path(dataset_path)
 
-    def corpus(self) -> leak.Corpus:
-        if self._corpus is None:
-            g = self.cfg["gates"]
-            self._corpus = leak.load_corpus({"evolve": self.dataset_path}, span=g["leak_span_tokens"],
-                                            allow=g["leak_allow_tokens"])
-        return self._corpus
+    def task_corpus(self) -> leak.Corpus:
+        g = self.cfg["gates"]
+        return leak.load_corpus({"evolve": self.dataset_path}, span=g["leak_span_tokens"],
+                                allow=g["leak_allow_tokens"])
 
 
 def script_commands(tree: Path, log_dir: Path, gate_timeout_sec: float) -> ScriptCommands:

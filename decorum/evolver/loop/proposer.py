@@ -140,6 +140,10 @@ MAX_WRITABLE_BYTES = 2_000_000_000  # allocated bytes under the four writable fo
 REAPED = -1000  # `_exited`: the leader was reaped before the host looked; its exit is unknown
 COST_CEILING_FACTOR = 100  # no figure of a session log is charged above 100 times proposer.fallback_cost_usd
 FORWARDER_LIMITS = ("--pids-limit", "64", "--memory", "128m", "--memory-swap", "128m")
+DOCKER_WAKE_SEC = 120.0  # how long `probe_isolation` waits for a Docker Desktop that is asleep (Resource Saver)
+DOCKER_WAKE_POLL_SEC = 5.0
+DOCKER_ERROR_CHARS = 300  # Docker's error text in a refusal is cut to this length
+_sleep = time.sleep  # the wait between those polls; tests replace it
 
 ACCEPTANCE_LINE = re.compile(r"^\s*isolation_level_accepted:\s*(\S+)\s*$", re.MULTILINE)
 HOST_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?")
@@ -346,16 +350,74 @@ def container_command(cfg: dict, ws: Workspace, inner: list[str], *, env_file: P
 # Isolation level (EA-48)
 
 
-def probe_isolation(cfg: dict, run_id: str, docker: Docker | None = None) -> str:
+def _docker_problem(args: list[str], res: subprocess.CompletedProcess) -> str:
+    """`docker <verb>` and Docker's own error text (stderr, else stdout), on one line and trimmed."""
+    text = " ".join(((res.stderr or "").strip() or (res.stdout or "").strip()).split())
+    if len(text) > DOCKER_ERROR_CHARS:
+        text = text[:DOCKER_ERROR_CHARS - 3] + "..."
+    verb = " ".join(args[:2]) if args[:1] == ["image"] else args[0]
+    return f"`docker {verb}` exited {res.returncode}" + (f": {text}" if text else "")
+
+
+_last_probe_problem: str | None = None
+
+
+def last_probe_problem() -> str | None:
+    """Why the last `probe_isolation` of this process found no usable Docker (Docker's last error text), or None
+    when it found one. `evolve.ClaudeCodeProposer` keeps it so the refusal of `host_user` can show it."""
+    return _last_probe_problem
+
+
+def _docker_ready(docker: Docker, image: str, sleep: Callable[[float], object]) -> str | None:
+    """None when `docker version` and `docker image inspect <image>` both answer; else Docker's last error text.
+    Each is asked twice (a daemon slow to answer). When they still fail, Docker Desktop may be asleep (its Resource
+    Saver stops the VM after a while idle, and then every call fails at once until a call wakes it): one wake-up call
+    (`docker info`), then both are asked again every `DOCKER_WAKE_POLL_SEC` for up to `DOCKER_WAKE_SEC`. An image
+    that is missing while Docker answers ("No such image") is not waited for."""
+    problem: list[str] = []
+
+    def answers(args: list[str]) -> bool:
+        for _ in range(2):
+            res = docker(args, 90)
+            if res.returncode == 0:
+                return True
+            problem[:] = [_docker_problem(args, res)]
+        return False
+
+    def ready() -> bool:
+        return answers(["version"]) and answers(["image", "inspect", image])
+
+    def missing_image() -> bool:
+        return bool(problem) and "no such image" in problem[0].lower()
+
+    if ready():
+        return None
+    if missing_image():
+        return problem[0]
+    docker(["info"], 90)  # the wake-up call; its own answer does not matter
+    deadline = time.monotonic() + DOCKER_WAKE_SEC
+    for _ in range(math.ceil(DOCKER_WAKE_SEC / DOCKER_WAKE_POLL_SEC)):
+        if time.monotonic() >= deadline:
+            break
+        sleep(DOCKER_WAKE_POLL_SEC)
+        if ready():
+            return None
+        if missing_image():
+            break
+    return problem[0] if problem else "Docker did not answer"
+
+
+def probe_isolation(cfg: dict, run_id: str, docker: Docker | None = None,
+                    sleep: Callable[[float], object] | None = None) -> str:
     """Measure the level a session can run at now: `container` when Docker runs the image and, from the session's
     network, the model API host is reachable while other hosts are not; `container_open_net` when Docker runs the
-    image but that egress allow-list cannot be shown to hold; `host_user` without a usable Docker."""
+    image but that egress allow-list cannot be shown to hold; `host_user` without a usable Docker, after waiting for
+    a Docker Desktop that is asleep (`_docker_ready`; Docker's last error is kept, `last_probe_problem`)."""
+    global _last_probe_problem
     docker = docker or run_docker
     image = cfg["proposer"]["container_image"]
-    def answers(args: list[str]) -> bool:  # Docker Desktop waking from its resource saver can take a while
-        return any(docker(args, 90).returncode == 0 for _ in range(2))
-
-    if not answers(["version"]) or not answers(["image", "inspect", image]):
+    _last_probe_problem = _docker_ready(docker, image, sleep or _sleep)
+    if _last_probe_problem is not None:
         return "host_user"
     api = _api_host(cfg)
     probe_name = f"decorum-probe-{run_id}"
@@ -376,7 +438,8 @@ def probe_isolation(cfg: dict, run_id: str, docker: Docker | None = None) -> str
     return "container_open_net"
 
 
-def isolation_refusal(measured: str, cfg: dict, backend: str, preregistration_text: str) -> str | None:
+def isolation_refusal(measured: str, cfg: dict, backend: str, preregistration_text: str,
+                      docker_error: str | None = None) -> str | None:
     """Why a round may not start at the measured level, or None (EA-48; 06 WE4.7; 07 Q-E4-9). The loop exits 2 on a
     reason, before the session. Rounds on `fake` and `faux` are never refused. A paid round needs `container`, or
     the owner's written acceptance of the level in use: `proposer.isolation_accepted: true` and, in
@@ -388,6 +451,8 @@ def isolation_refusal(measured: str, cfg: dict, backend: str, preregistration_te
     if LEVELS.index(measured) < LEVELS.index(required):
         why = (" (Docker did not answer, or the image is missing: is Docker running, and does "
                f"`docker image inspect {cfg['proposer']['container_image']}` work?)") if measured == "host_user" else ""
+        if measured == "host_user" and docker_error:
+            why += f"; Docker's last error, after waiting up to {DOCKER_WAKE_SEC:.0f} s for it to wake: {docker_error}"
         return f"isolation level {measured} is weaker than the required {required}{why}"
     if measured == "container":
         return None
@@ -1367,7 +1432,7 @@ def _read_env_file(path: Path) -> dict[str, str]:
 # The trial models' providers and their key variables, as phase 1's launcher reads them (run_baseline.sh: the env-file
 # check of AUTHORITY_MODEL and WORKER_MODEL; contracts/cli.md section 7.2, B-8). The launcher's own defaults apply when
 # neither the run's `trials` block nor the host environment sets a model.
-TRIAL_MODEL_DEFAULTS = {"AUTHORITY_MODEL": "moonshotai/kimi-k3", "WORKER_MODEL": "moonshotai/kimi-k2.7-code"}
+TRIAL_MODEL_DEFAULTS = {"AUTHORITY_MODEL": "openai/gpt-6-luna", "WORKER_MODEL": "openai/gpt-6-luna"}
 PROVIDER_KEYS = {"moonshotai": "MOONSHOT_API_KEY", "moonshotai-cn": "MOONSHOT_API_KEY",
                  "openrouter": "OPENROUTER_API_KEY", "kimi-coding": "KIMI_API_KEY", "openai": "OPENAI_API_KEY",
                  "anthropic": "ANTHROPIC_API_KEY", "fireworks": "FIREWORKS_API_KEY", "together": "TOGETHER_API_KEY"}
