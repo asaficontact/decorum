@@ -3,7 +3,7 @@
 
 Outcomes are given per call by its out folder name (the finalist id under `finalists/validation/`, the arm name
 under `finalists/test/`), then by task (or "*"): one character per attempt, `1` pass, `0` fail, `E` rule error
-(scored fail), `I` infra error (not scored), `-` no trial (the fake's `outcomes` call knob). Every other call
+(a lead trial is never rule_invalid: the fake gives a valid failed trial), `I` infra error (not scored), `-` no trial (the fake's `outcomes` call knob). Every other call
 passes every task.
 """
 
@@ -12,13 +12,13 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from e1_support import TASKS, Env, config, ready, scenario
+from e1_support import BASE_VERSION, TASKS, Env, config, ready, scenario
 from loop import evolve, hashes
 from loop.archive import Archive, read_json, write_json_atomic
 from loop.fake.backend import FakeBackend
 from loop.fake.scenario import Scenario
 
-VALIDITY = {"1": ("passed", "valid", 1), "0": ("failed", "valid", 0), "E": ("invalid", "rule_invalid", 0),
+VALIDITY = {"1": ("passed", "valid", 1), "0": ("failed", "valid", 0), "E": ("failed", "valid", 0),
             "I": ("infra_error", "infra_invalid", None)}
 ARMS = ("winner", "base", "winner-describe", "base-describe", "c-hand", "c-star", "c-open", "single")
 
@@ -86,7 +86,7 @@ def write_attempts(archive: Archive, cid: str, stage: str, results: dict[str, st
             record = {"schema_version": 1, "candidate": cid, "task": task, "attempt": n, "stage": stage,
                       "for_candidate": for_candidate, "sentinel_kind": None,
                       "pass": None if code == "I" else code == "1", "valid": validity == "valid",
-                      "validity": validity, "scored": code != "I", "rule_errors": int(code == "E"),
+                      "validity": validity, "scored": code != "I", "rule_errors": 0,
                       "end_reason": "manager_done", "infra_reason": None, "infra_retries": 0, "cost_usd": 0.0,
                       "cost_source": "results", "duration_sec": 570.0, "version_sha256": meta["version_sha256"],
                       "kernel_sha256": kernel,
@@ -155,7 +155,7 @@ def stopped_run(root: Path, monkeypatch, *, cfg_overrides: dict | None = None, b
     """A run after init, a 2-pass noise run (the base passes all but `base_never` tasks: score 20 - base_never)
     and rounds that stopped; `c-hand` exists in the tree. Candidates are added by the test."""
     never = TASKS[:base_never]
-    scen = scenario(versions={"v000-base": {"tasks": {t: {"rewards": [0, 0, 0, 0, 0]} for t in never}}})
+    scen = scenario(versions={BASE_VERSION: {"tasks": {t: {"rewards": [0, 0, 0, 0, 0]} for t in never}}})
     env = ready(root, monkeypatch, cfg=config(root, **(cfg_overrides or {})), scen=scen)
     add_c_hand(env)
     return env
