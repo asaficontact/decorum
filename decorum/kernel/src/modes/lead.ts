@@ -251,6 +251,12 @@ export function messageSubagent(rt: ForumRuntime, team: LeadTeam, p: { name?: un
 /** Runs one prompt of a subagent to its end and words the result; a failed or stopped run throws (a tool error). */
 async function runTask(rt: ForumRuntime, rec: SubagentRecord, text: string): Promise<string> {
 	const h = rec.handle!;
+	const header = `subagent ${rec.name} (${rec.role ?? "general"})`;
+	// the trial stopped while the subagent was being created: no model call
+	if (rt.stopped) {
+		rec.status = "stopped";
+		throw new Error(`${header} was stopped before it started: ${rt.stopReason}`);
+	}
 	h.answer = "";
 	h.lastText = "";
 	let thrown: string | null = null;
@@ -265,7 +271,6 @@ async function runTask(rt: ForumRuntime, rec: SubagentRecord, text: string): Pro
 		h.running = false;
 	}
 	const last = [...h.session.messages].reverse().find((m) => (m as { role?: string }).role === "assistant") as { stopReason?: string; errorMessage?: string } | undefined;
-	const header = `subagent ${rec.name} (${rec.role ?? "general"})`;
 	const answer = h.answer.length > SUBAGENT_REPORT_MAX_CHARS ? `${h.answer.slice(0, SUBAGENT_REPORT_MAX_CHARS)}\n[report cut at ${SUBAGENT_REPORT_MAX_CHARS} characters]` : h.answer || "(no text)";
 	if (rt.stopped || last?.stopReason === "aborted") {
 		rec.status = "stopped";
