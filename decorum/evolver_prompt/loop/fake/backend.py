@@ -699,7 +699,7 @@ def _new_session(sessions: Path, name: str, task: str) -> Path:
     """A subagent session in the pi shape: header, model, the task, a one-line report."""
     folder = sessions / name
     folder.mkdir()
-    sid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"fake-subagent/{sessions}/{name}"))
+    sid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"fake-subagent/{name}"))  # no path in it: runs stay byte-identical
     path = folder / f"2026-12-02T00-00-00-000Z_{sid}.jsonl"
     provider, model = MODELS["member"].split("/", 1)
     stamp = "2026-12-02T00:00:00.000Z"
