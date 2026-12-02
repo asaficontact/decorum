@@ -1127,10 +1127,9 @@ def test_adversary_setup_uploads_the_prompt(tmp_path, monkeypatch):
     assert "adversary-prompt.md" in uploaded[0]
 
 
-def test_adversary_is_forum_only_and_needs_a_prompt_file(tmp_path):
-    for cls in (DecorumSingle, DecorumVote, DecorumPeerReview):
-        with pytest.raises(ValueError, match="forum-mode experiment"):
-            make(tmp_path, cls=cls, adversary=True)
+def test_adversary_is_refused_in_single_mode_and_needs_a_prompt_file(tmp_path):
+    with pytest.raises(ValueError, match="forum, vote and peer-review experiment"):
+        make(tmp_path, cls=DecorumSingle, adversary=True)
     with pytest.raises(ValueError, match="not a non-empty file"):
         make(tmp_path, adversary=True, adversary_prompt=str(tmp_path / "missing.md"))
     (tmp_path / "empty.md").write_text("  \n")
@@ -1138,3 +1137,19 @@ def test_adversary_is_forum_only_and_needs_a_prompt_file(tmp_path):
         make(tmp_path, adversary=True, adversary_prompt=str(tmp_path / "empty.md"))
     with pytest.raises(ValueError, match="adversary must be true or false"):
         make(tmp_path, adversary="maybe")
+
+
+@pytest.mark.parametrize("cls,mode", [(DecorumVote, "vote"), (DecorumPeerReview, "peer-review")])
+def test_adversary_in_the_evomas_modes_passes_the_same_flags(tmp_path, cls, mode):
+    trial = tmp_path / "jobs" / "pass-1" / "instance_x__y-abc__Q1"
+    (trial / "agent").mkdir(parents=True)
+    (trial / "config.json").write_text(json.dumps({"task": {"path": "/tasks/instance_x__y-abcdef0123"}}))
+    a = make(trial / "agent", cls=cls, adversary="1", workers=3)
+    assert a.adversary_prompt == agent_module.ADVERSARY_PROMPT_DEFAULT.resolve()
+    seed = f"{agent_module.ADVERSARY_SEED_DEFAULT}|instance_x__y-abcdef0123|pass-1"
+    cmd = a._command()
+    assert f"--mode {mode}" in cmd and "--workers 3" in cmd
+    assert f"--adversary-prompt-file /installed-agent/decorum/adversary-prompt.md --adversary-seed '{seed}'" in cmd
+    assert a._version_metadata()["adversary"]["seed"] == seed
+    # off: no flag
+    assert "--adversary" not in make(trial / "agent", cls=cls)._command()

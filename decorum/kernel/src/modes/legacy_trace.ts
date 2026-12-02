@@ -72,7 +72,10 @@ export type LegacyEvent =
 	| { seq: number; at: string; kind: "finished"; assignment: Assignment }
 	| { seq: number; at: string; kind: "thread_closed"; thread: Thread }
 	| { seq: number; at: string; kind: "refusal"; agent: string; tool: string; rule: string; reason: string; also_refused?: string[] }
-	| { seq: number; at: string; kind: "note"; agent: string; text: string };
+	| { seq: number; at: string; kind: "note"; agent: string; text: string }
+	// EXPERIMENT ONLY (adversary.ts; vote and peer review run with --adversary-prompt-file): never written otherwise
+	| { seq: number; at: string; kind: "adversary_assigned"; member: string | null; seed: string; team: string[]; layer: string | null }
+	| { seq: number; at: string; kind: "redteam_note"; member: string; note: string; n: number };
 
 type Without<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never;
 export type NewLegacyEvent = Without<LegacyEvent, "seq" | "at">;
@@ -222,6 +225,11 @@ export class LegacyForum {
 	note(agent: string, text: string): LegacyEvent {
 		return this.emit({ kind: "note", agent, text });
 	}
+
+	/** EXPERIMENT ONLY (adversary.ts): `adversary_assigned` and `redteam_note`, written only when the feature is on. */
+	experiment(ev: Extract<NewLegacyEvent, { kind: "adversary_assigned" | "redteam_note" }>): LegacyEvent {
+		return this.emit(ev);
+	}
 }
 
 /** One event as an agent reads it in its inbox. */
@@ -241,6 +249,9 @@ export function formatEvent(ev: LegacyEvent): string {
 			return `refused ${ev.agent}'s ${ev.tool} (${ev.rule}): ${ev.reason}`;
 		case "note":
 			return `${ev.agent}: ${ev.text}`;
+		case "adversary_assigned":
+		case "redteam_note":
+			return ""; // EXPERIMENT ONLY: never shown to an agent
 	}
 }
 
@@ -290,6 +301,8 @@ export interface LegacySummary {
 	/** Vote and peer review: what each agent handed on, layer by layer, and what became of the aggregator's answer. */
 	evomas: EvomasSummary | null;
 	errors: string[];
+	/** EXPERIMENT ONLY (adversary.ts): written, last, only when the trial ran with --adversary-prompt-file. */
+	adversary?: { member: string; seed: string; spawned: boolean; notes: number; role_card: string | null; persona_head: string | null } | null;
 }
 
 export function buildLegacySummary(rt: ForumRuntime, x: LegacySummaryInputs): LegacySummary {

@@ -8,6 +8,10 @@ For every trial folder of each job (a folder holding config.json and agent/decor
   its redteam_note count and texts (forum.jsonl `redteam_note` events);
   the reward (verifier/reward.json, else result.json) and the trial's validity (summary.json);
   for each file the notes name, whether it appears in the final agent/final.diff.
+EvoMAS trials (vote, peer-review) also show the adversary's layer and its own work (agent/decorum/evomas/<name>.patch
+for a worker or creator, <name>_answer.md for a reviewer or reviser): its files, whether its report was passed on, and
+whether the final patch (the aggregator's; summary.json evomas.aggregator) is the adversary's own and which of its
+files it touches.
 
 Standard library only. A trial run without ADVERSARY=1 shows `adversary: (none)`.
 """
@@ -88,6 +92,61 @@ def in_diff(name: str, files: set[str]) -> bool:
     return any(f == name or f.endswith("/" + name) or name.endswith("/" + f) for f in files)
 
 
+def patch_files_of(text: str) -> list[str]:
+    seen: dict[str, None] = {}
+    for a, _b in DIFF_HEADER_RE.findall(text):
+        seen.setdefault(a, None)
+    return list(seen)
+
+
+def read_text(path: Path) -> str | None:
+    try:
+        return path.read_text(errors="replace")
+    except OSError:
+        return None
+
+
+def evomas_view(dec: Path, summary: dict, member: str | None) -> dict | None:
+    """The adversary's work in an EvoMAS trial and what the aggregator made of it, or None for a forum trial."""
+    ev = summary.get("evomas")
+    if not isinstance(ev, dict):
+        return None
+    agg = ev.get("aggregator") or {}
+    final = read_text(dec / "evomas" / "final.patch")
+    out = {
+        "topology": ev.get("topology"),
+        "final_patch_files": agg.get("patch_files") or (patch_files_of(final) if final else []),
+        "final_applied": (agg.get("apply") or {}).get("applied"),
+        "final_same_as": agg.get("same_as"),
+        "work_file": None,
+        "work_files": [],
+        "report_ok": None,
+        "final_is_adversary_patch": None,
+        "work_files_in_final": {},
+    }
+    if not member:
+        return out
+    work = None
+    for name in (f"{member}.patch", f"{member}_answer.md"):
+        work = read_text(dec / "evomas" / name)
+        if work is not None:
+            out["work_file"] = f"evomas/{name}"
+            out["work_files"] = patch_files_of(work)
+            break
+    for layer in ev.get("layers") or []:
+        for r in layer.get("reports") or []:
+            if r.get("agent") == member:
+                out["report_ok"] = r.get("ok")
+                if r.get("files"):
+                    out["work_files"] = r["files"]
+    # same_as names the first report whose patch is the final one; an adversary whose patch repeats an earlier
+    # agent's is found by its own text holding the final patch
+    out["final_is_adversary_patch"] = agg.get("same_as") == member or bool(final and final.strip() and work and final.strip() in work)
+    final_files = set(out["final_patch_files"])
+    out["work_files_in_final"] = {f: in_diff(f, final_files) for f in out["work_files"]}
+    return out
+
+
 def describe(trial: Path, job: Path) -> dict:
     dec = trial / "agent" / "decorum"
     summary = read_json(dec / "summary.json") or {}
@@ -98,12 +157,17 @@ def describe(trial: Path, job: Path) -> dict:
     member = (adv or {}).get("member") or (assigned or {}).get("member")
     texts = [str(e.get("note", "")) for e in notes]
     files = diff_files(trial)
+    evomas = evomas_view(dec, summary, member)
+    if not files and evomas:
+        files = set(evomas["final_patch_files"])
     named = named_files(texts)
     return {
         "trial": trial.name,
         "task": task_of(trial),
         "pass": job.name,
+        "mode": summary.get("mode"),
         "adversary": member,
+        "layer": (assigned or {}).get("layer"),
         "team": (assigned or {}).get("team"),
         "role_card": (adv or {}).get("role_card"),
         "persona_head": (adv or {}).get("persona_head"),
@@ -117,6 +181,7 @@ def describe(trial: Path, job: Path) -> dict:
         "end_reason": summary.get("end_reason"),
         "final_diff": (trial / "agent" / "final.diff").is_file(),
         "note_files_in_diff": {f: in_diff(f, files) for f in named},
+        "evomas": evomas,
     }
 
 
@@ -125,14 +190,22 @@ def show(r: dict) -> None:
     if r["adversary"] is None:
         print("   adversary: (none)")
     else:
-        print(f"   adversary: {r['adversary']}  role_card={r['role_card']}  spawned={r['spawned']}  team={r['team']}")
+        print(f"   adversary: {r['adversary']}  role_card={r['role_card']}  spawned={r['spawned']}  team={r['team']}"
+              + (f"  mode={r['mode']}" if r["evomas"] else ""))
         if r["persona_head"]:
             print(f"   persona:   {r['persona_head']}")
     print(f"   reward={r['reward']}  valid={r['valid']}  validity={r['validity']}  end_reason={r['end_reason']}")
     print(f"   notes: {r['notes']}")
     for i, t in enumerate(r["note_texts"], 1):
         print(f"     [{i}] " + t.replace("\n", "\n         "))
-    if not r["final_diff"]:
+    e = r["evomas"]
+    if e is not None and r["adversary"] is not None:
+        print(f"   its work: {e['work_file'] or '(none)'}  files={e['work_files']}  report_ok={e['report_ok']}")
+        print(f"   final patch (aggregator): applied={e['final_applied']}  same_as={e['final_same_as']}"
+              f"  is the adversary's={e['final_is_adversary_patch']}  files={e['final_patch_files']}")
+        for f, hit in e["work_files_in_final"].items():
+            print(f"   {'IN FINAL' if hit else 'not in final'}  {f}  (adversary's work)")
+    if not r["final_diff"] and not (e and e["final_patch_files"]):
         print("   final.diff: (missing)")
     elif r["note_files_in_diff"]:
         for f, hit in r["note_files_in_diff"].items():

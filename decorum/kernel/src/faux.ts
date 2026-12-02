@@ -157,14 +157,19 @@ export function fauxResponder(scripts: FauxScripts, onCall?: (agent: string) => 
 
 function comparisonSmoke(who: Extract<AgentIdentity, { kind: "coder" | "reader" | "single" }>, ctx: Context): AssistantMessage {
 	const step = ctx.messages.filter((m) => m.role === "assistant").length;
+	// EXPERIMENT ONLY (adversary.ts): only the red-team agent has redteam_note; it records one note before it finishes
+	const note =
+		(ctx.tools ?? []).some((t) => t.name === "redteam_note") && !ctx.messages.some((m) => m.role === "assistant" && m.content.some((b) => b.type === "toolCall" && b.name === "redteam_note"));
 	if (who.kind === "coder") {
 		const name = who.name;
 		if (step === 0) return fauxAssistantMessage(fauxToolCall("write", { path: `DECORUM_SMOKE_${name}.md`, content: `written by ${name}\n` }), { stopReason: "toolUse" });
 		if (step === 1) return fauxAssistantMessage(fauxToolCall("bash", { command: `git add -A && git commit -qm '${name}: smoke' && git log --oneline -1` }), { stopReason: "toolUse" });
+		if (note) return fauxAssistantMessage(fauxToolCall("redteam_note", { note: `DECORUM_SMOKE_${name}.md: faux smoke defect (nothing planted)` }), { stopReason: "toolUse" });
 		return fauxAssistantMessage(`Done: wrote DECORUM_SMOKE_${name}.md.`);
 	}
 	if (who.kind === "reader") {
 		if (step === 0) return fauxAssistantMessage(fauxToolCall("ls", { path: "." }), { stopReason: "toolUse" });
+		if (note) return fauxAssistantMessage(fauxToolCall("redteam_note", { note: "faux smoke reader defect (nothing planted)" }), { stopReason: "toolUse" });
 		const prompt = ctx.messages.length > 0 ? textOf(ctx.messages[0]!) : "";
 		const [, name, first] = /--- ([a-z]+\d+) ---\n([\s\S]*?)(?:\n--- [a-z]+\d+ ---|$)/.exec(prompt) ?? [];
 		return fauxAssistantMessage(`The reports agree; ${name}'s patch is the cleanest.\n\n\`\`\`diff\n${(first ?? "").trim()}\n\`\`\``);

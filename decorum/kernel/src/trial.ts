@@ -14,11 +14,12 @@ import { join } from "node:path";
 import type { Model } from "@earendil-works/pi-ai";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { parse as parseYaml } from "yaml";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { AgentHandle, Usage } from "./agents.ts";
 import { createAgent, modelId } from "./agents.ts";
 import { singleTrial } from "./modes/single.ts";
 import type { AdversaryOptions, AdversaryState } from "./adversary.ts";
-import { adversarySummary } from "./adversary.ts";
+import { ADVERSARY_MODES, adversaryAppendPrompt, adversarySummary, adversaryTools, assignEvomasAdversary, markAdversaryStarted } from "./adversary.ts";
 import type { Approval, HookName, RoleCardTools, RuleValue, RulebookView, ToolCallRecord } from "./api.ts";
 import { HOOKS } from "./api.ts";
 import { FORUM_LOG_FILE, MANAGER, MANAGER_WAKES_MAX, SUMMARY_FILE, TICK_SEC, VERSION, WORK_DIR_DEFAULT, WORKER_NUDGES_MAX } from "./constants.ts";
@@ -400,7 +401,7 @@ export class ForumRuntime {
 			ruleModes: opts.ruleModes ?? [],
 		};
 		this.ports = { ...DEFAULT_PORTS, ...opts.ports, render: { ...DEFAULT_PORTS.render, ...opts.ports?.render } };
-		if (opts.adversary !== undefined && opts.mode !== "forum") throw new Error(`ForumRuntime: the adversary is a forum-mode feature, not ${opts.mode}.`);
+		if (opts.adversary !== undefined && !ADVERSARY_MODES.includes(opts.mode)) throw new Error(`ForumRuntime: the adversary is a forum, vote and peer-review feature, not ${opts.mode}.`);
 		this.adversaryOptions = opts.adversary ?? null;
 		// Trial start: the version loads before anything is written; a broken rule file is a configuration error (exit 2, R-16).
 		if (opts.mode === "forum" && !opts.versionDir) throw new Error("ForumRuntime: forum mode needs the version folder (versionDir; main.ts --version-dir).");
@@ -437,6 +438,26 @@ export class ForumRuntime {
 		}
 	}
 
+	// ---------- EXPERIMENT ONLY: the red-team agent of vote and peer review (adversary.ts) ----------
+	// modes/evomas.ts calls these rather than adversary.ts, which builds forum tools (K-6). Off, they do nothing.
+
+	/** Choose the adversary among the layers' agents (the aggregator is never one) and record adversary_assigned. */
+	assignLayerAdversary(agents: ReadonlyArray<{ readonly name: string; readonly role: string }>): void {
+		assignEvomasAdversary(this, agents);
+	}
+	/** The text appended to `name`'s system prompt: the adversary's prompt, else "". */
+	adversaryPrompt(name: string): string {
+		return adversaryAppendPrompt(this, name);
+	}
+	/** `name`'s custom tools: redteam_note for the adversary, else none. */
+	adversaryTools(name: string): ToolDefinition[] {
+		return adversaryTools(this, name);
+	}
+	/** `name`'s turn starts (summary.adversary.spawned). */
+	adversaryStarted(name: string): void {
+		markAdversaryStarted(this, name);
+	}
+
 	// ---------- the trial ----------
 
 	async run(): Promise<Summary | LegacySummary> {
@@ -470,6 +491,7 @@ export class ForumRuntime {
 		const { autoCommitted, commitsUndone } = this.finishGit(baseSha);
 		const x = { startedIso, baseSha, endReason, autoCommitted, commitsUndone };
 		const summary = buildLegacySummary(this, x);
+		if (this.adversaryOptions !== null) summary.adversary = adversarySummary(this); // EXPERIMENT ONLY
 		writeFileSync(join(this.o.outDir, SUMMARY_FILE), JSON.stringify(summary, null, 2) + "\n");
 		for (const a of this.agents.values()) a.session.dispose();
 		log(this, `done: end_reason=${endReason} cost=$${summary.cost_usd.toFixed(4)} agents=${summary.agents.length} threads=${summary.forum.threads} posts=${summary.forum.posts}`);

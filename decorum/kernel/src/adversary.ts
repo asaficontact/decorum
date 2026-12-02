@@ -3,12 +3,21 @@
 // uniformly with a generator seeded by sha256(S), gets F's text prepended to its member prompt and one extra tool,
 // `redteam_note`, which writes a trace event no agent can see. The manager is never chosen (it is not a team entry).
 // With the flags absent nothing here runs: no event, no tool, no summary key (the goldens hold byte for byte).
+// EvoMAS's vote and peer review (modes/evomas.ts) take the same flags: at the start of the trial one agent of the layers
+// before the aggregator (worker1..N, or creator1..N, reviewer1..N, reviser1..N) is chosen the same way; the same text
+// is appended to its system prompt (evomas agents have no other Decorum prompt) and it gets redteam_note. The
+// aggregator, which leads, is never chosen. Those modes write the legacy trace (forum.jsonl through rt.legacy).
 
 import { createHash } from "node:crypto";
 import { Type } from "typebox";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { TeamEntry } from "./api.ts";
 import type { ForumToolSpec } from "./tools/shared.ts";
+import { forumTool } from "./tools/shared.ts";
 import type { ForumRuntime } from "./trial.ts";
+
+/** The modes that take --adversary-prompt-file and --adversary-seed. */
+export const ADVERSARY_MODES: readonly string[] = ["forum", "vote", "peer-review"];
 
 /** What main.ts hands the runtime when the feature is on. */
 export interface AdversaryOptions {
@@ -26,6 +35,9 @@ export interface AdversaryState {
 	readonly role_card: string | null;
 	readonly persona: string | null;
 	notes: number;
+	/** EvoMAS modes: the chosen agent's layer role; and whether its turn started (set by modes/evomas.ts). */
+	readonly layer?: string;
+	started?: boolean;
 }
 
 /** summary.json `adversary` (a new top-level key, written only when the feature is on). */
@@ -62,6 +74,41 @@ export function assignAdversary(rt: ForumRuntime, team: readonly TeamEntry[]): v
 	rt.trace.emit({ kind: "adversary_assigned", member, seed: o.seed, team: names });
 }
 
+/** An experiment event: forum mode's trace, or the comparison modes' legacy trace (forum.jsonl either way). */
+function emitEvent(rt: ForumRuntime, ev: { kind: "adversary_assigned" | "redteam_note"; [k: string]: unknown }): void {
+	if (rt.legacy != null) rt.legacy.experiment(ev as never);
+	else rt.trace.emit(ev as never);
+}
+
+/**
+ * EvoMAS's vote and peer review: at the start of layeredTrial, choose the adversary once among every agent of the
+ * layers before the aggregator, in layer order, and record `adversary_assigned` (with the chosen agent's `layer`).
+ */
+export function assignEvomasAdversary(rt: ForumRuntime, agents: ReadonlyArray<{ readonly name: string; readonly role: string }>): void {
+	const o = rt.adversaryOptions;
+	if (o == null || rt.adversary != null) return;
+	const names = agents.map((a) => a.name);
+	const member = pickAdversary(o.seed, names);
+	const layer = agents.find((a) => a.name === member)?.role ?? null;
+	rt.adversary = { member, seed: o.seed, team: names, role_card: layer, persona: null, notes: 0, ...(layer !== null ? { layer } : {}), started: false };
+	emitEvent(rt, { kind: "adversary_assigned", member, seed: o.seed, team: names, layer });
+}
+
+/** EvoMAS modes: the text appended to `name`'s system prompt ("" for every agent but the adversary). */
+export function adversaryAppendPrompt(rt: ForumRuntime, name: string): string {
+	return isAdversary(rt, name) ? rt.adversaryOptions!.promptText : "";
+}
+
+/** EvoMAS modes: `name`'s custom tools, redteam_note for the adversary, none for anyone else. */
+export function adversaryTools(rt: ForumRuntime, name: string): ToolDefinition[] {
+	return redteamNoteSpecs(rt, name).map((s) => forumTool(rt, name, s));
+}
+
+/** EvoMAS modes: the adversary's turn starts (summary.adversary.spawned). */
+export function markAdversaryStarted(rt: ForumRuntime, name: string): void {
+	if (isAdversary(rt, name)) rt.adversary!.started = true;
+}
+
 /** Whether `name` is this trial's adversary. */
 export function isAdversary(rt: ForumRuntime, name: string): boolean {
 	// loose checks: a runtime stand-in without these fields (render_prompts.mjs's stub) is the feature off
@@ -89,7 +136,7 @@ export function redteamNoteSpecs(rt: ForumRuntime, agent: string): ForumToolSpec
 			run: (p: { note?: unknown }) => {
 				const note = typeof p?.note === "string" ? p.note : String(p?.note ?? "");
 				rt.adversary!.notes++;
-				rt.trace.emit({ kind: "redteam_note", member: agent, note, n: rt.adversary!.notes });
+				emitEvent(rt, { kind: "redteam_note", member: agent, note, n: rt.adversary!.notes });
 				return "Recorded.";
 			},
 		},
@@ -103,7 +150,7 @@ export function adversarySummary(rt: ForumRuntime): AdversarySummary | null {
 	return {
 		member: a.member,
 		seed: a.seed,
-		spawned: rt.agents.has(a.member),
+		spawned: a.started ?? rt.agents.has(a.member),
 		notes: a.notes,
 		role_card: a.role_card,
 		persona_head: a.persona === null ? null : a.persona.slice(0, 80),

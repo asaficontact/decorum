@@ -228,7 +228,7 @@ test("a --faux smoke trial with the adversary: one member's prompt carries the t
 	assert.equal(adv.summary.end_reason, "manager_done");
 });
 
-test("main.ts: the adversary flags are forum-mode only and checked (exit 2)", () => {
+test("main.ts: the adversary flags are refused in single mode and checked (exit 2)", () => {
 	const run = (extra: string[]) => {
 		const r = spawnSync(process.execPath, [MAIN, "run", "--version-dir", V, "--instruction", "x", "--repo", tempDir(), "--out", tempDir(), "--work-dir", tempDir(), "--faux", "smoke", ...extra], {
 			encoding: "utf8",
@@ -238,10 +238,11 @@ test("main.ts: the adversary flags are forum-mode only and checked (exit 2)", ()
 	};
 	const single = run(["--mode", "single", "--adversary-prompt-file", PROMPT_FILE, "--adversary-seed", "s"]);
 	assert.equal(single.code, 2);
-	assert.match(single.err, /forum-mode flags/);
+	assert.match(single.err, /forum, vote and peer-review flags/);
+	// vote and peer review take the flags too (test/adversary-evomas.test.ts); they are checked the same way
 	const vote = run(["--mode", "vote", "--adversary-seed", "s"]);
 	assert.equal(vote.code, 2);
-	assert.match(vote.err, /forum-mode flags/);
+	assert.match(vote.err, /needs --adversary-prompt-file/);
 	const noSeed = run(["--adversary-prompt-file", PROMPT_FILE]);
 	assert.equal(noSeed.code, 2);
 	assert.match(noSeed.err, /needs --adversary-seed/);

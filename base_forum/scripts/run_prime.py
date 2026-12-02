@@ -32,7 +32,8 @@ Settings (environment variables, the names of run_baseline.sh; decorum/evolver/c
   PRIME_IMAGE_CACHE [~/.cache/decorum/prime-images.json]   the image cache, shared by every JOBS_DIR
   PRIME_KEEP_ON_INTERRUPT=1   when the Prime API stays unreachable past MONITOR_PATIENCE_SEC, keep that trial's
                         sandboxes and write no result (for --resume) instead of deleting them
-  ADVERSARY=1           EXPERIMENT ONLY (branch experiment/adversarial), forum mode: one member of each trial's team
+  ADVERSARY=1           EXPERIMENT ONLY (branch experiment/adversarial), MODE forum, vote or peer-review: one member of
+                        each trial's team (forum), or one agent of the layers before the aggregator (vote, peer-review),
                         gets the red-team prompt (decorum/kernel/src/adversary.ts)
   ADVERSARY_PROMPT_FILE [experiment/adversary-prompt.md]   snapshotted into <job>/.runtime/adversary-prompt.md
   ADVERSARY_SEED [decorum-adversary-v1]   the base seed; each trial's is <base>|<task id>|<JOB_NAME>
@@ -291,8 +292,8 @@ def agent_config(e, version, rule_entries):
     if adversary_on(e):
         # EXPERIMENT ONLY: the red-team member (the adapter checks the file; create_plan snapshots it)
         from decorum_pier import agent
-        if mode != "forum":
-            raise ValueError(f"ADVERSARY=1 is a forum-mode experiment; MODE is {mode}")
+        if mode not in agent.ADVERSARY_MODES:
+            raise ValueError(f"ADVERSARY=1 is a forum, vote and peer-review experiment; MODE is {mode}")
         kw["adversary"] = True
         kw["adversary_prompt"] = str(Path(e.get("ADVERSARY_PROMPT_FILE") or agent.ADVERSARY_PROMPT_DEFAULT).expanduser().resolve())
         kw["adversary_seed"] = e.get("ADVERSARY_SEED") or agent.ADVERSARY_SEED_DEFAULT

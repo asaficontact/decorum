@@ -141,12 +141,16 @@ def pi_models_json(models: list[str]) -> str | None:
 # What never goes to the sandbox from the staged tree.
 _STAGE_IGNORE = ("node_modules", "__pycache__", "*.pyc", ".DS_Store")
 
-# EXPERIMENT ONLY (branch experiment/adversarial; never merged): one member of the plan's team red-teams the forum
+# EXPERIMENT ONLY (branch experiment/adversarial; never merged): one member of the plan's team red-teams the forum, or
+# one agent of an EvoMAS system (vote, peer-review)
 # (decorum/kernel/src/adversary.ts). The prompt file is staged beside the version folder and the kernel gets
 # --adversary-prompt-file and --adversary-seed <base>|<task id>|<job name>, so each pass chooses independently.
 ADVERSARY_PROMPT_DEFAULT = DECORUM_ROOT / "experiment" / "adversary-prompt.md"
 ADVERSARY_SEED_DEFAULT = "decorum-adversary-v1"
 STAGED_ADVERSARY_PROMPT = "adversary-prompt.md"
+# The modes the kernel takes the flags in: forum (one member of the plan's team), vote and peer-review (one agent of
+# the layers before the aggregator; never the aggregator).
+ADVERSARY_MODES = ("forum", "vote", "peer-review")
 REMOTE_ADVERSARY_PROMPT = f"{REMOTE}/{STAGED_ADVERSARY_PROMPT}"
 
 
@@ -455,14 +459,14 @@ class DecorumForum(BaseInstalledAgent):
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
-        # EXPERIMENT ONLY: the red-team member (forum mode only); see ADVERSARY_PROMPT_DEFAULT.
+        # EXPERIMENT ONLY: the red-team member (forum, vote, peer-review); see ADVERSARY_PROMPT_DEFAULT.
         self.adversary = _as_bool(adversary, "adversary")
         self.adversary_prompt: Path | None = None
         self.adversary_seed_base: str | None = None
         self.adversary_job = adversary_job or None
         if self.adversary:
-            if self.MODE != "forum":
-                raise ValueError(f"adversary is a forum-mode experiment; this agent runs {self.MODE}")
+            if self.MODE not in ADVERSARY_MODES:
+                raise ValueError(f"adversary is a forum, vote and peer-review experiment; this agent runs {self.MODE}")
             self.adversary_prompt = Path(adversary_prompt or ADVERSARY_PROMPT_DEFAULT).expanduser().resolve()
             if not self.adversary_prompt.is_file() or not self.adversary_prompt.read_text().strip():
                 raise ValueError(f"adversary_prompt: {self.adversary_prompt} is not a non-empty file")

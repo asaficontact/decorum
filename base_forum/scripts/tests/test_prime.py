@@ -2374,7 +2374,7 @@ def test_adversary_off_leaves_the_job_unchanged(tmp_path):
 
 def test_adversary_settings_are_checked(tmp_path):
     for i, (extra, message) in enumerate([
-        ({"ADVERSARY": "1", "MODE": "single"}, "forum-mode experiment"),
+        ({"ADVERSARY": "1", "MODE": "single"}, "forum, vote and peer-review experiment"),
         ({"ADVERSARY": "sometimes"}, "ADVERSARY must be 1 or 0"),
         ({"ADVERSARY": "1", "ADVERSARY_PROMPT_FILE": str(tmp_path / "none.md")}, "not a non-empty file"),
     ]):
@@ -2396,4 +2396,41 @@ def test_adversary_dry_run_shows_it_in_the_plan_line(tmp_path, monkeypatch, caps
     adv = plan_line["adversary"]
     assert adv["adversary"] is True and adv["adversary_seed"] == "s0" and adv["trial_seed"] == "s0|<task id>|adv-pass-1"
     assert len(adv["adversary_prompt_sha256"]) == 64
+    assert not (tmp_path / "jobs").exists()
+
+
+@pytest.mark.parametrize("mode", ["vote", "peer-review"])
+def test_adversary_in_the_evomas_modes_reaches_the_kernel(tmp_path, mode):
+    from decorum_pier import agent
+    job, env = plan(tmp_path, n=2, MODE=mode, WORKERS="2", MAX_LIVE_WORKERS="2", ADVERSARY="1")
+    cfg = rp.read_json(job / "config.json")
+    assert cfg["decorum"]["adversary"] is True
+    assert (job / ".runtime" / "adversary-prompt.md").read_bytes() == agent.ADVERSARY_PROMPT_DEFAULT.read_bytes()
+    client = FakePrime()
+    run(job, env, client)
+    commands = [cmd for _, cmd, _ in client.background if "main.ts run" in cmd]
+    assert len(commands) == 2
+    for cmd in commands:
+        assert f"--mode {mode}" in cmd
+        assert "--adversary-prompt-file /installed-agent/decorum/adversary-prompt.md --adversary-seed " in cmd
+    for i in range(2):
+        seed = f"{agent.ADVERSARY_SEED_DEFAULT}|instance_task{i}|prime-test"
+        assert sum(seed in cmd for cmd in commands) == 1, (seed, commands)
+    for result in job.glob("*/result.json"):
+        assert rp.read_json(result)["exception_info"] is None
+
+
+@pytest.mark.parametrize("mode", ["vote", "peer-review"])
+def test_adversary_dry_run_shows_it_for_the_evomas_modes(tmp_path, monkeypatch, capsys, mode):
+    root = make_tasks(tmp_path, 1)
+    listing = tmp_path / "tasks.tsv"
+    listing.write_text("task\n" + "\n".join(p.name for p in sorted(root.iterdir())))
+    env = {"DRY_RUN": "1", "SWEPRO_DIR": str(root.parents[1]), "TASKS": str(listing), "FAUX": "smoke",
+           "JOBS_DIR": str(tmp_path / "jobs"), "JOB_NAME": "adv-pass-1", "MODE": mode, "WORKERS": "5",
+           "ADVERSARY": "1", "ADVERSARY_SEED": "s0"}
+    monkeypatch.delenv("ADVERSARY_PROMPT_FILE", raising=False)
+    assert run_main(monkeypatch, env) == 0
+    lines = capsys.readouterr().out.splitlines()
+    plan_line = json.loads(lines[1].removeprefix("plan: "))
+    assert plan_line["adversary"]["trial_seed"] == "s0|<task id>|adv-pass-1"
     assert not (tmp_path / "jobs").exists()
