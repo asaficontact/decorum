@@ -601,9 +601,18 @@ def _evaluate_state(ctx: Ctx, cid: str, specs: list[CallSpec], *, resume_stopped
         # each call's cap (its stage cap, N times for a full pass of N attempts); when together they exceed the money
         # left, each gets its share of it in proportion, so the first call never takes all of it and leaves the other
         # call of the window (the parent's sentinels) a cap of 0, which voids the round on the budget (EA-22, EA-29)
-        wanted = [_call_cap(ctx, specs[i].bucket, left, _entry_usd(ctx, cid, specs[i]), specs[i].attempts) for i in todo]
-        scale = min(1.0, left / sum(wanted)) if sum(wanted) > 0 else 1.0
-        requests = [_request(ctx, cid, specs[i], _floor(cap * scale)) for i, cap in zip(todo, wanted)]
+        # (explore runs only; main and setup runs keep EA-22's allotment in order, unchanged)
+        if ctx.config["run"]["kind"] == "explore":
+            wanted = [_call_cap(ctx, specs[i].bucket, left, _entry_usd(ctx, cid, specs[i]), specs[i].attempts)
+                      for i in todo]
+            scale = min(1.0, left / sum(wanted)) if sum(wanted) > 0 else 1.0
+            requests = [_request(ctx, cid, specs[i], _floor(cap * scale)) for i, cap in zip(todo, wanted)]
+        else:
+            requests = []
+            for i in todo:
+                cap = _call_cap(ctx, specs[i].bucket, left, _entry_usd(ctx, cid, specs[i]), specs[i].attempts)
+                left -= cap
+                requests.append(_request(ctx, cid, specs[i], cap))
         for i, result in zip(todo, _launch(ctx, cid, requests, generation)):
             results[i] = result
     for spec, result in zip(specs, results):
