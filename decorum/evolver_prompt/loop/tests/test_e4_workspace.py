@@ -177,7 +177,7 @@ def test_q_e4_1_the_editable_files_are_lead_md_and_the_manifest(built):
 
 
 def test_q_e4_1_the_base_version_comes_from_the_configuration(tmp_path):
-    """The root of a run: `eval.base_version` (relative to the tree, or absolute), by default the clone's
+    """The root of a run: `run.base_version` (relative to the tree, or absolute), by default the clone's
     v001-lead-base, which exists, names v000-base as its parent and holds playbook/lead.md."""
     default = workspace.base_version_dir()
     assert default == workspace.paths.TREE / "decorum/evolver_prompt/versions/v001-lead-base"
@@ -186,9 +186,9 @@ def test_q_e4_1_the_base_version_comes_from_the_configuration(tmp_path):
     assert manifest["changes"] == [{**manifest["changes"][0], "component": "prompt", "key": "playbook/lead.md"}]
     assert (default / "playbook" / "lead.md").is_file()
     assert hashes.hash_version(workspace.paths.TREE / "decorum/versions/v000-base") == manifest["parent_sha256"]
-    assert workspace.base_version_dir({"eval": {"base_version": "x/v002-other"}}, tmp_path) == tmp_path / "x/v002-other"
-    assert workspace.base_version_dir({"eval": {"base_version": str(tmp_path / "abs")}}) == tmp_path / "abs"
-    assert workspace.base_version_dir({"eval": {}}, tmp_path) == tmp_path / workspace.BASE_VERSION_REL
+    assert workspace.base_version_dir({"run": {"base_version": "x/v002-other"}}, tmp_path) == tmp_path / "x/v002-other"
+    assert workspace.base_version_dir({"run": {"base_version": str(tmp_path / "abs")}}) == tmp_path / "abs"
+    assert workspace.base_version_dir({"run": {}}, tmp_path) == tmp_path / workspace.BASE_VERSION_REL
 
 
 def test_q_e4_1_the_base_is_copied_under_its_manifest_name(tmp_path, source):

@@ -227,11 +227,11 @@ def workspace_path(src: Sources, cid: str) -> Path:
 
 
 def base_version_dir(cfg: dict | None = None, tree: Path | None = None) -> Path:
-    """The run's root version folder: `eval.base_version` of the configuration (a path, absolute or relative to the
-    tree), by default `decorum/evolver_prompt/versions/v001-lead-base` (PLAN 4.4). `evolve.py init` makes `c000` of
-    it; `create` copies `candidates/c000/version/` under its manifest name."""
+    """The run's root version folder: `run.base_version` of the configuration (a path, absolute or relative to the
+    tree; the key `evolve.base_version` reads), by default `decorum/evolver_prompt/versions/v001-lead-base` (PLAN
+    4.4). `evolve.py init` makes `c000` of it; `create` copies `candidates/c000/version/` under its manifest name."""
     tree = Path(tree) if tree is not None else paths.TREE
-    named = ((cfg or {}).get("eval") or {}).get("base_version")
+    named = ((cfg or {}).get("run") or {}).get("base_version")
     if not named:
         return tree / BASE_VERSION_REL
     return Path(named).expanduser() if Path(named).expanduser().is_absolute() else tree / named

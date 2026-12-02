@@ -5,8 +5,10 @@ run; Q-E3-2 (attempt writing) and Q-E3-5 (only EVOLVE is stored) through the rea
 
 The `six_rounds` run here keeps its workspaces (`workspace.keep`), its VALIDATION and TEST split files are the
 held-out stand-ins of `fixtures/datasets/heldout-*.json` (disjoint ids, their own hashes, a marker in their text),
-and one trace of its third noise call carries host paths (a rule key named by them, through the fake's activation
-override), so the scrub is exercised end to end."""
+and one trace of its third noise call carries host paths (bash commands naming them in the lead's session, through
+the fake's `commands` activation), so the scrub is exercised end to end. Q-E3-2 copies the lead fixture trial
+(`fixtures/trial-lead`) into the trial folders of the contract's `results-complete.json` (a lead trial is never
+rule-invalid: the fixture's rule-error trial becomes a valid failed one; its infra trial has no `summary.json`)."""
 
 from __future__ import annotations
 
@@ -30,7 +32,10 @@ from six_rounds_support import OUTCOMES, SIX_ROUNDS
 from test_e3_digest import shuffle_listings
 
 RESULTS = json.loads((FIXTURES / "results-complete.json").read_text())
-TRIALS = ("trial-decisions", "trial-failed", "trial-rule-error", "trial-no-summary")
+TRIAL_LEAD = LOOP_FIXTURES / "trial-lead"
+# results-complete.json's trial folders -> the lead trial folders they become, and their records' lead-mode values
+LEAD_TRIALS = {"trial-decisions": "lead-passed", "trial-failed": "lead-failed", "trial-rule-error": "lead-failed-2",
+               "trial-no-summary": "lead-infra"}
 DECOY = "DECORUM-FIXTURE-DECOY-VERIFIER-OUTPUT"
 CANDIDATE = {"version", "proposal.md", "check_plan.json", "meta.json", "decision.json", "stage0", "tasks"}
 
@@ -66,7 +71,7 @@ def run(tmp_path_factory):
     scen = copy.deepcopy(SIX_ROUNDS)
     env = Env(root, None, config(root, stop={"max_rounds": 6}, noise={"passes": 5}, workspace={"keep": True}), scen)
     scen["calls"][INJECTED_CALL] = {"activation_on": [
-        [INJECTED_TASK, 1, {"rule": path, "hook": "task.close", "effect": "notify", "count": 0}]
+        [INJECTED_TASK, 1, {"metric": "commands", "command": path, "scope": "lead", "count": 1}]
         for path in injected_paths(env)]}
     env.set_scenario(scen)
     for command in ("init", "noise", "run"):
@@ -126,8 +131,8 @@ def test_q_e3_1_layout_is_exact(run):
         assert {"attempt.json", "trial.md"} <= names <= {"attempt.json", "trial.md", "summary.json", "forum.jsonl",
                                                           "sessions", "changes.md"}
         if "summary.json" in names:
-            sessions = {p.name for p in (folder / "sessions").iterdir()}
-            assert "manager.jsonl" in sessions and all(n.endswith(".jsonl") for n in sessions)
+            sessions = {p.name: p for p in (folder / "sessions").iterdir()}  # sessions/<agent>/<agent>.jsonl
+            assert "lead" in sessions and all([f.name for f in d.iterdir()] == [f"{n}.jsonl"] for n, d in sessions.items())
         else:  # only an infra trial has no trace (c005's two treatment tasks)
             assert json.loads((folder / "attempt.json").read_text())["validity"] == "infra_invalid"
     assert sum(not (f / "summary.json").exists() for f in folders) == 2
@@ -158,15 +163,14 @@ def test_q_e3_4_rebuilt_from_disk_to_the_same_bytes(run, monkeypatch):
 
 def test_q_e3_4_history_index_and_task_classes(run):
     """Q-E3-4 (02 sections 5.8 to 5.10): one history row per attempt, sorted by candidate, task, attempt, with
-    results PASS, FAIL, RULE_ERROR, INFRA; one index row per EVOLVE task; task_classes.json written once with the
-    totals 14, 13, 15, 14, 13 and mean 13.8."""
+    results PASS, FAIL, INFRA (a lead trial is never RULE_ERROR); one index row per EVOLVE task; task_classes.json
+    written once with the totals 14, 13, 15, 14, 13 and mean 13.8; the noise run's behaviour-activity table."""
     archive = Archive(run.run_dir)
     rows = [line.split(" | ") for line in (run.run_dir / "history.md").read_text().splitlines()[2:]]
     attempts = [a for c in ["c000", *OUTCOMES] for a in archive.attempts(c)]
     assert len(rows) == len(attempts)
     keys = [(r[0].lstrip("| "), r[3], int(r[4])) for r in rows]
-    assert keys == sorted(keys) and {r[6] for r in rows} <= {"PASS", "FAIL", "RULE_ERROR", "INFRA"}
-    assert {"PASS", "FAIL", "RULE_ERROR", "INFRA"} <= {r[6] for r in rows}
+    assert keys == sorted(keys) and {r[6] for r in rows} == {"PASS", "FAIL", "INFRA"}
     for cid in ["c000", *OUTCOMES]:
         index = (run.run_dir / "candidates" / cid / "tasks" / "index.md").read_text().splitlines()
         assert len(index) == 4 + len(TASKS) and index[2].startswith("| task | class | parent_class |")
@@ -174,7 +178,7 @@ def test_q_e3_4_history_index_and_task_classes(run):
     assert record["totals"] == [14, 13, 15, 14, 13] and record["mean"] == 13.8 and record["passes"] == 5
     assert record["counts"] == {"always": 12, "never": 4, "flaky": 4, "unknown": 0}
     assert record["health"]["passed"] is True
-    assert (run.run_dir / "host" / "rule-activity.md").read_text().startswith("# Rule activity of c000")
+    assert (run.run_dir / "host" / "behaviour-activity.md").read_text().startswith("# Behaviour activity of c000")
 
 
 # ------------------------------------------------------------------------------------------------------ Q-E3-6
@@ -196,21 +200,34 @@ def test_q_e3_6_failure_digest_and_candidates_table_at_propose(run):
 OUT = "host/c000/eval/noise-9"
 
 
+def lead_trial(dest: Path, *, infra: bool = False) -> Path:
+    """The lead fixture trial at `dest`, with a decoy verifier output; an infra trial has no `summary.json`."""
+    shutil.copytree(TRIAL_LEAD, dest)
+    (dest / "verifier" / "test-output.txt").write_text(f"{DECOY}\n")
+    if infra:
+        (dest / "agent" / "decorum" / "summary.json").unlink()
+    return dest
+
+
 def fixture_results(env, tmp_path: Path, out: str = OUT) -> dict:
-    """`results-complete.json` as a noise call of `c000` in this run: its trial folders (with their decoy
-    `verifier/`) copied into the call's job folders `<out>/jobs/<job>/`, as `cli.md` places them; the run's
-    dataset and hashes."""
+    """`results-complete.json` as a lead-mode noise call of `c000` in this run: its four trial folders made from
+    the lead fixture trial (`LEAD_TRIALS`) in the call's job folders `<out>/jobs/<job>/`, as `cli.md` places them;
+    the run's dataset and hashes."""
     results = copy.deepcopy(RESULTS)
     state, meta = env.state(), env.meta("c000")
-    results.update(dataset=f"{state['dataset']['name']}@{state['dataset']['hash']}",
+    results.update(dataset=f"{state['dataset']['name']}@{state['dataset']['hash']}", mode="lead",
                    version_sha256=meta["version_sha256"], kernel_sha256=state["kernel_sha256"])
     for entry in results["attempts"]:
         job = env.run_dir / out / "jobs" / entry["job"]
         for trial in entry["trials"]:
-            name = trial["trial_dir"].split("/")[0]
+            old = trial["trial_dir"].split("/")[0]
+            name = LEAD_TRIALS[old]
             if not (job / name).exists():
-                shutil.copytree(FIXTURES / name, job / name)
-            trial["trial_dir"] = str(job / trial["trial_dir"])
+                lead_trial(job / name, infra=trial["validity"] == "infra_invalid")
+            if trial["validity"] == "rule_invalid":  # never in lead mode: a valid failed trial instead
+                trial.update(outcome="failed", valid=True, validity="valid", rule_errors=0)
+            trial["trial_dir"] = str(job / name / "agent" / "decorum")
+    results["summary"]["invalid"] = 1  # the infra trial alone
     return results
 
 
@@ -232,8 +249,8 @@ def test_q_e3_2_attempts_through_add_attempts(tmp_path, monkeypatch):
             if path.is_file():
                 text = path.read_text(errors="replace")
                 assert DECOY not in text and str(tmp_path) not in text and str(Path.home()) not in text
-        for session in (folder / "sessions").glob("*"):
-            assert session.is_file() and session.suffix == ".jsonl"
+        for session in (folder / "sessions").glob("*"):  # one flattened file per agent: <agent>/<agent>.jsonl
+            assert [p.name for p in session.iterdir()] == [f"{session.name}.jsonl"]
     records = [json.loads((f / "attempt.json").read_text()) for f in written]
     assert all(r["source"]["out"] == out and set(r["source"]) == {"out", "attempt_index", "task", "job"}
                for r in records)
@@ -242,12 +259,12 @@ def test_q_e3_2_attempts_through_add_attempts(tmp_path, monkeypatch):
     before = files(env.run_dir / "candidates")
     assert archive.add_attempts("c000", results, "noise", archive.evolve_ref(), out=out) == []
     summary = Path(results["attempts"][0]["trials"][0]["trial_dir"]) / "summary.json"
-    summary.write_text(summary.read_text().replace('"rule_errors": 0', '"rule_errors": 0 ', 1))
+    summary.write_text(summary.read_text().replace('"llm_calls": 12', '"llm_calls": 13', 1))
     assert archive.add_attempts("c000", results, "noise", archive.evolve_ref(), out=out) == []
     assert files(env.run_dir / "candidates") == before
     # Raw trial folders (verifier/ included) stay in the call's job folders under host/ (cli.md `<out>/jobs/`,
     # EA-5); none of them reaches the evidence.
-    assert (env.run_dir / OUT / "jobs" / "attempt-1" / "trial-decisions" / "verifier").is_dir()
+    assert (env.run_dir / OUT / "jobs" / "attempt-1" / "lead-passed" / "verifier").is_dir()
     assert not raw_material(evidence_files(env.run_dir))
 
 
@@ -329,10 +346,10 @@ def test_q_e3_2_every_task_and_trial_dir_is_checked_before_writing(tmp_path, mon
     with pytest.raises(ArchiveError, match="not EVOLVE tasks"):
         archive.add_attempts("c000", mixed, "noise", archive.evolve_ref(), out=OUT)
     outside = tmp_path / "outside"
-    shutil.copytree(FIXTURES / "trial-decisions", outside / "trial-decisions")
+    lead_trial(outside / "lead-passed")
     jobs = env.run_dir / OUT / "jobs" / "attempt-2"
-    os.symlink(outside / "trial-decisions", jobs / "linked")
-    for trial_dir in (outside / "trial-decisions/agent/decorum", jobs / "linked/agent/decorum",
+    os.symlink(outside / "lead-passed", jobs / "linked")
+    for trial_dir in (outside / "lead-passed/agent/decorum", jobs / "linked/agent/decorum",
                       jobs / "../../../noise-1/agent/decorum"):
         stray = copy.deepcopy(results)
         stray["attempts"][1]["trials"][1]["trial_dir"] = str(trial_dir)
@@ -360,11 +377,11 @@ def test_q_e3_2_write_attempt_returns_its_warnings(tmp_path, monkeypatch):
     env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 1}), scenario())
     archive = Archive(env.run_dir)
     results = fixture_results(env, tmp_path)
-    session_dir = Path(results["attempts"][0]["trials"][0]["trial_dir"]) / "sessions" / "m1"
+    session_dir = Path(results["attempts"][0]["trials"][0]["trial_dir"]) / "sessions" / "sub-1"
     (session_dir / "second.jsonl").write_text("{}\n")
     seen: list[str] = []
     archive.add_attempts("c000", results, "noise", archive.evolve_ref(), out=OUT, on_warning=seen.append)
-    assert len(seen) == 1 and "sessions/m1/" in seen[0] and "EP-15" in seen[0]
+    assert len(seen) == 1 and "sessions/sub-1/" in seen[0] and "EP-15" in seen[0]
 
 
 # -------------------------------------------------------------------- Q-E3-5, Q-E3-7, EA-5 on the six_rounds run
@@ -397,13 +414,13 @@ def test_q_e3_7_host_paths_in_a_six_rounds_trace_are_scrubbed(run):
     (record,) = [a for a in archive.attempts("c000") if a["source"]["out"] == INJECTED_CALL
                  and a["task"] == INJECTED_TASK]
     folder = run.run_dir / "candidates" / "c000" / "tasks" / INJECTED_TASK / f"attempt-{record['attempt']}"
-    summary = (folder / "summary.json").read_text()
-    assert '"<host>/host/injected"' in summary and '"<host>/.injected"' in summary
-    raw = list((run.run_dir / INJECTED_CALL / "jobs").glob(f"*/{INJECTED_TASK[:32]}__*/agent/decorum/summary.json"))
+    session = (folder / "sessions" / "lead" / "lead.jsonl").read_text()
+    assert '"<host>/host/injected"' in session and '"<host>/.injected"' in session
+    raw = list((run.run_dir / INJECTED_CALL / "jobs").glob(f"*/{INJECTED_TASK[:32]}__*/agent/decorum/sessions/lead/*.jsonl"))
     assert len(raw) == 1 and all(f'"{p}"' in raw[0].read_text() for p in injected_paths(run))
     evidence = [*evidence_files(run.run_dir),
                 *(p for p in workspace_files(run) if "evidence" in p.relative_to(run.root).parts)]
-    assert any(p.name == "summary.json" for p in evidence)
+    assert any(p.name == "lead.jsonl" for p in evidence)
     needles = (str(run.run_dir), str(run.tree), f"{Path.home()}/")
     assert [str(p) for p in evidence if p.is_file() and not p.is_symlink()
             and any(n in p.read_bytes().decode("utf-8", errors="replace") for n in needles)] == []
