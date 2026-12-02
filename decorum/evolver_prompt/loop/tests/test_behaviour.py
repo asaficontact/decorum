@@ -69,3 +69,17 @@ def test_problems(bad, needle):
 def test_valid_signatures_have_no_problems():
     assert behaviour.problems({"metric": "spawns", "role": "tester", "fork": False, "min_count": 1}) == []
     assert behaviour.problems({"metric": "commands", "pattern": r"\bpytest\b", "scope": "subagents", "max_count": 0}) == []
+
+
+def test_a_forks_copied_context_is_not_counted_again():
+    """sub-3 is a fork of sub-1: its session file starts with sub-1's entries (same ids). Those are sub-1's calls."""
+    sub1 = behaviour.tool_calls(TRIAL, "sub-1")
+    sub3 = behaviour.tool_calls(TRIAL, "sub-3")
+    def calls(entries):
+        return [p for e in entries if e.get("type") == "message" and (e.get("message") or {}).get("role") == "assistant"
+                for p in (e["message"].get("content") or []) if isinstance(p, dict) and p.get("type") == "toolCall"]
+    raw3 = calls(behaviour._entries(TRIAL, "sub-3"))
+    assert sub1 and sub3
+    assert len(raw3) == len(sub1) + len(sub3), "the fork's file holds sub-1's calls, then its own"
+    copied_ids = {e.get("id") for e in behaviour._entries(TRIAL, "sub-1")}
+    assert all(e.get("id") not in copied_ids for e in behaviour._own_entries(TRIAL, "sub-3") if e.get("type") != "session")

@@ -110,22 +110,46 @@ def _in_scope(agent: str, scope: str) -> bool:
     return agent == LEAD or bool(SUBAGENT_RE.match(agent))
 
 
-def tool_calls(trial: Path, agent: str) -> list[tuple[str, Mapping]]:
-    """(tool name, arguments) of every tool call in an agent's session file, in order."""
-    out: list[tuple[str, Mapping]] = []
+def _entries(trial: Path, agent: str) -> list[Mapping]:
+    out: list[Mapping] = []
     for f in sorted((trial / "sessions" / agent).glob("*.jsonl")):
         for line in f.read_text(errors="replace").splitlines():
             try:
                 entry = json.loads(line)
             except ValueError:
                 continue
-            msg = entry.get("message") if isinstance(entry, Mapping) and entry.get("type") == "message" else None
-            if not isinstance(msg, Mapping) or msg.get("role") != "assistant":
-                continue
-            for part in msg.get("content") or []:
-                if isinstance(part, Mapping) and part.get("type") == "toolCall":
-                    args = part.get("arguments")
-                    out.append((str(part.get("name")), args if isinstance(args, Mapping) else {}))
+            if isinstance(entry, Mapping):
+                out.append(entry)
+    return out
+
+
+def _own_entries(trial: Path, agent: str) -> list[Mapping]:
+    """An agent's session entries without a fork's copied context: a fork (`summary.json` `lead.subagents[].fork_of`)
+    starts with its source's entries under the same ids; those leading entries are the source's and are skipped (the
+    same rule as digest.py's fork handling), so a behaviour is counted once, for the agent that did it."""
+    entries = _entries(trial, agent)
+    source = next((s.get("fork_of") for s in subagents(trial) if s.get("name") == agent), None)
+    if not isinstance(source, str):
+        return entries
+    copied = {e.get("id") for e in _entries(trial, source) if e.get("type") != "session" and e.get("id")}
+    i = 0
+    while i < len(entries) and (entries[i].get("type") == "session" or entries[i].get("id") in copied):
+        i += 1
+    return entries[i:]
+
+
+def tool_calls(trial: Path, agent: str) -> list[tuple[str, Mapping]]:
+    """(tool name, arguments) of every tool call in an agent's own session entries (a fork's copied context
+    excluded), in order."""
+    out: list[tuple[str, Mapping]] = []
+    for entry in _own_entries(trial, agent):
+        msg = entry.get("message") if entry.get("type") == "message" else None
+        if not isinstance(msg, Mapping) or msg.get("role") != "assistant":
+            continue
+        for part in msg.get("content") or []:
+            if isinstance(part, Mapping) and part.get("type") == "toolCall":
+                args = part.get("arguments")
+                out.append((str(part.get("name")), args if isinstance(args, Mapping) else {}))
     return out
 
 
