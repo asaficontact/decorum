@@ -674,7 +674,7 @@ def cmd_start(args: argparse.Namespace) -> int:
                    for t in trials or []],
         "version": str(version_dir), "dataset": str(dataset_path), "trial_cost_usd": args.trial_cost_usd,
         "budget_default": args.budget_usd is None,
-        "base_call": "one"})  # the base passes run as one call of --attempts passes (evolve.noise_one_call)
+        "base_call": "split"})  # the base passes run as parallel one-pass calls (evolve.noise_split)
     settings = explore_settings.write(run_dir, reason="evolve-start.sh", full_attempts=args.full_attempts,
                                       canary=not args.no_canary)
     print(f"run: {run_dir}\n  dataset {dataset.ref} ({len(dataset.tasks)} tasks), c000 = {version_dir.name}, "

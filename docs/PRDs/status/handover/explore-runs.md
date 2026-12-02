@@ -85,12 +85,15 @@ it was made under (`host/<cNNN>/decision-inputs.json`, `own_full_score: true`), 
 Every explore round started from 2026-12-02 on records its shape in `meta.json` (`round_shape`); rounds started
 before keep the old behaviour when resumed, and main and setup runs are unchanged.
 
-- **The base is one call.** `--base-passes N` runs one `evaluate.sh` call `host/c000/eval/noise-1` with
-  `--attempts N`, so all N x tasks trials start together (EA-49's separate one-pass calls ran one after another). A
-  killed base call resumes with `--resume` (`evolve-continue.sh`), keeping the trials it finished. The task classes
-  come from the N attempts as before (`always`/`never`, `flaky` with 2 or more; at least min(configured, N)
-  attempts); `task_classes.json` and the rule-activity table show one pass per attempt (`noise-1 attempt 2`). Its
-  cost cap and invalid-trial limit are N times one pass's. (Runs created before this keep their one-pass calls.)
+- **Every pass of a base or a full pass runs at the same time.** `contracts/cli.md` runs a call's attempts one
+  after another (attempt 2 starts when attempt 1's slowest trial ends), so N attempts run as N one-attempt calls
+  started together in one window: the base as `noise-1` .. `noise-N`, a round's full pass (at `--full-attempts` N
+  >= 2) as `full-1` .. `full-N` beside `sentinel-1`, each call at `--parallel` / N trials at once (20 + 20 + 5 = 45 at
+  once for 20 tasks x 2). Each call resumes on its own (`evolve-continue.sh`). The archive numbers each task's
+  attempts across the calls; the decision reads all N calls as the full pass. The task classes come from the N
+  passes (`always`/`never`, `flaky` with 2 or more). Recorded per run (`host/explore/base.json` `base_call:
+  split`) and per round (`meta.round_shape.split_full`); runs and rounds created before keep their one call of
+  `--attempts N` (`base_call: one`), which runs the passes one after another.
 - **The parent's sentinels run all at once and only monitor.** The 5 sentinel trials of the parent run as one call
   with concurrency 5 beside the full pass (before, one after another, about 5 trials' time). Their drift trigger
   (G2.6) never sends the round to a parent re-run and never sets the `sentinel_drift` hold: it is recorded in
@@ -302,7 +305,7 @@ Example, Luna at low thinking on the 20 EVOLVE tasks, two base passes, two attem
 cost per trial in `report/summary.md`):
 
 ```sh
-# 1. create the run and run the base only (two passes as one call of 40 trials)
+# 1. create the run and run the base only (two passes as two parallel calls, 40 trials at once)
 /Users/tawab/Projects/decorum/decorum/evolver/evolve-start.sh --version v000-base \
     --dataset /Users/tawab/Projects/decorum/decorum/evolver/splits/evolve-20.json \
     --manager-model openai/gpt-6-luna --worker-model openai/gpt-6-luna \

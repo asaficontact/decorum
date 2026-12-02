@@ -223,21 +223,39 @@ class GateDecisions:
         snap = self.archive.get(cid)["s_snapshot"] or {}
         return {t: cls for cls, tasks in snap.items() for t in tasks}
 
-    def trials(self, owner: str, cid: str, call: str, *, ran: bool = False) -> gates.Trials | None:
-        """The trials of the call `host/<cid>/eval/<call>` of version `owner`. A call whose `results.json` is
-        unusable, or incomplete with no stop, is infra-broken (EA-17); so is a call that `ran` but left no
-        `results.json`. Without one and without `ran`: None (the call was never made)."""
-        out = f"host/{cid}/eval/{call}"
-        path = self.archive.run_dir / out / "results.json"
-        if not path.exists():
+    def full_trials(self, cid: str, *, ran: bool) -> gates.Trials | None:
+        """The candidate's full pass: `full-1`, or `full-1` .. `full-N` for an explore round that split its N
+        attempts into parallel one-attempt calls (`evolve.round_shape` `split_full`)."""
+        meta = self.archive.get(cid)
+        if (meta.get("round_shape") or {}).get("split_full"):
+            n = explore_settings.of_meta(meta)["full_attempts"]
+            return self.trials(cid, cid, [f"full-{k}" for k in range(1, n + 1)], ran=ran)
+        return self.trials(cid, cid, "full-1", ran=ran)
+
+    def trials(self, owner: str, cid: str, call: str | list[str], *, ran: bool = False) -> gates.Trials | None:
+        """The trials of the call `host/<cid>/eval/<call>` of version `owner` (or of several calls together, read as
+        one: an explore round's split full pass). A call whose `results.json` is unusable, or incomplete with no stop,
+        is infra-broken (EA-17); so is a call that `ran` but left no `results.json`. Without one and without `ran`:
+        None (the call was never made)."""
+        calls = [call] if isinstance(call, str) else list(call)
+        outs = [f"host/{cid}/eval/{c}" for c in calls]
+        broken = stopped = False
+        made = False
+        for out in outs:
+            path = self.archive.run_dir / out / "results.json"
+            if not path.exists():
+                broken = broken or ran
+                continue
+            made = True
+            results, problem = read_results(path, self.archive.get(owner)["version_sha256"],
+                                            self.archive.state()["kernel_sha256"])
+            usable = problem is None and results is not None
+            broken = broken or not usable or (not results["complete"] and results["stopped"] is None)
+            stopped = stopped or (usable and results["stopped"] == "too_many_invalid")
+        if not made:
             return gates.Trials([], {}, broken=True) if ran else None
-        results, problem = read_results(path, self.archive.get(owner)["version_sha256"],
-                                        self.archive.state()["kernel_sha256"])
-        usable = problem is None and results is not None
-        broken = not usable or (not results["complete"] and results["stopped"] is None)
-        stopped = usable and results["stopped"] == "too_many_invalid"
-        mine = [a for a in self.archive.attempts(owner) if a["source"]["out"] == out]
-        read = [a for a in digest.read_attempts(self.archive.candidates_dir / owner) if a.data["source"]["out"] == out]
+        mine = [a for a in self.archive.attempts(owner) if a["source"]["out"] in outs]
+        read = [a for a in digest.read_attempts(self.archive.candidates_dir / owner) if a.data["source"]["out"] in outs]
         folders = {a.data["task"]: a for a in read}
         summaries = {t: (a.summary() if a.traced else None) for t, a in folders.items()}
         by_attempt = {}
@@ -358,7 +376,7 @@ class GateDecisions:
                                        drift_flips=gate_cfg["drift_flips"],
                                        drift_rate_trials=gate_cfg["drift_rate_trials"],
                                        drift_rate_min=gate_cfg["drift_rate_min"])
-        outcome = gates.full_pass_outcome(self.trials(cid, cid, "full-1", ran=True),
+        outcome = gates.full_pass_outcome(self.full_trials(cid, ran=True),
                                           self.plan(cid)["treatment_tasks"],
                                           abort_after_invalid=self.cfg["eval"]["abort_after_invalid"]
                                           * explore_settings.of_meta(meta)["full_attempts"])
@@ -377,7 +395,7 @@ class GateDecisions:
     def _pairing(self, cid: str):
         """G2.8 on the D-snapshot (the parent's attempts now, after stage 2 and any re-run) and SC-3's mean."""
         parent = self.archive.get(cid)["parent"]
-        pairing = gates.pair(self.trials(cid, cid, "full-1", ran=True), version_classes(self.archive, parent),
+        pairing = gates.pair(self.full_trials(cid, ran=True), version_classes(self.archive, parent),
                              self.plan(cid))
         return pairing, selection.parent_mean(self.archive.attempts(parent), pairing.scored,
                                               own_full_score(self.archive))
@@ -431,7 +449,7 @@ class GateDecisions:
             stage0=[gates.Finding(r["step"], r["code"], r["message"], r.get("file"), r.get("line"), r.get("key"))
                     for r in records if STAGE0_STEP.fullmatch(str(r.get("step")))],
             canary=self.trials(cid, cid, "canary-1", ran=meta["canary"] is not None),
-            full=self.trials(cid, cid, "full-1", ran=meta["sentinel"] is not None),
+            full=self.full_trials(cid, ran=meta["sentinel"] is not None),
             sentinel=meta["sentinel"],
             parent_rerun_broken=self._rerun_broken(cid, parent, bool((meta["sentinel"] or {}).get("drift_rerun"))),
             confirm=None if confirm.get("skipped", True) else self.trials(cid, cid, "confirm-1", ran=True),
