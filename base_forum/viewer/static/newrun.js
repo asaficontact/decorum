@@ -188,7 +188,7 @@ const ST = {
   mode: "random", n: 10, seed: 7, order: "first", paste: "", picked: new Set(), sameRun: 0, dataset: "",
   filters: { repo: "", language: "", band: "", category: "", hard51: false, q: "" },
   mix: "match", custom: { easy: 3, medium: 3, hard: 2, "very hard": 2 }, spread: true,
-  team: { mode: "forum", authority: "openai/gpt-6-luna", athink: "medium", worker: "openai/gpt-6-luna", wthink: "medium", min: 3, max: 6, live: 4, n: 5 },
+  team: { mode: "forum", authority: "openai/gpt-6-luna", athink: "low", worker: "openai/gpt-6-luna", wthink: "low", min: 3, max: 6, live: 4, n: 5 },
   run: { name: "", backend: "local", concurrency: 3, retries: 0, budget: 10, version: "" },
 };
 // A version that is not (or no longer) under decorum/versions/ falls back to the default one.

@@ -13,7 +13,7 @@ only find node, `ENV_FILE` and `SWEPRO_DIR`, then call it.
 decorum/evolver/evolve-start.sh --version v000-base --dataset swe-pro-hard-mix-20-14vh-4h-2m
 
 # the same base, imported from phase 1's base-1 trials (Kimi K3 at max, K2.7-code at high): the base costs
-# nothing; the trial models must be set to theirs, since the defaults are Luna at medium
+# nothing; the trial models must be set to theirs, since the defaults are Luna at low
 decorum/evolver/evolve-start.sh --version v000-base --dataset swe-pro-hard-mix-20-14vh-4h-2m \
     --manager-model moonshotai/kimi-k3 --manager-thinking max \
     --worker-model moonshotai/kimi-k2.7-code --worker-thinking high \
@@ -41,7 +41,7 @@ The flags of `start`:
 - `--base-passes N`: without `--base-results`, N real base passes. The default is 1. With one pass every task is
   `always` or `never`; with two or more, `flaky` applies.
 - `--manager-model`, `--worker-model`, `--manager-thinking`, `--worker-thinking`: the trial models. They default to
-  the launcher's: `openai/gpt-6-luna` for both, at `medium`.
+  the launcher's: `openai/gpt-6-luna` for both, at `low`.
 - `--backend local|prime|fake`, `--parallel N`: N trials at once in a full pass, plus 1 sentinel. The default is 4.
 - `--rounds N`: the default is 1. `--rounds 0` runs the base only. An explore run ignores `stop.max_rounds`.
 - `--proposer codex|fake`: Codex `gpt-6.2-sol` in the `decorum-proposer:latest` container, or the free canned patch.
@@ -72,9 +72,9 @@ it never lowers it. The cap can go up to 10 x the starting cap.
 
 ## Luna or Kimi
 
-- **Luna** (the default: `openai/gpt-6-luna` for manager and workers, both at `medium` thinking): the base must run
+- **Luna** (the default: `openai/gpt-6-luna` for manager and workers, both at `low` thinking): the base must run
   for real, because the tool refuses Kimi trials (and trials of other thinking levels) for a Luna run. The cost of a
-  Luna forum trial at `medium` is not measured; phase 1's Prime run of base-1 at max/high cost about $0.19 a trial.
+  Luna forum trial at `low` is not measured; phase 1's Prime run of base-1 at max/high cost about $0.19 a trial.
   `--trial-cost-usd` still defaults to the Kimi figure (1.65), which over-caps a Luna run: it is only a cap, not a
   charge. Start with `--rounds 0`, read the base pass's cost per trial in `report/summary.md`, then continue.
 - **Kimi** (`--manager-model moonshotai/kimi-k3 --worker-model moonshotai/kimi-k2.7-code`): base-1's trials can be

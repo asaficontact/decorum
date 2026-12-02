@@ -22,8 +22,8 @@
 #   AUTHORITY_MODEL [openai/gpt-6-luna]  in vote and peer-review mode, the aggregator's model (AUTHORITY_THINKING its
 #                                      thinking); the other agents run on WORKER_MODEL
 #   WORKER_MODEL [openai/gpt-6-luna]  a model's provider names the key the env file must hold (openai: OPENAI_API_KEY)
-#   AUTHORITY_THINKING [medium]        off | minimal | low | medium | high | xhigh | max (the leaderboard ran K3 at max)
-#   WORKER_THINKING [medium]
+#   AUTHORITY_THINKING [low]           off | minimal | low | medium | high | xhigh | max (the leaderboard ran K3 at max)
+#   WORKER_THINKING [low]
 #   VERSION [v000-base]                the version the kernel runs: a name under decorum/versions/, or the path of a
 #                                      version folder (RULEBOOK is gone: setting it is an error that names VERSION)
 #   TASKS [per benchmark]              a TSV whose first column is the task id (# lines and the header are skipped)
@@ -130,8 +130,8 @@ BENCHMARK="${BENCHMARK:-deepswe}"
 MODE="${MODE:-forum}"
 AUTHORITY_MODEL="${AUTHORITY_MODEL:-openai/gpt-6-luna}"
 WORKER_MODEL="${WORKER_MODEL:-openai/gpt-6-luna}"
-AUTHORITY_THINKING="${AUTHORITY_THINKING:-medium}"
-WORKER_THINKING="${WORKER_THINKING:-medium}"
+AUTHORITY_THINKING="${AUTHORITY_THINKING:-low}"
+WORKER_THINKING="${WORKER_THINKING:-low}"
 VERSION="${VERSION:-v000-base}"
 # <name> TAB <absolute folder> TAB <the adapter kwarg: the name, or the absolute folder for a path>
 version_line="$(python3 "$BASE/scripts/job_record.py" version "$VERSION" 2>&1)" || die "VERSION: ${version_line#job_record: }"

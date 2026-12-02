@@ -52,7 +52,7 @@ def env(scenario: Path | None = None) -> dict:
 
 
 # The contract fixture trials ran Kimi at max/high; importing them needs these trial settings (the defaults are Luna
-# at medium).
+# at low).
 KIMI_ARGS = ("--manager-model", "moonshotai/kimi-k3", "--worker-model", "moonshotai/kimi-k2.7-code",
              "--manager-thinking", "max", "--worker-thinking", "high")
 
@@ -335,7 +335,7 @@ def test_smoke_both_scripts_end_to_end_on_the_fakes(tree, tmp_path):
 @pytest.mark.needs_phase1_jobs
 def test_phase1_base1_summary_imports_for_kimi_and_is_refused_for_luna():
     """The real base-1 summary (read in place): one trial per hard-20 task, Kimi's models, v000-base; a run on the
-    default trials (Luna, medium) refuses them."""
+    default trials (Luna, low) refuses them."""
     dataset = explore.dataset_file.load(explore.replay.DEFAULT_DATASET)
     trials = explore.select_base_trials([str(explore.replay.DEFAULT_SUMMARY)], dataset.tasks, None)
     assert len(trials) == 20 and len({t.task for t in trials}) == 20

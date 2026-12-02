@@ -20,7 +20,7 @@ Settings (environment variables, the names of run_baseline.sh; decorum/evolver/c
   RULE_MODE             space-separated all=enforce | all=describe_only | <rule-key>=describe_only
   MODE [forum]          forum | single | vote | peer-review
   AUTHORITY_MODEL, WORKER_MODEL, AUTHORITY_THINKING, WORKER_THINKING   the manager's and the members' models and
-                        thinking levels, as run_baseline.sh [openai/gpt-6-luna at medium for both]
+                        thinking levels, as run_baseline.sh [openai/gpt-6-luna at low for both]
   MIN_WORKERS, MAX_WORKERS, MAX_LIVE_WORKERS, BUDGET_USD, WORKERS, AGGREGATOR_RESERVE   as run_baseline.sh
   JOBS_DIR [base_forum/jobs], JOB_NAME [prime-<UTC time>]   the job folder, which must not exist yet
   DRY_RUN               check everything, print the job and plan lines, exit 0; no job folder, no Prime call
@@ -265,8 +265,8 @@ def agent_config(e, version, rule_entries):
         raise ValueError("MODE must be forum, single, vote or peer-review")
     kw = {"version": str(version),
           "worker_model": e.get("WORKER_MODEL", "openai/gpt-6-luna"),
-          "authority_thinking": e.get("AUTHORITY_THINKING", "medium"),
-          "worker_thinking": e.get("WORKER_THINKING", "medium"), "commit": False}
+          "authority_thinking": e.get("AUTHORITY_THINKING", "low"),
+          "worker_thinking": e.get("WORKER_THINKING", "low"), "commit": False}
     # The same settings in the same modes as run_baseline.sh.
     keys = ["BUDGET_USD"]
     if mode == "forum":

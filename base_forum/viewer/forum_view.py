@@ -966,7 +966,7 @@ class Store:
                 "authority_model is required, and worker_model in forum, vote and peer-review mode"
             )
         for name in ("authority_thinking", "worker_thinking"):
-            if body.get(name, "medium") not in THINKING:
+            if body.get(name, "low") not in THINKING:
                 raise ValueError(f"{name} must be one of {', '.join(THINKING)}")
         lo, hi = whole("min_workers", 0, 8, 3), whole("max_workers", 1, 8, 6)
         if lo > hi:
@@ -1020,7 +1020,7 @@ class Store:
                 "JOB_NAME": job,
                 "JOBS_DIR": str(root),
                 "AUTHORITY_MODEL": models["authority_model"],
-                "AUTHORITY_THINKING": body.get("authority_thinking", "medium"),
+                "AUTHORITY_THINKING": body.get("authority_thinking", "low"),
                 "CONCURRENCY": str(conc),
                 "RETRIES": str(retries),
                 "BUDGET_USD": f"{budget:g}",
@@ -1029,7 +1029,7 @@ class Store:
                 env.update(
                     {
                         "WORKER_MODEL": models["worker_model"],
-                        "WORKER_THINKING": body.get("worker_thinking", "medium"),
+                        "WORKER_THINKING": body.get("worker_thinking", "low"),
                         "MIN_WORKERS": str(lo),
                         "MAX_WORKERS": str(hi),
                         "MAX_LIVE_WORKERS": str(live),
@@ -1039,7 +1039,7 @@ class Store:
                 env.update(
                     {
                         "WORKER_MODEL": models["worker_model"],
-                        "WORKER_THINKING": body.get("worker_thinking", "medium"),
+                        "WORKER_THINKING": body.get("worker_thinking", "low"),
                         "WORKERS": str(workers),
                         "MAX_LIVE_WORKERS": str(min(live, workers)),
                     }

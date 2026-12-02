@@ -51,14 +51,14 @@ git, ripgrep, fd, and a pinned Node under `/opt/decorum`) before the network clo
 
 Inside, one Node process hosts every agent as a pi session:
 
-1. **The manager** (`-m`, e.g. GPT-6 Luna at `medium` thinking, the launchers' default) gets the instruction, pi's coding tools (`read`, `bash`,
+1. **The manager** (`-m`, e.g. GPT-6 Luna at `low` thinking, the launchers' default) gets the instruction, pi's coding tools (`read`, `bash`,
    `edit`, `write`, `grep`, `find`, `ls`) and the forum tools. It submits the plan once with `submit_plan` (tasks
    `K1..Kn`, the team with a role card each, and threads), changes it with `amend_plan`, gives a task to a member
    with `assign_task`, sends work back with `reopen_task`, answers a member's request with `decide`, and closes
    threads with `close_thread` (and `merge_member` when the workspace is isolated). Under base-1 it does not edit
    files (`manager.edits: false`), and it cannot end the trial before 3 members have been started (`team.min`): it
    is sent back with the reason.
-2. **Members** (`worker_model`, e.g. GPT-6 Luna at `medium`, the default) are started by the kernel when their first task starts
+2. **Members** (`worker_model`, e.g. GPT-6 Luna at `low`, the default) are started by the kernel when their first task starts
    (`team.spawn: on_assign`), each with its role card (`team/implementer.md`, `tester.md`, `reviewer.md`,
    `investigator.md`) and a brief of its task. Besides pi's coding tools they have `claim_task`, `close_task` and
    `propose_task`. Both roles have `post`, `read_thread`, `list_threads`, `list_tasks`, `open_thread`, `join_thread`

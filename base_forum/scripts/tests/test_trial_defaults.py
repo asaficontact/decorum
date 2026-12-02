@@ -1,4 +1,4 @@
-"""The trial defaults are one setting in many places: openai/gpt-6-luna for manager and workers, both at medium
+"""The trial defaults are one setting in many places: openai/gpt-6-luna for manager and workers, both at low
 thinking. run_baseline.sh, run_prime.py, the Pier adapter, the viewer's New run form and the Evolver (explore's
 DEFAULT_TRIALS, collect's LAUNCHER_DEFAULTS, the proposer's copy) must all agree. The Evolver's fake backend keeps
 its fixtures' models (Kimi, max/high)."""
@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "base_forum" / "scripts"))
 import run_prime as rp  # noqa: E402
 
-MODEL, THINKING = "openai/gpt-6-luna", "medium"
+MODEL, THINKING = "openai/gpt-6-luna", "low"
 LAUNCHER = {"AUTHORITY_MODEL": MODEL, "WORKER_MODEL": MODEL, "AUTHORITY_THINKING": THINKING, "WORKER_THINKING": THINKING}
 
 

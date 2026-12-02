@@ -22,7 +22,7 @@ import collect
 from loop import hashes
 
 DEFAULT_MODELS = {"manager": "openai/gpt-6-luna", "member": "openai/gpt-6-luna"}
-DEFAULT_THINKING = {"manager": "medium", "member": "medium"}
+DEFAULT_THINKING = {"manager": "low", "member": "low"}
 
 
 class Faux:
