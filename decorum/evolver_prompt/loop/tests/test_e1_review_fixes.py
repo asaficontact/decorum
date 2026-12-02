@@ -53,7 +53,7 @@ def test_q_e1_4_pause_before_propose_is_not_a_crash(tmp_path, monkeypatch):
 
 def test_q_e1_4_pause_before_repair_is_not_a_crash(tmp_path, monkeypatch):
     """Finding 1 (Q-E1-4): a pause before `repair` re-enters `repair` and runs the turn, charged from its log."""
-    scen = scenario(proposer={"patch": "oversize", "knobs": ["fail_then_repair"]})  # try 1: too_many_rule_files
+    scen = scenario(proposer={"patch": "oversize", "knobs": ["fail_then_repair"]})  # try 1: too_many_lines
     env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 1}), scen)
     run = fake_proposer.FakeProposer.run
 
@@ -183,7 +183,7 @@ def test_q_e1_3_stage0_seam_gets_the_workspace(tmp_path, monkeypatch):
 
     def capture(self, cid, inputs):
         seen.append(inputs)
-        return {**stage0(self, cid, inputs), "size": {"rule_files": 1, "rulebook_keys": 1, "changed_lines": 27}}
+        return {**stage0(self, cid, inputs), "size": {"changed_lines": 3, "prompt_bytes": 512}}
 
     monkeypatch.setattr(GateDecisions, "stage0", capture)
     env = ready(tmp_path, monkeypatch, config(tmp_path, stop={"max_rounds": 1}),
@@ -194,11 +194,11 @@ def test_q_e1_3_stage0_seam_gets_the_workspace(tmp_path, monkeypatch):
     assert inputs.try_number == 1 and inputs.child_name == "v001-r1"
     assert inputs.proposal.startswith(b"## Evidence") and json.loads(inputs.plan)["treatment_tasks"] == NEVER
     assert "decorum/versions/notes.md" in inputs.changed_paths
-    assert "decorum/versions/v001-r1/rules/task.verify.ts" in inputs.changed_paths
+    assert "decorum/versions/v001-r1/playbook/lead.md" in inputs.changed_paths
     assert inputs.child_dir == env.run_dir / "candidates/c001/version"
     assert inputs.parent_sha256 == env.meta("c000")["version_sha256"] != inputs.child_sha256
     assert inputs.gate.exit_code == 0 and inputs.gate.records
-    assert env.meta("c001")["size"] == {"rule_files": 1, "rulebook_keys": 1, "changed_lines": 27}
+    assert env.meta("c001")["size"] == {"changed_lines": 3, "prompt_bytes": 512}
 
 
 @pytest.mark.parametrize("how,usd", [("wrong_hash", 3.0), ("invalid_schema", 3 * 1.5)])

@@ -1,6 +1,8 @@
 """Q-E2-12 (every outcome string of 03 sections 7 and 9 reached by a whole round; EA-1) and Q-E2-4 (stage 0 through
 the fake proposer's patches, end to end; EA-12): one round per case on the fake backend, decided by the real
-gates. `void:evidence_modified` is raised by E4's diff guard on the real exported workspace."""
+gates. `void:evidence_modified` is raised by E4's diff guard on the real exported workspace. On the prompt surface
+(docs/PRDs/evolver-prompt/PLAN.md 4.2) the fake proposer's patches edit `playbook/lead.md`, G0.5 sizes the prompt and
+G0.6 is the prompt check and the (fake) faux lead smoke."""
 
 from __future__ import annotations
 
@@ -19,7 +21,7 @@ CHILD = "v001-r1"
 CRASH = {"crash_after_trials": 0, "exit_code": 1, "fail_runs": 2}  # the call and its one --resume both fail
 TEXT = "should accept a --limit N option on its list command and print at most N entries"  # task 01's text
 PLAN_ON_ALWAYS = {"treatment_tasks": ALWAYS[:2],
-                  "expected": {"rule": "task.verify", "hook": "task.close", "effect": "refuse", "min_count": 1},
+                  "expected": {"metric": "spawns", "role": "tester", "min_count": 1},
                   "rationale": "x", "expected_effect": "y"}
 
 
@@ -38,12 +40,12 @@ CASES = {
     "rejected:missing_output": (scen(**proposer("bad_plan")), evolve.OK),
     "rejected:outside_child": (scen(**proposer("touch_outside")), evolve.OK),
     "rejected:forbidden_file": (scen(**proposer("forbidden_file")), evolve.OK),
-    "rejected:too_many_rule_files": (scen(**proposer("oversize")), evolve.OK),
-    "rejected:too_many_rulebook_keys": (scen(**proposer("many_keys")), evolve.OK),
-    "rejected:too_many_lines": (scen(**proposer("long_rule")), evolve.OK),
-    "rejected:gate_failed": (scen(check={"exit": 1, "findings": [{"step": "rule_tests", "message": "a test failed"}]}),
-                             evolve.OK),
-    "rejected:gate_timeout": (scen(check={"timed_out": True}), evolve.OK),
+    "rejected:too_many_lines": (scen(**proposer("oversize")), evolve.OK),
+    "rejected:prompt_too_large": (scen(**proposer(extra_line="y" * 6100)), evolve.OK),
+    "rejected:prompt_invalid": (scen(**proposer(extra_line="Use {{ max_subagents }} subagents.")), evolve.OK),
+    "rejected:smoke_failed": (scen(check={"exit": 1, "findings": [{"step": "lead_smoke", "message": "invalid trial"}]}),
+                              evolve.OK),
+    "rejected:smoke_timeout": (scen(check={"timed_out": True}), evolve.OK),
     "rejected:leak_task_id": (scen(**proposer("leak")), evolve.OK),
     "rejected:leak_repo_name": (scen(**proposer(extra_line="// as in __REPO_1__")), evolve.OK),
     "rejected:leak_task_text": (scen(**proposer(extra_line=f"// {TEXT}")), evolve.OK),
@@ -121,21 +123,21 @@ def test_q_e2_12_each_outcome_is_reached(base_run, monkeypatch, outcome):
 
 
 def test_q_e2_4_stage0_three_faults_all_reported_first_in_g0_order(tmp_path, monkeypatch):
-    """Q-E2-4, EA-12: a patch with three faults (a file beside the child, six rulebook keys, a missing heading)
-    gets one repair turn, which changes nothing; try 2 reports all three findings and rejects on the first in G0
-    order; `decision.json` has `conditions: null` and every finding in `failed_checks`; `check-result.json` holds
-    the gate's records, then the Evolver's."""
-    env = template(tmp_path).clone("three", monkeypatch, scen(**proposer("touch_outside", "many_keys",
-                                                                        "missing_heading")))
+    """Q-E2-4, EA-12: a patch with three faults (a file beside the child, a prompt over 6000 bytes, a missing
+    heading) gets one repair turn, which changes nothing; try 2 reports all three findings and rejects on the first
+    in G0 order; `decision.json` has `conditions: null` and every finding in `failed_checks`; `check-result.json`
+    holds the smoke's records, then the Evolver's."""
+    env = template(tmp_path).clone("three", monkeypatch, scen(**proposer("touch_outside", "missing_heading",
+                                                                        extra_line="y" * 6100)))
     assert env.evolve("run") == 0
     decision = env.decision("c001")
     assert decision["outcome"] == "rejected:outside_child" and decision["conditions"] is None
-    assert [f["code"] for f in decision["failed_checks"]] == ["outside_child", "too_many_rulebook_keys",
+    assert [f["code"] for f in decision["failed_checks"]] == ["outside_child", "prompt_too_large",
                                                                "proposal_incomplete"]
     assert [e["state"] for e in env.log() if e["event"] == "session"] == ["propose", "repair"]
     records = json.loads((env.run_dir / "candidates/c001/stage0/check-result.json").read_text())
-    assert records[0]["step"] == "fake_gate" and [r["step"] for r in records[1:]] == ["G0.2", "G0.5", "G0.9"]
-    assert env.meta("c001")["size"]["rulebook_keys"] == 6
+    assert records[0]["status"] == "pass" and [r["step"] for r in records[1:]] == ["G0.2", "G0.5", "G0.9"]
+    assert env.meta("c001")["size"]["prompt_bytes"] > 6000
 
 
 def test_q_e2_4_no_change_gets_no_repair_and_fail_then_repair_passes(tmp_path, monkeypatch):
@@ -153,8 +155,7 @@ def test_q_e2_4_no_change_gets_no_repair_and_fail_then_repair_passes(tmp_path, m
     assert [e["state"] for e in env.log() if e["event"] == "session"] == ["propose", "repair"]
     assert env.decision("c001")["outcome"] == "flagged" and env.meta("c001")["proposer"]["repaired"] is True
     assert sorted(p.name for p in (env.run_dir / "host/c001/stage0").iterdir()) == ["try-1", "try-2"]
-    assert env.meta("c001")["size"] == {"rule_files": 1, "rulebook_keys": 1,
-                                        "changed_lines": env.meta("c001")["size"]["changed_lines"]}
+    assert set(env.meta("c001")["size"]) == {"changed_lines", "prompt_bytes"}
     assert env.meta("c001")["canary"]["form"] == "appearance"
 
 
