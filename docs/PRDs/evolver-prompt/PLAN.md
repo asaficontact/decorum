@@ -170,6 +170,10 @@ no Docker image builds in parallel.
 
 ## 6. After an explore run: select and test (owner decision, 2026-12-02)
 
+Implementation: the rules arm's finalists step (PR #56, `loop/explore_finalists.py`) ported as is, plus the
+`prompt-base` TEST arm; the protocol and output format are `docs/PRDs/status/handover/finalists-protocol.md`; the
+finalists keep their own ledger in `finalists.json` (never the run's `spend.json`).
+
 Explore runs have no VALIDATION or TEST split, so `evolve.py finalists` and `test` refuse them. `select-and-test.sh`
 (`loop/explore_select.py`) is the explore run's selection and test:
 

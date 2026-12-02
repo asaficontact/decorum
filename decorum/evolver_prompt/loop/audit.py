@@ -8,7 +8,8 @@ Read-only. Checks, each reported as pass or FAIL:
 - `spend.json`: its totals are the sums of its entries; each evaluate entry equals the costs of the trials of the
   `results.json` it names (EA-24: a trial without a cost, on a backend other than faux, at the fallback); each
   proposer or repair entry equals the `cost_usd` of its `result-N.json`; every `results.json` the run owns (under
-  `host/` and under `finalists/`, the VALIDATION and TEST calls) has its entry;
+  `host/` and under `finalists/`, the VALIDATION and TEST calls) has its entry; an explore run's finalists
+  (`select-and-test.sh`) keep their own ledger, `finalists/finalists.json` `spend`, checked the same way;
 - no entry of 0 dollars unless the run's backend is `fake` or `faux` (EA-25);
 - the share of the spend that is estimated (stated, not judged);
 - the layout check of Q-E3-1;
@@ -139,11 +140,17 @@ def ledger_problems(run_dir: Path) -> list[str]:
         if usd != money(e["usd"]) or len(trials) != e["trials"]:
             problems.append(f"{e['id']}: ${e['usd']} for {e['trials']} trials, but {e['ref']} shows ${usd} for "
                             f"{len(trials)} trials")
+    explore = cfg["run"]["kind"] == "explore"
     for results in sorted(run_dir.rglob("results.json")):  # host/ and finalists/ (validation, test)
         if "jobs" in results.relative_to(run_dir).parts:
             continue  # a trial's own files inside a job folder, not a call's results
+        if explore and results.relative_to(run_dir).parts[0] == "finalists":
+            continue  # an explore run's finalists keep their own ledger (finalists/finalists.json), checked below
         if results.resolve() not in refs:
             problems.append(f"{results.relative_to(run_dir)} has no ledger entry: its cost is not recorded")
+    if explore:
+        from loop import explore_finalists
+        problems += explore_finalists.ledger_problems(run_dir)
     return problems
 
 

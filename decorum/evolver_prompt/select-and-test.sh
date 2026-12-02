@@ -44,6 +44,6 @@ if [ -z "${SWEPRO_DIR:-}" ] && [ ! -d "$TREE/base_forum/.swebench-pro/v2/tasks" 
 fi
 
 if command -v uv >/dev/null 2>&1; then
-  exec uv run --no-project --with pyyaml --with jsonschema python "$HERE/loop/explore_select.py" "$@"
+  exec uv run --no-project --with pyyaml --with jsonschema python "$HERE/loop/explore_finalists.py" "$@"
 fi
-exec python3 "$HERE/loop/explore_select.py" "$@"
+exec python3 "$HERE/loop/explore_finalists.py" "$@"

@@ -95,11 +95,12 @@ tail -f decorum/evolver_prompt/runs/explore-<stamp>/host/explore/supervisor.log
 
 # 3. (by itself with --then-finalists; else in the morning) VALIDATION of the top 3 accepted (2 passes on validation-20), the best once on TEST
 #    (2 passes on test-30, $3 per-trial cap as the baselines) with the lead base beside it; every pass its own
-#    one-attempt call, all at once; <run>/finalists/{finalists.json,test_trials.csv,report.md}, conditions
-#    prompt-evolved and prompt-base (the rules arm writes rules-evolved, same format)
+#    one-attempt call, all at once; <run>/finalists/{finalists.json,test_trials.csv,finalists.md}, conditions
+#    prompt-evolved and prompt-base (the rules arm's finalists step, PR #56, ported:
+#    docs/PRDs/status/handover/finalists-protocol.md)
 decorum/evolver_prompt/select-and-test.sh --run decorum/evolver_prompt/runs/explore-<stamp> --dry-run
 decorum/evolver_prompt/select-and-test.sh --run decorum/evolver_prompt/runs/explore-<stamp>
-open decorum/evolver_prompt/runs/explore-<stamp>/finalists/report.md
+open decorum/evolver_prompt/runs/explore-<stamp>/finalists/finalists.md
 ```
 
 - The two arms share the host's evaluation lock (`~/.decorum/evaluate.lock`): with both overnight runs going, their
@@ -108,3 +109,7 @@ open decorum/evolver_prompt/runs/explore-<stamp>/finalists/report.md
   a hold (`--release-hold "<reason>"`), a refusal (keys, credits, Docker for the proposer).
 - `select-and-test.sh` can be run again after a kill (finished calls are kept, never repeated); its finalists and
   passes are fixed once it starts; `--report` writes the report again. `--no-base-arm` drops the lead-base TEST arm.
+- Running both arms at the same time (2026-12-02, owner decision): give the prompt run its own host lock with a copy of
+  `loop/configs/pilot.yaml` whose `eval.lock_path` is `~/.decorum/evaluate-prompt.lock` (`evolve-start.sh --config`),
+  and run it from a checkout whose kernel is the new lock's (the rules run's checkout keeps its own kernel).
+

@@ -8,6 +8,7 @@
 #       [--release-hold "<reason>"] [--retest cNNN] [--then-finalists]
 #
 # Paid like the run it continues. Writes <run>/host/explore/supervisor.log (one timestamped line per event).
+# --then-finalists: after the rounds end (N rounds, or the K-rejections stop), run select-and-test.sh (paid).
 #
 # ENV_FILE names the file the trial and proposer keys are read from BY NAME (default: this tree's base_forum/.env,
 # else the main worktree's); this script never reads it. SWEPRO_DIR defaults to the main worktree's task clone when
