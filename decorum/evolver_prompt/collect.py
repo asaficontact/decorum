@@ -44,6 +44,10 @@ FIXTURES = paths.contracts(TREE) / "fixtures"
 # The lead-mode fixture replay: the kernel's faux lead trial (PLAN.md 2.6), a lead trace (`summary.json` `lead`, the
 # sessions of the lead and its subagents) the loop can read, where the contract fixtures hold forum trials only.
 LEAD_FIXTURE = EVOLVER / "loop" / "tests" / "fixtures" / "trial-lead"
+# A rewards-file activation of a lead trial is a behaviour activation with the fake backend's SET semantics
+# (`loop/fake/backend.py` `activate_summary`, `activate_sessions`): afterwards `behaviour.count` of its signature is
+# `count`. The rule form {rule, hook, effect, count} stays the forum mode's (cli.md 6.2).
+BEHAVIOUR_ACTIVATION_KEYS = ("metric", "role", "fork", "command", "pattern", "scope", "count")
 HOOKS = tuple(json.loads((paths.contracts(TREE) / "hook-effects.json").read_text())["hooks"])
 
 USAGE = ("usage: evaluate.sh <version> <dataset> [--attempts n] [--tasks id,id,...|@file] "
@@ -411,12 +415,16 @@ def load_rewards(call: Call) -> dict[str, list]:
             for entry in entries:
                 check_reward_entry(entry, f"{where}: {key} / {task}")
     chosen = data.get(call.version_sha256, data.get("*", {}))
-    if call.mode != "forum":
-        for task in call.tasks:
-            for entry in chosen.get(task, [])[:call.attempts]:
-                if entry == "rule_error" or (isinstance(entry, dict) and "activation" in entry):
-                    raise UsageError(f"{where}: {task}: a rule error or activation override on --mode {call.mode}, "
-                                     "which loads no rule")
+    for task in call.tasks:
+        for entry in chosen.get(task, [])[:call.attempts]:
+            items = entry.get("activation", []) if isinstance(entry, dict) else []
+            behaviour_items = [a for a in items if "metric" in a]
+            if call.mode != "forum" and (entry == "rule_error" or len(behaviour_items) < len(items)):
+                raise UsageError(f"{where}: {task}: a rule error or rule activation override on --mode {call.mode}, "
+                                 "which loads no rule")
+            if behaviour_items and call.mode != "lead":
+                raise UsageError(f"{where}: {task}: a behaviour activation ({{metric, ..., count}}) is for "
+                                 f"--mode lead only, not --mode {call.mode}")
     return chosen
 
 
@@ -434,6 +442,14 @@ def check_reward_entry(entry: object, where: str) -> None:
     if not isinstance(activation, list):
         raise UsageError(f"{where}: activation must be a list in {entry!r}")
     for a in activation:
+        if isinstance(a, dict) and "metric" in a:  # a behaviour activation of a lead trial (loop/fake/backend.py)
+            ok = (set(a) <= set(BEHAVIOUR_ACTIVATION_KEYS) and a["metric"] in ("spawns", "commands")
+                  and type(a.get("count")) is int and a["count"] >= 0
+                  and (a["metric"] == "spawns" or isinstance(a.get("command"), str)))
+            if not ok:
+                raise UsageError(f"{where}: activation item {a!r} is not {{metric: spawns, role?, fork?, count}} or "
+                                 "{metric: commands, command, pattern?, scope?, count}")
+            continue
         ok = (isinstance(a, dict) and set(a) == {"rule", "hook", "effect", "count"}
               and isinstance(a["rule"], str) and RULE_KEY.fullmatch(a["rule"]) and a["hook"] in HOOKS
               and a["effect"] in EFFECTS and type(a["count"]) is int and a["count"] >= 0)
@@ -836,6 +852,26 @@ def apply_activation(summary: dict, activation: list) -> None:
         counts[a["effect"]] = a["count"]
 
 
+def _behaviour_activations(activation: list) -> list:
+    return [a for a in activation if isinstance(a, dict) and "metric" in a]
+
+
+def activate_lead_summary(summary: dict, activation: list) -> None:
+    """The `summary.json` part of a lead trial's behaviour activations (the fake backend's, imported only then)."""
+    if _behaviour_activations(activation):
+        from loop.fake.backend import activate_summary
+        for a in _behaviour_activations(activation):
+            activate_summary(summary, a)
+
+
+def activate_lead_sessions(decorum: Path, summary: dict, activation: list) -> None:
+    """The session part of a lead trial's behaviour activations, in the written `agent/decorum/` folder."""
+    if _behaviour_activations(activation):
+        from loop.fake.backend import activate_sessions
+        for a in _behaviour_activations(activation):
+            activate_sessions(decorum, summary, a)
+
+
 def write_faux_trial(job_dir: Path, task: str, spec: FauxSpec, call: Call, log: Log | None = None) -> Path:
     """Write the trial of `task` into the job folder (cli.md 6.1); the folder appears whole.
 
@@ -849,6 +885,7 @@ def write_faux_trial(job_dir: Path, task: str, spec: FauxSpec, call: Call, log: 
     tmp = job_dir / f".{name}.tmp"
     if call.mode == "lead" and spec.kind != "rule_error":
         shutil.copytree(LEAD_FIXTURE, tmp)
+        relabel_sessions(tmp / "agent" / "decorum", call)  # the faux lead's agents answer as faux/<script>
     else:
         shutil.copytree(FIXTURES / ("trial-rule-error" if spec.kind == "rule_error" else "trial-decisions"), tmp)
     scripted = call.faux_trial == "kernel" and spec.kind == "valid"
@@ -873,7 +910,8 @@ def write_faux_trial(job_dir: Path, task: str, spec: FauxSpec, call: Call, log: 
             pass
         elif scripted:
             # The scripted trial writes its own version, kernel, mode and rule mode; the faux cost and the call's
-            # models (the launcher defaults it records, cli.md 5.3) are set as in a fixture copy.
+            # models (the launcher defaults it records, cli.md 5.3) are set as in a fixture copy; a lead trial gets
+            # its behaviour activations.
             summary["cost_usd"] = spec.cost_usd
             lead, member = ("manager", "member") if call.mode == "forum" else ("authority", "worker")
             if isinstance(summary.get("models"), dict):
@@ -882,6 +920,8 @@ def write_faux_trial(job_dir: Path, task: str, spec: FauxSpec, call: Call, log: 
                                           f"{member}_thinking": call.thinking["member"]})
             if call.mode == "forum" and isinstance(summary.get("rules"), dict):
                 apply_activation(summary, spec.activation)
+            if call.mode == "lead" and isinstance(summary.get("lead"), dict):
+                activate_lead_summary(summary, spec.activation)
         elif call.mode == "forum":
             summary["version"].update(name=call.version, sha256=call.version_sha256)
             summary["kernel"]["sha256"] = call.kernel_sha256
@@ -892,10 +932,13 @@ def write_faux_trial(job_dir: Path, task: str, spec: FauxSpec, call: Call, log: 
             summary["models"] = {"authority": call.models["manager"], "worker": call.models["member"],
                                  "authority_thinking": call.thinking["manager"],
                                  "worker_thinking": call.thinking["member"]}
+            activate_lead_summary(summary, spec.activation)
         else:
             summary = comparison_summary(summary, call, spec.cost_usd)
         if summary is not None:
             write_json_atomic(summary_path, summary)
+            if call.mode == "lead" and isinstance(summary.get("lead"), dict):
+                activate_lead_sessions(summary_path.parent, summary, spec.activation)
         reward = read_dict(tmp / "verifier" / "reward.json")
         reward["reward"] = spec.reward
         write_json_atomic(tmp / "verifier" / "reward.json", reward)

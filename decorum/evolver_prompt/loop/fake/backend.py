@@ -182,7 +182,8 @@ class FakeBackend(Backend):
         grade = "faux" if self.label == "faux" else "verifier"
         trial = {"task": task, "trial_dir": self._trial_dir(req.out, job, task), "reward": reward, "outcome": "passed",
                  "valid": True, "validity": "valid", "infra_reason": None, "infra_retries": runs - 1,
-                 "rule_errors": 0, "end_reason": "manager_done", "cost_usd": cost, "duration_sec": DURATION_SEC,
+                 "rule_errors": 0, "end_reason": self._fixture_summary()["end_reason"],  # the lead's: authority_done
+                 "cost_usd": cost, "duration_sec": DURATION_SEC,
                  "grade_source": grade}
         if infra:
             trial.update(reward=None, outcome="infra_error", valid=False, validity="infra_invalid",
