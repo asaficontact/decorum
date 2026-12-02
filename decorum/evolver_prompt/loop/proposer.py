@@ -105,17 +105,20 @@ SANDBOX_SETTINGS = {"sandbox": {"enabled": True, "failIfUnavailable": True, "all
 FIXED_SENTENCE = "Your task is below; the same text is in TASK.md in your working directory."  # 04 section 11
 REPAIR_PROMPT = """Stage 0 failed. Read out/check-result.json, fix, finish.
 
-Each record has a step, a code, a message and, where known, a file and line. Fix every record with status
-"fail". Keep the same single change: do not start a different idea and do not add unrelated edits. If a finding
-says a line matches benchmark material, remove or reword that line; you will not be told more. If a finding is
-about out/check_plan.json or out/proposal.md, correct that file; a finding with the detail expected_vs_parent
-means the rule decision you expect already occurs (or, for a removal, does not always occur) in the parent's
-traces, so choose a decision or tasks for which it holds. Run check.sh again as before, with --workspace. This
-is your only repair turn and it ends in 15 minutes."""  # 04 section 12, verbatim
+Each record has a step, a code, a message and, where known, a file and line: the findings of the loop's free
+checks on your child version and your two output files. Fix every record with status "fail". Keep the same single
+change to playbook/lead.md: do not start a different idea and do not add unrelated edits. If a finding names a file
+other than playbook/lead.md or manifest.json, restore that file to the parent's content. If a finding is about the
+size of the prompt or the changed lines, shorten your change; if it is about template syntax, remove the braces. If
+a finding says a line matches benchmark material, remove or reword that line; you will not be told more. If the
+scripted lead trial of your child failed, check that manifest.json is valid JSON with the one prompt change. If a
+finding is about out/check_plan.json or out/proposal.md, correct that file; a finding with the detail
+expected_vs_parent means the behaviour you expect already shows (or, for a removal, does not always show) in the
+parent's traces, so choose a signature or tasks for which it holds, and count it with behaviour.py as before. This
+is your only repair turn and it ends in 15 minutes."""  # 04 section 12, for the prompt surface
 PROMPT_TEMPLATE = LOOP / "proposer_prompt.md"
 PLACEHOLDERS = ("parent_id", "parent_version", "child_version", "n_treatment", "never_tasks", "recent_ids",
-                "max_rule_files", "max_rulebook_keys", "max_lines", "timeout_min", "candidates_table",
-                "failure_digest")
+                "prompt_bytes", "changed_lines", "timeout_min", "candidates_table", "failure_digest")
 
 # Inside the container (EA-48).
 WORK = "/work"
@@ -198,12 +201,13 @@ class ProposerResult:
 def render_task(cfg: dict, *, parent_id: str, parent_version: str, child_version: str, never_tasks: list[str],
                 recent_ids: list[str], candidates_table: str, failure_digest: str) -> str:
     """`TASK.md`: `proposer_prompt.md` with each placeholder replaced in one pass (never `str.format`; inserted text
-    is not scanned again, so braces in a table or digest stay as they are)."""
+    is not scanned again, so braces in a table or digest stay as they are). The size limits of the prompt surface
+    are `limits.prompt_bytes` (the size of `playbook/lead.md`) and `limits.changed_lines` (added plus deleted)."""
     values = {
         "parent_id": parent_id, "parent_version": parent_version, "child_version": child_version,
         "n_treatment": "1" if len(never_tasks) == 1 else "2", "never_tasks": ", ".join(never_tasks),
-        "recent_ids": ", ".join(recent_ids) or "none", "max_rule_files": str(cfg["limits"]["rule_files"]),
-        "max_rulebook_keys": str(cfg["limits"]["rulebook_keys"]), "max_lines": str(cfg["limits"]["changed_lines"]),
+        "recent_ids": ", ".join(recent_ids) or "none", "prompt_bytes": f"{int(cfg['limits']['prompt_bytes']):,}",
+        "changed_lines": str(cfg["limits"]["changed_lines"]),
         "timeout_min": str(int(cfg["proposer"]["timeout_sec"]) // 60), "candidates_table": candidates_table,
         "failure_digest": failure_digest,
     }
@@ -326,8 +330,8 @@ def container_command(cfg: dict, ws: Workspace, inner: list[str], *, env_file: P
     `--cap-drop ALL`); the kernel's node_modules read-only at /deps/node_modules (DECORUM_NODE_MODULES)
     and at repo/decorum/kernel/node_modules (so `node --test` and `main.ts` work from repo/); nothing else of the
     host. At `host_user` there is no read-only mount: the kernel package folder stays empty (a link to the real one
-    would let the session write into the operator's packages), and only `check.sh` finds the packages, through
-    DECORUM_NODE_MODULES.
+    would let the session write into the operator's packages); the session needs them for nothing (it runs no gate),
+    and DECORUM_NODE_MODULES still names them.
     With `egress_ip` the model API host name resolves to the egress forwarder on an internal network. The CLI is
     started through `env -i` with the allow-listed names only, so neither the image's own `ENV` nor Docker's
     `HOSTNAME` reaches the session."""
