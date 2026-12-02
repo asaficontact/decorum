@@ -7,7 +7,7 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
 
 | Field | Value |
 |---|---|
-| Updated | 2026-12-01 |
+| Updated | 2026-12-02 |
 | Branch base | `phase1-contracts` (`1fa23a9`) |
 | Last tag | `evolver-e5` (and `evolver-e1` to `evolver-e4`) |
 | In progress | E6 paid tests (Q-E6-3/4/5, owner-approved); resume fix for Pier-interrupted trials; Codex proposer (`gpt-6.2-sol`); E7 free integration (real check.sh); XP-3 oracle check and frozen splits |
@@ -175,6 +175,28 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
   setting). Shown at start/continue, in `status`, round-<n>.md, summary.md (a settings column) and the scoreboard
   (`c001 38/40 (95%) over 2 attempts`). The explore default budget drops the fresh pass. Main and setup runs are
   unchanged (a flagged main child still goes to `fresh`). Tests: `test_explore_scoring.py` (14).
+- 2026-12-02: owner decision, explore runs only: **the overnight round shape** and **`evolve-supervise.sh`**. (1)
+  The base passes run as ONE `evaluate.sh` call `noise-1 --attempts noise.passes` (`evolve.noise_one_call`, for runs
+  whose `host/explore/base.json` says `base_call: one`; older runs keep EA-49's calls); resumed with `--resume`;
+  `task_classes.json`, the rule-activity table and the noise health checks count one pass per (call, attempt index).
+  (2) The parent's sentinels run as one call at concurrency 5 beside the full pass (`concurrency_sentinel` = the
+  sentinels, `concurrency_total` = full + sentinels) and only monitor: the drift trigger never goes to
+  `parent_rerun` and never sets `sentinel_drift`; it is recorded in `meta.sentinel` (`monitor_only`, `results` per
+  sentinel task against the parent's S-snapshot class, `decisions.sentinel_results`), copied into `decision.json`,
+  and shown in round-<n>.md, a `sentinels` column of summary.md and the scoreboard (`| sentinels ok` / `| drift:
+  flips`). Sentinel trials still do not count toward the parent's score (SC-1 unchanged: they are a biased subset).
+  (3) A round started at `full_attempts` >= 2 skips the confirmation (`full -> decide`); `gates.decide` with
+  `confirm_skipped` flags on ACC-1 to ACC-3 over the N attempts and records `conditions.c4.skipped:
+  no_confirmation`; N = 1 confirms as before. (2) and (3) are decided when the round starts and kept in
+  `meta.round_shape` (`evolve.round_shape`: absent = the old shape, so main and setup runs and older explore rounds
+  are unchanged and readjudicate the same). (4) `--parallel` defaults to tasks x max(`--full-attempts`,
+  `--base-passes`), capped at 100, on `prime` and `fake` (`local` stays 4); `round_reserve` and the explore budget
+  check count no confirmation at N >= 2. (5) `evolve-supervise.sh` (`loop/supervise.py`): `explore.py continue
+  --rounds 1` in a fresh process until N rounds ended; resumes a crash or kill up to `--max-resumes` (3) in a row;
+  stops after `--stop-after-rejections` (4) rounds in a row without a flagged child, on a budget stop, a refusal, a
+  run stop or a hold (it releases `noise_health` once, logged); one supervisor per run, never beside the run lock;
+  `host/explore/supervisor.log`. (6) The three scripts export `PRIME_MAX_CONCURRENCY` (default 150, a set value
+  kept; run_prime caps at 30 otherwise) and print it on Prime. Tests: `test_explore_overnight.py` (15).
 
 ## Decisions made where the docs are silent
 

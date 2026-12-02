@@ -196,8 +196,10 @@ def test_start_with_a_fresh_base_pass(tree, passes):
     done = explore_proc("start", *start_args(tree, "--base-passes", str(passes)))
     assert done.returncode == 0, done.stderr
     run = run_dir(tree)
-    assert sorted(p.name for p in (run / "host" / "c000" / "eval").iterdir()) == [f"noise-{n}" for n in
-                                                                                  range(1, passes + 1)]
+    # the base passes run as one call of --attempts passes (owner decision 2026-12-02)
+    assert sorted(p.name for p in (run / "host" / "c000" / "eval").iterdir()) == ["noise-1"]
+    noise = read_json(run / "host" / "c000" / "eval" / "noise-1" / "results.json")
+    assert [e["attempt"] for e in noise["attempts"]] == list(range(1, passes + 1))
     classes = read_json(run / "task_classes.json")
     assert classes["passes"] == passes and classes["counts"]["never"] == 2 and classes["counts"]["flaky"] == 0
     assert decision(run, "c001")["outcome"] == "flagged" and state(run)["round"] == 1
@@ -260,8 +262,9 @@ def test_the_config_of_an_explore_run():
     assert cfg["run"]["kind"] == "explore" and cfg["run"]["slug"] == "fixture-20-12012230"
     assert cfg["trials"] == explore.DEFAULT_TRIALS and cfg["noise"]["passes"] == 2
     ev = cfg["eval"]
+    # the sentinels run all at once beside the full pass (they only monitor)
     assert (ev["concurrency_full"], ev["concurrency_sentinel"], ev["concurrency_small"], ev["concurrency_total"]) == \
-        (6, 1, 3, 7)
+        (6, 5, 3, 11)
     caps = cfg["budget"]["stage_caps_usd"]
     assert (caps["canary"], caps["full"], caps["sentinel"], caps["noise"]) == (9.0, 60.0, 15.0, 120.0)
     # base 2 x 20 trials, then 2 rounds of (20 + 5 + 3) trials (no canary by default, no fresh pass in an explore
@@ -321,7 +324,7 @@ def test_smoke_both_scripts_end_to_end_on_the_fakes(tree, tmp_path):
     # progress while a call runs (done/planned, passed, cost) and one scoreboard line per finished round
     assert re.search(r"^r1 c001 full-1: \d+/20 done, \d+ passed \(\d+%\), \$\d+\.\d\d so far$", done.stdout, re.M)
     assert re.search(r"^round 1: c001 [\d.]+/\d+ \(\d+%\) vs parent c000 [\d.]+/\d+ \(\d+%\), \S+ \| base [\d.]+/20 "
-                     r"\(\d+%\) \| best so far c\d{3} [\d.]+/20 \(\d+%\) \| spent \$\d+\.\d\d$", done.stdout, re.M), done.stdout
+                     r"\(\d+%\) \| best so far c\d{3} [\d.]+/20 \(\d+%\) \| spent \$\d+\.\d\d \| sentinels ok$", done.stdout, re.M), done.stdout
     assert f"continue: {explore.continue_command(run)}" in done.stdout
     again = subprocess.run([str(EVOLVER / "evolve-continue.sh"), "--run", str(run), "--rounds", "1"],
                            capture_output=True, text=True, env=e, timeout=600)

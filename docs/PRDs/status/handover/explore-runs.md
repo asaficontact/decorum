@@ -1,11 +1,18 @@
 # Explore runs: evolve-start.sh and evolve-continue.sh
 
 An explore run evolves one version on one dataset file for as many rounds as you ask for. It runs outside the
-preregistered protocol: no order gate, no signatures, no VALIDATION or TEST split (`run.kind: explore`). Each round
-is the Evolver's normal round: select, propose, stage 0, canary, full pass with parent sentinels, confirm, decide,
-then record. Unlike a main run, an accepted child gets **no fresh pass**: its own full pass is its score (see "How an
-explore run scores"). The code is `decorum/evolver/loop/explore.py`. The two scripts only find node, `ENV_FILE` and
-`SWEPRO_DIR`, then call it.
+preregistered protocol: no order gate, no signatures, no VALIDATION or TEST split (`run.kind: explore`). The run
+is the **overnight round shape** (owner decisions, 2026-12-02; see "The overnight round shape"):
+
+    base = N passes of the tasks, as ONE parallel call
+      -> each round: select -> propose -> stage 0 -> (canary, only with --canary)
+         -> the child's full pass of N attempts per task, with the parent's 5 sentinels beside it (all at once,
+            monitoring only)
+         -> decide (the child's N-attempt score against the parent's score; no confirmation at N >= 2) -> record
+
+An accepted child gets **no fresh pass**: its own full pass is its score (see "How an explore run scores"). The code
+is `decorum/evolver/loop/explore.py` (and `loop/supervise.py` for `evolve-supervise.sh`). The three scripts only find
+node, `ENV_FILE`, `SWEPRO_DIR` and `PRIME_MAX_CONCURRENCY`, then call it.
 
 ## Commands
 
@@ -25,7 +32,8 @@ SWEPRO_DIR=decorum/evolver/loop/tests/fixtures/swebench-pro decorum/evolver/evol
     --dataset decorum/evolver/loop/tests/fixtures/datasets/fixture-20.json --backend fake --proposer fake
 ```
 
-`start` prints the report path and the exact `continue` command last. `--help` on either script lists every flag.
+`start` prints the report path and the exact `continue` command last. `--help` on any of the scripts lists every
+flag. For a long unattended run use `evolve-supervise.sh` (see "Overnight: evolve-supervise.sh").
 
 The flags of `continue`: `--run` (required), `--rounds N` (default 1), `--budget-usd X`, `--release-hold "<reason>"`,
 `--retest cNNN`, `--full-attempts N`, `--no-canary`, `--canary` and `--skip-credit-check` (all below).
@@ -43,7 +51,11 @@ The flags of `start`:
   `always` or `never`; with two or more, `flaky` applies.
 - `--manager-model`, `--worker-model`, `--manager-thinking`, `--worker-thinking`: the trial models. They default to
   the launcher's: `moonshotai/kimi-k3` at `max` and `moonshotai/kimi-k2.7-code` at `high`.
-- `--backend local|prime|fake`, `--parallel N`: N trials at once in a full pass, plus 1 sentinel. The default is 4.
+- `--backend local|prime|fake`, `--parallel N`: N trials at once in a full pass (and in the base call), plus the
+  5 sentinels beside it (`concurrency_total` = N + 5). The default: `local` 4 (this host runs the trials in Docker);
+  `prime` and `fake` the tasks x the larger of `--full-attempts` and `--base-passes`, at most 100 (40 for 20 tasks x
+  2), so every trial of a full pass starts at once. The canary and confirmation calls use min(N, 3). `start` prints
+  the value and, on Prime, the `--parallel` that starts a whole full pass at once when N is smaller.
 - `--rounds N`: the default is 1. `--rounds 0` runs the base only. An explore run ignores `stop.max_rounds`.
 - `--proposer codex|fake`: Codex `gpt-6.2-sol` in the `decorum-proposer:latest` container, or the free canned patch.
 - `--proposer-cap-usd`: the cost cap of one proposer session. The default is 10.
@@ -65,6 +77,36 @@ status` show. It saves a whole pass per accepted round (about $33 at 20 Kimi tri
 it was made under (`host/<cNNN>/decision-inputs.json`, `own_full_score: true`), so `evolve.py readjudicate` and
 `evolve.py audit` decide again by that rule and pass.
 
+## The overnight round shape
+
+Every explore round started from 2026-12-02 on records its shape in `meta.json` (`round_shape`); rounds started
+before keep the old behaviour when resumed, and main and setup runs are unchanged.
+
+- **The base is one call.** `--base-passes N` runs one `evaluate.sh` call `host/c000/eval/noise-1` with
+  `--attempts N`, so all N x tasks trials start together (EA-49's separate one-pass calls ran one after another). A
+  killed base call resumes with `--resume` (`evolve-continue.sh`), keeping the trials it finished. The task classes
+  come from the N attempts as before (`always`/`never`, `flaky` with 2 or more; at least min(configured, N)
+  attempts); `task_classes.json` and the rule-activity table show one pass per attempt (`noise-1 attempt 2`). Its
+  cost cap and invalid-trial limit are N times one pass's. (Runs created before this keep their one-pass calls.)
+- **The parent's sentinels run all at once and only monitor.** The 5 sentinel trials of the parent run as one call
+  with concurrency 5 beside the full pass (before, one after another, about 5 trials' time). Their drift trigger
+  (G2.6) never sends the round to a parent re-run and never sets the `sentinel_drift` hold: it is recorded in
+  `meta.sentinel` (`trigger`, `monitor_only: true`, and `results`: each sentinel task, its kind, the parent's class
+  at selection and the parent's result), copied into `decision.json` (`sentinel`), and shown in `round-<n>.md`
+  ("sentinels: 5 run, conditions stable" or "drift: flips (...)", with a table of the sentinel tasks), in a
+  `sentinels` column of `summary.md`, and on the scoreboard line (`| sentinels ok` or `| drift: flips`). The
+  sentinel trials do **not** count toward the parent's score (SC-1 as before: they are 5 tasks picked as always-
+  passed or as treatment tasks, so counting them would bias the parent's mean toward those tasks; the score stays
+  the base passes plus, for a flagged version, its own full pass).
+- **No confirmation at N >= 2.** A round that starts with `--full-attempts` 2 or more goes from the full pass
+  straight to `decide`: there is no confirmation call (G3.1 to G3.3). The decision judges the N attempts: ACC-1 to
+  ACC-3 as in "Round settings" (total of the child's per-task rates against the parent's mean, at least one
+  qualifying fix, at most one loss); ACC-4 (the confirmation's repeat of the fix and of a loss) is not applied and
+  is recorded as `conditions.c4.skipped: no_confirmation`. An always-passed task the full pass left unscored on every
+  attempt is not re-run. At N = 1 the confirmation runs exactly as before.
+- **One stage of time per round.** With `--parallel` = tasks x N on Prime, a round's paid part is one window as long
+  as its slowest trial (plus the proposer session and stage 0).
+
 ## Round settings: `--full-attempts N`, `--no-canary`
 
 - `--full-attempts N` (default 1): the child's full pass runs every task N times (`evaluate.sh --attempts N`). Its
@@ -72,11 +114,11 @@ it was made under (`host/<cNNN>/decision-inputs.json`, `own_full_score: true`), 
   child that passes a task once of twice scores 0.5 on it. The decision reads the attempts this way: the child's
   total is the sum of its per-task rates, compared with the parent's mean on the same tasks; a task the parent never
   passed is a fix when any attempt passed it (a qualifying fix when a passing attempt shows the plan's expected
-  decision); a task the parent always passed is lost when the child passed fewer than half of its attempts; then the
-  confirmation runs as before. N = 1 is exactly the old rule. A full pass costs N x the tasks: the budget check, the
-  call's cost cap (the `full` stage cap x N) and its invalid-trial limit (3 x N) scale with N. The parent's sentinels,
-  a drift re-run of the parent and the confirmation stay one trial per task: they compare pass rates, which N does
-  not bias, and one trial keeps them cheap.
+  decision); a task the parent always passed is lost when the child passed fewer than half of its attempts. With
+  N >= 2 there is no confirmation (see "The overnight round shape"); N = 1 is exactly the old rule, confirmation
+  included. A full pass costs N x the tasks: the budget check, the call's cost cap (the `full` stage cap x N) and its
+  invalid-trial limit (3 x N) scale with N. The parent's sentinels stay one trial per task (they only monitor), and so
+  does the confirmation at N = 1.
 - `--no-canary` (the default of a new explore run; `evolve-start.sh --canary` turns it on): the round skips the canary (stage 0 goes straight to the full pass; saves 3 trials and a stage of time, since a stage takes about as long as its slowest trial). The canary
   checks that the change fires on a treatment task before the full pass is paid for; without it, a change that never
   fires is caught only in the decision (no qualifying fix).
@@ -164,7 +206,7 @@ A missing image (`No such image`) while Docker answers is not waited for.
 |---|---|---|
 | Base pass, imported (`--base-results`) | 0 | $0 |
 | Base pass, run for real | N per pass | about $33 a pass |
-| One round | canary 3 (0 with `--no-canary`) + full pass (tasks x `--full-attempts`) + sentinels 5 + confirmation up to 3 | about $50 at N = 1, about $85 at N = 2 |
+| One round | canary 3 (0 by default, `--no-canary`) + full pass (tasks x `--full-attempts`) + sentinels 5 + confirmation up to 3 (none at N >= 2) | about $45 at N = 1, about $75 at N = 2 |
 | Proposer, Codex `gpt-6.2-sol` | 1 session, plus 1 repair turn if stage 0 asks for it | at most `--proposer-cap-usd` each ($10) |
 
 `--trial-cost-usd` is the **assumed** cost of one trial. The default is 1.65, the Kimi forum trials of phase 1's
@@ -196,8 +238,17 @@ it never lowers it. The cap can go up to 10 x the starting cap.
 - **local** (the default): `evaluate.sh --backend local` runs the trials on this host through `run_baseline.sh` and
   Docker. Expect about 5 h for a 20-task pass at `--parallel 4`.
 - **prime**: `evaluate.sh --backend prime` runs them in Prime Intellect sandboxes through
-  `base_forum/scripts/run_prime.py` (phase 1, PR #41; the loop itself stays on this host). Use `--parallel 20` for a
-  20-task pass. One-time setup, from the repository root (`PRIME_API_KEY` in the env file):
+  `base_forum/scripts/run_prime.py` (phase 1, PR #41; the loop itself stays on this host). The default `--parallel`
+  is tasks x N (40 for 20 tasks x 2), so a full pass starts every trial at once; with the 5 sentinels a window
+  starts 45 sandboxes.
+- **`PRIME_MAX_CONCURRENCY`**: `run_prime.py` caps the sandboxes at once at 30 unless this is set, so a 45-trial window
+  would queue. `evolve-start.sh`, `evolve-continue.sh` and `evolve-supervise.sh` export
+  `PRIME_MAX_CONCURRENCY="${PRIME_MAX_CONCURRENCY:-150}"` (a value already set is kept) and, with `--backend prime`,
+  print the value in force (and warn when it is below the window's trials). Every `run_prime` process on this Mac
+  shares one per-host admission ledger, `~/.cache/decorum/prime-capacity.json`, so all of them (other runs, phase 1's
+  baselines) should use the same value.
+- At this scale about 4% of Prime trials hit OpenAI-side infra failures (stream hangs, moderation false positives);
+  the existing infra retry (`eval.retry_infra`) re-runs them, and a trial still infra-broken is unscored, not failed. One-time setup, from the repository root (`PRIME_API_KEY` in the env file):
   `uv venv --python 3.13 base_forum/.venv-prime && uv pip install --python base_forum/.venv-prime/bin/python -e './base_forum/pier_adapter[prime]'`
   (see `base_forum/README.md`, "Prime Intellect"). Phase 1's live smoke ran one Luna trial for $0.17. The Evolver's own
   Prime path is tested with phase 1's mocked SDK only, so try `--rounds 0` on Prime first.
@@ -212,6 +263,60 @@ cap can cover the round at the settings in force (`evolve.round_reserve`: the pr
 `--full-attempts`, at `--trial-cost-usd`). If not, nothing starts and the message names the `--budget-usd` to give.
 The calls of the full-pass window share the money left in proportion when their caps do not all fit, so a larger
 `--full-attempts` never leaves the parent's sentinels a cap of 0.
+
+## Overnight: `evolve-supervise.sh`
+
+`evolve-supervise.sh --run <dir> --rounds N [--stop-after-rejections K] [--max-resumes R] [continue flags]` keeps a
+run going unattended. It calls `evolve-continue.sh`'s logic (`explore.py continue --rounds 1`, a fresh process each
+time, one at a time) until N more rounds have **ended** (accepted, rejected or void all count), then stops.
+
+- **Crash or kill**: a call that exits 1, dies on a signal, or leaves the run mid-round is resumed by the next call
+  (the round goes on from where it stopped), up to R times in a row (default 3; a round that ends resets the count).
+- **No progress**: K rounds in a row (default 4, counted from this supervisor's start) end without an accepted
+  (flagged) child: stop.
+- **Stops, with what to do printed**: a budget stop (exit 3: raise with `--budget-usd X`), a refusal (exit 2: key or
+  credits, Docker asleep or missing, the isolation level, a damaged run folder), a stop of the run (no never-passed
+  task left, a `STOP` file, the proposer unavailable twice), a `model_changed` hold or any other hold (exit 4: look,
+  then `--release-hold "<reason>"`).
+- **The `noise_health` hold** (the base's health checks, for example the cost per trial above 1.5 x the assumed trial
+  cost, which is likely for Luna): it does not stop an overnight run. The supervisor releases it once with
+  `--release-hold "evolve-supervise.sh: noise_health released automatically ...: <detail>"` (logged) and goes on;
+  look at the base pass in `report/summary.md` in the morning.
+- **Flags passed through**: `--full-attempts`, `--canary`, `--no-canary` and `--skip-credit-check` go to every call;
+  `--budget-usd X` to the calls while the cap is below X; `--release-hold` and `--retest` to the first call only.
+- **One loop at a time**: a second supervisor on the same run is refused (`host/explore/supervisor.lock`), and no call
+  starts while another process holds the run lock (a round running in another terminal): the supervisor stops
+  with exit 2 instead.
+- **Log**: `<run>/host/explore/supervisor.log`, one timestamped line per event (`start`, `call`, `round`, `resume`,
+  `release`, `stop`, `done`), printed the same with a `supervisor` prefix. The reports are rebuilt after every call.
+- Exit codes: 0 done (or stopped normally: K rounds without an accepted child, no never task, `STOP`), 1 resumes
+  exhausted, 2 refused, 3 budget, 4 hold.
+
+Example, Luna at low thinking on the 20 EVOLVE tasks, two base passes, two attempts per task, on Prime, 10 rounds
+(the Luna trial cost is unknown: `--trial-cost-usd` is only an assumed cost that sets the caps; read the base's
+cost per trial in `report/summary.md`):
+
+```sh
+# 1. create the run and run the base only (two passes as one call of 40 trials)
+/Users/tawab/Projects/decorum/decorum/evolver/evolve-start.sh --version v000-base \
+    --dataset /Users/tawab/Projects/decorum/decorum/evolver/splits/evolve-20.json \
+    --manager-model openai/gpt-6-luna --worker-model openai/gpt-6-luna \
+    --manager-thinking low --worker-thinking low \
+    --backend prime --base-passes 2 --full-attempts 2 --rounds 0 \
+    --trial-cost-usd 0.50 --budget-usd 400
+
+# 2. the overnight loop: 10 rounds, resumed after crashes, stopped after 4 rounds in a row without an accepted child
+/Users/tawab/Projects/decorum/decorum/evolver/evolve-supervise.sh \
+    --run /Users/tawab/Projects/decorum/decorum/evolver/runs/explore-<stamp> --rounds 10 --full-attempts 2
+
+# the log while it runs
+tail -f /Users/tawab/Projects/decorum/decorum/evolver/runs/explore-<stamp>/host/explore/supervisor.log
+```
+
+`--parallel` defaults to 40 here (20 tasks x 2), so each full pass starts 40 trials and the 5 sentinels together. A
+round costs about (40 + 5) trials plus the proposer session (at most `--proposer-cap-usd`, $10); the budget check
+before each round refuses a round the cap cannot cover and names the `--budget-usd` to give (pass it to the
+supervisor). `start` with `--rounds 10` instead of step 2 also runs the rounds, but stops at the first crash or hold.
 
 ## Your working checkout
 

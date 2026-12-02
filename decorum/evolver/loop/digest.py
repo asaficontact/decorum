@@ -1505,12 +1505,16 @@ def write_history(run_dir: Path) -> Path:
     return path
 
 
-def _passes(attempts: Iterable[Attempt]) -> list[tuple[str, list[Attempt]]]:
-    """Attempts grouped by `evaluate.sh` call (`source.out`), in the calls' natural order (noise-1 ... noise-n)."""
-    calls: dict[str, list[Attempt]] = defaultdict(list)
+def _passes(attempts: Iterable[Attempt], by_attempt: bool = False) -> list[tuple[str, list[Attempt]]]:
+    """Attempts grouped by pass: by `evaluate.sh` call (`source.out`), in the calls' natural order (noise-1 ...
+    noise-n); with `by_attempt` (the task classes record) also by attempt index within a call of `--attempts N` (an
+    explore run's base passes as one call), labelled `<out> attempt <k>`; a call of one attempt keeps its `<out>`."""
+    calls: dict[tuple[str, int], list[Attempt]] = defaultdict(list)
     for a in attempts:
-        calls[a.data["source"]["out"]].append(a)
-    return [(out, calls[out]) for out in sorted(calls, key=_natural_key)]
+        calls[(a.data["source"]["out"], int(a.data["source"].get("attempt_index") or 1) if by_attempt else 1)].append(a)
+    multi = {out for out, k in calls if k > 1}
+    return [(f"{out} attempt {k}" if out in multi else out, calls[(out, k)])
+            for out, k in sorted(calls, key=lambda key: (_natural_key(key[0]), key[1]))]
 
 
 def _decisions(summaries: Iterable[Mapping]) -> Counter:
@@ -1529,16 +1533,18 @@ def _pattern_char(a: Mapping | None) -> str:
     return "E" if a["validity"] == "rule_invalid" else "1" if a["pass"] else "0"
 
 
-def write_task_classes(run_dir: Path, classes: Mapping[str, str], health: Mapping) -> Path:
+def write_task_classes(run_dir: Path, classes: Mapping[str, str], health: Mapping, *,
+                       by_attempt: bool = False) -> Path:
     """`<run>/task_classes.json` (02 section 5.10) from `c000`'s noise attempts, written once when the noise run
     completes. `classes` maps every EVOLVE task to its class from the noise run (CLS-4, from `select.classes`);
     `health` is the `{ checks[], passed }` block of 05 XP-13. A second call with the same inputs leaves the file as
-    it is; with different inputs it raises: the record is never updated."""
+    it is; with different inputs it raises: the record is never updated. `by_attempt` (explore runs, whose base is
+    one call of `--attempts N`): each attempt index of a call is a pass of its own."""
     meta = _read_json(run_dir / "candidates" / "c000" / "meta.json")
     state = _read_json(run_dir / "state.json")
     tasks = state["dataset"]["tasks"]
     noise = [a for a in read_attempts(run_dir / "candidates" / "c000") if a.data["stage"] == "noise"]
-    passes = [{a.data["task"]: a.data for a in group} for _, group in _passes(noise)]
+    passes = [{a.data["task"]: a.data for a in group} for _, group in _passes(noise, by_attempt)]
     trials = [a.data for a in noise]
     totals = [sum(1 for a in p.values() if a["pass"]) for p in passes]
     patterns = {t: "".join(_pattern_char(p.get(t)) for p in passes) for t in tasks}
