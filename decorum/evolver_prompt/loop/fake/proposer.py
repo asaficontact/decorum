@@ -1,18 +1,30 @@
 """`FakeProposer`: applies a canned patch to the child and writes `out/proposal.md` and `out/check_plan.json`
 (02 section 6.5; 04 section 13, EP-36, EP-37; 06 WE1.5).
 
-The six patches are folders under `patches/`: `files/` (overlaid on the child, relative to the version folder),
-`patch.yaml` (`base`: a patch applied first; `rulebook`: `forum` keys set in `rulebook.yaml`; `changes`: the
-entries appended to the manifest's `changes`, replacing the base's when given), and the two output files.
-`__TREATMENT_JSON__`, `__TREATMENT_1__` and `__REPO_1__` in any of them are replaced by the round's treatment
-tasks and the first one's repository.
+The prompt surface (docs/PRDs/evolver-prompt/PLAN.md 4.2): the proposer edits only `playbook/lead.md` (and the
+manifest, change component `prompt`). The six patches are folders under `patches/`: `append/` (each file's text
+appended to the child's file of the same path, which is created when missing), `files/` (overlaid whole),
+`patch.yaml` (`base`: a patch applied first; `rulebook`: `forum` keys set in `rulebook.yaml`, for a knob that must
+touch a file outside the surface; `changes`: the entries appended to the manifest's `changes`, replacing the base's
+when given), and the two output files. `__TREATMENT_JSON__`, `__TREATMENT_1__` and `__REPO_1__` in any of them are
+replaced by the round's treatment tasks and the first one's repository.
+
+| Patch | playbook/lead.md | check_plan.json `expected` |
+|---|---|---|
+| `good` | a section asking for a fresh `tester` subagent before finishing | spawns, role tester, min_count 1 |
+| `null` | unchanged | as good |
+| `broken` | good + a line with template syntax (`{{ max_subagents }}`): the stage 0 prompt check fails | as good |
+| `non_activating` | a section asking for a `reviewer` | spawns, role reviewer (never shown by default) |
+| `oversize` | good + a 430-line checklist (over 6000 bytes and 400 changed lines) | as good |
+| `leaking` | good + a line naming the first treatment task and its repository | as good |
 
 Knobs (scenario `proposer.knobs`): `no_change`, `oversize` and `leak` select the patches `null`, `oversize` and
 `leaking`; `bad_plan`, `missing_heading`, `touch_outside`, `modify_evidence`, `fail_then_repair` (EP-36: `broken`,
 `oversize` or `leaking` first, `good` on the repair turn), `timeout`, `no_cost_field` and `launch_failure`; for the
-stage 0 rows of 07 section 6.1, `forbidden_file` (a `notes.md` in the child), `many_keys` (five more forum keys
-set) and `long_rule` (401 comment lines added to the rule file). Two more keys of `proposer`: `extra_line`, a line
-appended to `rules/task.verify.ts` (placeholders filled), and `check_plan`, an object written as the plan.
+stage 0 rows of 07 section 6.1, `forbidden_file` (a `notes.md` in the child), `many_keys` (five forum keys set in
+`rulebook.yaml`, a file outside the prompt surface) and `long_prompt` (alias `long_rule`: 401 lines appended to
+`playbook/lead.md`). Two more keys of `proposer`: `extra_line`, a line appended to `playbook/lead.md` (placeholders
+filled), and `check_plan`, an object written as the plan.
 
 It acts on the real exported workspace that `workspace.create` built (EA-47), as a session would: the child folder
 and `out/` are writable; the knobs that write elsewhere (`touch_outside`, `modify_evidence`) first give themselves
@@ -42,6 +54,7 @@ from loop.fake.scenario import Scenario
 from loop.workspace import Workspace
 
 PATCHES = Path(__file__).resolve().parent / "patches"
+LEAD_MD = "playbook/lead.md"  # the one editable prompt file (PLAN.md 4.2)
 KNOB_PATCHES = {"no_change": "null", "oversize": "oversize", "leak": "leaking"}
 FIRST_TURN_PATCHES = ("broken", "oversize", "leaking")
 
@@ -100,7 +113,8 @@ class FakeProposer:
                check_result: Path) -> dict:
         """The repair turn, resuming `session_id` with `check_result` (EP-35), which is written byte for byte to
         `out/check-result.json` as the real repair turn does (never through a link the session left there). With
-        `fail_then_repair` it resets the child to the parent and applies `good`; otherwise it changes nothing."""
+        `fail_then_repair` it resets the child to the parent (`playbook/`, `rules/`, `rulebook.yaml`, no `notes.md`,
+        no manifest changes) and applies `good`; otherwise it changes nothing."""
         spec = self.scenario.proposer(context["round"])
         if Path(launch.log).exists():
             raise real_proposer.SessionRefused(f"a repair turn was already started: {launch.log}")
@@ -108,10 +122,14 @@ class FakeProposer:
         real_proposer._write_new(ws.out, "check-result.json", Path(check_result).read_bytes())
         if "fail_then_repair" in spec["knobs"]:
             child, parent = ws.child_dir, ws.parent_dir
-            shutil.rmtree(child / "rules")
-            shutil.copytree(parent / "rules", child / "rules", copy_function=shutil.copyfile)
-            os.chmod(child / "rules", 0o755)
+            for folder in ("rules", "playbook"):
+                shutil.rmtree(child / folder, ignore_errors=True)
+                if (parent / folder).is_dir():
+                    shutil.copytree(parent / folder, child / folder, copy_function=shutil.copyfile)
+                    for path, _, _ in os.walk(child / folder):
+                        os.chmod(path, 0o755)
             shutil.copyfile(parent / "rulebook.yaml", child / "rulebook.yaml")
+            (child / "notes.md").unlink(missing_ok=True)
             manifest = read_json(child / "manifest.json")
             write_json_atomic(child / "manifest.json", {**manifest, "changes": []})
             apply_patch("good", child, ws.out, context)
@@ -157,7 +175,7 @@ def _writable(path: Path):
 
 def _stage0_knobs(child: Path, out: Path, knobs: set, spec: dict, context: dict) -> None:
     """The knobs that give one stage 0 finding each (07 section 6.1)."""
-    rule = child / "rules" / "task.verify.ts"
+    lead = child / LEAD_MD
     if "forbidden_file" in knobs:
         write_text_atomic(child / "notes.md", "a file the child may not hold (G0.4)\n")
     if "many_keys" in knobs:
@@ -165,10 +183,10 @@ def _stage0_knobs(child: Path, out: Path, knobs: set, spec: dict, context: dict)
         for key in ("task.scope", "task.reopen", "task.handoff", "task.extra", "task.more"):
             text = _set_forum_key(text, key, "on")
         write_text_atomic(child / "rulebook.yaml", text)
-    if "long_rule" in knobs and rule.is_file():
-        write_text_atomic(rule, rule.read_text(encoding="utf-8") + "".join(f"// line {i}\n" for i in range(401)))
-    if spec.get("extra_line") and rule.is_file():
-        write_text_atomic(rule, rule.read_text(encoding="utf-8") + _fill(spec["extra_line"], context) + "\n")
+    if knobs & {"long_prompt", "long_rule"}:
+        _append(lead, "".join(f"- line {i}\n" for i in range(401)))
+    if spec.get("extra_line"):
+        _append(lead, _fill(spec["extra_line"], context) + "\n")
     if spec.get("check_plan") is not None:
         write_text_atomic(out / "check_plan.json", json.dumps(spec["check_plan"], indent=2) + "\n")
 
@@ -185,18 +203,30 @@ def apply_patch(name: str, child: Path, out: Path, context: dict) -> None:
 
 
 def _apply_files(name: str, child: Path, context: dict) -> list[dict]:
-    """Overlay the files and set the rulebook keys of `name` (after its base); return its manifest changes."""
+    """Overlay and append the files and set the rulebook keys of `name` (after its base); return its manifest
+    changes."""
     spec = yaml.safe_load((PATCHES / name / "patch.yaml").read_text(encoding="utf-8")) or {}
     inherited = _apply_files(spec["base"], child, context) if spec.get("base") else []
     files = PATCHES / name / "files"
     for source in sorted(p for p in files.rglob("*") if p.is_file()) if files.is_dir() else []:
         write_text_atomic(child / source.relative_to(files), _fill(source.read_text(encoding="utf-8"), context))
-    rulebook = child / "rulebook.yaml"
-    text = rulebook.read_text(encoding="utf-8")
-    for key, value in (spec.get("rulebook") or {}).items():
-        text = _set_forum_key(text, key, value)
-    write_text_atomic(rulebook, text)
+    appended = PATCHES / name / "append"
+    for source in sorted(p for p in appended.rglob("*") if p.is_file()) if appended.is_dir() else []:
+        _append(child / source.relative_to(appended), _fill(source.read_text(encoding="utf-8"), context))
+    if spec.get("rulebook"):
+        rulebook = child / "rulebook.yaml"
+        text = rulebook.read_text(encoding="utf-8")
+        for key, value in spec["rulebook"].items():
+            text = _set_forum_key(text, key, value)
+        write_text_atomic(rulebook, text)
     return spec.get("changes") or inherited
+
+
+def _append(path: Path, text: str) -> None:
+    """Append `text` to a child file (created, with its folder, when missing)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    old = path.read_text(encoding="utf-8") if path.is_file() else ""
+    write_text_atomic(path, old + text)
 
 
 def _set_forum_key(text: str, key: str, value: str) -> str:
