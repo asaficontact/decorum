@@ -1,8 +1,10 @@
 """`loop/explore.py` (`evolve-start.sh`, `evolve-continue.sh`): the owner's explore runs, end to end on the fakes.
 
 Free: the fake backend and the fake proposer (`loop/fake/`, the smoke scenario `explore_smoke.yaml`: the base never
-passes the first two fixture-20 tasks), in the temporary tree of the E1 tests (`e1_support.make_tree`). Imported base
-trials are made at test time from the contract fixture `trial-decisions` (as `test_replay.py` does). `start` and
+passes the first two fixture-20 tasks), in the temporary tree of the E1 tests (`e1_support.make_tree`), with the lead
+base `v001-lead-base` as c000 and every call in lead mode (docs/PRDs/evolver-prompt/PLAN.md 4.2). Importing phase 1's
+base trials (`--base-results`) is refused: they are forum trials; the job-folder helpers are still tested on trials
+made from the contract fixture `trial-decisions`. `start` and
 `continue` run as subprocesses (so a fault point can kill one, and `continue` is a fresh process); the two shell
 scripts run once each with `uv` hidden, so they fall back to this interpreter.
 """
@@ -52,7 +54,7 @@ def env(scenario: Path | None = None) -> dict:
 
 
 def start_args(tree: Path, *extra: str, out: str = "explore-t1") -> list[str]:
-    return ["--version", "v000-base", "--dataset", str(DATASET), "--backend", "fake", "--proposer", "fake",
+    return ["--version", "v001-lead-base", "--dataset", str(DATASET), "--backend", "fake", "--proposer", "fake",
             "--out", str(run_dir(tree, out)), "--workspace-root", str(tree.parent / "ws"), *extra]
 
 
@@ -107,49 +109,20 @@ def make_job(root: Path, tree: Path, name: str = "base1-x", **kw) -> Path:
 
 
 # ------------------------------------------------------------------------------------------------ the tests
-def test_start_with_imported_base_runs_round_one_through_the_decision(tree, tmp_path):
+@pytest.mark.parametrize("kind", ["job", "summary"])
+def test_base_results_are_refused_in_lead_mode(tree, tmp_path, capsys, kind):
+    """`--base-results` (a job folder or phase 1's summary .md) imports forum trials; the prompt Evolver's base pass
+    runs in lead mode, so `start` refuses it with exit 2 before the run folder exists."""
     job = make_job(tmp_path / "jobs", tree)
-    before = sorted(p.relative_to(job) for p in job.rglob("*"))
-    done = explore_proc("start", *start_args(tree, "--base-results", str(job)))
-    assert done.returncode == 0, done.stderr
-    run = run_dir(tree)
-    cfg = yaml.safe_load((run / "config.yaml").read_text())
-    assert cfg["run"]["kind"] == "explore" and cfg["noise"]["passes"] == 1
-    assert cfg["datasets"] == {"evolve": str(DATASET.resolve())}
-    noise = read_json(run / "host" / "c000" / "eval" / "noise-1" / "results.json")
-    assert noise["complete"] and len(noise["attempts"][0]["trials"]) == len(TASKS)
-    assert read_json(run / "task_classes.json")["counts"] == {"always": 18, "never": 2, "flaky": 0, "unknown": 0}
-    st = state(run)
-    assert st["round"] == 1 and st["current"] is None
-    assert decision(run, "c001")["outcome"] == "flagged"
-    assert explore.base_record(run)["mode"] == "imported"
-    assert sorted(p.relative_to(job) for p in job.rglob("*")) == before  # read in place, nothing written there
-    report = run / "report"
-    text = (report / "round-1.md").read_text()
-    for part in ("# Round 1: c001", "accepted (flagged)", "## Parent chosen", "c000 (v000-base)", "```diff",
-                 "+  task.verify: test_run", "## Stage 0", "## Canary", "## Full pass: child against parent",
-                 "| never |", "## Decision", "Next round builds on"):
-        assert part in text, part
-    assert "+  task.verify: test_run" in (report / "round-1.diff").read_text()
-    summary = (report / "summary.md").read_text()
-    assert "Imported: 20 existing trial(s)" in summary and "| 1 | c001 (v001-" in summary
-    assert "Current best version" in summary and "**c001 (v001-" in summary
-    assert explore.continue_command(run) in summary and explore.continue_command(run) in done.stdout
-    assert f"report: {report / 'summary.md'}" in done.stdout
-    assert evolve.main(["status", "--run", str(run)]) == 0  # an evolve.py run like any other; layout ok
-
-
-def test_imported_base_from_a_phase1_summary(tree, tmp_path):
-    """The summary .md (its "Trial folders" list, as try-proposer.sh reads it) also imports; zero rounds."""
-    job = make_job(tmp_path / "jobs", tree)
-    summary = tmp_path / "summary.md"
-    summary.write_text("# base-1\n\n## Trial folders\n\n" + "\n".join(
-        f"- {job}/instance_t{i}__abc" for i in range(len(TASKS))) + "\n")
-    done = explore_proc("start", *start_args(tree, "--base-results", str(summary), "--rounds", "0"))
-    assert done.returncode == 0, done.stderr
-    run = run_dir(tree)
-    assert (run / "task_classes.json").is_file() and state(run)["round"] == 0
-    assert "## Rounds\n\n- none yet" in (run / "report" / "summary.md").read_text()
+    source = job
+    if kind == "summary":
+        source = tmp_path / "summary.md"
+        source.write_text("# base-1\n\n## Trial folders\n\n" + "\n".join(
+            f"- {job}/instance_t{i}__abc" for i in range(len(TASKS))) + "\n")
+    assert explore.main(["start", *start_args(tree, "--base-results", str(source))]) == 2
+    err = capsys.readouterr().err
+    assert "--base-results is refused by the prompt Evolver" in err and "lead mode" in err
+    assert not run_dir(tree).exists()
 
 
 def test_job_folders_give_the_latest_valid_graded_trial_and_refuse_a_missing_task(tree, tmp_path):
@@ -165,28 +138,6 @@ def test_job_folders_give_the_latest_valid_graded_trial_and_refuse_a_missing_tas
     assert {t.replay_job for t in trials} == {"attempt-1", "attempt-1-resume-1"}
     with pytest.raises(explore.ExploreError, match="no valid graded trial for 1 of 3"):
         explore.trials_from_jobs([old, new], tuple(TASKS[:3]))
-
-
-def test_imported_trials_of_other_models_are_refused(tree, tmp_path, capsys):
-    """Kimi base trials for a Luna run: refused before the run folder exists."""
-    job = make_job(tmp_path / "jobs", tree)
-    code = explore.main(["start", *start_args(tree, "--base-results", str(job), "--manager-model",
-                                              "openai/gpt-6-luna", "--worker-model", "openai/gpt-6-luna")])
-    assert code == 2
-    err = capsys.readouterr().err
-    assert "ran other models" in err and "moonshotai/kimi-k3" in err and "openai/gpt-6-luna" in err
-    assert not run_dir(tree).exists()
-    other = make_job(tmp_path / "jobs2", tree, models={"manager": "openai/gpt-6-luna"})
-    assert explore.main(["start", *start_args(tree, "--base-results", str(other))]) == 2
-    assert "ran other models" in capsys.readouterr().err and not run_dir(tree).exists()
-
-
-def test_imported_trials_of_another_version_are_refused(tree, tmp_path, capsys):
-    job = tmp_path / "jobs" / "j"
-    for i, task in enumerate(TASKS):
-        make_trial(job / f"t{i}", task, 1, "0" * 64)
-    assert explore.main(["start", *start_args(tree, "--base-results", str(job))]) == 2
-    assert "not v000-base" in capsys.readouterr().err and not run_dir(tree).exists()
 
 
 @pytest.mark.parametrize("passes", [1, 2])
@@ -251,11 +202,13 @@ def test_a_kill_in_the_base_pass_is_resumed_by_continue(tree, tmp_path):
 def test_the_config_of_an_explore_run():
     dataset = explore.dataset_file.load(DATASET)
     base = yaml.safe_load(explore.DEFAULT_CONFIG.read_text())
-    args = explore.parser().parse_args(["start", "--version", "v000-base", "--dataset", "x", "--parallel", "6",
+    args = explore.parser().parse_args(["start", "--dataset", "x", "--parallel", "6",
                                         "--trial-cost-usd", "2", "--rounds", "2", "--base-passes", "2"])
+    assert args.version == evolve.DEFAULT_BASE_VERSION  # the lead base by default
     cfg, warnings = explore.build_config(base, args, dataset, "base_forum/tasks/datasets/x.json", "20261201-223015")
     assert warnings == [] and "allow_shared_trial_key" not in cfg["proposer"]
     assert cfg["run"]["kind"] == "explore" and cfg["run"]["slug"] == "fixture-20-12012230"
+    assert cfg["eval"]["mode"] == "lead"
     assert cfg["trials"] == explore.DEFAULT_TRIALS and cfg["noise"]["passes"] == 2
     ev = cfg["eval"]
     assert (ev["concurrency_full"], ev["concurrency_sentinel"], ev["concurrency_small"], ev["concurrency_total"]) == \
@@ -268,6 +221,19 @@ def test_the_config_of_an_explore_run():
     assert (p["kind"], p["cli"], p["model"], p["key_env"], p["container_image"], p["fallback_cost_usd"]) == \
         ("claude_code", "codex", "gpt-6.2-sol", "OPENAI_API_KEY", "decorum-proposer-prompt:latest", 10.0)
     assert evolve.validate_config(cfg) == []
+
+
+def test_lead_and_subagent_model_flags_are_the_manager_and_worker_models():
+    """Lead mode: the lead runs on the manager model and its subagents on the member (worker) model; the flags
+    `--lead-model`, `--subagent-model`, `--lead-thinking`, `--subagent-thinking` name them."""
+    dataset = explore.dataset_file.load(DATASET)
+    base = yaml.safe_load(explore.DEFAULT_CONFIG.read_text())
+    args = explore.parser().parse_args(["start", "--dataset", "x", "--lead-model", "openai/gpt-6-luna",
+                                        "--subagent-model", "moonshotai/kimi-k2.7-code", "--lead-thinking", "high",
+                                        "--subagent-thinking", "low", "--proposer", "fake"])
+    cfg, _ = explore.build_config(base, args, dataset, "x/x.json", "20261201-223015")
+    assert cfg["trials"] == {"manager_model": "openai/gpt-6-luna", "worker_model": "moonshotai/kimi-k2.7-code",
+                             "manager_thinking": "high", "worker_thinking": "low"}
 
 
 def test_a_trial_model_on_the_proposer_key_sets_the_shared_key_flag_with_a_warning():
@@ -296,7 +262,8 @@ def script_env(tmp_path: Path) -> dict:
 
 
 @pytest.mark.parametrize("script, words", [
-    ("evolve-start.sh", ["--base-results", "--trial-cost-usd", "UNKNOWN", "--manager-model", "--backend",
+    ("evolve-start.sh", ["--base-results", "--trial-cost-usd", "UNKNOWN", "--lead-model", "--subagent-model",
+                         "--backend",
                          "--proposer", "--budget-usd", "--parallel"]),
     ("evolve-continue.sh", ["--run", "--rounds", "--budget-usd", "--release-hold"]),
 ])
@@ -353,8 +320,9 @@ def _git_tree(tmp_path: Path) -> Path:
 
 
 def test_the_gate_runs_on_a_clean_copy_of_the_runs_commit_whatever_the_checkout_holds(tmp_path):
-    """An explore run's stage 0 gate runs check.sh in `backend.clean_tree`: uncommitted and untracked work in the main
-    checkout is not there, the copy is reused while clean and rebuilt when anything in it changed."""
+    """`backend.clean_tree` (an explore run's clean copy of its commit): uncommitted and untracked work in the main
+    checkout is not there, the copy is reused while clean and rebuilt when anything in it changed. Stage 0's smoke
+    runs the main checkout's (hash-locked) kernel, never check.sh."""
     from loop import backend
     tree = _git_tree(tmp_path)
     commit = subprocess.run(["git", "-C", str(tree), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
@@ -374,10 +342,11 @@ def test_the_gate_runs_on_a_clean_copy_of_the_runs_commit_whatever_the_checkout_
     assert not (gate / "stray.txt").exists() and not marker.exists()
     with pytest.raises(RuntimeError, match="could not be made"):
         backend.clean_tree(tree, "0" * 40, tmp_path / "work" / "gate-trees" / "bad")
-    commands = backend.ScriptCommands(tree, gate_tree=gate)
-    assert commands.check_command(tmp_path / "v", tmp_path / "out")[0] == str(gate.resolve() / "decorum/evolver/check.sh")
-    assert backend.ScriptCommands(tree).check_command(tmp_path / "v", tmp_path / "out")[0] == \
-        str(tree.resolve() / "decorum/evolver/check.sh")
+    commands = backend.ScriptCommands(tree, gate_tree=gate)  # kept for the callers; the smoke needs no clean copy
+    assert commands.gate_tree == gate.resolve()
+    smoke = commands.smoke_command(tmp_path / "v", tmp_path / "scratch", tmp_path / "trial")
+    assert smoke[1] == str(tree.resolve() / "decorum/kernel/src/main.ts")  # the main checkout's kernel and packages
+    assert not any("check.sh" in part for part in smoke)
 
 
 def test_continue_counts_a_round_left_half_done_as_one_of_its_rounds(tree, tmp_path):
