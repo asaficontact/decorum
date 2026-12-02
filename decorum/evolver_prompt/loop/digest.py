@@ -4,6 +4,11 @@
 `task_classes.json`. It copies a fixed allow-list from a trial folder (EA-5, EP-14), scrubs absolute host paths as
 it copies (EP-43), and renders deterministically: same inputs, same bytes (EP-18).
 
+The prompt Evolver (docs/PRDs/evolver-prompt/PLAN.md 4.2) runs lead-mode trials: a trial's trace is `summary.json`
+(the legacy summary with its `lead` member) and one session file per agent (`sessions/lead/`, `sessions/sub-N/`);
+there is no rule trace (`forum.jsonl`). `trial.md` shows the lead's delegation and the agents' commands; the failure
+digest, the candidates table and the activity table show behaviour counts (`loop/behaviour.py`).
+
 Task classes (CLS-*) and scores (SC-*) are computed by `select.py`; the functions here take them as inputs.
 """
 
@@ -20,12 +25,12 @@ import statistics
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 from fractions import Fraction
 from pathlib import Path
 from typing import NamedTuple
 
-from loop import dataset_file
+from loop import behaviour, dataset_file
 from loop.atomic import fsync_dir, fsync_file, write_text_atomic as _write_atomic
 from loop.render_session import clip, split_lines
 
@@ -33,11 +38,18 @@ log = logging.getLogger(__name__)
 
 STAGE_LETTERS = {"noise": "n", "canary": "c", "full": "f", "confirm": "k", "sentinel": "s", "fresh": "r"}
 SENTINEL_KINDS = ("treatment", "always")
-EFFECTS = ("refuse", "defer", "notify", "route")
+EFFECTS = ("refuse", "defer", "notify", "route")  # rule effects: a lead trace has none (kept for old summaries)
 CLASSES = ("never", "flaky", "always", "unknown")  # the order of failure digest table A
 AGENT_NAME = re.compile(r"[a-z][a-z0-9-]{0,23}")
 ATTEMPT_DIR = re.compile(r"attempt-([1-9][0-9]*)")
 CANDIDATE_ID = re.compile(r"c[0-9]{3}")  # EA-11
+
+
+def session_rel(agent: str) -> str:
+    """Where an attempt folder keeps an agent's session: `sessions/<agent>/<agent>.jsonl`, one file per agent folder
+    as in the trial (`sessions/lead/`, `sessions/sub-1/`), so `loop/behaviour.py` reads an attempt folder as it
+    reads a trial's `agent/decorum/`."""
+    return f"sessions/{agent}/{agent}.jsonl"
 
 # 04 section 6.3
 CLIP_POST = 600  # post text
@@ -57,7 +69,7 @@ CANDIDATES_TABLE_BYTES = 4_999
 
 
 class TraceSchemaError(ValueError):
-    """A trace that is not schema 2 (EP-17): the Evolver runs forum mode only."""
+    """A trace of another mode than lead (EP-17): the prompt Evolver runs lead mode only."""
 
 
 def _json_text(obj: object) -> str:
@@ -282,39 +294,26 @@ def _real_dir(path: Path) -> bool:
     return path.is_dir() and not path.is_symlink()
 
 
-_HOOK_COUNTS = ("evaluations", "allow", "refuse", "defer", "notify", "route", "errors")  # TR-5
-_REQUEST_COUNTS = ("opened", "approved", "rejected", "expired", "approved_then_refused")
-_SUMMARY_COUNTS = ("rule_errors", "notifications_dropped", "manager_wakes", "peak_live_members")
-
-
-def _counts(obj: object, keys: Iterable[str]) -> bool:
-    return isinstance(obj, dict) and all(type(obj.get(k)) is int for k in keys)
-
-
-def _task_fits(task: object) -> bool:
-    return (isinstance(task, dict) and all(isinstance(task.get(k), str) for k in ("id", "title", "state"))
-            and isinstance(task.get("depends_on"), list) and "owner" in task and "thread" in task)
+_HOOK_COUNTS = ("evaluations", "allow", "refuse", "defer", "notify", "route", "errors")  # TR-5 (old summaries)
+_SUBAGENT_STATUS = ("done", "failed", "stopped")
 
 
 def _summary_fits(s: object) -> bool:
-    """Whether a parsed `summary.json` is schema 2 with every field the loop reads in the shape it reads it (04
-    section 5; TR-5): the rule counts, validity, rule errors, plan, members, requests, end reason, rulebook. A
+    """Whether a parsed `summary.json` is a lead-mode summary with every field the loop reads in the shape it reads
+    it (PLAN 2.5): validity, end reason, cost, and the `lead` member with its counts and one record per subagent. A
     summary that does not fit is not archived, so no later reader (gates, digest, tables) can fail on it."""
     try:
-        rulebook = s["rulebook"]
-        return (s["schema_version"] == 2
-                and all(isinstance(s[k], str) for k in ("validity", "rule_mode", "end_reason"))
-                and isinstance(s["version"]["name"], str) and _counts(s, _SUMMARY_COUNTS)
-                and _counts(s["requests"], _REQUEST_COUNTS)
-                and isinstance(rulebook.get("forum", {}), dict)
-                and all(isinstance(t, dict) for t in rulebook.get("thread_types", {}).values())
-                and isinstance(s["plan"]["tasks"], list) and all(_task_fits(t) for t in s["plan"]["tasks"])
-                and isinstance(s["members"], list)
-                and all(isinstance(m, dict) and isinstance(m.get("name"), str) and "role_card" in m
-                        for m in s["members"])
-                and isinstance(s["rules"], dict)
-                and all(isinstance(r, dict) and isinstance(r["by_hook"], dict)
-                        and all(_counts(c, _HOOK_COUNTS) for c in r["by_hook"].values()) for r in s["rules"].values()))
+        lead = s["lead"]
+        return (s["mode"] == "lead" and all(isinstance(s[k], str) for k in ("validity", "end_reason"))
+                and isinstance(s["valid"], bool)
+                and all(type(lead[k]) is int for k in ("max_subagents", "max_live", "spawns", "messages"))
+                and isinstance(lead["subagents"], list)
+                and all(isinstance(x, dict) and isinstance(x.get("name"), str) and AGENT_NAME.fullmatch(x["name"])
+                        and (x.get("role") is None or isinstance(x["role"], str))
+                        and (x.get("fork_of") is None or isinstance(x["fork_of"], str))
+                        and type(x.get("tasks")) is int and x.get("status") in _SUBAGENT_STATUS
+                        and isinstance(x.get("cost_usd"), (int, float)) and not isinstance(x.get("cost_usd"), bool)
+                        for x in lead["subagents"]))
     except (KeyError, TypeError, AttributeError):
         return False
 
@@ -323,29 +322,29 @@ def _summary_fits(s: object) -> bool:
 class _Trace:
     """What `write_attempt` copies from a trial folder. `summary` is the parsed `summary_text`; a summary.json that
     is present but not readable (not strict UTF-8, not JSON, not the shape of `_summary_fits`) is not copied and
-    is named in `unreadable`."""
+    is named in `unreadable`. `sessions_dir` says whether the trial has a `sessions/` folder at all."""
 
     summary_text: str | None
     summary: dict | None
-    forum: str | None
     sessions: dict[str, str]
     unreadable: list[str]
+    sessions_dir: bool = True
 
 
 def _read_trace(trial_dir: Path, prefixes: Mapping[str, str], warnings: list[str]) -> _Trace:
-    """`summary.json`, `forum.jsonl` and the one `.jsonl` of each `sessions/<agent>/` (TR-6), by a fixed list."""
+    """`summary.json` and the one `.jsonl` of each `sessions/<agent>/` (TR-6; `lead`, `sub-1`, ...), by a fixed list.
+    A summary of another mode (`mode` set and not `lead`, or a schema 2 forum summary) raises `TraceSchemaError`."""
     try:
         summary_text = _read_trace_file(trial_dir / "summary.json", prefixes, warnings, errors="strict")
         summary = load_summary(summary_text) if summary_text is not None else None
     except ValueError:  # UnicodeDecodeError and JSONDecodeError
         summary_text, summary = "", None
-    if isinstance(summary, dict) and "schema_version" in summary and summary["schema_version"] != 2:
-        raise TraceSchemaError(f"summary.json is not trace schema 2 (EP-17): {trial_dir}")
+    if isinstance(summary, dict) and (summary.get("mode", "lead") != "lead" or "schema_version" in summary):
+        raise TraceSchemaError(f"summary.json is not a lead-mode trace (EP-17): {trial_dir}")
     unreadable = []
     if summary_text is not None and not _summary_fits(summary):
-        _warn(warnings, f"summary.json is not a schema 2 summary the loop can read; not copied: {trial_dir}")
+        _warn(warnings, f"summary.json is not a lead-mode summary the loop can read; not copied: {trial_dir}")
         summary_text, summary, unreadable = None, None, ["summary.json"]
-    forum = _read_trace_file(trial_dir / "forum.jsonl", prefixes, warnings)
     sessions: dict[str, str] = {}
     root = trial_dir / "sessions"
     for agent in _listdir(root) if _real_dir(root) else []:
@@ -357,7 +356,7 @@ def _read_trace(trial_dir: Path, prefixes: Mapping[str, str], warnings: list[str
                             f"one .jsonl file; the attempt is written without that session: {trial_dir}")
             continue
         sessions[agent] = text
-    return _Trace(summary_text, summary, forum, sessions, unreadable)
+    return _Trace(summary_text, summary, sessions, unreadable, _real_dir(root))
 
 
 def _write_bytes(path: Path, text: str) -> None:
@@ -380,8 +379,9 @@ def write_attempt(trial: Mapping, dest: Path, stage: str, n: int, *, call: Call,
     """Write `<dest>/tasks/<task>/attempt-<n>/` for one `results.json` trial entry, and `task.md` if missing.
 
     `dest` is the candidate folder `candidates/<cNNN>` (for a sentinel or drift re-run attempt: the parent's).
-    `trial["trial_dir"]` must be absolute. Copies only `summary.json`, `forum.jsonl` and each agent's one session
-    file (as `sessions/<agent>.jsonl`), scrubbed (EP-43); writes `attempt.json`, `trial.md` and, when there are
+    `trial["trial_dir"]` must be absolute. Copies only `summary.json` and each agent's one session file (as
+    `session_rel(agent)`: `sessions/lead/lead.jsonl`, `sessions/sub-1/sub-1.jsonl`, ...), scrubbed (EP-43), never
+    anything of `verifier/`; writes `attempt.json`, `trial.md` and, when there are
     sessions or the adapter's `final.diff` (`FINAL_DIFF`), `changes.md` (04 section 6.5). The folder is built
     as `attempt-<n>.tmp/`, every file and the folder flushed to disk, and renamed when complete (EA-10); a
     finished folder is never rewritten (EP-16). Idempotency on `attempt.json` `source` is the caller's
@@ -402,24 +402,26 @@ def write_attempt(trial: Mapping, dest: Path, stage: str, n: int, *, call: Call,
     prefixes = _scrub_prefixes(trial_dir, call.host_paths)
     trace = _read_trace(trial_dir, prefixes, warnings)
     final_diff = _final_diff(trial_dir, prefixes, warnings)
-    changes = (reconstruct_changes(trace.sessions, _trial_start(trace.forum), final_diff)
+    changes = (reconstruct_changes(trace.sessions, _trial_start(trace.summary), final_diff,
+                                   _fork_starts(trace.summary, trace.sessions))
                if trace.sessions or final_diff else None)
-    trial_md = _trial_md(record, trace, trial_dir, warnings, changes)  # a schema 1 trace raises here: no folder
+    trial_md = _trial_md(record, trace, trial_dir, warnings, changes)
     write_task_md(task, task_dir, call.dataset)
     tmp = task_dir / f"attempt-{n}.tmp"
     if tmp.exists():
         shutil.rmtree(tmp)
     tmp.mkdir(parents=True)
     try:
-        for name, text in (("summary.json", trace.summary_text), ("forum.jsonl", trace.forum)):
-            if text is not None:
-                _write_bytes(tmp / name, text)
+        if trace.summary_text is not None:
+            _write_bytes(tmp / "summary.json", trace.summary_text)
         for agent, text in trace.sessions.items():
-            _write_bytes(tmp / "sessions" / f"{agent}.jsonl", text)
+            _write_bytes(tmp / session_rel(agent), text)
         _write_bytes(tmp / "attempt.json", _json_text(record))
         _write_bytes(tmp / "trial.md", trial_md)
         if changes is not None:
             _write_bytes(tmp / "changes.md", render_changes(record, changes))
+        for agent in trace.sessions:
+            fsync_dir(tmp / "sessions" / agent)
         if trace.sessions:
             fsync_dir(tmp / "sessions")
         fsync_dir(tmp)
@@ -434,21 +436,21 @@ def write_attempt(trial: Mapping, dest: Path, stage: str, n: int, *, call: Call,
 def _trial_md(record: Mapping, trace: _Trace, trial_dir: Path, warnings: list[str],
               changes: Changes | None = None) -> str:
     """`trial.md` of a new attempt. A trace that is missing, unreadable or does not render gets the short form, so
-    one bad trace never blocks collection (EA-19); a trace that names another schema is an error (EP-17)."""
-    absent = [n for n, t in (("summary.json", trace.summary_text), ("forum.jsonl", trace.forum))
+    one bad trace never blocks collection (EA-19); a trace of another mode is an error (EP-17)."""
+    absent = [n for n, t in (("summary.json", trace.summary_text), ("sessions/", trace.sessions or None))
               if t is None and n not in trace.unreadable]
     if trace.unreadable or absent:
         why = [f"{' and '.join(absent)} missing"] if absent else []
         why += [f"{' and '.join(trace.unreadable)} not readable"] if trace.unreadable else []
         return render_untraced(record, f"No usable kernel output: {'; '.join(why)}")
     try:
-        return render_trial(record, trace.forum, trace.summary, trace.sessions, changes)
+        return render_trial(record, None, trace.summary, trace.sessions, changes)
     except TraceSchemaError:
         raise
     except (ValueError, KeyError, TypeError, IndexError, AttributeError) as e:
         _warn(warnings, f"the trace does not render ({type(e).__name__}: {e}); trial.md has the short form: "
                         f"{trial_dir}")
-        return render_untraced(record, "The trace does not render (see summary.json and forum.jsonl)")
+        return render_untraced(record, "The trace does not render (see summary.json and the sessions)")
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -489,7 +491,7 @@ class _Step:
 
     at: datetime | None
     agent: str
-    line: int  # 1-based line of sessions/<agent>.jsonl: the call (edit, write) or the output (git diff)
+    line: int  # 1-based line of the agent's session file: the call (edit, write) or the output (git diff)
     kind: str  # "edit" | "write" | "git diff"
     path: str
     ok: bool = True
@@ -611,7 +613,8 @@ def _result_text(message: Mapping) -> str:
     return "".join(c["text"] for c in content or [] if isinstance(c, dict) and isinstance(c.get("text"), str))
 
 
-def _session_steps(agent: str, text: str) -> tuple[list[_Step], dict[str, tuple], list[str], list[tuple]]:
+def _session_steps(agent: str, text: str, own_from: int = 1) -> tuple[list[_Step], dict[str, tuple], list[str],
+                                                                      list[tuple]]:
     """The steps of one session file, its full reads by repository path (`(time, line, text)`), the scratch paths
     written outside the repository, and the shell commands that may have edited files (`(time, line, command)`)."""
     steps: list[_Step] = []
@@ -626,6 +629,8 @@ def _session_steps(agent: str, text: str) -> tuple[list[_Step], dict[str, tuple]
         except ValueError:
             continue
         if not isinstance(obj, dict):
+            continue
+        if n < own_from and obj.get("type") != "session":  # a fork's copied context: counted for its source
             continue
         if obj.get("type") == "session" and isinstance(obj.get("cwd"), str):
             cwd = obj["cwd"]
@@ -749,7 +754,7 @@ def _step_line(step: _Step, start: datetime | None) -> str:
     else:
         what = f"write ({len((step.content or '').splitlines())} lines)"
     failed = "" if step.ok else " · FAILED (tool error; not applied)"
-    return f"`{offset}` {step.agent} {what} · sessions/{step.agent}.jsonl:L{step.line}{failed}"
+    return f"`{offset}` {step.agent} {what} · {session_rel(step.agent)}:L{step.line}{failed}"
 
 
 def _listed(items: list[str], first: int, last: int) -> list[str]:
@@ -767,14 +772,14 @@ def _file_change(path: str, steps: list[_Step], reads: list[tuple], start: datet
     snap = (whole or snaps)[-1] if snaps else None
     if snap is not None and (last_op is None or _sort_time(snap) >= last_op):
         cut = "" if snap.complete else "; the output is cut or clipped in the log, so hunks may be missing"
-        source = (f"the last `git diff` output covering the file (sessions/{snap.agent}.jsonl:L{snap.line}, "
+        source = (f"the last `git diff` output covering the file ({session_rel(snap.agent)}:L{snap.line}, "
                   f"`{clip(snap.command, 120)}`), newer than its last edit call{cut}")
         return FileChange(path, source, snap.diff or [], *_count(snap.diff or []), not snap.complete, listed)
     first_op = min(_sort_time(s) for s in ops) if ops else None
     base = next((text for at, line, text in reversed(reads)
                  if first_op is None or ((at or _NO_TIME), "", line) < first_op), None) if reads else None
     final = _replay(base, ops)
-    stale = (f"; an older `git diff` (sessions/{snap.agent}.jsonl:L{snap.line}) predates the last edit"
+    stale = (f"; an older `git diff` ({session_rel(snap.agent)}:L{snap.line}) predates the last edit"
              if snap is not None else "")
     if final is not None:
         new_file = base is None
@@ -790,10 +795,12 @@ def _file_change(path: str, steps: list[_Step], reads: list[tuple], start: datet
 
 
 def reconstruct_changes(sessions: Mapping[str, str], start: datetime | None = None,
-                        final_diff: tuple[str, str] | None = None) -> Changes:
+                        final_diff: tuple[str, str] | None = None, own_from: Mapping[str, int] | None = None
+                        ) -> Changes:
     """The team's final change from the copied (already scrubbed) session files, by agent name; `final_diff` is
     `(label, text)` of the adapter's `final.diff` (see `_final_diff`), used instead when given. `start` is the
-    trial's start (forum `trial_started`), for the `mm:ss` offsets; without it, the earliest time in the sessions."""
+    trial's start (`summary.json` `started_at`), for the `mm:ss` offsets; without it, the earliest time in the sessions.
+    `own_from` maps a fork to the first line of its own (its copied context before it is skipped)."""
     if final_diff is not None:
         name, text = final_diff
         files = [FileChange(path, f"`{name}`, written at kernel end", body, *_count(body), not complete, [])
@@ -807,7 +814,7 @@ def reconstruct_changes(sessions: Mapping[str, str], start: datetime | None = No
     outside: set[str] = set()
     shell: list[tuple] = []
     for agent in _session_order(sessions):
-        s, r, o, sh = _session_steps(agent, sessions[agent])
+        s, r, o, sh = _session_steps(agent, sessions[agent], (own_from or {}).get(agent, 1))
         steps += s
         outside.update(o)
         shell += [(at, agent, line, command) for at, line, command in sh]
@@ -824,7 +831,7 @@ def reconstruct_changes(sessions: Mapping[str, str], start: datetime | None = No
     shell_lines = []
     for at, agent, line, command in sorted(shell, key=lambda x: (x[0] or _NO_TIME, x[1], x[2])):
         offset = _mmss(max((at - start).total_seconds(), 0)) if at and start else "--:--"
-        shell_lines.append(f"`{offset}` {agent} sessions/{agent}.jsonl:L{line} · {_quote(command, 200)}")
+        shell_lines.append(f"`{offset}` {agent} {session_rel(agent)}:L{line} · {_quote(command, 200)}")
     return Changes(files, sorted(outside), _listed(shell_lines, 3, CHANGES_SHELL - 3), None)
 
 
@@ -834,15 +841,7 @@ def _fence(body: list[str]) -> str:
 
 
 def _clip_body(body: list[str], limit: int) -> list[str]:
-    """A file's diff kept under about cputime         unlimited
-filesize        unlimited
-datasize        unlimited
-stacksize       7MB
-coredumpsize    0kB
-addressspace    unlimited
-memorylocked    unlimited
-maxproc         10666
-descriptors     1048576 bytes: its first and last lines around one marker line."""
+    """A file's diff kept under about `limit` bytes: its first and last lines around one marker line."""
     sizes = [len(line.encode("utf-8", errors="surrogateescape")) + 1 for line in body]
     if sum(sizes) <= limit:
         return body
@@ -956,14 +955,21 @@ def _final_diff(trial_dir: Path, prefixes: Mapping[str, str], warnings: list[str
     return "final.diff" + (f" ({'; '.join(caveats)})" if caveats else ""), text
 
 
-def _trial_start(forum: str | None) -> datetime | None:
-    if not forum:
-        return None
+def _fork_starts(summary: Mapping | None, sessions: Mapping[str, str]) -> dict[str, int]:
+    """For each fork, the first line of its session that is its own (the lines before are its source's copied
+    context, so their edits are not replayed twice)."""
+    if not isinstance(summary, Mapping):
+        return {}
     try:
-        first = json.loads(split_lines(forum)[0])
-    except (ValueError, IndexError):
-        return None
-    return _parse_time(first.get("at")) if isinstance(first, dict) else None
+        parsed = _sessions_parsed(summary, sessions)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return {}
+    return {agent: s.own_from for agent, s in parsed.items() if s.fork_note}
+
+
+def _trial_start(summary: Mapping | None) -> datetime | None:
+    """The trial's start (`summary.json` `started_at`), for the `mm:ss` offsets of changes.md."""
+    return _parse_time(summary.get("started_at")) if isinstance(summary, Mapping) else None
 
 
 def trial_changes_section(changes: Changes) -> list[str]:
@@ -995,219 +1001,26 @@ def render_untraced(attempt: Mapping, why: str) -> str:
     return f"{_heading(attempt)}\n{_status_line(attempt)}\n{why}; infra_reason {attempt['infra_reason'] or 'none'}.\n"
 
 
-def _effect_totals(summary: Mapping) -> Counter:
-    """Counts by effect, summed over every rule and hook of `summary.json` `rules.<key>.by_hook.<hook>`."""
-    totals: Counter = Counter()
-    for stats in summary["rules"].values():
-        for counts in stats["by_hook"].values():
-            totals.update({e: counts[e] for e in EFFECTS})
-    return totals
-
-
-def _unclosed(summary: Mapping) -> list[dict]:
-    return [t for t in summary["plan"]["tasks"] if t["state"] not in ("closed", "cancelled")]
-
-
-def _event_counts(events: Iterable[Mapping]) -> Counter:
-    return Counter(e["kind"] for e in events)
-
-
-def _pending_requests(events: Iterable[Mapping]) -> list[str]:
-    state: dict[str, str] = {}
-    for e in events:
-        if e["kind"] in ("request_opened", "request_closed"):
-            state[e["request"]] = e["state"]
-    return sorted((r for r, s in state.items() if s == "pending"), key=_natural_key)
-
-
-def _signals(summary: Mapping, events: list[Mapping]) -> str:
-    kinds = _event_counts(events)
-    effects = _effect_totals(summary)
-    req = summary["requests"]
-    return " · ".join([
-        f"stalls {kinds['task_stalled']}", f"reopens {kinds['task_reopened']}", f"refusals {effects['refuse']}",
-        f"deferrals {effects['defer']}",
-        f"requests {req['opened']} (approved {req['approved']}, rejected {req['rejected']}, expired {req['expired']},"
-        f" approved then refused {req['approved_then_refused']}, pending {len(_pending_requests(events))})",
-        f"notifications {effects['notify']} (dropped {summary['notifications_dropped']})",
-        f"unclosed tasks {len(_unclosed(summary))}", f"rule errors {summary['rule_errors']}",
-        f"manager wakes {summary['manager_wakes']}", f"peak live members {summary['peak_live_members']}",
-    ])
-
-
-def _value_text(value: object) -> str:
-    return value if isinstance(value, str) else json.dumps(value)
-
-
-def _rule_value(rulebook: Mapping, rule: str) -> str:
-    """The rule's value: forum-wide, or `<type>=<value>` per thread type that sets it."""
-    if rule in rulebook.get("forum", {}):
-        return _value_text(rulebook["forum"][rule])
-    per_type = [f"{name}={_value_text(t[rule])}" for name, t in sorted(rulebook.get("thread_types", {}).items())
-                if rule in t]
-    return ", ".join(per_type) or "-"
-
-
-
-def _rule_table(summary: Mapping) -> list[str]:
-    """One row per rule and hook with a decision other than allow, or an error; a last row sums the other rule
-    and hook pairs (a rule may have one hook above and another in the sum), and is left out when there are none."""
-    shown, other, n_other = [], Counter(), 0
-    for rule in sorted(summary["rules"]):
-        for hook, counts in sorted(summary["rules"][rule]["by_hook"].items()):
-            if any(counts[c] for c in (*EFFECTS, "errors")):
-                shown.append([rule, _rule_value(summary["rulebook"], rule), hook, *(counts[c] for c in _HOOK_COUNTS)])
-            else:
-                other.update({c: counts[c] for c in _HOOK_COUNTS})
-                n_other += 1
-    if n_other:
-        shown.append([f"({n_other} other rule hooks)", "", "", *(other[c] for c in _HOOK_COUNTS)])
-    return _table(["rule", "value", "hook", *_HOOK_COUNTS], shown)
-
-
-def _plan_section(summary: Mapping) -> list[str]:
-    rows = [[t["id"], t["title"], clip(t.get("goal") or "", CLIP_SHORT) or "-", t["owner"] or "-",
-             _names(t["depends_on"]), t["thread"] or "-", t["state"], t.get("reopened", 0)]
-            for t in summary["plan"]["tasks"]]
-    team = ", ".join(f"{m['name']} ({m['role_card'] or '-'})" for m in summary["members"]) or "none"
-    header = ["task", "title", "goal", "owner", "depends on", "thread", "final state", "reopened"]
-    return [*_table(header, rows), "", f"team: {team}"]
-
-
 @dataclass
 class _Entry:
-    line: int  # 1-based line of forum.jsonl
+    line: int  # 1-based line of sessions/lead.jsonl
     kind: str
-    keep: bool  # a refusal or a rule error: never dropped (EP-23)
+    keep: bool  # a spawn, a follow-up, a user prompt or the lead's last text: never dropped (EP-23)
     text: list[str]  # the rendered lines
-
-
-def _decision_head(e: Mapping) -> str:
-    """Rule, value, hook, task, thread and member of a rule-decision event (TR-4a)."""
-    return (f"{e['rule']}={_value_text(e['value'])} @ {e['hook']} · task {e['task'] or '-'}"
-            f" · thread {e['thread'] or '-'} · member {e['member'] or '-'}")
-
-
-def _decision_text(e: Mapping, session_lines: Mapping[str, list[str]]) -> str:
-    parts = [f"**{e['effect'].upper()}** {_decision_head(e)}", _quote(e["reason"])]
-    if e["also_refused"]:
-        parts.append(f"also refused: {', '.join(e['also_refused'])}")
-    if e["also_deferred"]:
-        parts.append(f"also deferred: {', '.join(e['also_deferred'])}")
-    if e["request"]:
-        parts.append(f"request {e['request']}")
-    lines = session_lines.get(e["member"] or "", [])
-    call_id = e.get("tool_call_id")
-    quoted = json.dumps(call_id) if call_id else None  # the whole id as a JSON string, never a substring
-    hit = next((i for i, line in enumerate(lines, 1) if quoted and quoted in line), None)
-    if hit:
-        parts.append(f"sessions/{e['member']}.jsonl:L{hit}")
-    return " · ".join(parts)
-
-
-def _describe(e: Mapping, requests: dict[str, Mapping], session_lines: Mapping[str, list[str]]) -> list[str] | None:
-    """The `<what>` of a timeline entry (04 section 6.2), as lines; None for an event that has no entry."""
-    kind = e["kind"]
-    if kind == "trial_started":
-        return None
-    if kind == "plan_submitted":
-        plan = e["plan"]
-        return [f"PLAN submitted: {len(plan['tasks'])} tasks, {len(plan['team'])} members,"
-                f" {len(plan.get('threads') or [])} threads"]
-    if kind == "plan_amended":
-        change = e["change"]
-        return [f"PLAN amended: {change['kind']} {change.get('task') or change.get('member') or '-'}"]
-    if kind == "task_assigned":
-        return [f"TASK {e['task']} assigned ({e['assignee']})"]
-    if kind == "task_started":
-        return [f"TASK {e['task']} started ({e['member']})"]
-    if kind == "task_closed":
-        return [f"TASK {e['task']} closed ({e['by']}) · summary: {_quote(e['summary'], CLIP_LONG)}"
-                f" · evidence: {_quote(e['evidence'], CLIP_LONG)}"]
-    if kind == "task_stalled":
-        return [f"TASK {e['task']} stalled ({e['member']}) · last text: {_quote(e['last_text'], CLIP_LONG)}"]
-    if kind in ("task_reopened", "task_cancelled"):
-        transition = kind.removeprefix("task_")
-        return [f"TASK {e['task']} {transition} ({e['by']}) · reason: {_quote(e['reason'], CLIP_LONG)}"]
-    if kind == "thread_opened":
-        t = e["thread"]
-        return [f"THREAD {t['id']} ({t['type']}) opened · {_quote(t['title'], CLIP_SHORT)}"]
-    if kind == "thread_closed":
-        t = e["thread"]
-        return [f"THREAD {t['id']} ({t['type']}) closed · summary: {_quote(t.get('closing_summary'), CLIP_LONG)}"]
-    if kind == "thread_joined":
-        if e["cause"] not in ("self", "post"):
-            return None
-        return [f"THREAD {e['thread']} ({e.get('thread_type') or '-'}) joined by {e['member']} · cause {e['cause']}"]
-    if kind == "member_spawned":
-        return [f"SPAWN {e['member']} ({e['role_card'] or '-'})"]
-    if kind == "post":
-        p = e["post"]
-        mentions = f" · mentions {', '.join(p['mentions'])}" if p["mentions"] else ""
-        return [f"POST {p['thread']} ({p['kind']}){mentions}",
-                *(f"  > {line}" for line in re.split(r"\r\n|\r|\n", clip(p["text"], CLIP_POST)))]
-    if kind == "decision":
-        return [_decision_text(e, session_lines)]
-    if kind == "notification":
-        status = "dropped" if e["dropped"] else "queued" if e["queued"] else "delivered"
-        text = "" if e["text"] == e["reason"] else f" · text: {_quote(e['text'], CLIP_SHORT)}"
-        return [f"NOTIFY {_decision_head(e)} · to {_names(e['recipients'])} · {status}"
-                f" · reason: {_quote(e['reason'], CLIP_SHORT)}{text}"]
-    if kind == "routing":
-        return [f"ROUTE {_decision_head(e)} · deliver {_names(e['deliver'])} · queue {_names(e['queue'])}"
-                f" · reason: {_quote(e['reason'], CLIP_SHORT)}"]
-    if kind == "request_opened":
-        requests[e["request"]] = e
-        return [f"REQUEST {e['request']} opened @ {e.get('hook')} · rule {e.get('rule')}"
-                f" · requester {e.get('requester')} · approver {e.get('approver')}"]
-    if kind == "request_closed":
-        opened = requests.get(e["request"], {})
-        return [f"REQUEST {e['request']} {e['state']} @ {opened.get('hook', '-')} · approver"
-                f" {opened.get('approver', '-')} · note: {_quote(e['note'], CLIP_LONG)}"]
-    if kind == "rule_error":
-        return [f"**RULE ERROR** {e['rule']} @ {e['hook']} · {e['code']} · member {e.get('member') or '-'}"
-                f" · {_quote(e['message'])}"]
-    if kind == "quiescent":
-        return [f"QUIESCENT · waiting {_names(e['waiting'])}"]
-    if kind == "limit_stop":
-        return [f"**LIMIT** {e['limit']} · {_quote(e['reason'], CLIP_SHORT)}"]
-    if kind == "note":
-        return [f"NOTE {e['agent']} · {_quote(e['text'], CLIP_SHORT)}"]
-    return [f"EVENT {kind}"]
-
-
-def _time(at: str) -> datetime:
-    return datetime.fromisoformat(at)
-
-
-def _timeline(events: list[tuple[int, Mapping]], sessions: Mapping[str, str]) -> list[_Entry]:
-    start = _time(events[0][1]["at"])
-    session_lines = {agent: split_lines(text) for agent, text in sessions.items()}
-    requests: dict[str, Mapping] = {}
-    entries = []
-    for line, e in events:
-        what = _describe(e, requests, session_lines)
-        if what is None:
-            continue
-        actor = (e.get("actor") or {}).get("name", "kernel")
-        offset = _mmss(max((_time(e["at"]) - start).total_seconds(), 0))
-        keep = e["kind"] == "rule_error" or (e["kind"] == "decision" and e["effect"] == "refuse")
-        entries.append(_Entry(line, e["kind"], keep, [f"`L{line}` {offset} {actor} {what[0]}", *what[1:]]))
-    return entries
 
 
 def _omitted(stretch: list[_Entry]) -> _Entry:
     kinds = Counter(e.kind for e in stretch)
-    marker = (f"[{len(stretch)} entries omitted, forum.jsonl L{stretch[0].line}-L{stretch[-1].line}:"
-              f" {kinds['decision']} decisions, {kinds['rule_error']} rule errors, {kinds['post']} posts]")
+    marker = (f"[{len(stretch)} entries omitted, sessions/lead.jsonl L{stretch[0].line}-L{stretch[-1].line}:"
+              f" {kinds['bash']} commands, {kinds['tools']} tool runs, {kinds['text'] + kinds['thinking']} texts]")
     return _Entry(stretch[0].line, "omitted", False, [marker])
 
 
-def _middle_drop(entries: list[_Entry]) -> list[_Entry]:
-    """EP-23 (D12): drop every entry between the first and last 100 except refusals and rule errors; one marker
-    line takes the place of each dropped stretch."""
-    middle = entries[TIMELINE_HEAD:len(entries) - TIMELINE_TAIL]
-    kept, stretch = entries[:TIMELINE_HEAD], []
+def _middle_drop(entries: list[_Entry], head: int = TIMELINE_HEAD, tail: int = TIMELINE_TAIL) -> list[_Entry]:
+    """EP-23 (D12): drop every entry between the first `head` and the last `tail` (100 each) except spawns,
+    follow-ups, user prompts and the lead's last text; one marker line takes the place of each dropped stretch."""
+    middle = entries[head:len(entries) - tail]
+    kept, stretch = entries[:head], []
     for entry in middle:
         if entry.keep:
             if stretch:
@@ -1218,62 +1031,417 @@ def _middle_drop(entries: list[_Entry]) -> list[_Entry]:
             stretch.append(entry)
     if stretch:
         kept.append(_omitted(stretch))
-    return kept + entries[max(TIMELINE_HEAD, len(entries) - TIMELINE_TAIL):]
+    return kept + entries[max(head, len(entries) - tail):]
+
+
+LEAD = "lead"
+SUBAGENT = re.compile(r"sub-([0-9]+)")
+TEAM_TOOLS = ("spawn_subagent", "message_subagent")
+CLIP_TEXT = 300  # the lead's reasoning and messages in the timeline
+CLIP_TASK = 400  # a spawn task or follow-up message
+CLIP_RESULT = 300  # the first lines of a subagent's report, as the lead received it
+CLIP_COMMAND = 200  # a bash command
+CLIP_TABLE_TASK = 160  # the first task in the delegation table
+RESULT_LINES = 3
+SUB_COMMANDS = 20  # commands listed per subagent (first 5, last 15 when there are more)
+SUB_COMMANDS_SMALL = 6  # the same once the trial.md budget squeezes the subagent sections
+_SUB_HEADER = re.compile(r"^subagent (sub-[0-9]+) \(([^)]*)\) (finished|failed|was stopped)")
+_REFUSED = re.compile(r"^Refused \(([a-z_]+)\)")
+_EXIT = re.compile(r"Command exited with code (-?[0-9]+)\s*$")
+
+
+@dataclass
+class _Call:
+    """One tool call of a session and its result."""
+
+    line: int  # 1-based line of the assistant message that makes the call
+    at: datetime | None
+    name: str
+    args: Mapping
+    result: str | None = None  # None: no result was recorded (the trial stopped first)
+    error: bool = False
+
+
+@dataclass
+class _Item:
+    """One step of a session, in order: a user prompt, an assistant text or thinking, or a tool call."""
+
+    line: int
+    at: datetime | None
+    kind: str  # "user" | "text" | "thinking" | "call"
+    text: str = ""
+    call: _Call | None = None
+
+
+@dataclass
+class _Session:
+    items: list[_Item]
+    lines: int
+    own_from: int  # the first line that is the agent's own (a fork's copied context comes before it)
+    fork_note: str = ""
+
+
+def _message_text(content: object, kind: str = "text") -> str:
+    if isinstance(content, str):
+        return content if kind == "text" else ""
+    key = "thinking" if kind == "thinking" else "text"
+    return "\n".join(c[key] for c in content or [] if isinstance(c, dict) and c.get("type") == kind
+                     and isinstance(c.get(key), str))
+
+
+def _entry_ids(text: str) -> set[str]:
+    ids = set()
+    for raw in split_lines(text):
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and isinstance(obj.get("id"), str) and obj.get("type") != "session":
+            ids.add(obj["id"])
+    return ids
+
+
+def _parse_session(text: str, copied: set[str] | None = None) -> _Session:
+    """The steps of one session file. With `copied` (the entry ids of the session a fork was made from), the
+    leading entries whose ids are in it are the fork's copied context: they are skipped and `own_from` says where
+    the fork's own lines start."""
+    raw_lines = split_lines(text)
+    items: list[_Item] = []
+    calls: dict[str, _Call] = {}
+    own_from, in_prefix = 1, copied is not None
+    for n, raw in enumerate(raw_lines, 1):
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        if in_prefix:
+            if obj.get("type") == "session" or obj.get("id") in copied:
+                own_from = n + 1
+                continue
+            in_prefix = False
+        msg = obj.get("message") if isinstance(obj.get("message"), dict) else None
+        if msg is None:
+            continue
+        at = _parse_time(obj.get("timestamp"))
+        role, content = msg.get("role"), msg.get("content")
+        if role == "user":
+            items.append(_Item(n, at, "user", _message_text(content)))
+        elif role == "assistant":
+            thinking, said = _message_text(content, "thinking"), _message_text(content)
+            if thinking.strip():
+                items.append(_Item(n, at, "thinking", thinking))
+            if said.strip():
+                items.append(_Item(n, at, "text", said))
+            for part in content if isinstance(content, list) else []:
+                if isinstance(part, dict) and part.get("type") == "toolCall":
+                    args = part.get("arguments") if isinstance(part.get("arguments"), dict) else {}
+                    call = _Call(n, at, str(part.get("name")), args)
+                    if isinstance(part.get("id"), str):
+                        calls[part["id"]] = call
+                    items.append(_Item(n, at, "call", call=call))
+        elif role == "toolResult" and msg.get("toolCallId") in calls:
+            call = calls[msg["toolCallId"]]
+            call.result, call.error = _result_text(msg), bool(msg.get("isError"))
+    return _Session(items, len(raw_lines), own_from)
+
+
+def _sessions_parsed(summary: Mapping, sessions: Mapping[str, str]) -> dict[str, _Session]:
+    """Every copied session, parsed; a fork's copied context (from `summary.json` `lead.subagents[].fork_of`) is
+    marked, so its commands and edits are counted once, for the agent that made them."""
+    forks = {s.get("name"): s.get("fork_of") for s in _lead(summary).get("subagents", []) if isinstance(s, Mapping)}
+    parsed: dict[str, _Session] = {}
+    for agent in _session_order(sessions):
+        source = forks.get(agent)
+        if isinstance(source, str) and source in sessions:
+            parsed[agent] = _parse_session(sessions[agent], _entry_ids(sessions[source]))
+            if parsed[agent].own_from > 2:
+                parsed[agent].fork_note = (f"fork of {source}: L1-L{parsed[agent].own_from - 1} are its copied "
+                                           f"context")
+        else:
+            parsed[agent] = _parse_session(sessions[agent])
+    return parsed
+
+
+def _lead(summary: Mapping) -> Mapping:
+    lead = summary.get("lead")
+    return lead if isinstance(lead, Mapping) else {}
+
+
+def _subagents(summary: Mapping) -> list[Mapping]:
+    subs = _lead(summary).get("subagents")
+    return [s for s in subs if isinstance(s, Mapping)] if isinstance(subs, list) else []
+
+
+def _bash_status(call: _Call) -> str:
+    if call.result is None:
+        return "no result"
+    if not call.error:
+        return "exit 0"
+    tail = call.result.rstrip()
+    m = _EXIT.search(tail)
+    if m:
+        return f"exit {m.group(1)}"
+    if "Command timed out after" in tail[-200:]:
+        return "timed out"
+    if tail.endswith("Command aborted"):
+        return "aborted"
+    return "error"
+
+
+def _command_line(call: _Call) -> str:
+    command = str(call.args.get("command", ""))
+    test = " · [test]" if behaviour.TEST_COMMAND.search(command) else ""
+    return f"`$ {_cell(clip(command, CLIP_COMMAND))}` · {_bash_status(call)}{test}"
+
+
+def _report_head(result: str) -> str:
+    """The first lines of a subagent's report as the lead received it, without the `subagent ... finished:` line."""
+    lines = [line for line in re.split(r"\r\n|\r|\n", result) if line.strip()]
+    if lines and _SUB_HEADER.match(lines[0]):
+        lines = lines[1:]
+    head = " / ".join(lines[:RESULT_LINES]) + (f" / ... ({len(lines) - RESULT_LINES} more lines)"
+                                              if len(lines) > RESULT_LINES else "")
+    return _quote(head or "(no text)", CLIP_RESULT)
+
+
+def _team_outcome(call: _Call) -> tuple[str | None, str]:
+    """(subagent name or None, outcome word) of a spawn or follow-up call: `done`, `failed`, `stopped`, `refused
+    (<cap>)`, `error` (refused before any subagent ran: an unknown role or name, an empty task) or `no result`."""
+    if call.result is None:
+        return None, "no result"
+    first = call.result.lstrip().split("\n", 1)[0]
+    m = _SUB_HEADER.match(first)
+    if m:
+        return m.group(1), {"finished": "done", "failed": "failed", "was stopped": "stopped"}[m.group(3)]
+    r = _REFUSED.match(first)
+    if r:
+        return None, f"refused ({r.group(1)})"
+    return None, "error" if call.error else "done"
+
+
+def _offset(at: datetime | None, start: datetime | None) -> str:
+    return _mmss(max((at - start).total_seconds(), 0)) if at and start else "--:--"
+
+
+def _other_tools(calls: list[_Call]) -> str:
+    counts = Counter(c.name for c in calls)
+    edited = list(dict.fromkeys(str(c.args.get("path")) for c in calls
+                                if c.name in ("edit", "write") and isinstance(c.args.get("path"), str)))
+    failed = sum(1 for c in calls if c.error)
+    text = "tools: " + ", ".join(f"{name} {n}" for name, n in sorted(counts.items()))
+    if edited:
+        text += f" · edited: {clip(', '.join(edited), CLIP_SHORT)}"
+    if failed:
+        text += f" · {failed} failed"
+    return text
+
+
+def _lead_timeline(session: _Session, start: datetime | None) -> list[_Entry]:
+    """The lead's steps: its reasoning and messages (clipped), each spawn and follow-up with its task and the first
+    lines of the report, each bash command with its exit and a test marker; runs of other tool calls (read, edit,
+    grep, ...) are one line each. Spawns, follow-ups and the lead's last text are never dropped."""
+    entries: list[_Entry] = []
+    pending: list[_Call] = []
+    last_text = max((i for i, it in enumerate(session.items) if it.kind == "text"), default=-1)
+
+    def flush() -> None:
+        if pending:
+            first, last = pending[0].line, pending[-1].line
+            where = f"L{first}" if first == last else f"L{first}-L{last}"
+            entries.append(_Entry(first, "tools", False,
+                                  [f"`{where}` {_offset(pending[0].at, start)} {_other_tools(pending)}"]))
+            pending.clear()
+
+    for i, it in enumerate(session.items):
+        if it.kind == "call" and it.call is not None and it.call.name not in (*TEAM_TOOLS, "bash"):
+            pending.append(it.call)
+            continue
+        flush()
+        head = f"`L{it.line}` {_offset(it.at, start)}"
+        if it.kind == "user":
+            entries.append(_Entry(it.line, "user", True, [f"{head} USER {_quote(it.text, CLIP_TEXT)}"]))
+        elif it.kind in ("text", "thinking"):
+            label = "SAYS" if it.kind == "text" else "THINKS"
+            final = i == last_text
+            entries.append(_Entry(it.line, it.kind, final,
+                                  [f"{head} {'**FINAL** ' if final else ''}{label} "
+                                   f"{_quote(it.text, CLIP_POST if final else CLIP_TEXT)}"]))
+        elif it.call.name == "bash":
+            entries.append(_Entry(it.line, "bash", False, [f"{head} {_command_line(it.call)}"]))
+        else:
+            call = it.call
+            name, outcome = _team_outcome(call)
+            if call.name == "spawn_subagent":
+                how = [str(call.args.get("role") or "general")]
+                if call.args.get("fork"):
+                    how.append(f"fork of {call.args['fork']}")
+                what = f"**SPAWN** {name or '-'} ({', '.join(how)}) · task: {_quote(str(call.args.get('task', '')), CLIP_TASK)}"
+            else:
+                what = (f"**FOLLOW-UP** {call.args.get('name', '-')} · message: "
+                        f"{_quote(str(call.args.get('message', '')), CLIP_TASK)}")
+            body = _report_head(call.result) if call.result is not None else "-"
+            entries.append(_Entry(it.line, "team", True, [f"{head} {what}", f"  -> {outcome}: {body}"]))
+    flush()
+    return entries
+
+
+def _own_items(session: _Session) -> list[_Item]:
+    return [it for it in session.items if it.line >= session.own_from]
+
+
+def _edited(items: Iterable[_Item]) -> list[str]:
+    """The paths of the successful write and edit calls, in first-edit order, with their call counts."""
+    counts: Counter = Counter()
+    order: list[str] = []
+    for it in items:
+        c = it.call
+        if it.kind == "call" and c is not None and c.name in ("edit", "write") and not c.error \
+                and isinstance(c.args.get("path"), str):
+            if c.args["path"] not in counts:
+                order.append(c.args["path"])
+            counts[c.args["path"]] += 1
+    return [f"{p} ({counts[p]})" if counts[p] > 1 else p for p in order]
+
+
+def _bash_calls(items: Iterable[_Item]) -> list[_Call]:
+    return [it.call for it in items if it.kind == "call" and it.call is not None and it.call.name == "bash"]
+
+
+def _tests(calls: Iterable[_Call]) -> int:
+    return sum(1 for c in calls if behaviour.TEST_COMMAND.search(str(c.args.get("command", ""))))
+
+
+def _delegation(summary: Mapping, parsed: Mapping[str, _Session]) -> list[str]:
+    rows = []
+    for s in _subagents(summary):
+        name = str(s.get("name"))
+        session = parsed.get(name)
+        own = _own_items(session) if session else []
+        bash = _bash_calls(own)
+        first = next((it.text for it in own if it.kind == "user"), None)
+        rows.append([name, s.get("role") or "general", s.get("fork_of") or "-", s.get("tasks", "-"),
+                     s.get("status", "-"), _half_up(s.get("cost_usd") or 0, 4), len(bash), _tests(bash),
+                     len(_edited(own)), clip(first, CLIP_TABLE_TASK) if first is not None else "-"])
+    if not rows:
+        return ["No subagent was started: the lead worked alone."]
+    return _table(["subagent", "role", "fork_of", "tasks", "status", "cost_usd", "bash", "tests", "files edited",
+                   "first task"], rows)
+
+
+def _subagent_section(name: str, record: Mapping | None, session: _Session, small: bool) -> list[str]:
+    own = _own_items(session)
+    bash = _bash_calls(own)
+    rec = record or {}
+    how = f"fork of {rec['fork_of']}" if rec.get("fork_of") else "fresh"
+    out = [f"### {name} · {rec.get('role') or 'general'} · {how} · tasks {rec.get('tasks', '-')} · "
+           f"{rec.get('status', '-')} · ${_half_up(rec.get('cost_usd') or 0, 4)} · {session_rel(name)} "
+           f"({session.lines} lines)"]
+    if session.fork_note:
+        out.append(f"({session.fork_note})")
+    prompts = [i for i, it in enumerate(own) if it.kind == "user"]
+    for k, i in enumerate(prompts):
+        end = prompts[k + 1] if k + 1 < len(prompts) else len(own)
+        report = next((it for it in reversed(own[i:end]) if it.kind == "text"), None)
+        out.append(f"- {'task' if k == 0 else 'follow-up'} `L{own[i].line}`: {_quote(own[i].text, CLIP_TASK)}")
+        out.append(f"  report `L{report.line}`: {_quote(report.text, CLIP_LONG)}" if report else "  report: none")
+    keep = SUB_COMMANDS_SMALL if small else SUB_COMMANDS
+    lines = [f"  - `L{c.line}` {_command_line(c)}" for c in bash]
+    out.append(f"- commands: {len(bash)} (test runs {_tests(bash)})")
+    out += _listed(lines, keep // 4, keep - keep // 4)
+    edited = _edited(own)
+    out.append(f"- files edited (write/edit calls): {clip(', '.join(edited), CLIP_LONG) if edited else 'none'}")
+    return out
+
+
+def _lead_signals(attempt: Mapping, summary: Mapping, parsed: Mapping[str, _Session]) -> str:
+    lead = _lead(summary)
+    subs = _subagents(summary)
+    status = Counter(str(s.get("status")) for s in subs)
+    team_calls = [it.call for it in parsed[LEAD].items if it.kind == "call" and it.call is not None
+                  and it.call.name in TEAM_TOOLS] if LEAD in parsed else []
+    refused = sum(1 for c in team_calls if _team_outcome(c)[1].startswith(("refused", "error")))
+    lead_bash = _bash_calls(parsed[LEAD].items) if LEAD in parsed else []
+    sub_bash = [c for a, s in parsed.items() if SUBAGENT.fullmatch(a) for c in _bash_calls(_own_items(s))]
+    sub_cost = sum(_exact(s.get("cost_usd")) for s in subs)
+    errors = len(summary.get("errors") or []) + sum(len(a.get("errors") or []) for a in summary.get("agents") or []
+                                                    if isinstance(a, Mapping))
+    return " · ".join([
+        f"result {result_label(attempt)}", f"valid {str(summary.get('valid')).lower()} ({summary.get('validity')})",
+        f"end {end_label(attempt)}", f"cost ${_half_up(attempt['cost_usd'], 2)} (subagents ${_half_up(sub_cost, 2)})",
+        f"spawns {lead.get('spawns', len(subs))} (fresh {sum(1 for s in subs if not s.get('fork_of'))},"
+        f" forks {sum(1 for s in subs if s.get('fork_of'))})",
+        f"follow-ups {lead.get('messages', 0)}", f"refused team calls {refused}",
+        f"subagents done {status['done']}, failed {status['failed']}, stopped {status['stopped']}",
+        f"caps {lead.get('max_subagents', '-')} total, {lead.get('max_live', '-')} live",
+        f"bash lead {len(lead_bash)}, subagents {len(sub_bash)}",
+        f"test runs lead {_tests(lead_bash)}, subagents {_tests(sub_bash)}",
+        f"llm calls {summary.get('llm_calls', '-')}", f"kernel errors {errors}",
+    ])
 
 
 def _session_order(agents: Iterable[str]) -> list[str]:
-    return sorted(agents, key=lambda a: (a != "manager", a))
+    """The lead first, then the subagents in spawn order (sub-2 before sub-10), then any other agent."""
+    def key(a: str) -> tuple:
+        m = SUBAGENT.fullmatch(a)
+        return (0, 0, "") if a == LEAD else (1, int(m.group(1)), "") if m else (2, 0, a)
+    return sorted(agents, key=key)
 
 
-def render_trial(attempt: Mapping, forum_jsonl: str, summary: Mapping, sessions: Mapping[str, str],
+def render_trial(attempt: Mapping, forum_jsonl: str | None, summary: Mapping, sessions: Mapping[str, str],
                  changes: Changes | None = None) -> str:
-    """`trial.md` (04 section 6) from the content of `attempt.json`, the copied `forum.jsonl` and `summary.json`, and
-    the copied session files by agent name; with `changes` (written to changes.md beside it), a short `## Final
-    change` section before `## Files`. Trace schema 2 only (EP-17). Same inputs, same bytes (EP-18)."""
-    raw_lines = split_lines(forum_jsonl)
-    first = json.loads(raw_lines[0]) if raw_lines else None
-    if not isinstance(first, dict) or first.get("kind") != "trial_started":
-        raise ValueError("forum.jsonl does not start with trial_started")
-    if "schema" not in first or "schema_version" not in summary:
-        raise ValueError("the trace names no schema")
-    if first["schema"] != 2 or summary["schema_version"] != 2:
-        raise TraceSchemaError("render_trial accepts trace schema 2 only (EP-17, TR-1)")
-    events = sorted(((i, json.loads(line)) for i, line in enumerate(raw_lines, 1) if line.strip()),
-                    key=lambda item: item[1]["seq"])
-    plain = [e for _, e in events]
-    status = (f"{_status_line(attempt)} · rules {summary['rule_mode']} · {summary['version']['name']}")
-    files = " · ".join([f"forum.jsonl ({len(raw_lines)} lines)", "summary.json",
-                        *(f"sessions/{a}.jsonl ({len(split_lines(sessions[a]))} lines)"
-                          for a in _session_order(sessions)),
+    """`trial.md` of a lead-mode trial from the content of `attempt.json`, the copied `summary.json` and the copied
+    session files by agent name; with `changes` (written to changes.md beside it), a short `## Final change`
+    section before `## Files`. `forum_jsonl` is not read (lead mode writes no rule trace; the parameter keeps the
+    rules Evolver's signature). Sections: Signals, Delegation, Lead timeline, Subagents, End, Final change, Files.
+    A summary of another mode raises `TraceSchemaError`. Same inputs, same bytes (EP-18)."""
+    if summary.get("mode") != "lead" or not isinstance(summary.get("lead"), Mapping):
+        raise TraceSchemaError("render_trial renders lead-mode traces only (summary.json mode lead with a lead member)")
+    parsed = _sessions_parsed(summary, sessions)
+    start = _parse_time(summary.get("started_at"))
+    if start is None:
+        start = min((it.at for s in parsed.values() for it in s.items if it.at), default=None)
+    status = f"{_status_line(attempt)} · mode lead · rulebook {(summary.get('rulebook') or {}).get('name', '-')}"
+    files = " · ".join(["summary.json", *(f"{session_rel(a)} ({parsed[a].lines} lines)" for a in parsed),
                         *(["changes.md"] if changes is not None else [])])
     folder = f"evidence/candidates/{attempt['candidate']}/tasks/{attempt['task']}/attempt-{attempt['attempt']}"
-    open_tasks = ", ".join(f"{t['id']} ({t['state']})" for t in _unclosed(summary)) or "none"
-    end_json = json.dumps({k: attempt[k] for k in ("end_reason", "validity", "rule_errors", "cost_usd",
-                                                     "duration_sec", "pass")}, separators=(",", ":"))
+    records = {str(s.get("name")): s for s in _subagents(summary)}
+    not_done = [f"{n} ({s.get('status')})" for n, s in records.items() if s.get("status") != "done"]
+    errors = [str(e) for e in summary.get("errors") or []]
+    end_json = json.dumps({k: attempt[k] for k in ("end_reason", "validity", "cost_usd", "duration_sec", "pass")},
+                          separators=(",", ":"))
+    timeline = _lead_timeline(parsed[LEAD], start) if LEAD in parsed else []
+    subs = [a for a in parsed if a != LEAD]
 
-    def assemble(entries: list[_Entry], reduced: str) -> str:
+    def assemble(entries: list[_Entry], small: bool, reduced: str) -> str:
+        sub_lines = [line for a in subs for line in (*_subagent_section(a, records.get(a), parsed[a], small), "")]
         return "\n".join([
             _heading(attempt), status + (f" · reduced: {reduced}" if reduced else ""), "",
-            "## Signals", _signals(summary, plain), "",
-            "## Rule decisions", *_rule_table(summary), "",
-            "## Plan", *_plan_section(summary), "",
-            "## Timeline", *(line for entry in entries for line in entry.text), "",
+            "## Signals", _lead_signals(attempt, summary, parsed), "",
+            "## Delegation", *_delegation(summary, parsed), "",
+            "## Lead timeline",
+            *([line for entry in entries for line in entry.text] or ["No lead session was copied."]), "",
+            "## Subagents", *(sub_lines or ["None.", ""]),
             "## End",
-            f"end reason {end_label(attempt)} · open tasks: {open_tasks}"
-            f" · pending requests: {', '.join(_pending_requests(plain)) or 'none'}",
+            f"end reason {end_label(attempt)} · subagents not done: {', '.join(not_done) or 'none'}"
+            f" · kernel errors: {_quote(clip('; '.join(errors), CLIP_LONG)) if errors else 'none'}",
             f"**END** {end_json}", "",
             *([*trial_changes_section(changes), ""] if changes is not None else []),
             "## Files", files,
-            f"Full session: python3 render_session.py {folder}/sessions/<agent>.jsonl", ""])
+            f"Full session: python3 render_session.py {folder}/sessions/<agent>/<agent>.jsonl", ""])
 
-    entries = _timeline(events, sessions)
-    text = assemble(entries, "")
+    text = assemble(timeline, False, "")
     if len(text.encode("utf-8")) <= TRIAL_MD_BUDGET:
         return text
-    text = assemble(_middle_drop(entries), "middle")
+    for keep in (TIMELINE_HEAD, TIMELINE_HEAD // 2, TIMELINE_HEAD // 4):  # the first and last 100, then 50, then 25
+        text = assemble(_middle_drop(timeline, keep, keep), False, "middle")
+        if len(text.encode("utf-8")) <= TRIAL_MD_BUDGET:
+            return text
+    text = assemble(_middle_drop(timeline, TIMELINE_HEAD // 4, TIMELINE_HEAD // 4), True, "middle,commands")
     if len(text.encode("utf-8")) <= TRIAL_MD_BUDGET:
         return text
-    return text.replace(" · reduced: middle\n", " · reduced: middle,over\n", 1)
+    return text.replace(" · reduced: middle,commands\n", " · reduced: middle,commands,over\n", 1)
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -1289,16 +1457,24 @@ class Attempt:
 
     @property
     def traced(self) -> bool:
-        """04 section 7.3: the folder holds `summary.json` and `forum.jsonl`."""
-        return (self.folder / "summary.json").is_file() and (self.folder / "forum.jsonl").is_file()
+        """04 section 7.3, lead mode: the folder holds `summary.json` and `sessions/` (no `forum.jsonl` needed)."""
+        return (self.folder / "summary.json").is_file() and (self.folder / "sessions").is_dir()
 
     def summary(self) -> dict:
         return load_summary((self.folder / "summary.json").read_text(encoding="utf-8"))
 
+    def profile(self) -> dict:
+        """The trial's behaviour at a glance (`behaviour.profile`: spawns, roles, forks, follow-ups, bash and test
+        commands by agent), read from the copied `summary.json` and `sessions/<agent>/<agent>.jsonl`."""
+        return _profile(self.folder)
+
     def events(self) -> list[dict]:
-        """The events of `forum.jsonl`; a line that does not parse as an event (a truncated trace) is skipped."""
+        """The events of a `forum.jsonl`, when an old attempt has one; [] for a lead trace (it has none)."""
         events = []
-        for line in split_lines((self.folder / "forum.jsonl").read_bytes().decode("utf-8", errors="replace")):
+        path = self.folder / "forum.jsonl"
+        if not path.is_file():
+            return events
+        for line in split_lines(path.read_bytes().decode("utf-8", errors="replace")):
             try:
                 event = json.loads(line)
             except ValueError:
@@ -1449,13 +1625,47 @@ def _passes(attempts: Iterable[Attempt]) -> list[tuple[str, list[Attempt]]]:
 
 
 def _decisions(summaries: Iterable[Mapping]) -> Counter:
-    """(rule, hook, effect) -> sum of `by_hook` counts over the summaries; refuse, defer, notify and route only."""
+    """(rule, hook, effect) -> sum of `by_hook` counts over the summaries; refuse, defer, notify and route only. A
+    lead summary has no `rules`, so it adds nothing (kept for callers that still sum rule decisions)."""
     total: Counter = Counter()
     for summary in summaries:
-        for rule, stats in summary["rules"].items():
+        for rule, stats in (summary.get("rules") or {}).items():
             for hook, counts in stats["by_hook"].items():
                 total.update({(rule, hook, e): counts[e] for e in EFFECTS if counts[e]})
     return total
+
+
+def _profile(folder: Path) -> dict:
+    """`behaviour.profile` of an attempt (or trial) folder, plus the failed or stopped subagents of its summary."""
+    prof = behaviour.profile(folder)
+    prof["unfinished"] = sum(1 for s in behaviour.subagents(folder) if s.get("status") in ("failed", "stopped"))
+    return prof
+
+
+# The behaviour metrics of the tables, in order: (name, how to read it from a profile). Role rows follow.
+BEHAVIOUR_METRICS: tuple[tuple[str, object], ...] = (
+    ("spawns", lambda p: p["spawns"]),
+    ("fresh spawns", lambda p: p["spawns"] - p["forks"]),
+    ("forks", lambda p: p["forks"]),
+    ("follow-ups", lambda p: p["messages"]),
+    ("lead bash", lambda p: p["commands"].get("lead", {}).get("bash", 0)),
+    ("subagent bash", lambda p: sum(c["bash"] for a, c in p["commands"].items() if a != "lead")),
+    ("lead test runs", lambda p: p["commands"].get("lead", {}).get("tests", 0)),
+    ("subagent test runs", lambda p: sum(c["tests"] for a, c in p["commands"].items() if a != "lead")),
+    ("failed or stopped subagents", lambda p: p["unfinished"]),
+)
+
+
+def behaviour_counts(prof: Mapping) -> dict[str, int]:
+    """One profile as `{metric: count}`: the fixed metrics, then `spawns role=<role>` per role spawned."""
+    counts = {name: int(read(prof)) for name, read in BEHAVIOUR_METRICS}
+    counts.update({f"spawns role={role}": n for role, n in sorted(prof["by_role"].items())})
+    return counts
+
+
+def _metric_order(keys: Iterable[str]) -> list[str]:
+    fixed = [name for name, _ in BEHAVIOUR_METRICS]
+    return fixed + sorted(k for k in set(keys) if k not in fixed)
 
 
 def _pattern_char(a: Mapping | None) -> str:
@@ -1467,8 +1677,9 @@ def _pattern_char(a: Mapping | None) -> str:
 def write_task_classes(run_dir: Path, classes: Mapping[str, str], health: Mapping) -> Path:
     """`<run>/task_classes.json` (02 section 5.10) from `c000`'s noise attempts, written once when the noise run
     completes. `classes` maps every EVOLVE task to its class from the noise run (CLS-4, from `select.classes`);
-    `health` is the `{ checks[], passed }` block of 05 XP-13. A second call with the same inputs leaves the file as
-    it is; with different inputs it raises: the record is never updated."""
+    `health` is the `{ checks[], passed }` block of 05 XP-13. `behaviour` sums the behaviour counts of the traced
+    noise attempts (`behaviour_counts`; lead mode has no rule decisions). A second call with the same inputs leaves
+    the file as it is; with different inputs it raises: the record is never updated."""
     meta = _read_json(run_dir / "candidates" / "c000" / "meta.json")
     state = _read_json(run_dir / "state.json")
     tasks = state["dataset"]["tasks"]
@@ -1480,10 +1691,10 @@ def write_task_classes(run_dir: Path, classes: Mapping[str, str], health: Mappin
     costs = [_exact(a["cost_usd"]) for a in trials]
     durations = [_exact(a["duration_sec"]) for a in trials if a["duration_sec"] is not None]
     validity = Counter(a["validity"] for a in trials)
-    decisions = _decisions(a.summary() for a in noise if a.traced)
-    rule_decisions: dict = {}
-    for (rule, hook, effect), n in sorted(decisions.items()):
-        rule_decisions.setdefault(rule, {}).setdefault(hook, {})[effect] = n
+    traced = [a for a in noise if a.traced]
+    summed: Counter = Counter()
+    for a in traced:
+        summed.update(behaviour_counts(a.profile()))
     record = {
         "schema_version": 1, "version": meta["version_name"], "version_sha256": meta["version_sha256"],
         "kernel_sha256": state["kernel_sha256"], "dataset": f"{state['dataset']['name']}@{state['dataset']['hash']}",
@@ -1501,7 +1712,7 @@ def write_task_classes(run_dir: Path, classes: Mapping[str, str], health: Mappin
         "duration_sec": {"per_trial_mean": float(sum(durations) / len(durations)) if durations else None,
                          "per_trial_max": float(max(durations)) if durations else None},
         "end_reasons": dict(sorted(Counter(end_label(a) for a in trials).items())),
-        "rule_decisions": rule_decisions,
+        "behaviour": {"traced": len(traced), "totals": {k: summed[k] for k in _metric_order(summed)}},
         "health": health,
     }
     path = run_dir / "task_classes.json"
@@ -1514,27 +1725,34 @@ def write_task_classes(run_dir: Path, classes: Mapping[str, str], health: Mappin
     return path
 
 
-def write_rule_activity(run_dir: Path, cid: str, dest: Path, stage: str | None = None) -> Path:
-    """The rule-activity table of a version (WE3.6; 05 XP-12): one row per rule, hook and effect with a non-zero
-    count, one column per pass (an `evaluate.sh` call, `source.out`) and the total; sums of the `summary.json`
-    `rules.<key>.by_hook.<hook>.<effect>` counts of the candidate's traced attempts, of one stage if given (the
-    hand-over of the noise run uses `stage="noise"`). A double refusal counts once for each rule (TR-5)."""
+def write_behaviour_activity(run_dir: Path, cid: str, dest: Path, stage: str | None = None) -> Path:
+    """The behaviour-activity table of a version (the counterpart of WE3.6's rule-activity table; 05 XP-12): one
+    row per behaviour metric (`behaviour_counts`), one column per pass (an `evaluate.sh` call, `source.out`) and the
+    total; sums over the candidate's traced attempts, of one stage if given (the hand-over of the noise run uses
+    `stage="noise"`)."""
     cdir = run_dir / "candidates" / cid
     meta = _read_json(cdir / "meta.json")
     attempts = [a for a in read_attempts(cdir) if a.traced and (stage is None or a.data["stage"] == stage)]
-    passes = [(out, _decisions(a.summary() for a in group)) for out, group in _passes(attempts)]
+    passes = []
+    for out, group in _passes(attempts):
+        counts: Counter = Counter()
+        for a in group:
+            counts.update(behaviour_counts(a.profile()))
+        passes.append((out, counts))
     total = sum((counts for _, counts in passes), Counter())
-    order = {e: i for i, e in enumerate(EFFECTS)}
-    keys = sorted(total, key=lambda k: (k[0], k[1], order[k[2]]))
-    rows = [[*key, *(counts[key] for _, counts in passes), total[key]] for key in keys]
-    header = ["rule", "hook", "effect", *(out for out, _ in passes), "total"]
+    keys = _metric_order(total) if attempts else []
+    rows = [[key, *(counts[key] for _, counts in passes), total[key]] for key in keys]
+    header = ["behaviour", *(out for out, _ in passes), "total"]
     scope = f"stage {stage}" if stage else "all stages"
     text = "\n".join([
-        f"# Rule activity of {cid} ({meta['version_name']})", "",
-        f"Sums of `summary.json` `rules.<rule>.by_hook.<hook>.<effect>` over {len(attempts)} traced attempts"
-        f" ({scope}); one column per `evaluate.sh` call.", "", *_table(header, rows)]) + "\n"
+        f"# Behaviour activity of {cid} ({meta['version_name']})", "",
+        f"Sums over {len(attempts)} traced attempts ({scope}) of the counts read from `summary.json` `lead` and the "
+        "session files (`loop/behaviour.py`); one column per `evaluate.sh` call.", "", *_table(header, rows)]) + "\n"
     _write_atomic(dest, text)
     return dest
+
+
+write_rule_activity = write_behaviour_activity  # the rules Evolver's name, kept for its callers
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -1545,49 +1763,44 @@ def _mean(total: int, n: int) -> str:
     return _half_up(Fraction(total, n), 1) if n else "-"
 
 
+TABLE_A_METRICS = ("spawns", "forks", "follow-ups", "lead bash", "subagent bash", "lead test runs",
+                   "subagent test runs", "failed or stopped subagents")
+TABLE_A_LABELS = ("spawns", "forks", "follow_ups", "lead_bash", "sub_bash", "lead_tests", "sub_tests", "unfinished")
+
+
 def failure_digest(run_dir: Path, parent_id: str, classes: Mapping[str, str]) -> str:
-    """How the parent fails, in counts only, from its attempt folders (04 section 7.3; EP-28). `classes` maps every
-    EVOLVE task to the parent's class, as in its `tasks/index.md`."""
+    """How the parent fails, in counts only, from its attempt folders (04 section 7.3; EP-28): A, per task, the
+    behaviour means per traced attempt; B, each behaviour metric in failed against passed attempts; C, end reasons.
+    `classes` maps every EVOLVE task to the parent's class, as in its `tasks/index.md`."""
     attempts = read_attempts(run_dir / "candidates" / parent_id)
     grouped = _by_task(attempts)
-    traced = {a.folder: (a.summary(), a.events()) for a in attempts if a.traced}
+    counts_of = {a.folder: behaviour_counts(a.profile()) for a in attempts if a.traced}
     tasks = sorted(_evolve(run_dir)["tasks"], key=lambda t: (CLASSES.index(classes[t]), t))
     rows_a = []
     for task in tasks:
         mine = grouped.get(task, [])
         scored = [a for a in mine if a.data["scored"]]
-        trace = [traced[a.folder] for a in mine if a.folder in traced]
-        sums: Counter = Counter()
-        refusals: Counter = Counter()
-        for summary, events in trace:
-            kinds = _event_counts(events)
-            effects = _effect_totals(summary)
-            sums.update({"stalls": kinds["task_stalled"], "reopens": kinds["task_reopened"],
-                         "refusals": effects["refuse"], "deferrals": effects["defer"],
-                         "unclosed": len(_unclosed(summary)), "rule_errors": summary["rule_errors"]})
-            refusals.update({(r, h): n for (r, h, e), n in _decisions([summary]).items() if e == "refuse"})
-        top = min(refusals, key=lambda k: (-refusals[k], k)) if refusals else None
+        trace = [counts_of[a.folder] for a in mine if a.folder in counts_of]
+        sums = Counter()
+        for c in trace:
+            sums.update({k: c[k] for k in TABLE_A_METRICS})
+        untested = sum(1 for c in trace if c["lead test runs"] + c["subagent test runs"] == 0)
         ends = Counter(end_label(a.data) for a in mine)
         rows_a.append([task, classes[task], f"{len(scored)}/{len(mine)}", sum(1 for a in scored if a.data["pass"]),
-                       *(_mean(sums[k], len(trace)) for k in ("stalls", "reopens", "refusals", "deferrals",
-                                                               "unclosed", "rule_errors")),
-                       f"{top[0]}@{top[1]} x{refusals[top]}" if top else "-",
+                       *(_mean(sums[k], len(trace)) for k in TABLE_A_METRICS), untested if trace else "-",
                        _half_up(sum(_exact(a.data["cost_usd"]) for a in mine) / len(mine), 2) if mine else "-",
                        ", ".join(f"{r} x{n}" for r, n in sorted(ends.items())) or "-"])
-    by_outcome: dict[str, Counter] = {"total": Counter(), "in_failed": Counter(), "in_passed": Counter()}
-    task_sets: dict[tuple, set] = defaultdict(set)
+    groups: dict[str, list[dict]] = {"failed": [], "passed": []}
     for a in attempts:
-        if a.folder not in traced:
-            continue
-        counts = _decisions([traced[a.folder][0]])
-        by_outcome["total"].update(counts)
-        if a.data["pass"] is not None:
-            by_outcome["in_passed" if a.data["pass"] else "in_failed"].update(counts)
-        for key in counts:
-            task_sets[key].add(a.data["task"])
-    total = by_outcome["total"]
-    rows_b = [[*key, total[key], by_outcome["in_failed"][key], by_outcome["in_passed"][key], len(task_sets[key])]
-              for key in sorted(total, key=lambda k: (-total[k], k))]
+        if a.folder in counts_of and a.data["pass"] is not None:
+            groups["passed" if a.data["pass"] else "failed"].append(counts_of[a.folder])
+    keys = _metric_order(k for c in counts_of.values() for k in c)
+    rows_b = []
+    for key in keys:
+        failed = [c.get(key, 0) for c in groups["failed"]]
+        passed = [c.get(key, 0) for c in groups["passed"]]
+        rows_b.append([key, _mean(sum(failed), len(failed)), _mean(sum(passed), len(passed)),
+                       f"{sum(1 for n in failed if n)}/{len(failed)}", f"{sum(1 for n in passed if n)}/{len(passed)}"])
     ends_c: dict[str, Counter] = defaultdict(Counter)
     for a in attempts:
         ends_c[end_label(a.data)][{True: "passed", False: "failed", None: "unscored"}[a.data["pass"]]] += 1
@@ -1596,29 +1809,41 @@ def failure_digest(run_dir: Path, parent_id: str, classes: Mapping[str, str]) ->
     def render(shown_b: int) -> str:
         cut = len(rows_b) - shown_b
         return "\n".join([
-            f"Attempts of {parent_id}: {len(attempts)}, of which {len(traced)} traced. Means are per traced attempt.",
+            f"Attempts of {parent_id}: {len(attempts)}, of which {len(counts_of)} traced. Means are per traced "
+            "attempt; counts are read from summary.json `lead` and the session files (a fork's copied context counts "
+            "again in its own file).",
             "", "A. Per task", "",
-            *_table(["task", "class", "attempts", "passed", "stalls", "reopens", "refusals", "deferrals", "unclosed",
-                     "rule_errors", "top_refusal", "cost_usd", "end_reasons"], rows_a), "",
-            "B. Rule decisions", "",
-            *_table(["rule", "hook", "effect", "total", "in_failed", "in_passed", "tasks"], rows_b[:shown_b]),
-            *([f"({cut} rule decisions with the smallest totals not shown: size budget)"] if cut else []), "",
+            *_table(["task", "class", "attempts", "passed", *TABLE_A_LABELS, "untested", "cost_usd", "end_reasons"],
+                    rows_a), "",
+            "B. Behaviour in failed and passed attempts (mean per attempt; attempts showing it)", "",
+            *_table(["behaviour", "mean_failed", "mean_passed", "in_failed", "in_passed"], rows_b[:shown_b]),
+            *([f"({cut} behaviour rows not shown: size budget)"] if cut else []), "",
             "C. End reasons", "",
             *_table(["end_reason", "passed", "failed", "unscored"], rows_c)]) + "\n"
 
-    # EP-33: table B gives up its smallest rows first; tables A and C are never cut.
+    # EP-33: table B gives up its last rows (roles first) first; tables A and C are never cut.
     return next((text for n in range(len(rows_b), -1, -1)
                  if len((text := render(n)).encode()) <= FAILURE_DIGEST_BYTES),
                 render(0) + "(over the size budget even without table B: tables A and C are never cut)\n")
 
 
-def _expected(plan: Mapping | None) -> str:
-    x = (plan or {}).get("expected")
-    if not isinstance(x, Mapping) or not {"rule", "hook", "effect"} <= set(x) or \
-            not {"min_count", "max_count"} & set(x):
+def signature_text(expected: object) -> str:
+    """A behaviour signature on one line (`spawns role=tester fork=false >=1`, `commands /\\bpytest\\b/ subagents
+    =0`); `-` for anything that is not a valid signature (`behaviour.problems`)."""
+    if behaviour.problems(expected):
         return "-"
+    x = expected
     bound = f">={x['min_count']}" if "min_count" in x else f"={x['max_count']}"
-    return f"{x['rule']}@{x['hook']} {x['effect']}{bound}"
+    if x["metric"] == "spawns":
+        parts = ["spawns", *(f"role={x['role']}" for _ in [0] if "role" in x),
+                 *(f"fork={str(x['fork']).lower()}" for _ in [0] if "fork" in x)]
+    else:
+        parts = ["commands", f"/{x['pattern']}/", str(x.get("scope", "all"))]
+    return " ".join([*parts, bound])
+
+
+def _expected(plan: Mapping | None) -> str:
+    return signature_text((plan or {}).get("expected"))
 
 
 def _changed(version_dir: Path) -> str:
@@ -1626,12 +1851,25 @@ def _changed(version_dir: Path) -> str:
     return _names(dict.fromkeys(c["key"] for c in manifest.get("changes", [])))
 
 
+def _spawns_per_attempt(attempts: Iterable[Attempt]) -> str:
+    """Mean `summary.json` `lead.spawns` over the traced attempts (summaries only: cheap for every candidate)."""
+    spawns = []
+    for a in attempts:
+        if a.traced:
+            try:
+                spawns.append(int(_lead(a.summary()).get("spawns", 0)))
+            except (OSError, ValueError, TypeError):
+                continue
+    return _mean(sum(spawns), len(spawns))
+
+
 def candidates_table(run_dir: Path, parent_id: str, scores: Mapping[str, Score]) -> str:
     """One row per finished candidate, in id order, the 30 newest kept; the parent's row is marked (04 section 7.4).
     `scores` holds the SC-2 score of every flagged version (`c000` included), as `select.score` computes it; the
-    others show their stage 2 total, counted from their attempts as in `tasks/index.md`. Size budget (EP-33): when
-    the table is over `CANDIDATES_TABLE_BYTES`, `fixes` and `lost` become counts, then the oldest rows are dropped,
-    and the table says so."""
+    others show their stage 2 total, counted from their attempts as in `tasks/index.md`. `expected` is the check
+    plan's behaviour signature; `spawns/att` the mean spawns per traced attempt. Size budget (EP-33): when the table
+    is over `CANDIDATES_TABLE_BYTES`, `fixes` and `lost` become counts, then the oldest rows are dropped, and the
+    table says so."""
     rows = []
     for cid in _candidate_ids(run_dir):
         cdir = run_dir / "candidates" / cid
@@ -1639,22 +1877,24 @@ def candidates_table(run_dir: Path, parent_id: str, scores: Mapping[str, Score])
         if meta["status"] == "in_progress":
             continue
         decision = _read_json_if(cdir / "decision.json") or {}
+        attempts = read_attempts(cdir)
         if cid in scores:
             score = f"{scores[cid]}"
         else:
-            total = _stage2_total(read_attempts(cdir))
+            total = _stage2_total(attempts)
             score = f"total {'-' if total is None else total}"
         rows.append([cid + (" <- parent" if cid == parent_id else ""), meta["version_name"], meta.get("parent") or "-",
-                     meta.get("outcome") or "-", _expected(_plan(cdir)), score,
+                     meta.get("outcome") or "-", _expected(_plan(cdir)), score, _spawns_per_attempt(attempts),
                      list(decision.get("fixes") or []), list(decision.get("lost") or []), _changed(cdir / "version")])
-    header = ["id", "version", "parent", "outcome", "expected", "score or total", "fixes", "lost", "changed"]
+    header = ["id", "version", "parent", "outcome", "expected", "score or total", "spawns/att", "fixes", "lost",
+              "changed"]
 
     def render(keep: int, counted: bool) -> str:
         def ids(items: list[str]) -> str:
             return (f"{len(items)} task{'s' * (len(items) != 1)}" if items else "-") if counted else _names(items)
 
         shown = rows[len(rows) - keep:] if keep else []
-        lines = _table(header, [[*r[:6], ids(r[6]), ids(r[7]), r[8]] for r in shown])
+        lines = _table(header, [[*r[:7], ids(r[7]), ids(r[8]), r[9]] for r in shown])
         if counted:
             lines.append("(fixes and lost as counts: size budget; the task ids are in each decision.json)")
         if len(rows) > keep:
@@ -1677,7 +1917,7 @@ RUN_REQUIRED = ("state.json", "spend.json", "history.md")  # 07 Q-E3-1
 CANDIDATE_ENTRIES = {"version", "proposal.md", "check_plan.json", "meta.json", "decision.json", "stage0", "tasks"}
 NOT_IN_BASE = {"proposal.md", "check_plan.json", "stage0"}  # EA-4
 VERSION_ENTRIES = {"rulebook.yaml", "rules", "playbook", "team", "manifest.json"}  # V-1
-ATTEMPT_FILES = {"attempt.json", "trial.md", "summary.json", "forum.jsonl", "changes.md"}
+ATTEMPT_FILES = {"attempt.json", "trial.md", "summary.json", "changes.md"}  # and sessions/
 
 
 def check_layout(run_dir: Path) -> list[str]:
@@ -1802,10 +2042,11 @@ def _check_attempt(adir: Path, where: str, cid: str, task: str, n: int) -> list[
     problems += [f"{where}/{e}: missing" for e in ("attempt.json", "trial.md") if e not in entries]
     if "sessions" in entries and not (adir / "sessions").is_dir():
         problems.append(f"{where}/sessions: not a folder")
-    for name in _entries(adir / "sessions"):
-        agent = name.removesuffix(".jsonl")
-        if name == agent or not AGENT_NAME.fullmatch(agent) or not (adir / "sessions" / name).is_file():
-            problems.append(f"{where}/sessions/{name}: not a session file")
+    for agent in _entries(adir / "sessions"):
+        folder = adir / "sessions" / agent
+        if not AGENT_NAME.fullmatch(agent) or not folder.is_dir() or _entries(folder) != [f"{agent}.jsonl"] \
+                or not (folder / f"{agent}.jsonl").is_file():
+            problems.append(f"{where}/sessions/{agent}: not an agent folder holding only {agent}.jsonl")
     if "attempt.json" in entries:
         data = _json_or_none(adir / "attempt.json")
         if not isinstance(data, dict):

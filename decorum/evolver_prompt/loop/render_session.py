@@ -1,6 +1,6 @@
 """Render part of an agent session file as Markdown (04 section 8; EP-29 to EP-31).
 
-    python3 render_session.py <path to sessions/<agent>.jsonl> [--from L] [--to L] [--grep TEXT]
+    python3 render_session.py <path to sessions/<agent>/<agent>.jsonl> [--from L] [--to L] [--grep TEXT]
             [--max-chars 1500] [--out out/sessions/<name>.md]
 
 Standard library only. The host copies this file to the root of a proposer workspace. It reads only the file it is

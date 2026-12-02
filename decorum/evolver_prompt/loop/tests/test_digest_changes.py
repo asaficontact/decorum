@@ -1,8 +1,7 @@
 """The team's final change in the evidence: `changes.md` and trial.md's `## Final change` (04 section 6.5).
 
 Free tests on small synthetic sessions (edit, write and read calls, `git diff` outputs), the size cap, the path scrub,
-the adapter's `final.diff` hook, and that nothing under `verifier/` is read; one `needs_phase1_jobs` test on a real
-base-1 trial read in place.
+the adapter's `final.diff` hook, and that nothing under `verifier/` is read, on the faux lead-mode trial fixture.
 """
 
 from __future__ import annotations
@@ -14,10 +13,10 @@ from pathlib import Path
 
 import pytest
 
-from conftest import FIXTURES, LOOP_FIXTURES, PHASE1_JOBS
+from conftest import LOOP_FIXTURES
 from loop import dataset_file, digest
 
-RESULTS = json.loads((FIXTURES / "results-complete.json").read_text())
+LEAD_TRIAL = LOOP_FIXTURES / "trial-lead"
 
 
 class Session:
@@ -64,7 +63,7 @@ def test_git_diff_newer_than_the_last_edit_wins():
     changes = digest.reconstruct_changes({"m1": m1.text(), "m2": m2.text()})
     (f,) = changes.files
     assert (f.path, f.added, f.removed, f.approx) == ("a.py", 1, 1, False)
-    assert "+    return 11" in f.body and f"sessions/m2.jsonl:L{line + 1}" in f.source
+    assert "+    return 11" in f.body and f"sessions/m2/m2.jsonl:L{line + 1}" in f.source
     assert any("sed -i" in s for s in changes.shell)  # the shell edit is named
     text = digest.render_changes({"task": "t", "candidate": "c000", "attempt": 1}, changes)
     assert "| a.py | +1 -1 | git diff |" in text and "Source: reconstructed from sessions" in text
@@ -120,23 +119,24 @@ def test_size_cap_and_per_file_clip():
 
 @pytest.fixture
 def trial(tmp_path, monkeypatch):
-    """The contract trial `trial-decisions` (with its decoy verifier/) whose m1 session gains an edit naming a host
-    path, and the arguments of `write_attempt` for it."""
+    """The lead-mode trial fixture (with a decoy verifier/) whose sub-1 session gains an edit naming a host path,
+    and the arguments of `write_attempt` for it."""
     monkeypatch.setenv("SWEPRO_DIR", str(LOOP_FIXTURES / "swebench-pro"))
-    shutil.copytree(FIXTURES / "trial-decisions", tmp_path / "jobs" / "trial-decisions")
-    decorum = tmp_path / "jobs" / "trial-decisions" / "agent" / "decorum"
-    (session,) = (decorum / "sessions" / "m1").glob("*.jsonl")
+    shutil.copytree(LEAD_TRIAL, tmp_path / "jobs" / "trial-lead")
+    (tmp_path / "jobs" / "trial-lead" / "verifier" / "test-output.txt").write_text("DECORUM-DECOY-VERIFIER-OUTPUT\n")
+    decorum = tmp_path / "jobs" / "trial-lead" / "agent" / "decorum"
+    (session,) = (decorum / "sessions" / "sub-1").glob("*.jsonl")
     extra = Session()
     extra.lines = []
     home = str(Path.home())
-    extra.edit(59, "/app/a.py", ("return 1", f"return '{home}/secret'"))
+    extra.edit(59, "/tmp/fixture/repo/a.py", ("return 1", f"return '{home}/secret'"))  # the trial's cwd
     extra.call(59, "bash", {"command": "git diff"}, git_diff("b.py", "old", f"open('{home}/x')"))
     session.write_text(session.read_text() + extra.text())
-    entry = RESULTS["attempts"][0]
-    t = next(t for t in entry["trials"] if t["trial_dir"].startswith("trial-decisions/"))
     ds = dataset_file.load(LOOP_FIXTURES / "datasets" / "fixture-2.json")
-    call = digest.Call("host/c000/eval/noise-1", entry["attempt"], entry["job"], RESULTS["version_sha256"],
-                       RESULTS["kernel_sha256"], ds, (Path.home(),), RESULTS["backend"], 1.5)
+    t = {"task": ds.tasks[0], "reward": 1, "valid": True, "validity": "valid", "infra_reason": None,
+         "infra_retries": 0, "rule_errors": 0, "end_reason": "authority_done", "cost_usd": 0.5, "duration_sec": 60.0}
+    call = digest.Call("host/c000/eval/noise-1", 1, "attempt-1", "ab" * 32, "cd" * 32, ds, (Path.home(),), "local",
+                       1.5)
     return {**t, "trial_dir": str(decorum)}, call
 
 
@@ -179,20 +179,17 @@ def test_final_diff_is_preferred_when_present(trial, run_dir):
            "in the diff: vendor/sub; kernel cancelled: the agent timed out" in trial_md
 
 
-@pytest.mark.needs_phase1_jobs
-def test_real_trial_de5858():
-    """The ansible de5858 trial of base-1 resume-1: three files, each from an agent's last `git diff`."""
-    (folder,) = (PHASE1_JOBS / "base1-hard20-20261201-resume-1").glob("instance_ansible__ansible-de5858__*")
-    trial_dir = folder / "agent" / "decorum"
+def test_lead_fixture_changes_from_sessions():
+    """The faux lead trial: the two files the subagents wrote, each from its write call; the fork's copied write is
+    not replayed for the fork."""
+    trial_dir = LEAD_TRIAL / "agent" / "decorum"
     warnings: list[str] = []
     prefixes = digest._scrub_prefixes(trial_dir, (Path.home(),))
     trace = digest._read_trace(trial_dir, prefixes, warnings)
-    changes = digest.reconstruct_changes(trace.sessions, digest._trial_start(trace.forum),
-                                         digest._final_diff(trial_dir, prefixes, warnings))
+    changes = digest.reconstruct_changes(trace.sessions, digest._trial_start(trace.summary),
+                                         digest._final_diff(trial_dir, prefixes, warnings),
+                                         digest._fork_starts(trace.summary, trace.sessions))
     by_path = {f.path: f for f in changes.files}
-    assert {"lib/ansible/galaxy/api.py", "lib/ansible/config/base.yml"} <= set(by_path)
-    assert digest._short_source(by_path["lib/ansible/galaxy/api.py"]) == "git diff"
-    assert by_path["lib/ansible/galaxy/api.py"].added > 20
-    text = digest.render_changes({"task": folder.name, "candidate": "c000", "attempt": 1}, changes)
-    assert len(text.encode()) <= digest.CHANGES_BUDGET and str(Path.home()) not in text
-    assert "+GALAXY_CACHE_DIR:" in text
+    assert sorted(by_path) == ["DECORUM_LEAD_A.md", "DECORUM_LEAD_B.md"] and warnings == []
+    assert [s.split(" ")[1] for s in by_path["DECORUM_LEAD_A.md"].steps] == ["sub-1"]
+    assert "+written by sub-1" in by_path["DECORUM_LEAD_A.md"].body
