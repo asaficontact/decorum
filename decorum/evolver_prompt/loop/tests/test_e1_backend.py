@@ -188,9 +188,9 @@ def test_q_e1_7_subprocess_call_polls_and_fingerprints(tmp_path, monkeypatch):
     result = backend.evaluate(req, on_progress=lambda r, results: seen.append(len(results["attempts"][0]["trials"])))
     assert result.status == "complete" and result.exit_code == 0
     assert 1 in seen  # the poll saw the call after its first trial
-    assert VALIDATOR.is_valid(result.results)
+    assert [e.message for e in VALIDATOR.iter_errors(result.results)] == []
     assert backend.command(req)[1:] == [
-        str(req.version_dir), str(DATASET_2), "--mode", "forum", "--rule-mode", "all=enforce", "--backend", "local",
+        str(req.version_dir), str(DATASET_2), "--mode", "lead", "--rule-mode", "all=enforce", "--backend", "local",
         "--retry-infra", "1", "--no-manifest-write", "--max-cost-usd", "8.0000", "--out", str(req.out),
         "--attempts", "1", "--concurrency", "4"]
     lines = [json.loads(line) for line in (tmp_path / "host" / "fingerprints.jsonl").read_text().splitlines()]
@@ -229,7 +229,7 @@ def test_q_e1_7_memory_mode_is_the_same_fake(tmp_path):
         EvalRequest(version, DATASET_2, tmp_path / "memory" / "out", "full", "c001", 4, 45.0, sha))
     on_disk = FakeBackend(scen, tmp_path, kernel_sha256=KERNEL).evaluate(
         EvalRequest(version, DATASET_2, tmp_path / "disk" / "out", "full", "c001", 4, 45.0, sha))
-    assert VALIDATOR.is_valid(memory.results) and VALIDATOR.is_valid(on_disk.results)
+    assert [e.message for r in (memory, on_disk) for e in VALIDATOR.iter_errors(r.results)] == []
 
     def comparable(results):
         trials = [{k: v for k, v in t.items() if k != "trial_dir"} for e in results["attempts"] for t in e["trials"]]
