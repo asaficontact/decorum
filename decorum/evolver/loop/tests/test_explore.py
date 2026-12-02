@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -314,6 +315,10 @@ def test_smoke_both_scripts_end_to_end_on_the_fakes(tree, tmp_path):
                           env=e, timeout=600)
     assert done.returncode == 0, done.stderr
     assert "using decorum/evolver/loop/fake/scenarios/explore_smoke.yaml" in done.stdout
+    # progress while a call runs (done/planned, passed, cost) and one scoreboard line per finished round
+    assert re.search(r"^r1 c001 full-1: \d+/20 done, \d+ passed \(\d+%\), \$\d+\.\d\d so far$", done.stdout, re.M)
+    assert re.search(r"^round 1: c001 [\d.]+/\d+ \(\d+%\) vs parent c000 [\d.]+/\d+ \(\d+%\), \S+ \| base [\d.]+/20 "
+                     r"\(\d+%\) \| best so far c\d{3} [\d.]+/20 \(\d+%\) \| spent \$\d+\.\d\d$", done.stdout, re.M), done.stdout
     assert f"continue: {explore.continue_command(run)}" in done.stdout
     again = subprocess.run([str(EVOLVER / "evolve-continue.sh"), "--run", str(run), "--rounds", "1"],
                            capture_output=True, text=True, env=e, timeout=600)
@@ -333,3 +338,36 @@ def test_phase1_base1_summary_imports_for_kimi_and_is_refused_for_luna():
     luna = {**explore.DEFAULT_TRIALS, "manager_model": "openai/gpt-6-luna", "worker_model": "openai/gpt-6-luna"}
     with pytest.raises(explore.ExploreError, match="ran other models"):
         explore.check_trial_models(trials, luna)
+
+
+def _git_tree(tmp_path: Path) -> Path:
+    tree = tmp_path / "checkout"
+    for rel in ("docs/notes.md", "decorum/versions/v000-base/rulebook.yaml", "decorum/evolver/loop/x.py",
+                "decorum/evolver/check.sh"):
+        (tree / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tree / rel).write_text("one\n")
+    g = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "PATH": os.environ["PATH"]}
+    for cmd in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]):
+        subprocess.run(["git", "-C", str(tree), *cmd], check=True, env=g)
+    return tree
+
+
+def test_a_dirty_checkout_is_refused_before_anything_starts_unless_the_gate_ignores_the_change(tmp_path):
+    tree = _git_tree(tmp_path)
+    (tree / "decorum/versions/v000-base/rulebook.yaml").write_text("two\n")  # a version folder: the gate's own
+    (tree / "decorum/versions/v009-new").mkdir()
+    (tree / "decorum/versions/v009-new/rulebook.yaml").write_text("x\n")
+    (tree / "decorum/evolver/loop/x.py").write_text("two\n")  # check.sh ignores loop/
+    (tree / "decorum/evolver/runs/r1").mkdir(parents=True)
+    (tree / "decorum/evolver/runs/r1/state.json").write_text("{}\n")
+    assert explore.uncommitted_outside(tree) == []
+    explore.require_clean_checkout(tree, {"backend": "prime"})
+    (tree / "docs/notes.md").write_text("two\n")
+    (tree / "decorum/evolver/check.sh").unlink()
+    (tree / "docs/new.md").write_text("new\n")
+    assert explore.uncommitted_outside(tree) == [" D decorum/evolver/check.sh", " M docs/notes.md", "?? docs/new.md"]
+    with pytest.raises(explore.ExploreError) as e:
+        explore.require_clean_checkout(tree, {"backend": "local"})
+    assert "uncommitted changes outside the version folders" in str(e.value) and "docs/notes.md" in str(e.value)
+    assert "git stash push" in str(e.value) and "nothing was started" in str(e.value)
+    explore.require_clean_checkout(tree, {"backend": "fake"})  # the fake gate: not checked

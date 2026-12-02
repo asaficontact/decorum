@@ -521,6 +521,44 @@ def _finish(run_dir: Path, code: int) -> int:
 
 
 # --------------------------------------------------------------------------------------------- commands
+# check.sh step 3 (outside_change, cli.md 3.1): what it never counts as a change outside the version folder.
+OUTSIDE_IGNORED = ("decorum/evolver/hook-requests/", "decorum/evolver/guides/", "decorum/evolver/reference/",
+                   "decorum/evolver/loop/", "decorum/evolver/results/", "decorum/evolver/runs/",
+                   "decorum/evolver/splits/", "decorum/evolver/evaluate.sh", "decorum/evolver/collect.py")
+
+
+def uncommitted_outside(tree: Path) -> list[str]:
+    """The checkout's uncommitted changes that phase 1's gate (`check.sh`, run on this tree in stage 0) refuses as
+    `outside_change`: every `git status` entry, untracked files included, outside `decorum/versions/<name>/` and the
+    folders and files check.sh ignores. Such a change makes every candidate's stage 0 fail, whatever it proposes."""
+    s = subprocess.run(["git", "-C", str(tree), "status", "--porcelain=v1", "-z", "--untracked-files=all",
+                        "--no-renames"], capture_output=True, text=True)
+    if s.returncode != 0:
+        raise ExploreError(f"git status failed in {tree}: {s.stderr.strip()}")
+    found = []
+    for entry in filter(None, s.stdout.split("\0")):
+        path = entry[3:]
+        if re.match(r"decorum/versions/[^/]+/", path) or path.startswith(OUTSIDE_IGNORED):
+            continue
+        found.append(f"{entry[:2]} {path}")
+    return found
+
+
+def require_clean_checkout(tree: Path, cfg: dict) -> None:
+    """Refuse, before anything is spent, a checkout whose uncommitted changes the real gate would refuse (the fake
+    backend uses the fake gate and is not checked)."""
+    if cfg.get("backend") == "fake":
+        return
+    found = uncommitted_outside(tree)
+    if found:
+        shown = "\n  ".join(found[:20]) + (f"\n  ... and {len(found) - 20} more" if len(found) > 20 else "")
+        raise ExploreError(
+            f"the checkout {tree} has uncommitted changes outside the version folders:\n  {shown}\n"
+            "Phase 1's gate (check.sh, stage 0 of every round) refuses every candidate while they are there "
+            "(outside_change), so nothing was started. Commit them, or stash them (git stash push -- <paths>), "
+            "then run the command again.")
+
+
 def cmd_start(args: argparse.Namespace) -> int:
     if args.base_results and args.base_passes != 1:
         raise ExploreError("--base-results imports one base pass; --base-passes applies to a base run for real")
@@ -540,6 +578,7 @@ def cmd_start(args: argparse.Namespace) -> int:
     version_dir = resolve_version(tree, args.version)
     base = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
     cfg, warnings = build_config(base, args, dataset, dataset_value(tree, dataset_path), stamp)
+    require_clean_checkout(tree, cfg)
     for warning in warnings:
         print(f"warning: {warning}", flush=True)
     trials = None
@@ -584,6 +623,7 @@ def cmd_continue(args: argparse.Namespace) -> int:
     if cfg["run"]["kind"] != "explore":
         raise ExploreError(f"{run_dir.name} is a {cfg['run']['kind']} run, not an explore run: use evolve.py")
     ensure_task_text(evolve._tree(run_dir))
+    require_clean_checkout(evolve._tree(run_dir), cfg)
     ensure_scenario(cfg)
     if args.budget_usd is not None:
         cap = archive.state()["run_cap_usd"]
@@ -876,13 +916,16 @@ def summary_report(view: RunView) -> str:
         for m in view.rounds:
             d = view.archive.decision(m["id"])
             f = (d or {}).get("full") or {}
-            vs = f"{f.get('total')} / {f.get('parent_mean_on_scored')}" if f else "-"
+            n_scored = len(f.get("scored") or []) if f else 0
+            vs = (f"{f.get('total')} / {f.get('parent_mean_on_scored')} of {n_scored} "
+                  f"({_pct(f.get('total'), n_scored)} vs {_pct(f.get('parent_mean_on_scored'), n_scored)})") if f else "-"
             L.append(f"| {m['round']} | {view.name(m['id'])} | {m['parent']} | "
                      f"{d['outcome'] if d else 'in progress: ' + m['stage']} | {vs} | {_usd(view.cost({m['id']}))} | "
                      f"[round-{m['round']}.md](round-{m['round']}.md) |")
     best, score = view.best()
     L += ["", "## Current best version", "",
-          f"- **{view.name(best)}**: score {_num(score)} of {len(view.tasks)} (the highest-scoring flagged version; "
+          f"- **{view.name(best)}**: score {_num(score)} of {len(view.tasks)} ({_pct(score, len(view.tasks))}; base "
+          f"{_num(view.score('c000'))}, {_pct(view.score('c000'), len(view.tasks))}) (the highest-scoring flagged version; "
           f"the base when nothing was accepted); folder `{view.archive.version_dir(best)}`",
           f"- Flagged versions: {', '.join(view.name(c) for c in st['flagged'])}"]
     if view.rounds:
@@ -892,6 +935,13 @@ def summary_report(view: RunView) -> str:
     if st["hold"]:
         L += [f"The run is held ({st['hold']['reason']}); look first, then add `--release-hold \"<reason>\"`.", ""]
     return "\n".join(L)
+
+
+def _pct(value: object, of: int) -> str:
+    try:
+        return f"{100 * float(value) / of:.0f}%" if of else "-"
+    except (TypeError, ValueError):
+        return "-"
 
 
 def write_reports(run_dir: Path) -> Path:
