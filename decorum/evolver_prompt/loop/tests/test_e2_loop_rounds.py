@@ -83,15 +83,13 @@ def test_q_e2_9_unscored_sentinel_failed_sentinel_call_broken_rerun(tmp_path, mo
 
 # ------------------------------------------------------------------------------------------------ Q-E2-10
 def test_q_e2_10_early_abort(tmp_path, monkeypatch):
-    """Q-E2-10 (G2.4, G2.5): a full pass stopped with too_many_invalid after 4 rule-invalid trials is
-    `rejected:full_rule_errors`; after 1 rule-invalid and 3 infra trials `void:infra_broken`; a complete pass with
-    both treatment tasks unscored `void:treatment_unscored`; with one unscored the round is decided as usual on
-    the other. The call carried `--abort-after-invalid 3`."""
+    """Q-E2-10 (G2.4, G2.5): a full pass stopped with too_many_invalid after 4 infra trials is `void:infra_broken`
+    (a lead trial is never rule-invalid, so `rejected:full_rule_errors` is not reached on the prompt surface); a
+    complete pass with both treatment tasks unscored `void:treatment_unscored`; with one unscored the round is
+    decided as usual on the other. The call carried `--abort-after-invalid 3`."""
     base = template(tmp_path)
     cases = {
-        "rules": ({"rule_error_on": [[t, 1] for t in ALWAYS[:4]]}, "rejected:full_rule_errors"),
-        "mixed": ({"rule_error_on": [[ALWAYS[0], 1]], "infra_error_on": [[t, 1, 2] for t in ALWAYS[1:4]]},
-                  "void:infra_broken"),
+        "infra": ({"infra_error_on": [[t, 1, 2] for t in ALWAYS[:4]]}, "void:infra_broken"),
         "both": ({"infra_error_on": [[t, 1, 2] for t in NEVER]}, "void:treatment_unscored"),
         "one": ({"infra_error_on": [[NEVER[0], 1, 2]]}, "flagged"),
     }

@@ -51,9 +51,7 @@ CASES = {
     "rejected:leak_task_text": (scen(**proposer(extra_line=f"// {TEXT}")), evolve.OK),
     "rejected:check_plan_invalid": (scen(**proposer(check_plan=PLAN_ON_ALWAYS)), evolve.OK),
     "rejected:proposal_incomplete": (scen(**proposer("missing_heading")), evolve.OK),
-    "rejected:canary_rule_error": (scen(**call("canary-1", rule_error_on=[[NEVER[0], 1]])), evolve.OK),
     "rejected:canary_no_activation": (scen({CHILD: {"activation": NO_ACTIVATION}}), evolve.OK),
-    "rejected:full_rule_errors": (scen(**call("full-1", rule_error_on=[[t, 1] for t in ALWAYS[:4]])), evolve.OK),
     "rejected:below_parent_mean": (scen({CHILD: {"p_pass": 0, "tasks": {t: {"p_pass": 1} for t in NEVER}}}),
                                    evolve.OK),
     "rejected:no_qualifying_fix": (scen({CHILD: {"activation": NO_ACTIVATION}},
@@ -73,15 +71,23 @@ CASES = {
     "void:confirm_infra": (scen(**call("confirm-1", **CRASH)), evolve.OK),
     "void:budget": (scen(label="local", cost_usd=1.0, proposer={"cost_usd": 20.0}), evolve.CAP),
 }
+# The rule-error outcomes need a `rule_invalid` trial, which a lead trial never is (the fake's rule-error knobs give a
+# valid failed trial; fake/backend.py): gates.py keeps their checks, but no prompt-surface round reaches them.
+RULES_ONLY = {"canary_rule_error", "full_rule_errors"}
 BUDGET_CAP = 360.0 + 2 * 20 * 1.0 + 60  # reserve for finalists and test, the noise run, then too little for full
 
 
 def test_every_outcome_of_03_section_9_has_a_case():
+    """03 section 9 on the prompt surface: its stage-0 codes are `select.STAGE0_CODES` (PLAN.md 4.2), its later
+    codes and void reasons unchanged except the rule-error ones no lead trial raises."""
     text = (REPO_ROOT / "docs/PRDs/phase-2-evolver/03-gates-selection-and-acceptance.md").read_text()
     section = text.split("## 9. Reason code index")[1].split("Detail codes")[0]
     rejected, void = (re.findall(r"`([a-z_]+)`", part) for part in section.split("`void:` reasons"))
-    expected = {f"rejected:{c}" for c in rejected} | {f"void:{c}" for c in void} | {"flagged"}
-    assert set(CASES) == expected  # all 32 outcome strings
+    later = rejected[rejected.index("canary_rule_error"):]  # stage 1 onwards
+    assert RULES_ONLY <= set(later) and not set(later) & set(selection.STAGE0_CODES)
+    expected = {f"rejected:{c}" for c in (*selection.STAGE0_CODES, *later) if c not in RULES_ONLY} | \
+        {f"void:{c}" for c in void} | {"flagged"}
+    assert set(CASES) == expected  # all 30 prompt-surface outcome strings
 
 
 @pytest.fixture(scope="module")
