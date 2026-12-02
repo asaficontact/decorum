@@ -27,9 +27,16 @@ CODEX_NAMES = {"PATH", "HOME", "LANG", "LC_ALL", "TERM", "TMPDIR", "DECORUM_NODE
                "CODEX_HOME"}
 
 
-def codex_config(**kwargs) -> dict:
+# Kimi trials, so the codex proposer's OpenAI key is not a trial key (the launcher's default trials are
+# openai/gpt-6-luna, which share it: see test_default_luna_trials_share_the_codex_key).
+KIMI_TRIALS = {"manager_model": "moonshotai/kimi-k3", "worker_model": "moonshotai/kimi-k2.7-code"}
+
+
+def codex_config(*, trials: dict | None = KIMI_TRIALS, **kwargs) -> dict:
     cfg = support.config(prices={"gpt-6.2-sol": PRICE}, **kwargs)
     cfg["proposer"].update(cli="codex", model="gpt-6.2-sol", key_env="OPENAI_API_KEY", api_host="api.openai.com")
+    if trials is not None:
+        cfg["trials"] = dict(trials)
     return cfg
 
 
@@ -130,7 +137,7 @@ def test_an_openai_proposer_key_beside_moonshot_trial_keys_passes(ws, tmp_path, 
     monkeypatch.setenv("OPENAI_API_KEY", KEY)
     for setting in ("AUTHORITY_MODEL", "WORKER_MODEL"):
         monkeypatch.delenv(setting, raising=False)
-    assert proposer.trial_key_names(os.environ) == {"MOONSHOT_API_KEY"}
+    assert proposer.trial_key_names(os.environ, KIMI_TRIALS) == {"MOONSHOT_API_KEY"}
     proposer.build_env(codex_config(), ws, launch(tmp_path, trial=f"MOONSHOT_API_KEY=sk-moon\nOPENAI_API_KEY={KEY}\n"))
 
 
@@ -145,7 +152,21 @@ def test_a_trial_provider_the_launcher_does_not_know_is_refused(ws, tmp_path, mo
     monkeypatch.setenv("OPENAI_API_KEY", KEY)
     monkeypatch.setenv("WORKER_MODEL", "mistral/devstral-9")
     with pytest.raises(proposer.EnvironmentRefused, match="provider 'mistral' is not one the launcher knows"):
-        proposer.build_env(codex_config(), ws, launch(tmp_path))
+        proposer.build_env(codex_config(trials=None), ws, launch(tmp_path))
+
+
+def test_default_luna_trials_share_the_codex_key(ws, tmp_path, monkeypatch):
+    """The launcher's default trials (openai/gpt-6-luna) use OPENAI_API_KEY, the codex proposer's key: refused
+    unless proposer.allow_shared_trial_key (which explore.py sets for such a run)."""
+    monkeypatch.setenv("OPENAI_API_KEY", KEY)
+    for setting in ("AUTHORITY_MODEL", "WORKER_MODEL"):
+        monkeypatch.delenv(setting, raising=False)
+    assert proposer.trial_key_names(os.environ) == {"OPENAI_API_KEY"}
+    with pytest.raises(proposer.EnvironmentRefused, match="key the trials use"):
+        proposer.build_env(codex_config(trials=None), ws, launch(tmp_path))
+    cfg = codex_config(trials=None)
+    cfg["proposer"]["allow_shared_trial_key"] = True
+    assert proposer.build_env(cfg, ws, launch(tmp_path))["CODEX_API_KEY"] == KEY
 
 
 def test_the_trial_model_table_matches_the_launcher():
