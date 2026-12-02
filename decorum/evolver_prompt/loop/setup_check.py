@@ -143,7 +143,7 @@ def snapshot(run_dir: Path) -> dict[str, str]:
 class FakeTree:
     """A temporary git checkout holding what a run reads, with stand-ins: a stand-in kernel and prompts, a
     `kernel.lock` naming their `hash kernel` and the lock commit, what a workspace exports (02 EA-47: contracts,
-    the stand-in `check.sh` and `new_version.sh` of `loop/tests/fixtures/e4`, guides and references), the
+    the stand-in `check.sh` and `new_version.sh` of `loop/tests/fixtures/e4`, the clone's guides), the
     fixture-20 dataset as the three splits, the contract fixtures' `v000-base`. Runs are made under `decorum/evolver_prompt/runs/` and driven by `evolve.py` subprocesses."""
 
     def __init__(self, root: Path):
@@ -180,7 +180,10 @@ class FakeTree:
 
         subprocess.run(["git", "init", "-q", "-b", "main", str(self.tree)], check=True, env=git)
         lock_commit = commit("setup-check part (a): the locked paths")
-        (evolver / "guides").mkdir()  # at the guides commit (EA-43): HEAD at `init`
+        guides = self.tree / paths.GUIDES_REL  # the clone's guides, what a workspace exports at the guides commit
+        guides.mkdir(parents=True)  # (EA-43): HEAD at `init`
+        (guides / "README.md").write_text("# Prompt guides (stand-in of setup-check part (a))\n")
+        (evolver / "guides").mkdir()
         (evolver / "guides" / "README.md").write_text("# Guides (stand-in of setup-check part (a))\n")
         (evolver / "reference").mkdir()
         (evolver / "reference" / "hooks.md").write_text("# Hooks (stand-in)\n")
@@ -260,8 +263,9 @@ def make_lead_base(v000: Path, dest: Path) -> Path:
 
 def _base_scenario(tasks: list[str]) -> dict:
     """The base never passes the first two tasks and always passes the others; a child passes everything with the
-    plan's signature (task.verify refuse at task.close), as the E1 tests' default scenario."""
-    activation = {"rule": "task.verify", "hook": "task.close", "effect": "refuse", "count": 1}
+    plan's behaviour signature (the lead spawns a tester; the fake proposer's `good` check plan), as the E1 tests'
+    default scenario."""
+    activation = {"metric": "spawns", "role": "tester", "count": 1}
     return {"seed": 7, "label": "faux",
             "versions": {"*": {"activation": activation},
                          LEAD_BASE: {"activation": {**activation, "count": 0},
