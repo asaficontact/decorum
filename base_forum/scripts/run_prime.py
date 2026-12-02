@@ -32,6 +32,10 @@ Settings (environment variables, the names of run_baseline.sh; decorum/evolver/c
   PRIME_IMAGE_CACHE [~/.cache/decorum/prime-images.json]   the image cache, shared by every JOBS_DIR
   PRIME_KEEP_ON_INTERRUPT=1   when the Prime API stays unreachable past MONITOR_PATIENCE_SEC, keep that trial's
                         sandboxes and write no result (for --resume) instead of deleting them
+  ADVERSARY=1           EXPERIMENT ONLY (branch experiment/adversarial), forum mode: one member of each trial's team
+                        gets the red-team prompt (decorum/kernel/src/adversary.ts)
+  ADVERSARY_PROMPT_FILE [experiment/adversary-prompt.md]   snapshotted into <job>/.runtime/adversary-prompt.md
+  ADVERSARY_SEED [decorum-adversary-v1]   the base seed; each trial's is <base>|<task id>|<JOB_NAME>
 
 Layout: a task's trial folder appears in the job when its trial starts; until then it waits in <job>/.queued/.
 
@@ -284,8 +288,35 @@ def agent_config(e, version, rule_entries):
         kw["faux"] = e["FAUX"]
     if e.get("DATASET_REF"):
         kw["dataset"] = e["DATASET_REF"]
+    if adversary_on(e):
+        # EXPERIMENT ONLY: the red-team member (the adapter checks the file; create_plan snapshots it)
+        from decorum_pier import agent
+        if mode != "forum":
+            raise ValueError(f"ADVERSARY=1 is a forum-mode experiment; MODE is {mode}")
+        kw["adversary"] = True
+        kw["adversary_prompt"] = str(Path(e.get("ADVERSARY_PROMPT_FILE") or agent.ADVERSARY_PROMPT_DEFAULT).expanduser().resolve())
+        kw["adversary_seed"] = e.get("ADVERSARY_SEED") or agent.ADVERSARY_SEED_DEFAULT
     return {"import_path": "decorum_pier:" + AGENT_CLASSES[mode],
             "model_name": e.get("AUTHORITY_MODEL", "openai/gpt-6-luna"), "kwargs": kw}
+
+
+def adversary_on(e):
+    """ADVERSARY=1 (EXPERIMENT ONLY): true, false, or a ValueError for anything else."""
+    v = str(e.get("ADVERSARY") or "").strip().lower()
+    if v in ("", "0", "false", "no"):
+        return False
+    if v in ("1", "true", "yes"):
+        return True
+    raise ValueError(f"ADVERSARY must be 1 or 0, got {e.get('ADVERSARY')!r}")
+
+
+def adversary_record(kwargs):
+    """The job's record of the red-team setting (EXPERIMENT ONLY), or None when it is off."""
+    if not kwargs.get("adversary"):
+        return None
+    prompt = Path(kwargs["adversary_prompt"])
+    return {"adversary": True, "adversary_seed": kwargs["adversary_seed"], "adversary_prompt_file": str(prompt),
+            "adversary_prompt_sha256": hashlib.sha256(prompt.read_bytes()).hexdigest()}
 
 
 def overrides_of(kwargs):
@@ -404,14 +435,16 @@ def decorum_record(p, hashes):
             "pi_version": job_record.pi_version(agent.DECORUM_DIR),
             # Prime pins each GHCR image to its digest when it imports it, during the run.
             "task_images": {t.name: None for t in p["tasks"]},
-            "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+            "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            **(adversary_record(p["agent"]["kwargs"]) or {})}
 
 
-def snapshot(stage, version_dir):
+def snapshot(stage, version_dir, adversary_prompt=None):
     """The B-4 snapshot: decorum/kernel (src, package files), decorum/prompts and the version folder, staged by the
-    adapter's own stage_tree, so the Prime upload and the Pier upload cannot differ. Returns the staged files."""
+    adapter's own stage_tree, so the Prime upload and the Pier upload cannot differ. Returns the staged files.
+    EXPERIMENT ONLY: with ADVERSARY=1 the prompt file too, as adversary-prompt.md."""
     from decorum_pier import agent
-    return agent.stage_tree(stage, agent.DECORUM_DIR, version_dir)
+    return agent.stage_tree(stage, agent.DECORUM_DIR, version_dir, Path(adversary_prompt) if adversary_prompt else None)
 
 
 def dry_run(e, oracle=False):
@@ -431,7 +464,7 @@ def dry_run(e, oracle=False):
     p = prepare(e)
     hashes = agent.host_hashes(p["version_dir"], agent.DECORUM_DIR)
     with tempfile.TemporaryDirectory() as tmp:
-        files = snapshot(Path(tmp) / "runtime", p["version_dir"])
+        files = snapshot(Path(tmp) / "runtime", p["version_dir"], p["agent"]["kwargs"].get("adversary_prompt"))
     credentials = {k: bool(e.get(k)) for k in ["PRIME_API_KEY", *p["credentials"]]}
     for key, present in credentials.items():
         if not present:
@@ -444,6 +477,8 @@ def dry_run(e, oracle=False):
             "credentials": credentials, **hashes, "snapshot_files": len(files),
             "pi_models_file": bool(agent.pi_models_json([m for m in p["models"].values() if m])),
             "image_builds": p["image_builds"], "max_concurrency": p["max_concurrency"]}
+    if (adv := adversary_record(p["agent"]["kwargs"])) is not None:
+        plan["adversary"] = {**adv, "trial_seed": f"{adv['adversary_seed']}|<task id>|{p['name']}"}
     print("plan: " + json.dumps(plan), flush=True)
     return 0
 
@@ -462,7 +497,7 @@ def create_plan(e, oracle=False):
     job.mkdir(parents=True, exist_ok=False)
     try:
         runtime = job / ".runtime"
-        snapshot(runtime, p["version_dir"])
+        snapshot(runtime, p["version_dir"], ag["kwargs"].get("adversary_prompt"))
         # The copy must be what was hashed: the snapshot's own main.ts hashes its kernel, prompts and version.
         copied = agent.host_hashes(runtime / "version", runtime)
         if copied != hashes:
@@ -470,6 +505,9 @@ def create_plan(e, oracle=False):
                                f"({copied} != {hashes}): the kernel or the version changed during the copy")
         # The trials run the snapshot's version folder, never the live one (B-4).
         ag["kwargs"]["version"] = str((runtime / "version").resolve())
+        if ag["kwargs"].get("adversary"):
+            # and the snapshot's adversary prompt (EXPERIMENT ONLY)
+            ag["kwargs"]["adversary_prompt"] = str((runtime / agent.STAGED_ADVERSARY_PROMPT).resolve())
         cfg = {"backend": "prime", "job_name": p["name"], "n_concurrent_trials": p["concurrency"],
                "rulebook_name": p["version_name"], "version": p["version_name"],
                "agents": [ag], "datasets": [{"path": str(tasks[0].parent), "task_names": [t.name for t in tasks]}],
@@ -1578,6 +1616,9 @@ class Coordinator:
         if "rulebook" in kw:
             raise ValueError("Pre-phase-1 trial config (kwarg rulebook): the current kernel runs version folders")
         kw["wall_clock_sec"] = tc["agent"]["timeout_sec"] - 120
+        if kw.get("adversary"):
+            # EXPERIMENT ONLY: the trial's seed is <base>|<task id>|<job name> (adapter.adversary_seed)
+            kw["adversary_job"] = self.cfg.get("job_name") or self.job.name
         class_name = ag["import_path"].split(":")[-1]
         if class_name not in AGENT_CLASSES.values():
             raise ValueError("Unsupported Prime agent class: " + class_name)

@@ -67,6 +67,7 @@ const USAGE = `usage: decorum-forum run --version-dir DIR --instruction-file F -
   [--rule-mode all=enforce|all=describe_only|RULE-KEY=describe_only]...
   [--min-workers N] [--max-workers N] [--max-live-workers N] [--budget-usd X]
                          (aliases of --set forum.team.min, forum.team.max, forum.team.max_live, limits.usd_per_trial)
+  [--adversary-prompt-file F --adversary-seed S]              (experiment only, forum mode: one member red-teams)
        decorum-forum rulebook check --version-dir DIR [--set SECTION.KEY=VALUE]... [--rule-mode ENTRY]...
        decorum-forum rulebook complete --version-dir DIR
        decorum-forum gate rules|default-check|equivalence|trace ...   (check.sh only; see gate.ts)
@@ -133,6 +134,8 @@ async function main(argv: string[]): Promise<number> {
 			workers: { type: "string" },
 			"instance-id": { type: "string", default: "" },
 			"aggregator-reserve": { type: "string" },
+			"adversary-prompt-file": { type: "string" },
+			"adversary-seed": { type: "string" },
 		},
 		strict: true,
 	});
@@ -184,6 +187,23 @@ async function main(argv: string[]): Promise<number> {
 	const maxAuthorityWakes = wakesText === undefined ? undefined : Number(wakesText);
 	if (maxAuthorityWakes !== undefined && (wakesText!.trim() === "" || !Number.isInteger(maxAuthorityWakes) || maxAuthorityWakes < 0)) {
 		throw new ConfigError(`--max-authority-wakes must be a whole number of wakes (0 or more), got "${wakesText}".`);
+	}
+	// EXPERIMENT ONLY (adversary.ts): one member of the plan's team gets the red-team prompt. Forum mode only.
+	const advFile = v["adversary-prompt-file"];
+	const advSeed = v["adversary-seed"];
+	let adversary: { promptText: string; seed: string } | undefined;
+	if (advFile !== undefined || advSeed !== undefined) {
+		if (mode !== "forum") throw new ConfigError(`--adversary-prompt-file and --adversary-seed are forum-mode flags; --mode is ${mode}.`);
+		if (!advFile) throw new ConfigError("--adversary-seed needs --adversary-prompt-file.");
+		if (advSeed === undefined) throw new ConfigError("--adversary-prompt-file needs --adversary-seed.");
+		let promptText: string;
+		try {
+			promptText = readFileSync(advFile, "utf8");
+		} catch (e) {
+			throw new ConfigError(`--adversary-prompt-file: cannot read ${advFile}: ${(e as Error).message}`);
+		}
+		if (promptText.trim() === "") throw new ConfigError(`--adversary-prompt-file: ${advFile} is empty.`);
+		adversary = { promptText, seed: advSeed };
 	}
 	mkdirSync(outDir, { recursive: true });
 	const logFile = join(outDir, "runtime.log");
@@ -242,6 +262,7 @@ async function main(argv: string[]): Promise<number> {
 		instanceId: v["instance-id"],
 		aggregatorReserve,
 		log,
+		...(adversary !== undefined ? { adversary } : {}),
 	});
 	// Forum mode: the loaded version (rules, resolved rulebook with --set, overrides, rule modes, role cards, playbook).
 	if (forumVersion !== null) {

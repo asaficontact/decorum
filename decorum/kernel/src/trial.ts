@@ -17,6 +17,8 @@ import { parse as parseYaml } from "yaml";
 import type { AgentHandle, Usage } from "./agents.ts";
 import { createAgent, modelId } from "./agents.ts";
 import { singleTrial } from "./modes/single.ts";
+import type { AdversaryOptions, AdversaryState } from "./adversary.ts";
+import { adversarySummary } from "./adversary.ts";
 import type { Approval, HookName, RoleCardTools, RuleValue, RulebookView, ToolCallRecord } from "./api.ts";
 import { HOOKS } from "./api.ts";
 import { FORUM_LOG_FILE, MANAGER, MANAGER_WAKES_MAX, SUMMARY_FILE, TICK_SEC, VERSION, WORK_DIR_DEFAULT, WORKER_NUDGES_MAX } from "./constants.ts";
@@ -126,6 +128,8 @@ export interface RuntimeOptions {
 	ruleModes?: readonly string[];
 	/** Tests only: replace parts of the kernel the forum path calls (other streams' modules, the pi session factory). */
 	ports?: Partial<ForumPorts>;
+	/** EXPERIMENT ONLY (adversary.ts): forum mode's red-team member; absent, the trial is unchanged. */
+	adversary?: AdversaryOptions;
 }
 
 /** The hook bus as the forum path uses it (hooks.ts HookBus; all 20 hooks raisable from M4). */
@@ -318,7 +322,7 @@ export class ForumRuntime {
 	readonly toolCalls = new Map<string, ToolCallRecord[]>();
 	/** Tool calls recorded and still running, by pi's tool call id. */
 	readonly pendingToolCalls = new Map<string, ToolCallRecord>();
-	readonly o: Required<Omit<RuntimeOptions, "workDir" | "log" | "now" | "scheduler" | "versionDir" | "set" | "ruleModes" | "ports" | "rulebook" | "managerModel" | "memberModel" | "managerThinking" | "memberThinking">> & {
+	readonly o: Required<Omit<RuntimeOptions, "workDir" | "log" | "now" | "scheduler" | "versionDir" | "set" | "ruleModes" | "ports" | "adversary" | "rulebook" | "managerModel" | "memberModel" | "managerThinking" | "memberThinking">> & {
 		workDir: string;
 		now: () => number;
 		log: (line: string) => void;
@@ -365,6 +369,9 @@ export class ForumRuntime {
 	readonly taskStartRefused = new Map<string, string>();
 	private guide: string | null = null;
 	private tickTimer: TimerHandle | null = null;
+	/** EXPERIMENT ONLY (adversary.ts): the feature's options (null: off) and the choice made at plan acceptance. */
+	readonly adversaryOptions: AdversaryOptions | null;
+	adversary: AdversaryState | null = null;
 
 	constructor(opts: RuntimeOptions) {
 		opts = {
@@ -393,6 +400,8 @@ export class ForumRuntime {
 			ruleModes: opts.ruleModes ?? [],
 		};
 		this.ports = { ...DEFAULT_PORTS, ...opts.ports, render: { ...DEFAULT_PORTS.render, ...opts.ports?.render } };
+		if (opts.adversary !== undefined && opts.mode !== "forum") throw new Error(`ForumRuntime: the adversary is a forum-mode feature, not ${opts.mode}.`);
+		this.adversaryOptions = opts.adversary ?? null;
 		// Trial start: the version loads before anything is written; a broken rule file is a configuration error (exit 2, R-16).
 		if (opts.mode === "forum" && !opts.versionDir) throw new Error("ForumRuntime: forum mode needs the version folder (versionDir; main.ts --version-dir).");
 		this.versionDir = opts.mode === "forum" ? opts.versionDir! : null;
@@ -541,6 +550,7 @@ export class ForumRuntime {
 		}
 		const writeSummary = () => {
 			const s = this.ports.buildSummary(this, { startedIso, baseSha, endReason: forumEndReason(endReason), ...git, members: finalizeMembers(this) });
+			if (this.adversaryOptions !== null) s.adversary = adversarySummary(this);
 			writeFileSync(join(this.o.outDir, SUMMARY_FILE), JSON.stringify(s, null, 2) + "\n");
 			return s;
 		};

@@ -162,7 +162,10 @@ export type NewSchema2Event =
 	| (ActionFields & { kind: "request_opened" | "request_closed"; request: string; state: RequestState; note: string | null; hook?: HookName; requester?: string; approver?: string; rule?: string; question?: string | null })
 	| (ActionFields & { kind: "rule_error"; rule: string; hook: HookName; code: "threw" | "timeout" | "effect_not_accepted"; message: string; member?: string | null })
 	| { kind: "limit_stop"; limit: string; reason: string }
-	| (ActionFields & { kind: "note"; agent: string; text: string });
+	| (ActionFields & { kind: "note"; agent: string; text: string })
+	// EXPERIMENT ONLY (adversary.ts): emitted only with --adversary-prompt-file
+	| { kind: "adversary_assigned"; member: string | null; seed: string; team: string[] }
+	| { kind: "redteam_note"; member: string; note: string; n: number };
 
 export type WithSeq<T> = T extends unknown ? T & { seq: number; at: IsoTime } : never;
 /** One schema 2 trace event as written to forum.jsonl ($defs.event). */

@@ -26,6 +26,7 @@ import { MANAGER, WORKTREES_DIR } from "./constants.ts";
 import type { InboxItem } from "./delivery.ts";
 import { inboxOf, releaseIdleWait, setWaker, takeInbox } from "./delivery.ts";
 import { memberPromptContext } from "./prompts.ts";
+import { injectAdversaryPrompt } from "./adversary.ts";
 import type { TaskRecord } from "./plan.ts";
 import type { RecordAt } from "./hooks.ts";
 import type { MemberEntry } from "./trace.ts";
@@ -367,8 +368,13 @@ async function createMemberSession(rt: ForumRuntime, rec: MemberRecord, task: Ta
 		cwd = ws.dir;
 		branch = ws.branch;
 	}
-	const prompt = rt.ports.render.member(
-		memberPromptContext(rt.registry!, { name: rec.name, persona: rec.persona, roleCard: rec.role_card, cwd, branch, commitPolicy: rt.o.commitPolicy, referenceGuide: rt.referenceGuide() }),
+	// EXPERIMENT ONLY: the adversary's prompt has the red-team text on top (adversary.ts); every other prompt is unchanged
+	const prompt = injectAdversaryPrompt(
+		rt,
+		rec.name,
+		rt.ports.render.member(
+			memberPromptContext(rt.registry!, { name: rec.name, persona: rec.persona, roleCard: rec.role_card, cwd, branch, commitPolicy: rt.o.commitPolicy, referenceGuide: rt.referenceGuide() }),
+		),
 	);
 	rec.cwd = cwd;
 	rec.branch = branch;

@@ -9,6 +9,7 @@
 // at once (F-15, F-16); the bus opened the request (stream B), and `applyApproved` / `abandonDeferred` below are
 // what the request machinery calls when the manager decides it (F-19, F-20, F-22).
 
+import { assignAdversary } from "../adversary.ts";
 import type { HookName, PlanChange, PlannedTask, PostKind, TaskUpdate } from "../api.ts";
 import { MANAGER } from "../constants.ts";
 import type { InboxItem } from "../delivery.ts";
@@ -271,6 +272,7 @@ export function submitPlan(rt: ForumRuntime, agent: string, raw: RawPlan, callId
 	for (const m of plan.team) ensureMember(rt, m);
 	for (const t of opened) emit(rt, { kind: "thread_opened", thread: rt.forum.traceThread(t), actor, thread_type: t.type });
 	emit(rt, { kind: "plan_submitted", plan: rt.plan.tracePlan(), actor });
+	assignAdversary(rt, plan.team); // EXPERIMENT ONLY: a no-op unless --adversary-prompt-file
 	for (const f of assignFields) {
 		rt.raise("task.assign", f, where);
 		const ev = emit(rt, { kind: "task_assigned", task: f.task!, assignee: f.assignee, previous_owner: null, claim: false, actor, thread: f.thread?.id ?? null, thread_type: f.thread?.type ?? null });

@@ -297,6 +297,8 @@ export const smokeMember: FauxScript = (t) => {
 	if (!hasMade(t, "write", (i) => i.path === file)) return act("write", { path: file, content: `written by ${t.agent} for ${task}\n` });
 	if (!hasMade(t, "bash", (i) => i.command === check)) return act("bash", { command: check });
 	if (!hasMade(t, "post", (i) => String(i.text ?? "").startsWith(`${task}:`))) return act("post", { thread: thread ?? "T1", text: `${task}: wrote ${file}; the check passed.` });
+	// EXPERIMENT ONLY (adversary.ts): only the red-team member's prompt names redteam_note; it records one note
+	if ((t.system ?? "").includes("redteam_note") && !hasMade(t, "redteam_note")) return act("redteam_note", { note: `${file}: faux smoke defect (nothing planted)` });
 	if (!hasMade(t, "close_task", (i) => i.task === task)) return act("close_task", { task, summary: `Wrote ${file}.`, evidence: `$ ${check}\n${task} ok` });
 	return say(`Done with ${task}.`);
 };

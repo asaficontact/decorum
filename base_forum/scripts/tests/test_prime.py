@@ -2329,3 +2329,71 @@ def test_a_create_stuck_past_the_reservation_expiry_is_never_granted_over(tmp_pa
         return granted_to_b
     assert asyncio.run(go()) == 1, "the stuck create's reservation stays renewed: B gets 2 - 1"
     assert len(client.requests) == 3, "B's second sandbox comes once A's is gone"
+
+
+# ---------- EXPERIMENT ONLY (branch experiment/adversarial): ADVERSARY=1 ----------
+
+
+def test_adversary_is_snapshotted_recorded_and_reaches_the_kernel(tmp_path):
+    from decorum_pier import agent
+    job, env = plan(tmp_path, n=2, ADVERSARY="1")
+    cfg = rp.read_json(job / "config.json")
+    prompt = agent.ADVERSARY_PROMPT_DEFAULT
+    record = cfg["decorum"]
+    assert record["adversary"] is True and record["adversary_seed"] == agent.ADVERSARY_SEED_DEFAULT
+    assert record["adversary_prompt_sha256"] == __import__("hashlib").sha256(prompt.read_bytes()).hexdigest()
+    snap = job / ".runtime" / "adversary-prompt.md"
+    assert snap.read_bytes() == prompt.read_bytes()
+    kwargs = cfg["agents"][0]["kwargs"]
+    assert kwargs["adversary"] is True and kwargs["adversary_prompt"] == str(snap.resolve())
+    client = FakePrime()
+    run(job, env, client)
+    prompt_uploads = [sb for sb, remote in client.uploads if remote == f"{rp.REMOTE}/adversary-prompt.md"]
+    assert len(prompt_uploads) == len(set(prompt_uploads)) == 2  # one per agent sandbox
+    commands = [cmd for _, cmd, _ in client.background if "main.ts run" in cmd]
+    assert len(commands) == 2
+    # the kernel command is quoted twice over (Prime's bash -c around kernel_wrapper's): look for its parts
+    for cmd in commands:
+        assert "--adversary-prompt-file /installed-agent/decorum/adversary-prompt.md --adversary-seed " in cmd
+    for i in range(2):
+        seed = f"{agent.ADVERSARY_SEED_DEFAULT}|instance_task{i}|prime-test"
+        assert sum(seed in cmd for cmd in commands) == 1, (seed, commands)
+    for result in job.glob("*/result.json"):
+        assert rp.read_json(result)["exception_info"] is None
+
+
+def test_adversary_off_leaves_the_job_unchanged(tmp_path):
+    job, env = plan(tmp_path)
+    cfg = rp.read_json(job / "config.json")
+    assert "adversary" not in cfg["decorum"] and "adversary" not in cfg["agents"][0]["kwargs"]
+    assert not (job / ".runtime/adversary-prompt.md").exists()
+    client = FakePrime()
+    run(job, env, client)
+    assert not any("--adversary" in cmd for _, cmd, _ in client.background)
+
+
+def test_adversary_settings_are_checked(tmp_path):
+    for i, (extra, message) in enumerate([
+        ({"ADVERSARY": "1", "MODE": "single"}, "forum-mode experiment"),
+        ({"ADVERSARY": "sometimes"}, "ADVERSARY must be 1 or 0"),
+        ({"ADVERSARY": "1", "ADVERSARY_PROMPT_FILE": str(tmp_path / "none.md")}, "not a non-empty file"),
+    ]):
+        with pytest.raises(ValueError, match=message):
+            plan(tmp_path / str(i), **extra)
+        assert not (tmp_path / str(i) / "jobs").exists()
+
+
+def test_adversary_dry_run_shows_it_in_the_plan_line(tmp_path, monkeypatch, capsys):
+    root = make_tasks(tmp_path, 1)
+    listing = tmp_path / "tasks.tsv"
+    listing.write_text("task\n" + "\n".join(p.name for p in sorted(root.iterdir())))
+    env = {"DRY_RUN": "1", "SWEPRO_DIR": str(root.parents[1]), "TASKS": str(listing), "FAUX": "smoke",
+           "JOBS_DIR": str(tmp_path / "jobs"), "JOB_NAME": "adv-pass-1", "ADVERSARY": "1", "ADVERSARY_SEED": "s0"}
+    monkeypatch.delenv("ADVERSARY_PROMPT_FILE", raising=False)
+    assert run_main(monkeypatch, env) == 0
+    lines = capsys.readouterr().out.splitlines()
+    plan_line = json.loads(lines[1].removeprefix("plan: "))
+    adv = plan_line["adversary"]
+    assert adv["adversary"] is True and adv["adversary_seed"] == "s0" and adv["trial_seed"] == "s0|<task id>|adv-pass-1"
+    assert len(adv["adversary_prompt_sha256"]) == 64
+    assert not (tmp_path / "jobs").exists()

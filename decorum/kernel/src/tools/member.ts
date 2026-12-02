@@ -4,6 +4,7 @@ import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { ForumRuntime } from "../trial.ts";
 import { claimTask, closeTask, proposeTask } from "./actions.ts";
+import { redteamNoteSpecs } from "../adversary.ts";
 import type { ForumToolSpec } from "./shared.ts";
 import { forumTool, sharedToolSpecs } from "./shared.ts";
 
@@ -55,5 +56,6 @@ export function memberToolSpecs(rt: ForumRuntime, agent: string): ForumToolSpec[
 }
 
 export function memberTools(rt: ForumRuntime, agent: string): ToolDefinition[] {
-	return memberToolSpecs(rt, agent).map((s) => forumTool(rt, agent, s));
+	// EXPERIMENT ONLY: redteam_note for the adversary alone (adversary.ts); an empty list for everyone else
+	return [...memberToolSpecs(rt, agent), ...redteamNoteSpecs(rt, agent)].map((s) => forumTool(rt, agent, s));
 }

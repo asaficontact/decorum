@@ -1071,3 +1071,70 @@ def test_render_prompt_files_verifies_every_agent_of_a_faux_trial(tmp_path):
     names = ["manager", *(m["name"] for m in summary["members"])]
     assert sorted(index) == sorted(names) and all(e["verified"] for e in index.values())
     assert sorted(p.name for p in (out / "prompts").glob("*.md")) == sorted(f"{n}.md" for n in names)
+
+
+# ---------- EXPERIMENT ONLY (branch experiment/adversarial): the red-team member's plumbing ----------
+
+
+def test_adversary_off_by_default_adds_no_flag_and_stages_no_prompt(tmp_path):
+    a = make(tmp_path)
+    assert a.adversary is False and "--adversary" not in a._command()
+    assert "adversary" not in a._version_metadata()
+    staged = stage_tree(tmp_path / "stage", agent_module.DECORUM_DIR, VERSIONS_DIR / "v000-base")
+    assert agent_module.STAGED_ADVERSARY_PROMPT not in staged
+
+
+def test_adversary_passes_the_staged_prompt_and_a_per_trial_seed(tmp_path):
+    trial = tmp_path / "jobs" / "pass-1" / "instance_x__y-abc__Q1"
+    (trial / "agent").mkdir(parents=True)
+    (trial / "config.json").write_text(json.dumps({"task": {"path": "/tasks/instance_x__y-abcdef0123"}}))
+    a = make(trial / "agent", adversary="1")
+    assert a.adversary_prompt == agent_module.ADVERSARY_PROMPT_DEFAULT.resolve()
+    seed = f"{agent_module.ADVERSARY_SEED_DEFAULT}|instance_x__y-abcdef0123|pass-1"
+    assert a.adversary_seed() == seed
+    cmd = a._command()
+    assert f"--adversary-prompt-file /installed-agent/decorum/adversary-prompt.md --adversary-seed '{seed}'" in cmd
+    # the job name given explicitly (run_prime) wins over the folder; another base seed changes the seed
+    b = make(trial / "agent", adversary=True, adversary_seed="base2", adversary_job="prime-pass-2")
+    assert b.adversary_seed() == "base2|instance_x__y-abcdef0123|prime-pass-2"
+    meta = b._version_metadata()["adversary"]
+    assert meta["seed"] == b.adversary_seed() and len(meta["prompt_sha256"]) == 64
+    # the prompt is staged beside the version folder, byte for byte
+    staged = stage_tree(tmp_path / "stage", agent_module.DECORUM_DIR, VERSIONS_DIR / "v000-base", a.adversary_prompt)
+    assert "adversary-prompt.md" in staged and "version/rulebook.yaml" in staged
+    assert (tmp_path / "stage/adversary-prompt.md").read_bytes() == a.adversary_prompt.read_bytes()
+    # a staged tree (the Prime snapshot) restages its own copy
+    again = stage_tree(tmp_path / "stage2", tmp_path / "stage")
+    assert "adversary-prompt.md" in again
+
+
+def test_adversary_setup_uploads_the_prompt(tmp_path, monkeypatch):
+    uploaded: list[list[str]] = []
+
+    class Env:
+        async def upload_dir(self, source, target):
+            uploaded.append(sorted(p.relative_to(source).as_posix() for p in Path(source).rglob("*") if p.is_file()))
+
+    a = make(tmp_path, adversary=True)
+    monkeypatch.setattr(a, "_compute_hashes", lambda: None)
+
+    async def noop(*args, **kw):
+        return None
+
+    monkeypatch.setattr(agent_module.BaseInstalledAgent, "setup", noop)
+    monkeypatch.setattr(a, "exec_as_root", noop)
+    asyncio.run(a.setup(Env()))
+    assert "adversary-prompt.md" in uploaded[0]
+
+
+def test_adversary_is_forum_only_and_needs_a_prompt_file(tmp_path):
+    for cls in (DecorumSingle, DecorumVote, DecorumPeerReview):
+        with pytest.raises(ValueError, match="forum-mode experiment"):
+            make(tmp_path, cls=cls, adversary=True)
+    with pytest.raises(ValueError, match="not a non-empty file"):
+        make(tmp_path, adversary=True, adversary_prompt=str(tmp_path / "missing.md"))
+    (tmp_path / "empty.md").write_text("  \n")
+    with pytest.raises(ValueError, match="not a non-empty file"):
+        make(tmp_path, adversary=True, adversary_prompt=str(tmp_path / "empty.md"))
+    with pytest.raises(ValueError, match="adversary must be true or false"):
+        make(tmp_path, adversary="maybe")

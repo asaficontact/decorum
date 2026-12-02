@@ -543,12 +543,36 @@
         "text": { "type": "string" }
       }
     },
+    "ev_adversary_assigned": {
+      "description": "EXPERIMENT ONLY (branch experiment/adversarial): the red-team member chosen at plan acceptance; only with --adversary-prompt-file.",
+      "allOf": [{ "$ref": "#/$defs/event_common" }],
+      "required": ["kind", "member", "seed", "team"],
+      "properties": {
+        "kind": { "const": "adversary_assigned" },
+        "member": { "$ref": "#/$defs/nullable_agent_name" },
+        "seed": { "type": "string" },
+        "team": { "type": "array", "items": { "$ref": "#/$defs/agent_name" } }
+      }
+    },
+    "ev_redteam_note": {
+      "description": "EXPERIMENT ONLY (branch experiment/adversarial): a redteam_note call of the red-team member; no agent sees it.",
+      "allOf": [{ "$ref": "#/$defs/event_common" }],
+      "required": ["kind", "member", "note", "n"],
+      "properties": {
+        "kind": { "const": "redteam_note" },
+        "member": { "$ref": "#/$defs/agent_name" },
+        "note": { "type": "string" },
+        "n": { "type": "integer", "minimum": 1 }
+      }
+    },
     "event": {
       "description": "One line of a schema 2 forum.jsonl: exactly one of the kinds of P1 02 section 6.2.",
       "type": "object",
       "required": ["seq", "at", "kind"],
       "oneOf": [
         { "$ref": "#/$defs/ev_trial_started" },
+        { "$ref": "#/$defs/ev_adversary_assigned" },
+        { "$ref": "#/$defs/ev_redteam_note" },
         { "$ref": "#/$defs/ev_plan_submitted" },
         { "$ref": "#/$defs/ev_plan_amended" },
         { "$ref": "#/$defs/ev_thread_opened_closed" },
