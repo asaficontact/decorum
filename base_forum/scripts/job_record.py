@@ -41,7 +41,7 @@ DECORUM_DIR = Path(os.environ["DECORUM_ROOT"]) / "decorum" if os.environ.get("DE
 VERSIONS_DIR = DECORUM_DIR / "versions"
 VERSION_NAME = re.compile(r"(v[0-9]{3}-[a-z0-9-]+|c-[a-z0-9-]+)")
 THINKING = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
-MODES = ("forum", "single", "vote", "peer-review")
+MODES = ("forum", "single", "vote", "peer-review", "lead")
 PI_PACKAGE = "node_modules/@earendil-works/pi-coding-agent"
 
 

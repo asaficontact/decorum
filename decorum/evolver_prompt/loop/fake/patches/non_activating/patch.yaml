@@ -1,0 +1,7 @@
+# A section asking for a reviewer subagent. Its plan expects reviewer spawns, which the fake trials never show
+# unless a scenario injects them (the scenarios' default activation is tester spawns): the canary finds none.
+changes:
+  - component: prompt
+    key: playbook/lead.md
+    what: "Appended the section \"Review before you finish\": spawn a fresh reviewer to read the diff before finishing."
+    why: "The lead finished without anyone checking the diff against the issue."

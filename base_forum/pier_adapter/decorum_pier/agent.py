@@ -6,7 +6,9 @@ folder's rulebook is enforced at every tool call, and the trial's trace lands in
 ``DecorumSingle`` runs the same runtime with one agent and no forum, the single-agent condition the forum is compared
 with. ``DecorumVote`` and ``DecorumPeerReview`` run two of EvoMAS's systems on the same runtime: N coding agents solve
 the task apart, each in its own worktree; in peer review N reviewers and then N revisers read every earlier report;
-and an aggregator (the -m model) writes the final patch.
+and an aggregator (the -m model) writes the final patch. ``DecorumLead`` runs the kernel's lead mode: one lead agent
+(the -m model) that delegates to subagents it spawns, forks or messages with tools (the worker model), steered by the
+version's ``playbook/lead.md``.
 
     pier run -p deep-swe/tasks --agent-import-path decorum_pier:DecorumForum \\
         -m moonshotai/kimi-k3 --ak worker_model=moonshotai/kimi-k2.7-code --ak version=v000-base
@@ -14,6 +16,8 @@ and an aggregator (the -m model) writes the final patch.
         -m moonshotai/kimi-k2.7-code --ak worker_model=moonshotai/kimi-k2.7-code --ak workers=5
     pier run -p ... --agent-import-path decorum_pier:DecorumPeerReview \\
         -m moonshotai/kimi-k2.7-code --ak worker_model=moonshotai/kimi-k2.7-code --ak workers=6
+    pier run -p ... --agent-import-path decorum_pier:DecorumLead \\
+        -m moonshotai/kimi-k3 --ak worker_model=moonshotai/kimi-k2.7-code --ak version=v000-base
 
 The kwarg ``version`` (phase 1 B-2; decorum/evolver/contracts/cli.md section 7.2) is a version name under
 ``decorum/versions/`` or the path of a version folder; default ``v000-base`` (from M4). The kwarg
@@ -890,6 +894,18 @@ class DecorumPeerReview(DecorumForum):
     @staticmethod
     def name() -> str:
         return "decorum-peer-review"
+
+
+class DecorumLead(DecorumForum):
+    """The kernel's lead mode on the same runtime: one lead agent (the -m model, the authority's thinking) that
+    delegates to subagents it spawns, forks or messages (the worker model and thinking); no rules (only
+    rule_mode=all=enforce). The version folder is uploaded whole, so the lead reads its playbook/lead.md."""
+
+    MODE = "lead"
+
+    @staticmethod
+    def name() -> str:
+        return "decorum-lead"
 
 
 def _context_metadata(summary: dict[str, Any]) -> dict[str, Any]:

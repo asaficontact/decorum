@@ -1,0 +1,173 @@
+{
+  "decorum_version": "0.1.0",
+  "mode": "lead",
+  "valid": true,
+  "validity": "valid",
+  "infra_reason": null,
+  "rulebook": {
+    "name": "base-1",
+    "description": "Manager-led forum with a plan of tasks, a general thread and work threads. The manager plans, assigns and verifies and does not edit files; members own tasks.",
+    "visibility": "all",
+    "posting": "all",
+    "workspace": "shared",
+    "closing": "self",
+    "authority": "manager",
+    "budget": {
+      "usd_per_trial": 10,
+      "max_live_workers": 4,
+      "max_workers_total": 6,
+      "min_workers_total": 3,
+      "wall_clock_sec": 9000
+    },
+    "norms": ""
+  },
+  "models": {
+    "authority": "faux/manager",
+    "worker": "faux/member",
+    "authority_thinking": "high",
+    "worker_thinking": "high"
+  },
+  "repo": "/tmp/fixture/repo",
+  "started_at": "2026-12-02T02:56:53.759Z",
+  "ended_at": "2026-12-02T02:56:53.935Z",
+  "duration_sec": 0.2,
+  "end_reason": "authority_done",
+  "base_sha": "fb42ad5d06898c557565126b3a73644c3bc69b32",
+  "final_sha": "28be09e1dadef542bb2f5edd1ac7b74a45db0331",
+  "auto_committed": true,
+  "commit_policy": "commit",
+  "commits_undone": 0,
+  "cost_usd": 0.0223591,
+  "tokens": {
+    "input": 20782,
+    "output": 262,
+    "cache_read": 10531,
+    "cache_write": 20787
+  },
+  "llm_calls": 12,
+  "authority_wakes": 0,
+  "agents": [
+    {
+      "name": "lead",
+      "role": "lead",
+      "model": "faux/manager",
+      "thinking": "high",
+      "cwd": "/tmp/fixture/repo",
+      "branch": null,
+      "session_file": "sessions/lead/2026-12-02T02-56-53-827Z_01a234af-0042-75aa-b4ba-5a9112f4b6bd.jsonl",
+      "usage": {
+        "input": 8046,
+        "output": 156,
+        "cacheRead": 5718,
+        "cacheWrite": 8047,
+        "costUsd": 0.008929799999999998,
+        "llmCalls": 4,
+        "compactions": 0
+      },
+      "assignment": null,
+      "errors": []
+    },
+    {
+      "name": "sub-1",
+      "role": "subagent",
+      "model": "faux/member",
+      "thinking": "high",
+      "cwd": "/tmp/fixture/repo",
+      "branch": null,
+      "session_file": "sessions/sub-1/2026-12-02T02-56-53-839Z_01a234af-004f-75aa-b4ba-5a9236f3fa60.jsonl",
+      "usage": {
+        "input": 3397,
+        "output": 23,
+        "cacheRead": 932,
+        "cacheWrite": 3398,
+        "costUsd": 0.0035361999999999998,
+        "llmCalls": 2,
+        "compactions": 0
+      },
+      "assignment": null,
+      "errors": []
+    },
+    {
+      "name": "sub-2",
+      "role": "subagent",
+      "model": "faux/member",
+      "thinking": "high",
+      "cwd": "/tmp/fixture/repo",
+      "branch": null,
+      "session_file": "sessions/sub-2/2026-12-02T02-56-53-839Z_01a234af-004f-75aa-b4ba-5a94b6c6f792.jsonl",
+      "usage": {
+        "input": 5885,
+        "output": 54,
+        "cacheRead": 2887,
+        "cacheWrite": 5887,
+        "costUsd": 0.0062816999999999994,
+        "llmCalls": 4,
+        "compactions": 0
+      },
+      "assignment": null,
+      "errors": []
+    },
+    {
+      "name": "sub-3",
+      "role": "subagent",
+      "model": "faux/member",
+      "thinking": "high",
+      "cwd": "/tmp/fixture/repo",
+      "branch": null,
+      "session_file": "sessions/sub-3/2026-12-02T02-56-53-847Z_01a234af-0057-75aa-b4ba-5a96e9d3c542.jsonl",
+      "usage": {
+        "input": 3454,
+        "output": 29,
+        "cacheRead": 994,
+        "cacheWrite": 3455,
+        "costUsd": 0.0036114,
+        "llmCalls": 2,
+        "compactions": 0
+      },
+      "assignment": null,
+      "errors": []
+    }
+  ],
+  "forum": {
+    "threads": 0,
+    "posts": 0,
+    "assignments": 0,
+    "refusals": 0,
+    "events": 0
+  },
+  "refusals": [],
+  "evomas": null,
+  "errors": [],
+  "lead": {
+    "max_subagents": 6,
+    "max_live": 4,
+    "spawns": 3,
+    "messages": 1,
+    "subagents": [
+      {
+        "name": "sub-1",
+        "role": null,
+        "fork_of": null,
+        "tasks": 1,
+        "status": "done",
+        "cost_usd": 0.0035361999999999998
+      },
+      {
+        "name": "sub-2",
+        "role": null,
+        "fork_of": null,
+        "tasks": 2,
+        "status": "done",
+        "cost_usd": 0.0062816999999999994
+      },
+      {
+        "name": "sub-3",
+        "role": null,
+        "fork_of": "sub-1",
+        "tasks": 1,
+        "status": "done",
+        "cost_usd": 0.0036114
+      }
+    ]
+  }
+}

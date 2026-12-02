@@ -1,0 +1,42 @@
+# The acceptance simulation (03 section 8, SIM-1 to SIM-6; 06 WE2.10; 07 Q-E2-13). The task model and the five
+# candidate effects are in `reference_model.yaml` (shared with the MDE simulation); this file holds only what the
+# acceptance simulation adds. Read it through `acceptance.py`.
+schema_version: 1
+seed: 20261201              # run.seed of config.yaml: seeds every draw and the seeded picks (PRES-1, SENT-1)
+rounds: 20000               # simulated rounds per scenario and candidate effect (sim_full, Q-E2-13)
+effects: ["null", fix-2, fix-3, harm-2, trade]
+
+# The three parent scenarios of 03 section 8 (D10).
+scenarios:
+  A: {noise_passes: 5}      # the base, full protocol
+  B: {noise_passes: 3}      # the base, pilot
+  C:                        # a flagged second-generation parent: a fix-2 candidate of the base that the rule
+    noise_passes: 5         #   itself flagged in scenario A (drawn again until one is flagged), with its own
+    parent_effect: fix-2    #   canary, stage 2, confirmation and fresh attempts; never pooled with the base
+    max_tries: 1000         #   (CLS-6). A round that flags no fix-2 candidate in max_tries draws fails loudly.
+    # The candidate effects of C act on tasks the parent was not changed on: "one stable-fail and one flaky
+    # task" of reference_model.yaml are mapped to the next ones of their class (sf-01 -> sf-02 and so on), so
+    # fix-2 of a fix-2 parent is a real fix and not a no-op.
+    candidate_task_map: {sf-01: sf-02, sf-02: sf-03, fl-01: fl-02}
+
+# The simulated proposer and plan (SIM-1). The expected behaviour (a spawn of the generation's own role, sim-<child>)
+# occurs on a treatment task in a candidate trial with probability signature_rate (independently per trial) and
+# never under the parent, so CP-7 holds.
+plan:
+  form: appearance          # appearance (min_count 1) | removal (max_count 0)
+  signature_rate: 1.0
+
+# gates.* of config.yaml (03 section 5).
+gates: {sentinels_treatment: 2, sentinels_always: 3, drift_flips: 2, drift_rate_trials: 9, drift_rate_min: 0.80,
+        abort_after_invalid: 3}
+
+# SIM-4: the figures again with these drift_flips (computed on the same simulated rounds: a round's draws are
+# shared, and only the part after the sentinels is simulated again when the trigger differs).
+drift_flips_variants: [1, 3]
+
+# Cross-checks reported beside the main table, on fewer rounds (scenario A only).
+variants:
+  removal_form: {rounds: 2000, plan: {form: removal}}
+  signature_rate_0_8: {rounds: 2000, plan: {signature_rate: 0.8}}
+
+sim5_threshold: 0.15        # SIM-5: a null false accept above this in any scenario goes to the owner

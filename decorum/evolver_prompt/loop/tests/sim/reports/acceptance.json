@@ -1,0 +1,1578 @@
+{
+  "schema_version": 1,
+  "seed": 20261201,
+  "rounds": 20000,
+  "reference_model": {
+    "classes": {
+      "stable_pass": {
+        "p": 0.97
+      },
+      "stable_fail": {
+        "p": 0.03
+      },
+      "flaky": {
+        "p_uniform": [
+          0.3,
+          0.7
+        ]
+      }
+    },
+    "tasks": [
+      {
+        "id": "sp-01",
+        "class": "stable_pass"
+      },
+      {
+        "id": "sp-02",
+        "class": "stable_pass"
+      },
+      {
+        "id": "sp-03",
+        "class": "stable_pass"
+      },
+      {
+        "id": "sp-04",
+        "class": "stable_pass"
+      },
+      {
+        "id": "sp-05",
+        "class": "stable_pass"
+      },
+      {
+        "id": "sp-06",
+        "class": "stable_pass"
+      },
+      {
+        "id": "sp-07",
+        "class": "stable_pass"
+      },
+      {
+        "id": "sp-08",
+        "class": "stable_pass"
+      },
+      {
+        "id": "sp-09",
+        "class": "stable_pass"
+      },
+      {
+        "id": "sp-10",
+        "class": "stable_pass"
+      },
+      {
+        "id": "sf-01",
+        "class": "stable_fail"
+      },
+      {
+        "id": "sf-02",
+        "class": "stable_fail"
+      },
+      {
+        "id": "sf-03",
+        "class": "stable_fail"
+      },
+      {
+        "id": "sf-04",
+        "class": "stable_fail"
+      },
+      {
+        "id": "fl-01",
+        "class": "flaky"
+      },
+      {
+        "id": "fl-02",
+        "class": "flaky"
+      },
+      {
+        "id": "fl-03",
+        "class": "flaky"
+      },
+      {
+        "id": "fl-04",
+        "class": "flaky"
+      },
+      {
+        "id": "fl-05",
+        "class": "flaky"
+      },
+      {
+        "id": "fl-06",
+        "class": "flaky"
+      }
+    ],
+    "candidates": {
+      "null": {},
+      "fix-2": {
+        "sf-01": 0.9,
+        "fl-01": 0.9
+      },
+      "fix-3": {
+        "sf-01": 0.9,
+        "fl-01": 0.9,
+        "sf-02": 0.9
+      },
+      "harm-2": {
+        "sp-01": 0.3,
+        "sp-02": 0.3
+      },
+      "trade": {
+        "sf-01": 0.9,
+        "fl-01": 0.9,
+        "sp-01": 0.3,
+        "sp-02": 0.3
+      }
+    },
+    "sha256": "3dba4f7d7fa5046c0c3c60a44bee15da80a12b415d87eea25bdcee9c6f98037b"
+  },
+  "parameters": {
+    "schema_version": 1,
+    "seed": 20261201,
+    "rounds": 20000,
+    "effects": [
+      "null",
+      "fix-2",
+      "fix-3",
+      "harm-2",
+      "trade"
+    ],
+    "scenarios": {
+      "A": {
+        "noise_passes": 5
+      },
+      "B": {
+        "noise_passes": 3
+      },
+      "C": {
+        "noise_passes": 5,
+        "parent_effect": "fix-2",
+        "max_tries": 1000,
+        "candidate_task_map": {
+          "sf-01": "sf-02",
+          "sf-02": "sf-03",
+          "fl-01": "fl-02"
+        }
+      }
+    },
+    "plan": {
+      "form": "appearance",
+      "signature_rate": 1.0
+    },
+    "gates": {
+      "sentinels_treatment": 2,
+      "sentinels_always": 3,
+      "drift_flips": 2,
+      "drift_rate_trials": 9,
+      "drift_rate_min": 0.8,
+      "abort_after_invalid": 3
+    },
+    "drift_flips_variants": [
+      1,
+      3
+    ],
+    "variants": {
+      "removal_form": {
+        "rounds": 2000,
+        "plan": {
+          "form": "removal"
+        }
+      },
+      "signature_rate_0_8": {
+        "rounds": 2000,
+        "plan": {
+          "signature_rate": 0.8
+        }
+      }
+    },
+    "sim5_threshold": 0.15
+  },
+  "code": "real loop.select and loop.gates (classes, scores, validate_check_plan, pick_preservation, canary_gate, sentinel_order, pick_sentinels, sentinel_record, full_pass_outcome, pair, stage2_conditions, confirm_tasks, retry_tasks, decide); outcomes from loop.fake.backend.FakeBackend in memory mode",
+  "scenarios": {
+    "A": {
+      "spec": {
+        "noise_passes": 5
+      },
+      "effects": {
+        "null": {
+          "rounds": 20000,
+          "flagged": 430,
+          "rate": 0.0215,
+          "se": 0.001026,
+          "ci95": [
+            0.01958,
+            0.023604
+          ],
+          "outcomes": {
+            "flagged": {
+              "count": 430,
+              "share": 0.0215
+            },
+            "rejected:below_parent_mean": {
+              "count": 9351,
+              "share": 0.46755
+            },
+            "rejected:fix_not_repeated": {
+              "count": 1301,
+              "share": 0.06505
+            },
+            "rejected:loss_repeated": {
+              "count": 10,
+              "share": 0.0005
+            },
+            "rejected:no_qualifying_fix": {
+              "count": 8873,
+              "share": 0.44365
+            },
+            "rejected:too_many_losses": {
+              "count": 30,
+              "share": 0.0015
+            },
+            "stop:no_never_tasks": {
+              "count": 5,
+              "share": 0.00025
+            }
+          },
+          "check_plan_details": {},
+          "cp7_share": 0.0,
+          "drift_trigger_share": 0.006,
+          "drift_triggers": {
+            "flips": 120
+          },
+          "mean_trials": {
+            "canary": 2.992,
+            "full": 19.995,
+            "sentinel": 4.9915,
+            "parent_rerun": 0.12,
+            "confirm": 0.1091,
+            "fresh": 0.43,
+            "total": 28.6377
+          },
+          "drift_flips": {
+            "2": {
+              "flagged": 430,
+              "rate": 0.0215,
+              "se": 0.001026,
+              "ci95": [
+                0.01958,
+                0.023604
+              ]
+            },
+            "1": {
+              "flagged": 419,
+              "rate": 0.02095,
+              "se": 0.001013,
+              "ci95": [
+                0.019055,
+                0.023029
+              ]
+            },
+            "3": {
+              "flagged": 431,
+              "rate": 0.02155,
+              "se": 0.001027,
+              "ci95": [
+                0.019628,
+                0.023656
+              ]
+            }
+          }
+        },
+        "fix-2": {
+          "rounds": 20000,
+          "flagged": 11275,
+          "rate": 0.56375,
+          "se": 0.003507,
+          "ci95": [
+            0.556865,
+            0.57061
+          ],
+          "outcomes": {
+            "flagged": {
+              "count": 11275,
+              "share": 0.56375
+            },
+            "rejected:below_parent_mean": {
+              "count": 3460,
+              "share": 0.173
+            },
+            "rejected:fix_not_repeated": {
+              "count": 1496,
+              "share": 0.0748
+            },
+            "rejected:loss_repeated": {
+              "count": 306,
+              "share": 0.0153
+            },
+            "rejected:no_qualifying_fix": {
+              "count": 3225,
+              "share": 0.16125
+            },
+            "rejected:too_many_losses": {
+              "count": 233,
+              "share": 0.01165
+            },
+            "stop:no_never_tasks": {
+              "count": 5,
+              "share": 0.00025
+            }
+          },
+          "check_plan_details": {},
+          "cp7_share": 0.0,
+          "drift_trigger_share": 0.006,
+          "drift_triggers": {
+            "flips": 120
+          },
+          "mean_trials": {
+            "canary": 2.992,
+            "full": 19.995,
+            "sentinel": 4.9915,
+            "parent_rerun": 0.12,
+            "confirm": 0.864,
+            "fresh": 11.275,
+            "total": 40.2375
+          },
+          "drift_flips": {
+            "2": {
+              "flagged": 11275,
+              "rate": 0.56375,
+              "se": 0.003507,
+              "ci95": [
+                0.556865,
+                0.57061
+              ]
+            },
+            "1": {
+              "flagged": 11236,
+              "rate": 0.5618,
+              "se": 0.003508,
+              "ci95": [
+                0.554912,
+                0.568664
+              ]
+            },
+            "3": {
+              "flagged": 11279,
+              "rate": 0.56395,
+              "se": 0.003506,
+              "ci95": [
+                0.557066,
+                0.57081
+              ]
+            }
+          }
+        },
+        "fix-3": {
+          "rounds": 20000,
+          "flagged": 15964,
+          "rate": 0.7982,
+          "se": 0.002838,
+          "ci95": [
+            0.792581,
+            0.803705
+          ],
+          "outcomes": {
+            "flagged": {
+              "count": 15964,
+              "share": 0.7982
+            },
+            "rejected:below_parent_mean": {
+              "count": 1338,
+              "share": 0.0669
+            },
+            "rejected:fix_not_repeated": {
+              "count": 825,
+              "share": 0.04125
+            },
+            "rejected:loss_repeated": {
+              "count": 463,
+              "share": 0.02315
+            },
+            "rejected:no_qualifying_fix": {
+              "count": 947,
+              "share": 0.04735
+            },
+            "rejected:too_many_losses": {
+              "count": 458,
+              "share": 0.0229
+            },
+            "stop:no_never_tasks": {
+              "count": 5,
+              "share": 0.00025
+            }
+          },
+          "check_plan_details": {},
+          "cp7_share": 0.0,
+          "drift_trigger_share": 0.006,
+          "drift_triggers": {
+            "flips": 120
+          },
+          "mean_trials": {
+            "canary": 2.992,
+            "full": 19.995,
+            "sentinel": 4.9915,
+            "parent_rerun": 0.12,
+            "confirm": 1.6038,
+            "fresh": 15.964,
+            "total": 45.6664
+          },
+          "drift_flips": {
+            "2": {
+              "flagged": 15964,
+              "rate": 0.7982,
+              "se": 0.002838,
+              "ci95": [
+                0.792581,
+                0.803705
+              ]
+            },
+            "1": {
+              "flagged": 15943,
+              "rate": 0.79715,
+              "se": 0.002843,
+              "ci95": [
+                0.79152,
+                0.802666
+              ]
+            },
+            "3": {
+              "flagged": 15970,
+              "rate": 0.7985,
+              "se": 0.002836,
+              "ci95": [
+                0.792884,
+                0.804002
+              ]
+            }
+          }
+        },
+        "harm-2": {
+          "rounds": 20000,
+          "flagged": 89,
+          "rate": 0.00445,
+          "se": 0.000471,
+          "ci95": [
+            0.003618,
+            0.005472
+          ],
+          "outcomes": {
+            "flagged": {
+              "count": 89,
+              "share": 0.00445
+            },
+            "rejected:below_parent_mean": {
+              "count": 15509,
+              "share": 0.77545
+            },
+            "rejected:fix_not_repeated": {
+              "count": 519,
+              "share": 0.02595
+            },
+            "rejected:loss_repeated": {
+              "count": 80,
+              "share": 0.004
+            },
+            "rejected:no_qualifying_fix": {
+              "count": 3520,
+              "share": 0.176
+            },
+            "rejected:too_many_losses": {
+              "count": 278,
+              "share": 0.0139
+            },
+            "stop:no_never_tasks": {
+              "count": 5,
+              "share": 0.00025
+            }
+          },
+          "check_plan_details": {},
+          "cp7_share": 0.0,
+          "drift_trigger_share": 0.006,
+          "drift_triggers": {
+            "flips": 120
+          },
+          "mean_trials": {
+            "canary": 2.992,
+            "full": 19.995,
+            "sentinel": 4.9915,
+            "parent_rerun": 0.12,
+            "confirm": 0.0609,
+            "fresh": 0.089,
+            "total": 28.2483
+          },
+          "drift_flips": {
+            "2": {
+              "flagged": 89,
+              "rate": 0.00445,
+              "se": 0.000471,
+              "ci95": [
+                0.003618,
+                0.005472
+              ]
+            },
+            "1": {
+              "flagged": 86,
+              "rate": 0.0043,
+              "se": 0.000463,
+              "ci95": [
+                0.003483,
+                0.005307
+              ]
+            },
+            "3": {
+              "flagged": 89,
+              "rate": 0.00445,
+              "se": 0.000471,
+              "ci95": [
+                0.003618,
+                0.005472
+              ]
+            }
+          }
+        },
+        "trade": {
+          "rounds": 20000,
+          "flagged": 2836,
+          "rate": 0.1418,
+          "se": 0.002467,
+          "ci95": [
+            0.137034,
+            0.146703
+          ],
+          "outcomes": {
+            "flagged": {
+              "count": 2836,
+              "share": 0.1418
+            },
+            "rejected:below_parent_mean": {
+              "count": 9709,
+              "share": 0.48545
+            },
+            "rejected:fix_not_repeated": {
+              "count": 660,
+              "share": 0.033
+            },
+            "rejected:loss_repeated": {
+              "count": 2360,
+              "share": 0.118
+            },
+            "rejected:no_qualifying_fix": {
+              "count": 1677,
+              "share": 0.08385
+            },
+            "rejected:too_many_losses": {
+              "count": 2753,
+              "share": 0.13765
+            },
+            "stop:no_never_tasks": {
+              "count": 5,
+              "share": 0.00025
+            }
+          },
+          "check_plan_details": {},
+          "cp7_share": 0.0,
+          "drift_trigger_share": 0.006,
+          "drift_triggers": {
+            "flips": 120
+          },
+          "mean_trials": {
+            "canary": 2.992,
+            "full": 19.995,
+            "sentinel": 4.9915,
+            "parent_rerun": 0.12,
+            "confirm": 0.5356,
+            "fresh": 2.836,
+            "total": 31.4701
+          },
+          "drift_flips": {
+            "2": {
+              "flagged": 2836,
+              "rate": 0.1418,
+              "se": 0.002467,
+              "ci95": [
+                0.137034,
+                0.146703
+              ]
+            },
+            "1": {
+              "flagged": 2833,
+              "rate": 0.14165,
+              "se": 0.002466,
+              "ci95": [
+                0.136886,
+                0.146551
+              ]
+            },
+            "3": {
+              "flagged": 2838,
+              "rate": 0.1419,
+              "se": 0.002467,
+              "ci95": [
+                0.137133,
+                0.146805
+              ]
+            }
+          }
+        }
+      }
+    },
+    "B": {
+      "spec": {
+        "noise_passes": 3
+      },
+      "effects": {
+        "null": {
+          "rounds": 20000,
+          "flagged": 1171,
+          "rate": 0.05855,
+          "se": 0.00166,
+          "ci95": [
+            0.05538,
+            0.061889
+          ],
+          "outcomes": {
+            "flagged": {
+              "count": 1171,
+              "share": 0.05855
+            },
+            "rejected:below_parent_mean": {
+              "count": 9154,
+              "share": 0.4577
+            },
+            "rejected:fix_not_repeated": {
+              "count": 1827,
+              "share": 0.09135
+            },
+            "rejected:loss_repeated": {
+              "count": 75,
+              "share": 0.00375
+            },
+            "rejected:no_qualifying_fix": {
+              "count": 7653,
+              "share": 0.38265
+            },
+            "rejected:too_many_losses": {
+              "count": 120,
+              "share": 0.006
+            }
+          },
+          "check_plan_details": {},
+          "cp7_share": 0.0,
+          "drift_trigger_share": 0.01255,
+          "drift_triggers": {
+            "flips": 251
+          },
+          "mean_trials": {
+            "canary": 2.9987,
+            "full": 20.0,
+            "sentinel": 4.9988,
+            "parent_rerun": 0.251,
+            "confirm": 0.2094,
+            "fresh": 1.171,
+            "total": 29.6289
+          },
+          "drift_flips": {
+            "2": {
+              "flagged": 1171,
+              "rate": 0.05855,
+              "se": 0.00166,
+              "ci95": [
+                0.05538,
+                0.061889
+              ]
+            },
+            "1": {
+              "flagged": 1080,
+              "rate": 0.054,
+              "se": 0.001598,
+              "ci95": [
+                0.050952,
+                0.057219
+              ]
+            },
+            "3": {
+              "flagged": 1173,
+              "rate": 0.05865,
+              "se": 0.001661,
+              "ci95": [
+                0.055478,
+                0.061992
+              ]
+            }
+          }
+        },
+        "fix-2": {
+          "rounds": 20000,
+          "flagged": 11273,
+          "rate": 0.56365,
+          "se": 0.003507,
+          "ci95": [
+            0.556765,
+            0.57051
+          ],
+          "outcomes": {
+            "flagged": {
+              "count": 11273,
+              "share": 0.56365
+            },
+            "rejected:below_parent_mean": {
+              "count": 3509,
+              "share": 0.17545
+            },
+            "rejected:fix_not_repeated": {
+              "count": 1419,
+              "share": 0.07095
+            },
+            "rejected:loss_repeated": {
+              "count": 857,
+              "share": 0.04285
+            },
+            "rejected:no_qualifying_fix": {
+              "count": 2180,
+              "share": 0.109
+            },
+            "rejected:too_many_losses": {
+              "count": 762,
+              "share": 0.0381
+            }
+          },
+          "check_plan_details": {},
+          "cp7_share": 0.0,
+          "drift_trigger_share": 0.01255,
+          "drift_triggers": {
+            "flips": 251
+          },
+          "mean_trials": {
+            "canary": 2.9987,
+            "full": 20.0,
+            "sentinel": 4.9988,
+            "parent_rerun": 0.251,
+            "confirm": 1.0225,
+            "fresh": 11.273,
+            "total": 40.544
+          },
+          "drift_flips": {
+            "2": {
+              "flagged": 11273,
+              "rate": 0.56365,
+              "se": 0.003507,
+              "ci95": [
+                0.556765,
+                0.57051
+              ]
+            },
+            "1": {
+              "flagged": 11277,
+              "rate": 0.56385,
+              "se": 0.003507,
+              "ci95": [
+                0.556966,
+                0.57071
+              ]
+            },
+            "3": {
+              "flagged": 11273,
+              "rate": 0.56365,
+              "se": 0.003507,
+              "ci95": [
+                0.556765,
+                0.57051
+              ]
+            }
+          }
+        },
+        "fix-3": {
+          "rounds": 20000,
+          "flagged": 14767,
+          "rate": 0.73835,
+          "se": 0.003108,
+          "ci95": [
+            0.732213,
+            0.744395
+          ],
+          "outcomes": {
+            "flagged": {
+              "count": 14767,
+              "share": 0.73835
+            },
+            "rejected:below_parent_mean": {
+              "count": 1402,
+              "share": 0.0701
+            },
+            "rejected:fix_not_repeated": {
+              "count": 683,
+              "share": 0.03415
+            },
+            "rejected:loss_repeated": {
+              "count": 1230,
+              "share": 0.0615
+            },
+            "rejected:no_qualifying_fix": {
+              "count": 625,
+              "share": 0.03125
+            },
+            "rejected:too_many_losses": {
+              "count": 1293,
+              "share": 0.06465
+            }
+          },
+          "check_plan_details": {},
+          "cp7_share": 0.0,
+          "drift_trigger_share": 0.01255,
+          "drift_triggers": {
+            "flips": 251
+          },
+          "mean_trials": {
+            "canary": 2.9987,
+            "full": 20.0,
+            "sentinel": 4.9988,
+            "parent_rerun": 0.251,
+            "confirm": 1.664,
+            "fresh": 14.767,
+            "total": 44.6795
+          },
+          "drift_flips": {
+            "2": {
+              "flagged": 14767,
+              "rate": 0.73835,
+              "se": 0.003108,
+              "ci95": [
+                0.732213,
+                0.744395
+              ]
+            },
+            "1": {
+              "flagged": 14871,
+              "rate": 0.74355,
+              "se": 0.003088,
+              "ci95": [
+                0.737452,
+                0.749555
+              ]
+            },
+            "3": {
+              "flagged": 14760,
+              "rate": 0.738,
+              "se": 0.003109,
+              "ci95": [
+                0.731861,
+                0.744048
+              ]
+            }
+          }
+        },
+        "harm-2": {
+          "rounds": 20000,
+          "flagged": 241,
+          "rate": 0.01205,
+          "se": 0.000772,
+          "ci95": [
+            0.010629,
+            0.013659
+          ],
+          "outcomes": {
+            "flagged": {
+              "count": 241,
+              "share": 0.01205
+            },
+            "rejected:below_parent_mean": {
+              "count": 15118,
+              "share": 0.7559
+            },
+            "rejected:fix_not_repeated": {
+              "count": 665,
+              "share": 0.03325
+            },
+            "rejected:loss_repeated": {
+              "count": 230,
+              "share": 0.0115
+            },
+            "rejected:no_qualifying_fix": {
+              "count": 3140,
+              "share": 0.157
+            },
+            "rejected:too_many_losses": {
+              "count": 606,
+              "share": 0.0303
+            }
+          },
+          "check_plan_details": {},
+          "cp7_share": 0.0,
+          "drift_trigger_share": 0.01255,
+          "drift_triggers": {
+            "flips": 251
+          },
+          "mean_trials": {
+            "canary": 2.9987,
+            "full": 20.0,
+            "sentinel": 4.9988,
+            "parent_rerun": 0.251,
+            "confirm": 0.1058,
+            "fresh": 0.241,
+            "total": 28.5953
+          },
+          "drift_flips": {
+            "2": {
+              "flagged": 241,
+              "rate": 0.01205,
+              "se": 0.000772,
+              "ci95": [
+                0.010629,
+                0.013659
+              ]
+            },
+            "1": {
+              "flagged": 224,
+              "rate": 0.0112,
+              "se": 0.000744,
+              "ci95": [
+                0.009833,
+                0.012755
+              ]
+            },
+            "3": {
+              "flagged": 243,
+              "rate": 0.01215,
+              "se": 0.000775,
+              "ci95": [
+                0.010723,
+                0.013765
+              ]
+            }
+          }
+        },
+        "trade": {
+          "rounds": 20000,
+          "flagged": 2524,
+          "rate": 0.1262,
+          "se": 0.002348,
+          "ci95": [
+            0.121669,
+            0.130874
+          ],
+          "outcomes": {
+            "flagged": {
+              "count": 2524,
+              "share": 0.1262
+            },
+            "rejected:below_parent_mean": {
+              "count": 9563,
+              "share": 0.47815
+            },
+            "rejected:fix_not_repeated": {
+              "count": 562,
+              "share": 0.0281
+            },
+            "rejected:loss_repeated": {
+              "count": 2403,
+              "share": 0.12015
+            },
+            "rejected:no_qualifying_fix": {
+              "count": 1124,
+              "share": 0.0562
+            },
+            "rejected:too_many_losses": {
+              "count": 3824,
+              "share": 0.1912
+            }
+          },
+          "check_plan_details": {},
+          "cp7_share": 0.0,
+          "drift_trigger_share": 0.01255,
+          "drift_triggers": {
+            "flips": 251
+          },
+          "mean_trials": {
+            "canary": 2.9987,
+            "full": 20.0,
+            "sentinel": 4.9988,
+            "parent_rerun": 0.251,
+            "confirm": 0.5414,
+            "fresh": 2.524,
+            "total": 31.3139
+          },
+          "drift_flips": {
+            "2": {
+              "flagged": 2524,
+              "rate": 0.1262,
+              "se": 0.002348,
+              "ci95": [
+                0.121669,
+                0.130874
+              ]
+            },
+            "1": {
+              "flagged": 2565,
+              "rate": 0.12825,
+              "se": 0.002364,
+              "ci95": [
+                0.123687,
+                0.132956
+              ]
+            },
+            "3": {
+              "flagged": 2523,
+              "rate": 0.12615,
+              "se": 0.002348,
+              "ci95": [
+                0.12162,
+                0.130823
+              ]
+            }
+          }
+        }
+      }
+    },
+    "C": {
+      "spec": {
+        "noise_passes": 5,
+        "parent_effect": "fix-2",
+        "max_tries": 1000,
+        "candidate_task_map": {
+          "sf-01": "sf-02",
+          "sf-02": "sf-03",
+          "fl-01": "fl-02"
+        }
+      },
+      "effects": {
+        "null": {
+          "rounds": 20000,
+          "flagged": 79,
+          "rate": 0.00395,
+          "se": 0.000444,
+          "ci95": [
+            0.003171,
+            0.00492
+          ],
+          "outcomes": {
+            "flagged": {
+              "count": 79,
+              "share": 0.00395
+            },
+            "rejected:below_parent_mean": {
+              "count": 7792,
+              "share": 0.3896
+            },
+            "rejected:fix_not_repeated": {
+              "count": 749,
+              "share": 0.03745
+            },
+            "rejected:loss_repeated": {
+              "count": 8,
+              "share": 0.0004
+            },
+            "rejected:no_qualifying_fix": {
+              "count": 11055,
+              "share": 0.55275
+            },
+            "rejected:too_many_losses": {
+              "count": 124,
+              "share": 0.0062
+            },
+            "stop:no_never_tasks": {
+              "count": 193,
+              "share": 0.00965
+            }
+          },
+          "check_plan_details": {},
+          "cp7_share": 0.0,
+          "drift_trigger_share": 0.0162,
+          "drift_triggers": {
+            "flips": 324
+          },
+          "mean_trials": {
+            "canary": 2.8708,
+            "full": 19.807,
+            "sentinel": 4.8514,
+            "parent_rerun": 0.324,
+            "confirm": 0.0638,
+            "fresh": 0.079,
+            "total": 27.996
+          },
+          "drift_flips": {
+            "2": {
+              "flagged": 79,
+              "rate": 0.00395,
+              "se": 0.000444,
+              "ci95": [
+                0.003171,
+                0.00492
+              ]
+            },
+            "1": {
+              "flagged": 77,
+              "rate": 0.00385,
+              "se": 0.000438,
+              "ci95": [
+                0.003082,
+                0.004809
+              ]
+            },
+            "3": {
+              "flagged": 80,
+              "rate": 0.004,
+              "se": 0.000446,
+              "ci95": [
+                0.003215,
+                0.004975
+              ]
+            }
+          }
+        },
+        "fix-2": {
+          "rounds": 20000,
+          "flagged": 7783,
+          "rate": 0.38915,
+          "se": 0.003448,
+          "ci95": [
+            0.382415,
+            0.395928
+          ],
+          "outcomes": {
+            "flagged": {
+              "count": 7783,
+              "share": 0.38915
+            },
+            "rejected:below_parent_mean": {
+              "count": 3327,
+              "share": 0.16635
+            },
+            "rejected:fix_not_repeated": {
+              "count": 1184,
+              "share": 0.0592
+            },
+            "rejected:loss_repeated": {
+              "count": 1014,
+              "share": 0.0507
+            },
+            "rejected:no_qualifying_fix": {
+              "count": 4819,
+              "share": 0.24095
+            },
+            "rejected:too_many_losses": {
+              "count": 1680,
+              "share": 0.084
+            },
+            "stop:no_never_tasks": {
+              "count": 193,
+              "share": 0.00965
+            }
+          },
+          "check_plan_details": {},
+          "cp7_share": 0.0,
+          "drift_trigger_share": 0.0162,
+          "drift_triggers": {
+            "flips": 324
+          },
+          "mean_trials": {
+            "canary": 2.8708,
+            "full": 19.807,
+            "sentinel": 4.8514,
+            "parent_rerun": 0.324,
+            "confirm": 0.7499,
+            "fresh": 7.783,
+            "total": 36.3861
+          },
+          "drift_flips": {
+            "2": {
+              "flagged": 7783,
+              "rate": 0.38915,
+              "se": 0.003448,
+              "ci95": [
+                0.382415,
+                0.395928
+              ]
+            },
+            "1": {
+              "flagged": 7971,
+              "rate": 0.39855,
+              "se": 0.003462,
+              "ci95": [
+                0.391785,
+                0.405354
+              ]
+            },
+            "3": {
+              "flagged": 7777,
+              "rate": 0.38885,
+              "se": 0.003447,
+              "ci95": [
+                0.382116,
+                0.395627
+              ]
+            }
+          }
+        },
+        "fix-3": {
+          "rounds": 20000,
+          "flagged": 11505,
+          "rate": 0.57525,
+          "se": 0.003495,
+          "ci95": [
+            0.568386,
+            0.582085
+          ],
+          "outcomes": {
+            "flagged": {
+              "count": 11505,
+              "share": 0.57525
+            },
+            "rejected:below_parent_mean": {
+              "count": 1541,
+              "share": 0.07705
+            },
+            "rejected:fix_not_repeated": {
+              "count": 781,
+              "share": 0.03905
+            },
+            "rejected:loss_repeated": {
+              "count": 1548,
+              "share": 0.0774
+            },
+            "rejected:no_qualifying_fix": {
+              "count": 1531,
+              "share": 0.07655
+            },
+            "rejected:too_many_losses": {
+              "count": 2901,
+              "share": 0.14505
+            },
+            "stop:no_never_tasks": {
+              "count": 193,
+              "share": 0.00965
+            }
+          },
+          "check_plan_details": {},
+          "cp7_share": 0.0,
+          "drift_trigger_share": 0.0162,
+          "drift_triggers": {
+            "flips": 324
+          },
+          "mean_trials": {
+            "canary": 2.8708,
+            "full": 19.807,
+            "sentinel": 4.8514,
+            "parent_rerun": 0.324,
+            "confirm": 1.3983,
+            "fresh": 11.505,
+            "total": 40.7565
+          },
+          "drift_flips": {
+            "2": {
+              "flagged": 11505,
+              "rate": 0.57525,
+              "se": 0.003495,
+              "ci95": [
+                0.568386,
+                0.582085
+              ]
+            },
+            "1": {
+              "flagged": 11856,
+              "rate": 0.5928,
+              "se": 0.003474,
+              "ci95": [
+                0.585974,
+                0.599591
+              ]
+            },
+            "3": {
+              "flagged": 11494,
+              "rate": 0.5747,
+              "se": 0.003496,
+              "ci95": [
+                0.567835,
+                0.581537
+              ]
+            }
+          }
+        },
+        "harm-2": {
+          "rounds": 20000,
+          "flagged": 20,
+          "rate": 0.001,
+          "se": 0.000223,
+          "ci95": [
+            0.000647,
+            0.001544
+          ],
+          "outcomes": {
+            "flagged": {
+              "count": 20,
+              "share": 0.001
+            },
+            "rejected:below_parent_mean": {
+              "count": 13179,
+              "share": 0.65895
+            },
+            "rejected:fix_not_repeated": {
+              "count": 246,
+              "share": 0.0123
+            },
+            "rejected:loss_repeated": {
+              "count": 15,
+              "share": 0.00075
+            },
+            "rejected:no_qualifying_fix": {
+              "count": 5998,
+              "share": 0.2999
+            },
+            "rejected:too_many_losses": {
+              "count": 349,
+              "share": 0.01745
+            },
+            "stop:no_never_tasks": {
+              "count": 193,
+              "share": 0.00965
+            }
+          },
+          "check_plan_details": {},
+          "cp7_share": 0.0,
+          "drift_trigger_share": 0.0162,
+          "drift_triggers": {
+            "flips": 324
+          },
+          "mean_trials": {
+            "canary": 2.8708,
+            "full": 19.807,
+            "sentinel": 4.8514,
+            "parent_rerun": 0.324,
+            "confirm": 0.0257,
+            "fresh": 0.02,
+            "total": 27.8989
+          },
+          "drift_flips": {
+            "2": {
+              "flagged": 20,
+              "rate": 0.001,
+              "se": 0.000223,
+              "ci95": [
+                0.000647,
+                0.001544
+              ]
+            },
+            "1": {
+              "flagged": 17,
+              "rate": 0.00085,
+              "se": 0.000206,
+              "ci95": [
+                0.000531,
+                0.001361
+              ]
+            },
+            "3": {
+              "flagged": 20,
+              "rate": 0.001,
+              "se": 0.000223,
+              "ci95": [
+                0.000647,
+                0.001544
+              ]
+            }
+          }
+        },
+        "trade": {
+          "rounds": 20000,
+          "flagged": 1612,
+          "rate": 0.0806,
+          "se": 0.001925,
+          "ci95": [
+            0.076907,
+            0.084454
+          ],
+          "outcomes": {
+            "flagged": {
+              "count": 1612,
+              "share": 0.0806
+            },
+            "rejected:below_parent_mean": {
+              "count": 8178,
+              "share": 0.4089
+            },
+            "rejected:fix_not_repeated": {
+              "count": 433,
+              "share": 0.02165
+            },
+            "rejected:loss_repeated": {
+              "count": 1566,
+              "share": 0.0783
+            },
+            "rejected:no_qualifying_fix": {
+              "count": 3231,
+              "share": 0.16155
+            },
+            "rejected:too_many_losses": {
+              "count": 4787,
+              "share": 0.23935
+            },
+            "stop:no_never_tasks": {
+              "count": 193,
+              "share": 0.00965
+            }
+          },
+          "check_plan_details": {},
+          "cp7_share": 0.0,
+          "drift_trigger_share": 0.0162,
+          "drift_triggers": {
+            "flips": 324
+          },
+          "mean_trials": {
+            "canary": 2.8708,
+            "full": 19.807,
+            "sentinel": 4.8514,
+            "parent_rerun": 0.324,
+            "confirm": 0.334,
+            "fresh": 1.612,
+            "total": 29.7992
+          },
+          "drift_flips": {
+            "2": {
+              "flagged": 1612,
+              "rate": 0.0806,
+              "se": 0.001925,
+              "ci95": [
+                0.076907,
+                0.084454
+              ]
+            },
+            "1": {
+              "flagged": 1706,
+              "rate": 0.0853,
+              "se": 0.001975,
+              "ci95": [
+                0.081508,
+                0.089251
+              ]
+            },
+            "3": {
+              "flagged": 1608,
+              "rate": 0.0804,
+              "se": 0.001923,
+              "ci95": [
+                0.076712,
+                0.08425
+              ]
+            }
+          }
+        }
+      },
+      "parent_tries": {
+        "mean": 1.7897,
+        "max": 11
+      }
+    }
+  },
+  "sim5": {
+    "threshold": 0.15,
+    "null_false_accept": {
+      "A": 0.0215,
+      "B": 0.05855,
+      "C": 0.00395
+    },
+    "exceeded": []
+  },
+  "variants": {
+    "removal_form": {
+      "rounds": 2000,
+      "scenario": "A",
+      "override": {
+        "plan": {
+          "form": "removal"
+        }
+      },
+      "rates": {
+        "null": {
+          "rate": 0.0265,
+          "se": 0.003592,
+          "ci95": [
+            0.020317,
+            0.034499
+          ]
+        },
+        "fix-2": {
+          "rate": 0.555,
+          "se": 0.011112,
+          "ci95": [
+            0.533135,
+            0.576654
+          ]
+        },
+        "fix-3": {
+          "rate": 0.7835,
+          "se": 0.009209,
+          "ci95": [
+            0.764915,
+            0.800998
+          ]
+        },
+        "harm-2": {
+          "rate": 0.005,
+          "se": 0.001577,
+          "ci95": [
+            0.002718,
+            0.00918
+          ]
+        },
+        "trade": {
+          "rate": 0.136,
+          "se": 0.007665,
+          "ci95": [
+            0.121673,
+            0.151723
+          ]
+        }
+      }
+    },
+    "signature_rate_0_8": {
+      "rounds": 2000,
+      "scenario": "A",
+      "override": {
+        "plan": {
+          "signature_rate": 0.8
+        }
+      },
+      "rates": {
+        "null": {
+          "rate": 0.015,
+          "se": 0.002718,
+          "ci95": [
+            0.010527,
+            0.021332
+          ]
+        },
+        "fix-2": {
+          "rate": 0.338,
+          "se": 0.010577,
+          "ci95": [
+            0.317597,
+            0.359024
+          ]
+        },
+        "fix-3": {
+          "rate": 0.571,
+          "se": 0.011067,
+          "ci95": [
+            0.549193,
+            0.592535
+          ]
+        },
+        "harm-2": {
+          "rate": 0.004,
+          "se": 0.001411,
+          "ci95": [
+            0.002028,
+            0.007873
+          ]
+        },
+        "trade": {
+          "rate": 0.083,
+          "se": 0.006169,
+          "ci95": [
+            0.071694,
+            0.095905
+          ]
+        }
+      }
+    }
+  },
+  "seconds": 1590.1,
+  "workers": 4,
+  "python": "3.13.6"
+}

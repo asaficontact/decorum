@@ -1,0 +1,18 @@
+{
+  "task": {
+    "path": "/work/decorum/jobs/fixture-2-20261202T100000Z/.tasks/instance_fixture__alpha-1111111111111111111111111111111111111111-v0000000000000000000000000000000000000000"
+  },
+  "agent": {
+    "import_path": "decorum_pier:DecorumLead",
+    "model_name": "moonshotai/kimi-k3",
+    "kwargs": {
+      "version": "v001-lead-base",
+      "worker_model": "moonshotai/kimi-k2.7-code",
+      "authority_thinking": "max",
+      "worker_thinking": "high",
+      "commit": false,
+      "dataset": "fixture-2@1a28e53ed940"
+    }
+  },
+  "backend": "prime"
+}

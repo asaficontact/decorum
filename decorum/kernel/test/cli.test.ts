@@ -209,7 +209,7 @@ test("vote mode checks its flags", () => {
 	assert.match(noWorker.err, /--member-model \(or --worker-model\) is required in vote mode/);
 	const mode = cli([...base.slice(0, -1), "pairs", "--faux", "smoke"]);
 	assert.equal(mode.code, 2);
-	assert.match(mode.err, /--mode must be forum, single, vote or peer-review/);
+	assert.match(mode.err, /--mode must be forum, single, vote, peer-review or lead, got "pairs"/);
 });
 
 test("--mode peer-review --faux smoke runs creators, reviewers, revisers and an aggregator from the command line", () => {

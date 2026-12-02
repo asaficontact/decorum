@@ -1,0 +1,18 @@
+{
+  "name": "v001-lead-base",
+  "parent": "v000-base",
+  "parent_sha256": "c81d739827a3e4309fb8803dbd9b3a38e3c9ca898f25794bb014cc7497af12c4",
+  "created_at": "2026-12-02T12:00:00Z",
+  "api_version": 1,
+  "kernel_sha256": "575132d134dbe55a32f337b3cd51bf894e3bf5e5477d5ad5b7fbe2b5cbc3b4e2",
+  "summary": "Root version of the prompt Evolver (lead mode): v000-base unchanged (rulebook, rules, playbook, team) plus playbook/lead.md, the lead's base system prompt after the fixed frame. Only playbook/lead.md evolves.",
+  "changes": [
+    {
+      "component": "prompt",
+      "key": "playbook/lead.md",
+      "what": "Added the base lead prompt: understand, investigate in parallel, decide on one approach, implement on separate files, verify with tests and a reviewing subagent, finish; how to delegate (fresh, fork, follow-up) and working habits.",
+      "why": "Lead mode reads playbook/lead.md after its fixed frame; the prompt Evolver needs a concise, general starting point to evolve (PLAN section 4.4)."
+    }
+  ],
+  "scores": []
+}

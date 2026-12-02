@@ -4,7 +4,7 @@
 // live in modes/evomas.ts (single mode has none) and carry no marker.
 
 import type { Describe, Enforcement, RuleValue, RulebookView, Scope } from "./api.ts";
-import { agentMarker, MANAGER } from "./constants.ts";
+import { agentMarker, LEAD, leadMarker, MANAGER } from "./constants.ts";
 import type { Playbook, RoleCard } from "./registry.ts";
 import { PROMPTS_DIR, TemplateEnv } from "./templates.ts";
 import type { CommitPolicy } from "./trial.ts";
@@ -112,6 +112,20 @@ export interface ManagerSentBackContext {
 	readonly reason: string;
 }
 
+/** lead.md.j2 (lead mode, Evolver_prompt PLAN 2.4). */
+export interface LeadPromptContext {
+	readonly max_subagents: number;
+	readonly max_live: number;
+	readonly roles: readonly { readonly name: string; readonly when_to_use: string; readonly tools: "inherit" | "no_edit" }[];
+	readonly playbook: string;
+}
+
+/** subagent.md.j2 (lead mode, Evolver_prompt PLAN 2.2). */
+export interface SubagentPromptContext {
+	readonly name: string;
+	readonly role: { readonly name: string; readonly tools: "inherit" | "no_edit"; readonly body: string } | null;
+}
+
 // ---------------------------------------------------------------------------------------------------------
 // The environment: one per process, and a process runs one trial (TP-2). Tests may pass their own.
 
@@ -154,6 +168,15 @@ export function renderRefusal(ctx: RefusalContext, env: TemplateEnv = promptEnv(
 /** The re-prompt to the manager when `trial.end` is refused (H-2). `reason` is a renderRefusal text. */
 export function renderManagerSentBack(ctx: ManagerSentBackContext, env: TemplateEnv = promptEnv()): string {
 	return env.render("manager_sent_back.md.j2", ctx);
+}
+
+/** The lead's system prompt in lead mode (the fixed frame, then playbook/lead.md), ending with the lead-mode marker. */
+export function renderLead(ctx: LeadPromptContext, env: TemplateEnv = promptEnv()): string {
+	return withMarker(env.render("lead.md.j2", ctx), leadMarker(LEAD, "lead"));
+}
+/** A subagent's system prompt in lead mode, ending with the lead-mode marker. */
+export function renderSubagent(ctx: SubagentPromptContext, env: TemplateEnv = promptEnv()): string {
+	return withMarker(env.render("subagent.md.j2", ctx), leadMarker(ctx.name, "subagent"));
 }
 
 /** TP-10: the manager and member templates end with the marker line; a template that lost it is a start-up error. */

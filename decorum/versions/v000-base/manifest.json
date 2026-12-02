@@ -4,7 +4,7 @@
   "parent_sha256": null,
   "created_at": "2026-12-01T04:05:15Z",
   "api_version": 1,
-  "kernel_sha256": "e577c38e86310e88bb9798026f6c395c730f0e5d69705d6ba9e01791c195a090",
+  "kernel_sha256": "575132d134dbe55a32f337b3cd51bf894e3bf5e5477d5ad5b7fbe2b5cbc3b4e2",
   "summary": "Root version, base rulebook base-1: a manager-led forum with a plan of tasks, a general thread and work threads; the manager plans, assigns and verifies and does not edit files, and members own tasks. Nineteen built-in rules (BR-1 to BR-19).",
   "changes": [],
   "scores": []

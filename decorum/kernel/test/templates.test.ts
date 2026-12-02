@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { RulebookView, RuleValue } from "../src/api.ts";
-import { AGENT_MARKER_RE, agentMarker, MANAGER } from "../src/constants.ts";
+import { AGENT_MARKER_RE, agentMarker, LEAD, LEAD_MARKER_RE, leadMarker, MANAGER } from "../src/constants.ts";
 import {
 	buildReferenceGuideContext,
 	digestLine,
@@ -25,12 +25,14 @@ import {
 	referenceGuide,
 	renderBrief,
 	renderDigest,
+	renderLead,
 	renderManager,
 	renderManagerSentBack,
 	renderMember,
 	renderNudge,
 	renderReferenceGuide,
 	renderRefusal,
+	renderSubagent,
 	SHELL_EDIT_DETECTION_SENTENCE,
 } from "../src/prompts.ts";
 import { ENFORCE_ALL, loadRegistry, readRulebookView, type RoleCard, valuesOfSpec } from "../src/registry.ts";
@@ -45,7 +47,8 @@ const FIXTURES = join(import.meta.dirname, "fixtures", "templates");
 const SNAPSHOTS = join(import.meta.dirname, "templates", "snapshots");
 const UPDATE = process.env.UPDATE_TEMPLATE_SNAPSHOTS === "1";
 
-const TEMPLATES = ["brief", "digest", "manager", "manager_sent_back", "member", "nudge", "reference_guide", "refusal"].map((s) => `${s}.md.j2`);
+// lead.md.j2 and subagent.md.j2 are lead mode's (Evolver_prompt PLAN 2.2, 2.4); the same header, fixture, snapshot and C-4 checks apply.
+const TEMPLATES = ["brief", "digest", "lead", "manager", "manager_sent_back", "member", "nudge", "reference_guide", "refusal", "subagent"].map((s) => `${s}.md.j2`);
 const PHRASES = loadReservedPhrases(join(import.meta.dirname, "reserved_phrases.txt"));
 const env = new TemplateEnv(PROMPTS_DIR);
 const text = (f: string) => readFileSync(join(PROMPTS_DIR, f), "utf8");
@@ -105,7 +108,7 @@ const version: PromptVersion = {
 // ---------------------------------------------------------------------------------------------------------------
 // TP-3: the static contract
 
-test("TP-3: decorum/prompts holds the eight templates and a README, nothing else", () => {
+test("TP-3: decorum/prompts holds the ten templates and a README, nothing else", () => {
 	assert.deepEqual(readdirSync(PROMPTS_DIR).sort(), ["README.md", ...TEMPLATES].sort());
 });
 
@@ -172,6 +175,8 @@ const VARIANTS: [string, string, (c: Record<string, unknown>) => Record<string, 
 	["reference_guide.md.j2", "reference_guide.no-sentences-norms", (c) => ({ forum_rules: (c.forum_rules as object[]).map((r) => ({ ...r, sentence: null })), norms: "Be brief.", limits_of_enforcement: [] })],
 	["digest.md.j2", "digest.one-line", (c) => ({ lines: (c.lines as string[]).slice(0, 1), status: null })],
 	["brief.md.j2", "brief.no-thread", (c) => ({ thread: null, collaborators: ["m2", "m4"], task: { ...(c.task as object), files: [], labels: [], depends_on: [] } })],
+	["lead.md.j2", "lead.small-no-roles", () => ({ max_subagents: 2, max_live: 1, roles: [], playbook: "" })],
+	["subagent.md.j2", "subagent.no-role", () => ({ role: null })],
 ];
 
 test("Q-M4-18: every template renders its fixture and the other branches cleanly; snapshots approved in review", () => {
@@ -241,6 +246,22 @@ test("TP-10 (W2.4): the manager and member prompts end with the marker line, fou
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
+});
+
+test("lead mode (PLAN 2.2, 2.4): the lead and subagent prompts end with the lead-mode marker, which AGENT_MARKER_RE never matches", () => {
+	const lead = renderLead(fixture("lead.md.j2") as never);
+	assert.ok(lead.endsWith(`\n${leadMarker(LEAD, "lead")}`));
+	assert.ok(lead.includes("up to 6 subagents in this trial, and up to 4 may run at once"));
+	assert.ok(lead.includes("Use 3 to 6 subagents whenever they help"));
+	assert.ok(lead.includes("- reviewer: A finished change should be read by someone who did not write it. (no edit or write tool)"));
+	assert.ok(lead.includes("\n\n# How to lead this task\n\nYou own the result.\n\n<!--"), "playbook/lead.md verbatim, after the frame");
+	const sub = renderSubagent(fixture("subagent.md.j2") as never);
+	assert.ok(sub.endsWith(`\n${leadMarker("sub-2", "subagent")}`));
+	assert.deepEqual(LEAD_MARKER_RE.exec(`pi's prompt\n${sub}\n\nmore`)?.slice(1), ["sub-2", "subagent"]);
+	assert.deepEqual(LEAD_MARKER_RE.exec(lead)?.slice(1), ["lead", "lead"]);
+	assert.equal(AGENT_MARKER_RE.exec(lead), null);
+	assert.equal(AGENT_MARKER_RE.exec(sub), null);
+	assert.equal(LEAD_MARKER_RE.exec(renderManager(fixture("manager.md.j2") as never)), null);
 });
 
 test("Q-M4-23 (E's part): comparison-mode prompts carry no marker and the authority name is unchanged", async () => {

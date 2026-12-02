@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the Decorum base forum (or the single-agent or majority-vote condition) on DeepSWE or SWE-bench Pro tasks with
+# Run the Decorum base forum (or the single-agent, majority-vote, peer-review or lead condition) on DeepSWE or SWE-bench Pro tasks with
 # Pier and Docker.
 #
 #   base_forum/scripts/run_baseline.sh                          # DeepSWE: the 10 baseline tasks, forum mode
@@ -9,6 +9,7 @@
 #   RULE_MODE="task.close=describe_only thread.join=describe_only" base_forum/scripts/run_baseline.sh   # two rules described only
 #   MODE=vote WORKERS=5 base_forum/scripts/run_baseline.sh      # EvoMAS's majority vote: 5 workers, one aggregator
 #   MODE=peer-review WORKERS=6 base_forum/scripts/run_baseline.sh   # EvoMAS's peer review: 6 creators, reviewers, revisers
+#   MODE=lead base_forum/scripts/run_baseline.sh                # one lead agent that delegates to subagents it spawns
 #   DATASET=collaborators-10 MODE=vote base_forum/scripts/run_baseline.sh   # a named dataset (tasks/datasets/)
 #   DATASET=path/to/set.json TASK_IDS=id1,id2 base_forum/scripts/run_baseline.sh   # two tasks of a dataset file
 #   N_TASKS=1 base_forum/scripts/run_baseline.sh                # just the first task, to check the setup
@@ -18,9 +19,10 @@
 #
 # Settings (environment variables, defaults in brackets):
 #   BENCHMARK [deepswe]                deepswe | swebenchpro (SWE-bench Pro V2, Scale's Harbor tasks)
-#   MODE [forum]                       forum | single | vote | peer-review
+#   MODE [forum]                       forum | single | vote | peer-review | lead
 #   AUTHORITY_MODEL [openai/gpt-6-luna]  in vote and peer-review mode, the aggregator's model (AUTHORITY_THINKING its
-#                                      thinking); the other agents run on WORKER_MODEL
+#                                      thinking); the other agents run on WORKER_MODEL. In lead mode the lead's
+#                                      model (the kernel's --manager-model), its subagents' WORKER_MODEL
 #   WORKER_MODEL [openai/gpt-6-luna]  a model's provider names the key the env file must hold (openai: OPENAI_API_KEY)
 #   AUTHORITY_THINKING [low]           off | minimal | low | medium | high | xhigh | max (the leaderboard ran K3 at max)
 #   WORKER_THINKING [low]
@@ -34,7 +36,9 @@
 #   MAX_LIVE_WORKERS, BUDGET_USD       workers at once, and the spend cap per task in dollars (default: the version's
 #                                      rulebook); recorded as overrides forum.team.min, forum.team.max,
 #                                      forum.team.max_live and limits.usd_per_trial; the adapter passes them to the
-#                                      kernel as these --set overrides (R-25, B-5)
+#                                      kernel as these --set overrides (R-25, B-5). Lead mode: MAX_WORKERS caps
+#                                      the subagents of a trial and MAX_LIVE_WORKERS those at once; it has no
+#                                      minimum, so MIN_WORKERS exits 2
 #   WORKERS [5 vote, 6 peer-review]    vote and peer-review mode: the agents in each layer (1-20; EvoMAS's pools have 6)
 #   AGGREGATOR_RESERVE [0.15, 0.45]    vote and peer-review mode: the share of the dollars and the clock kept for the
 #                                      read-only layers after the coding agents
@@ -177,8 +181,11 @@ case "$MODE" in
   single) AGENT=decorum_pier:DecorumSingle ;;
   vote) AGENT=decorum_pier:DecorumVote ;;
   peer-review) AGENT=decorum_pier:DecorumPeerReview ;;
-  *) die "MODE must be forum, single, vote or peer-review, got '$MODE'" ;;
+  lead) AGENT=decorum_pier:DecorumLead ;;
+  *) die "MODE must be forum, single, vote, peer-review or lead, got '$MODE'" ;;
 esac
+# the lead may spawn up to MAX_WORKERS subagents; nothing makes it start any
+[ "$MODE" != lead ] || [ -z "${MIN_WORKERS:-}" ] || die "MIN_WORKERS: lead mode has no minimum of subagents (MAX_WORKERS caps them)"
 JOB_NAME="${JOB_NAME:-${FAUX:+faux-}$BENCHMARK-$MODE-${DATASET_SLUG:-$VERSION_NAME}-$(date -u +%Y%m%dT%H%M%SZ)}"
 [[ "$JOB_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,120}$ ]] || die "JOB_NAME must match [A-Za-z0-9][A-Za-z0-9_-]{0,120}, got '$JOB_NAME'"
 JOB_DIR="$JOBS_DIR/$JOB_NAME"
@@ -289,7 +296,7 @@ if [ -n "${FAUX:-}" ]; then cmd+=(--ak "faux=$FAUX"); fi
 if [ "$RETRIES" -gt 0 ]; then cmd+=(--max-retries "$RETRIES"); fi
 # The overrides the trials receive, under their rulebook keys (R-25 aliases), for the job record (B-6).
 overrides=()
-if [ "$MODE" = forum ]; then
+if [ "$MODE" = forum ] || [ "$MODE" = lead ]; then
   if [ -n "${MIN_WORKERS:-}" ]; then cmd+=(--ak "min_workers=$MIN_WORKERS"); overrides+=(--override "forum.team.min=$MIN_WORKERS"); fi
   if [ -n "${MAX_WORKERS:-}" ]; then cmd+=(--ak "max_workers=$MAX_WORKERS"); overrides+=(--override "forum.team.max=$MAX_WORKERS"); fi
 fi
@@ -324,6 +331,7 @@ case "$MODE" in
   single) team="one agent, $AUTHORITY_MODEL ($AUTHORITY_THINKING)" ;;
   vote) team="${WORKERS:-5} workers $WORKER_MODEL ($WORKER_THINKING), aggregator $AUTHORITY_MODEL ($AUTHORITY_THINKING)" ;;
   peer-review) team="${WORKERS:-6} creators, reviewers and revisers $WORKER_MODEL ($WORKER_THINKING), aggregator $AUTHORITY_MODEL ($AUTHORITY_THINKING)" ;;
+  lead) team="lead $AUTHORITY_MODEL ($AUTHORITY_THINKING), subagents $WORKER_MODEL ($WORKER_THINKING)" ;;
 esac
 echo "job: $JOB_DIR"
 echo "job $JOB_NAME: $BENCHMARK${DATASET_REF:+, dataset $DATASET_REF}, ${#ids[@]} tasks, mode $MODE, version $VERSION_NAME ($VERSION_DIR), $team"

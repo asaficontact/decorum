@@ -53,8 +53,23 @@ const FORUM_ONLY = (t: string) =>
 	/state[_-]?(builder|view)/i.test(t) ||
 	t.startsWith("../");
 
+// Lead mode (modes/lead.ts, Evolver_prompt PLAN 2) loads no rule and raises no hook either, but it also renders its
+// fixed prompt frames (prompts.ts), reads the version's role cards with registry.ts's parser (loadRoleCards and
+// readYamlFile: no rule file is loaded) and hands the lead its two tools (tools/lead.ts). Those three, and nothing
+// else beyond K-6's shared set, are allowed to it.
+const LEAD_MODE_EXTRA = new Set(["prompts.ts", "registry.ts", "tools/lead.ts"]);
+const leadExtra = (e: ImportEdge) => e.from === "modes/lead.ts" && LEAD_MODE_EXTRA.has(e.target!);
+
+test("lint K-6 (lead mode): modes/lead.ts imports K-6's shared set plus prompts.ts, registry.ts and tools/lead.ts, and tools/lead.ts only modes/lead.ts and the tools' text helper", () => {
+	const lead = graph.filter((e) => e.from === "modes/lead.ts" && e.target !== null);
+	assert.ok(lead.some((e) => e.target === "registry.ts"), "modes/lead.ts is linted");
+	assert.equal(fails(lead.filter((e) => !LEAD_MODE_EXTRA.has(e.target!) && !(e.typeOnly ? MODE_TYPE_IMPORTS : MODE_VALUE_IMPORTS).has(e.target!))), "");
+	const tools = graph.filter((e) => e.from === "tools/lead.ts" && e.target !== null);
+	assert.equal(fails(tools.filter((e) => !["modes/lead.ts", "tools/shared.ts", "trial.ts"].includes(e.target!))), "");
+});
+
 test("lint K-6: comparison modes (modes/*) import no forum-only module, no rule machinery and no rule", () => {
-	const modes = graph.filter((e) => e.from.startsWith("modes/") && e.target !== null);
+	const modes = graph.filter((e) => e.from.startsWith("modes/") && e.target !== null && !leadExtra(e));
 	assert.ok(modes.some((e) => e.from === "modes/evomas.ts"), "modes/evomas.ts is linted");
 	assert.equal(fails(modes.filter((e) => FORUM_ONLY(e.target!))), "", "forum-only imports");
 	assert.equal(fails(modes.filter((e) => !(e.typeOnly ? MODE_TYPE_IMPORTS : MODE_VALUE_IMPORTS).has(e.target!))), "", "imports outside K-6's shared set");

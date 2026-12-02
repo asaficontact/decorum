@@ -24,6 +24,7 @@ from decorum_pier.agent import (
     RUNTIME_DIR,
     VERSIONS_DIR,
     DecorumForum,
+    DecorumLead,
     DecorumPeerReview,
     DecorumSingle,
     DecorumVote,
@@ -37,7 +38,7 @@ from decorum_pier.atif import build_trajectory
 
 def make(tmp_path: Path, cls=DecorumForum, **kw):
     kw.setdefault("model_name", "moonshotai/kimi-k3")
-    if cls in (DecorumForum, DecorumVote, DecorumPeerReview):
+    if cls in (DecorumForum, DecorumVote, DecorumPeerReview, DecorumLead):
         kw.setdefault("worker_model", "moonshotai/kimi-k2.7-code")
     return cls(logs_dir=tmp_path, **kw)
 
@@ -253,6 +254,38 @@ def test_peer_review_runs_creators_reviewers_revisers_and_an_aggregator(tmp_path
         DecorumPeerReview(logs_dir=tmp_path, model_name="moonshotai/kimi-k2.7-code")
 
 
+def test_lead_runs_the_kernels_lead_mode_with_the_managers_and_the_members_models(tmp_path):
+    """Lead mode (Evolver_prompt PLAN 3): the lead on -m and the authority's thinking, its subagents on the worker
+    model and thinking, the uploaded version folder, and none of vote's or peer review's flags."""
+    import decorum_pier
+
+    assert decorum_pier.DecorumLead is DecorumLead and "DecorumLead" in decorum_pier.__all__
+    lead = make(tmp_path, cls=DecorumLead, authority_thinking="max", worker_thinking="medium")
+    cmd = lead._command()
+    assert DecorumLead.name() == "decorum-lead"
+    assert "--mode lead " in cmd
+    assert "--authority-model moonshotai/kimi-k3 --worker-model moonshotai/kimi-k2.7-code" in cmd
+    assert "--authority-thinking max --worker-thinking medium" in cmd
+    assert "--version-dir /installed-agent/decorum/version " in cmd
+    assert "--instance-id" not in cmd and "--workers" not in cmd and "--aggregator-reserve" not in cmd
+    assert lead._models() == ["moonshotai/kimi-k3", "moonshotai/kimi-k2.7-code"]
+    assert lead.network_allowlist().domains == ["api.moonshot.ai"]
+    # the subagent cap and the live cap reach the kernel as the rulebook overrides
+    capped = make(tmp_path, cls=DecorumLead, max_workers="5", max_live_workers=3)._command()
+    assert "--set forum.team.max=5" in capped and "--set forum.team.max_live=3" in capped
+    # a faux lead needs no model
+    faux = make(tmp_path, cls=DecorumLead, model_name=None, worker_model=None, faux="smoke")._command()
+    assert "--mode lead " in faux and "--faux smoke" in faux and "--authority-model" not in faux
+    with pytest.raises(ValueError, match="worker_model"):
+        DecorumLead(logs_dir=tmp_path, model_name="moonshotai/kimi-k3")
+    # no rules in lead mode: only all=enforce
+    with pytest.raises(ValueError, match="lead mode loads no rule"):
+        make(tmp_path, cls=DecorumLead, rule_mode="all=describe_only")
+    with pytest.raises(ValueError, match="lead mode loads no rule"):
+        make(tmp_path, cls=DecorumLead, rule_mode="task.close=describe_only")
+    assert "--rule-mode all=enforce" in make(tmp_path, cls=DecorumLead, rule_mode="all=enforce")._command()
+
+
 def test_the_trials_metadata_says_what_became_of_a_vote_or_a_peer_review():
     rep = lambda name, ok: {"agent": name, "ok": ok}
     peer = {
@@ -399,6 +432,15 @@ def test_stage_tree_is_recursive_includes_non_typescript_files_and_the_version_f
     assert other == sorted(STAGED + STAGED_PROMPTS + STAGED_OTHER)
     # a staged tree (the Prime snapshot of B-4 has the same layout) stages to itself
     assert stage_tree(tmp_path / "stage3", tmp_path / "stage2") == other
+
+
+def test_stage_tree_stages_the_lead_playbook_with_the_version_folder(tmp_path):
+    """Lead mode reads the version's playbook/lead.md: the whole version folder is staged, so it is uploaded."""
+    decorum = fake_decorum(tmp_path / "decorum")
+    (decorum / "versions/v001-other/playbook/lead.md").write_text("# lead\n")
+    staged = stage_tree(tmp_path / "stage", decorum, decorum / "versions/v001-other")
+    assert "version/playbook/lead.md" in staged and "version/playbook/README.md" in staged
+    assert (tmp_path / "stage/version/playbook/lead.md").read_text() == "# lead\n"
 
 
 def test_stage_tree_without_a_version_folder_stages_the_kernel_alone(tmp_path):
