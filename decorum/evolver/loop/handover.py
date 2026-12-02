@@ -157,7 +157,8 @@ def _readme(archive: Archive, n: int, without_summary: list[str]) -> str:
         f"The base version `{base['version_name']}` (hash version `{base['version_sha256']}`), its {n} noise attempts "
         f"on `{st['dataset']['name']}@{st['dataset']['hash']}`, at the kernel `{st['kernel_sha256']}`.", "",
         "- `c000/tasks/<task>/attempt-N/`: one attempt folder per noise trial, with `summary.json` (rule decisions "
-        "by rule, hook and effect), `forum.jsonl`, `trial.md` and the session logs. No verifier output.",
+        "by rule, hook and effect), `forum.jsonl`, `trial.md`, the session logs and `tests.md` (the failing test "
+        "names and short failure excerpts). No raw verifier file.",
         "- `rule-activity.md`: the rule-activity table, the sums of those `summary.json` files.",
         "- `task_classes.json`: the per-task pass patterns and classes, and the health checks of 05 XP-13.",
         "- `manifest.json`: the SHA-256 of every file.", "",
