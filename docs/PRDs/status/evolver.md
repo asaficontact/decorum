@@ -153,6 +153,28 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
   with: use the failing test only to find where the collaboration diverged (requirement → plan and brief → work →
   checks → close), diagnose the forum mechanism, never target a test, file, repository or error text (held-out
   tasks decide). Layout check, evidence digest and workspace export accept the new files.
+- 2026-12-02: owner decision, explore runs only: **no fresh pass**, **`--full-attempts N`**, **`--no-canary`**. A
+  flagged explore child goes from decide straight to record; its own full-pass attempts are its score (SC-1 with
+  `own_full`: `select.is_score_attempt(..., own_full=True)`, threaded through `rates`/`score`/`provisional`/
+  `parent_mean`/`score_passes`/`select_parent`; `decisions.own_full_score` is true for `run.kind: explore`), so
+  SEL, "best so far", the scoreboard, the reports and `status` rank it on that pass, not provisionally. Each new
+  decision's `host/<id>/decision-inputs.json` records `own_full_score: true`, and `decide` (so `readjudicate` and
+  `audit`) uses the rule recorded there (absent: SC-1 as written, so older explore decisions readjudicate
+  unchanged). The child's full pass runs every task N times (`evaluate.sh --attempts N`); G2.8 with N attempts:
+  scored if any attempt is, rate = passes / scored attempts, total = the sum of rates (compared with the parent's
+  mean, also a sum of rates), a fix = any pass on a parent-never task, qualifying when a passing attempt shows the
+  signature, lost = a parent-always task passed in fewer than half its attempts; each reduces to G2.8 at N = 1.
+  G2.4's and the call's invalid limit is `abort_after_invalid` x N; admission, `_planned`, the call cap
+  (`stage_caps.full` x N) and the round reserve count N x the tasks. The parent's sentinels, its drift re-run and
+  the confirmation stay one trial per task (they compare rates, which N does not bias; the confirmation stays as
+  strict as before). `--no-canary` goes from stage 0 to full; `decide` skips G1 for such a round. The settings live
+  in `host/explore/settings.json` (`loop/explore_settings.py`, with a history), written by `evolve-start.sh
+  --full-attempts N --no-canary` and `evolve-continue.sh --full-attempts N / --no-canary / --canary`, read by
+  evolve.py when a round starts and copied into `meta.explore` (a resumed round keeps its values; `--retest` rounds
+  use the settings in force; `--rounds 0` with a setting while another process runs the run only changes the
+  setting). Shown at start/continue, in `status`, round-<n>.md, summary.md (a settings column) and the scoreboard
+  (`c001 38/40 (95%) over 2 attempts`). The explore default budget drops the fresh pass. Main and setup runs are
+  unchanged (a flagged main child still goes to `fresh`). Tests: `test_explore_scoring.py` (14).
 
 ## Decisions made where the docs are silent
 

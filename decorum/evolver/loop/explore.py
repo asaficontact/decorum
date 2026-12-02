@@ -14,6 +14,10 @@ does is the Evolver's own code; this module only builds the run and drives `evol
               `--retest cNNN` the first of the N rounds re-tests a void candidate's proposal (`evolve.py run
               --retest`): no proposer session, the rest of the round as usual.
 
+The round settings (`--full-attempts N`, `--no-canary`, `--canary`) live in `host/explore/settings.json`
+(`loop/explore_settings.py`): start sets them, continue changes them for the rounds started from then on. An explore
+run has no fresh pass: a flagged child is scored on its own full pass (`decisions.own_full_score`).
+
 Before the paid steps, the credit check (`loop/credits.py`): one tiny request per (provider, key) of the run's trial
 models and proposer model, once before a base pass run for real and again before every round (`evolve.before_each_round`);
 no credits or a refused key stop the command with exit 2 before anything is spent. `--skip-credit-check` skips it.
@@ -51,7 +55,7 @@ from pathlib import Path
 import yaml
 
 import collect
-from loop import credits, dataset_file, evolve, hashes, replay
+from loop import credits, dataset_file, evolve, explore_settings, hashes, replay
 from loop import proposer as proposer_lib
 from loop import select as selection
 from loop.archive import Archive, ArchiveError, read_json, write_json_atomic, write_text_atomic
@@ -162,17 +166,19 @@ def sentinels(cfg: dict) -> int:
     return int(cfg["gates"]["sentinels_treatment"]) + int(cfg["gates"]["sentinels_always"])
 
 
-def round_trials(cfg: dict, n_tasks: int) -> int:
-    """The trials one round can run up to RECORD when it goes the whole way: canary, full pass, parent sentinels,
-    confirmation and, for a flagged child, its fresh pass (a drift re-run of the parent is not counted)."""
-    return CANARY_TRIALS + n_tasks + sentinels(cfg) + CONFIRM_TRIALS + n_tasks
+def round_trials(cfg: dict, n_tasks: int, full_attempts: int = 1, canary: bool = True) -> int:
+    """The trials one round can run up to RECORD when it goes the whole way: canary (unless `--no-canary`), full
+    pass (`full_attempts` x the tasks), parent sentinels and confirmation. An explore run has no fresh pass (a
+    flagged child is scored on its own full pass); a drift re-run of the parent is not counted."""
+    return (CANARY_TRIALS if canary else 0) + n_tasks * full_attempts + sentinels(cfg) + CONFIRM_TRIALS
 
 
-def default_budget(cfg: dict, n_tasks: int, rounds: int, base_trials: int) -> float:
+def default_budget(cfg: dict, n_tasks: int, rounds: int, base_trials: int, full_attempts: int = 1,
+                   canary: bool = True) -> float:
     """The run cap when `--budget-usd` is not given: the base pass(es) run here, then per round its trials at the
     trial cost plus two proposer turns (session and repair) at the proposer cap; rounded up to $10."""
     trial = cfg["eval"]["fallback_trial_cost_usd"]
-    per_round = round_trials(cfg, n_tasks) * trial + 2 * cfg["proposer"]["fallback_cost_usd"]
+    per_round = round_trials(cfg, n_tasks, full_attempts, canary) * trial + 2 * cfg["proposer"]["fallback_cost_usd"]
     return float(max(10, math.ceil((base_trials * trial + max(rounds, 1) * per_round) / 10) * 10))
 
 
@@ -182,7 +188,8 @@ def _cap(trials: int, trial_cost: float) -> float:
 
 def stage_caps(base_caps: dict, cfg: dict, n_tasks: int, passes: int) -> dict:
     """Each call's `--max-cost-usd` (EA-22): its planned trials x the trial cost x `CAP_MARGIN`; the noise cap holds
-    all base passes. The VALIDATION and TEST arm caps (unused by an explore run) are kept from the base yaml."""
+    all base passes. The VALIDATION and TEST arm caps (unused by an explore run) are kept from the base yaml. The
+    `full` cap is one pass of the tasks: a full pass of `--full-attempts N` gets N times it (`evolve._call_cap`)."""
     t = cfg["eval"]["fallback_trial_cost_usd"]
     full = _cap(n_tasks, t)
     return {**base_caps, "canary": _cap(CANARY_TRIALS, t), "full": full, "sentinel": _cap(sentinels(cfg), t),
@@ -242,7 +249,7 @@ def build_config(base: dict, args: argparse.Namespace, dataset: dataset_file.Dat
                         "trials spend (the owner's one key; the refusal of EA-32 b becomes a warning)")
     base_trials = 0 if args.base_results else n * passes
     budget = float(args.budget_usd) if args.budget_usd is not None else \
-        default_budget(cfg, n, int(args.rounds), base_trials)
+        default_budget(cfg, n, int(args.rounds), base_trials, int(args.full_attempts), not args.no_canary)
     cfg["budget"] = {**cfg["budget"], "run_usd": budget,
                      # the run cap decides; raise-cap can lift it to 10x run_usd, and rounds_usd never binds before
                      "rounds_usd": float(evolve.RAISE_CAP_CEILING * budget),
@@ -539,6 +546,25 @@ def continue_command(run_dir: Path, rounds: int = 1) -> str:
     return f"{EVOLVER / 'evolve-continue.sh'} --run {Path(run_dir).resolve()} --rounds {rounds}"
 
 
+def say_settings(run_dir: Path, settings: dict, changed: bool) -> None:
+    """Print the explore settings in force for the rounds started from now on."""
+    print(f"round settings{' (changed)' if changed else ''}: {explore_settings.describe(settings)}, for the rounds "
+          "started from now on (a round in progress keeps the settings it started with); a flagged child is scored "
+          "on its own full pass (no fresh pass)", flush=True)
+
+
+def lock_held(run_dir: Path) -> bool:
+    """Whether another process holds the run lock (`evolve._run_lock`): a round is running right now."""
+    import fcntl
+    with open(run_dir / ".lock", "a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(handle, fcntl.LOCK_UN)
+        return False
+
+
 def _finish(run_dir: Path, code: int) -> int:
     """Rebuild the reports (whatever the code) and print where they are and how to go on."""
     try:
@@ -564,6 +590,8 @@ def cmd_start(args: argparse.Namespace) -> int:
     for flag in ("trial_cost_usd", "proposer_cap_usd"):
         if not getattr(args, flag) > 0:
             raise ExploreError(f"--{flag.replace('_', '-')} must be above 0")
+    if args.full_attempts < 1:
+        raise ExploreError("--full-attempts is 1 or more")
     if args.budget_usd is not None and not args.budget_usd > 0:
         raise ExploreError("--budget-usd must be above 0")
     stamp = datetime.now(timezone.utc).strftime(STAMP)
@@ -599,11 +627,14 @@ def cmd_start(args: argparse.Namespace) -> int:
                    for t in trials or []],
         "version": str(version_dir), "dataset": str(dataset_path), "trial_cost_usd": args.trial_cost_usd,
         "budget_default": args.budget_usd is None})
+    settings = explore_settings.write(run_dir, reason="evolve-start.sh", full_attempts=args.full_attempts,
+                                      canary=not args.no_canary)
     print(f"run: {run_dir}\n  dataset {dataset.ref} ({len(dataset.tasks)} tasks), c000 = {version_dir.name}, "
           f"trials {cfg['trials']['manager_model']} ({cfg['trials']['manager_thinking']}) / "
           f"{cfg['trials']['worker_model']} ({cfg['trials']['worker_thinking']}), backend {cfg['backend']}, "
           f"proposer {cfg['proposer'].get('cli', 'fake') if cfg['proposer']['kind'] != 'fake' else 'fake'} "
           f"{cfg['proposer']['model']}, cap ${cfg['budget']['run_usd']:.2f}", flush=True)
+    say_settings(run_dir, settings, False)
     code = finish_base(run_dir)
     if code == evolve.OK and args.rounds > 0:
         code = run_rounds(run_dir, args.rounds, credit_check=not args.skip_credit_check)
@@ -613,6 +644,8 @@ def cmd_start(args: argparse.Namespace) -> int:
 def cmd_continue(args: argparse.Namespace) -> int:
     if args.rounds < 0:
         raise ExploreError("--rounds is 0 or more")
+    if args.full_attempts is not None and args.full_attempts < 1:
+        raise ExploreError("--full-attempts is 1 or more")
     run_dir = run_dir_of(args.run)
     if not (run_dir / "state.json").is_file():
         raise ExploreError(f"{run_dir} is not a run folder (no state.json)")
@@ -625,6 +658,16 @@ def cmd_continue(args: argparse.Namespace) -> int:
             raise ExploreError("--retest is one round: --rounds must be 1 or more (the re-test, then N-1 more)")
         if refusal := evolve.retest_refusal(archive, args.retest):
             raise ExploreError(refusal)
+    before = explore_settings.read(run_dir)
+    settings = explore_settings.write(run_dir, reason="evolve-continue.sh", full_attempts=args.full_attempts,
+                                      canary=args.canary)
+    say_settings(run_dir, settings, settings != before)
+    if lock_held(run_dir):
+        if args.rounds == 0 and not (args.budget_usd is not None or args.release_hold or args.retest):
+            print("another process is running this run: the settings apply from its next round", flush=True)
+            return evolve.OK
+        raise ExploreError(f"{run_dir.name}: another process holds the run lock (a round is running); to change the "
+                           "settings only, give --rounds 0")
     ensure_task_text(evolve._tree(run_dir))
     ensure_scenario(cfg)
     if args.budget_usd is not None:
@@ -714,7 +757,11 @@ class RunView:
         return round(sum(e["usd"] for e in self.spend["entries"] if e["candidate"] in cids), 4)
 
     def score(self, cid: str) -> Fraction:
-        return selection.score(self.attempts(cid), self.tasks)
+        """SC-2 as an explore run scores: a version's own full pass counts (no fresh pass, `own_full`)."""
+        return selection.score(self.attempts(cid), self.tasks, own_full=True)
+
+    def provisional(self, cid: str) -> bool:
+        return selection.provisional(self.attempts(cid), self.tasks, own_full=True)
 
     def name(self, cid: str | None) -> str:
         if not cid:
@@ -776,7 +823,10 @@ def round_report(view: RunView, meta: dict) -> tuple[str, str]:
           f"- Decision: **{outcome_text(meta, decision)}**"]
     if decision:
         L.append(f"- Why: {decision['summary']}")
-    L += [f"- Next round builds on: **{view.name(nxt)}**: {why_next}",
+    settings = explore_settings.of_meta(meta)
+    L += [f"- Round settings: {explore_settings.describe(settings)}"
+          + ("" if meta.get("explore") else " (the defaults: the round started before the settings record existed)"),
+          f"- Next round builds on: **{view.name(nxt)}**: {why_next}",
           f"- This round's spend: {_usd(view.cost({cid}))}; run spend through this round: "
           f"{_usd(view.cost(round_ids))} (cap {_usd(view.st['run_cap_usd'])})", ""]
     sel, snap = meta.get("selection") or {}, meta.get("s_snapshot") or {}
@@ -825,7 +875,9 @@ def round_report(view: RunView, meta: dict) -> tuple[str, str]:
     canary = meta.get("canary") or {}
     L += ["", "## Canary", ""]
     canary_attempts = {a["task"]: a for a in own if a["stage"] == "canary"}
-    if not canary_attempts and not canary:
+    if not canary_attempts and not canary and not settings["canary"]:
+        L.append("- skipped: the round started with the canary off (`--no-canary`)")
+    elif not canary_attempts and not canary:
         L.append("- not run")
     else:
         activation = {_short(t): n for t, n in (canary.get("activation") or {}).items()}
@@ -833,20 +885,31 @@ def round_report(view: RunView, meta: dict) -> tuple[str, str]:
                  f"{canary.get('form')}; expected decisions seen per treatment task {activation or 'none'}")
         L += ["", "| task | child |", "|---|---|"]
         L += [f"| {_short(t)} | {_result(canary_attempts.get(t))} |" for t in canary.get("tasks", canary_attempts)]
-    full = {a["task"]: a for a in own if a["stage"] == "full"}
+    full: dict[str, list[dict]] = {}
+    for a in own:
+        if a["stage"] == "full":
+            full.setdefault(a["task"], []).append(a)
+    n_attempts = settings["full_attempts"]
     L += ["", "## Full pass: child against parent", ""]
     if not full:
         L.append("- not run")
     else:
-        parent_score = [a for a in view.attempts(parent) if selection.is_score_attempt(a) and a["scored"]]
+        if n_attempts > 1:
+            L += [f"Each task ran {n_attempts} times; the child's score on a task is its pass rate over them.", ""]
+        parent_score = [a for a in view.attempts(parent)
+                        if selection.is_score_attempt(a, own_full=True) and a["scored"]]
         classes = {t: c for c in ("never", "always", "flaky", "unknown") for t in snap.get(c, [])}
         L += ["| task | parent class | child | child cost | parent passed | parent mean cost |",
               "|---|---|---|---|---|---|"]
         for t in view.tasks:
             on_task = [a for a in parent_score if a["task"] == t]
             costs = [a["cost_usd"] for a in on_task if a["cost_usd"] is not None]
-            L.append(f"| {_short(t)} | {classes.get(t, '-')} | {_result(full.get(t))} | "
-                     f"{_usd((full.get(t) or {}).get('cost_usd'))} | {sum(a['pass'] for a in on_task)}/{len(on_task)} | "
+            mine = full.get(t, [])
+            child = _result(mine[0] if mine else None) if len(mine) <= 1 else \
+                f"{', '.join(map(_result, mine))} ({sum(a['pass'] is True and a['scored'] for a in mine)}/{len(mine)})"
+            child_cost = sum(a["cost_usd"] or 0 for a in mine) if any(a["cost_usd"] is not None for a in mine) else None
+            L.append(f"| {_short(t)} | {classes.get(t, '-')} | {child} | "
+                     f"{_usd(child_cost)} | {sum(a['pass'] for a in on_task)}/{len(on_task)} | "
                      f"{_usd(sum(costs) / len(costs)) if costs else 'n/a'} |")
         f = (decision or {}).get("full") or {}
         if f:
@@ -865,6 +928,10 @@ def round_report(view: RunView, meta: dict) -> tuple[str, str]:
     fresh = meta.get("fresh") or {}
     if fresh.get("state") not in (None, "none"):
         L.append(f"- Fresh pass of the flagged child: {fresh['state']} ({fresh.get('tries')} call(s))")
+    if decision and decision["outcome"] == "flagged":
+        L.append(f"- Score: {_num(view.score(cid))} of {len(view.tasks)}"
+                 + (" (provisional)" if view.provisional(cid) else "")
+                 + ", from its own full pass (an explore run has no fresh pass)")
     L += ["", "## Decision", ""]
     if decision is None:
         L.append(f"- none yet: the round is at stage `{meta['stage']}`; `evolve-continue.sh` resumes it")
@@ -892,6 +959,9 @@ def summary_report(view: RunView) -> str:
          f"{cfg['eval']['concurrency_full']}; assumed trial cost {_usd(cfg['eval']['fallback_trial_cost_usd'])}",
          f"- Proposer: {p['kind']}" + (f" {p.get('cli')} `{p.get('model')}`" if p["kind"] != "fake" else "")
          + f", cap {_usd(p['fallback_cost_usd'])} per session",
+         "- Round settings in force (for the next round): "
+         f"{explore_settings.describe(explore_settings.read(run_dir))}; a flagged child is scored on its own full pass "
+         "(no fresh pass)",
          f"- State: phase {st['phase']}, round {st['round']}, current {st['current'] or 'none'}, "
          f"stop {(st['stop'] or {}).get('reason', 'none')}, hold "
          + (f"{st['hold']['reason']} ({st['hold']['detail']})" if st["hold"] else "none"),
@@ -930,8 +1000,8 @@ def summary_report(view: RunView) -> str:
     if not view.rounds:
         L.append("- none yet")
     else:
-        L += ["| round | candidate | parent | outcome | child total / parent mean | cost | report |",
-              "|---|---|---|---|---|---|---|"]
+        L += ["| round | candidate | parent | outcome | child total / parent mean | settings | cost | report |",
+              "|---|---|---|---|---|---|---|---|"]
         for m in view.rounds:
             d = view.archive.decision(m["id"])
             f = (d or {}).get("full") or {}
@@ -939,12 +1009,16 @@ def summary_report(view: RunView) -> str:
             vs = (f"{f.get('total')} / {f.get('parent_mean_on_scored')} of {n_scored} "
                   f"({_pct(f.get('total'), n_scored)} vs {_pct(f.get('parent_mean_on_scored'), n_scored)})") if f else "-"
             name = view.name(m["id"]) + (f", re-test of {m['retest_of']}'s proposal" if m.get("retest_of") else "")
+            rs = explore_settings.of_meta(m)
+            shown = f"{rs['full_attempts']} attempt{'s' if rs['full_attempts'] != 1 else ''}, canary " \
+                    f"{'on' if rs['canary'] else 'off'}"
             L.append(f"| {m['round']} | {name} | {m['parent']} | "
-                     f"{d['outcome'] if d else 'in progress: ' + m['stage']} | {vs} | {_usd(view.cost({m['id']}))} | "
-                     f"[round-{m['round']}.md](round-{m['round']}.md) |")
+                     f"{d['outcome'] if d else 'in progress: ' + m['stage']} | {vs} | {shown} | "
+                     f"{_usd(view.cost({m['id']}))} | [round-{m['round']}.md](round-{m['round']}.md) |")
     best, score = view.best()
     L += ["", "## Current best version", "",
-          f"- **{view.name(best)}**: score {_num(score)} of {len(view.tasks)} ({_pct(score, len(view.tasks))}; base "
+          f"- **{view.name(best)}**: score {_num(score)} of {len(view.tasks)} ({_pct(score, len(view.tasks))}"
+          + ("; provisional" if view.provisional(best) else "") + "; base "
           f"{_num(view.score('c000'))}, {_pct(view.score('c000'), len(view.tasks))}) (the highest-scoring flagged version; "
           f"the base when nothing was accepted); folder `{view.archive.version_dir(best)}`",
           f"- Flagged versions: {', '.join(view.name(c) for c in st['flagged'])}"]
@@ -982,8 +1056,9 @@ START_HELP = f"""\
 Create an explore run, run its base and its first round(s), and write the reports.
 
 Costs: every trial is paid (backend local or prime) unless --backend fake. A round runs up to about
-canary 3 + full pass N + sentinels 5 + confirmation 3 + (if accepted) a fresh pass N trials, plus up to two
-proposer turns. --trial-cost-usd is the ASSUMED cost of one trial ({DEFAULT_TRIAL_COST_USD} = Kimi K3/K2.7-code
+canary 3 (none with --no-canary) + full pass (tasks x --full-attempts) + sentinels 5 + confirmation 3 trials, plus
+up to two proposer turns. There is no fresh pass: an accepted child is scored on its own full pass.
+--trial-cost-usd is the ASSUMED cost of one trial ({DEFAULT_TRIAL_COST_USD} = Kimi K3/K2.7-code
 forum trials of phase 1's base-1). The cost of a trial of another model (e.g. gpt-6-luna) is UNKNOWN: the stage
 caps (trial cost x planned trials x {CAP_MARGIN}) and the default budget scale with it, so set it high enough
 or a call stops at its cap (void:budget, the run stops; raise it with evolve-continue.sh --budget-usd).
@@ -994,12 +1069,19 @@ credits or a refused key stop with exit 2 before anything is spent; --skip-credi
 """
 
 
+FULL_ATTEMPTS_HELP = ("the child's full pass runs every task N times (evaluate.sh --attempts N); its score on a task "
+                      "is its pass rate over the N attempts, and the full pass costs N x the tasks")
+NO_CANARY_HELP = "skip the canary state: stage 0 goes straight to the full pass"
 CREDIT_HELP = ("skip the credit and key check: before a base pass run for real and before every round, one tiny "
                "request (a few tokens, well under a cent) per (provider, key) of the trial and proposer models "
                "(openai, moonshotai); no credits or a refused key stop with exit 2 before anything is spent")
 CONTINUE_HELP = """\
 Resume an explore run: raise its cap if asked, finish a round left mid-way, run N more rounds, and rebuild the
 reports.
+
+--full-attempts N, --no-canary, --canary: change the round settings for the rounds started from now on (a round in
+progress keeps the settings it started with); the values in force are printed. While another process runs the run,
+`--rounds 0` with these flags only changes the settings, and that process's next round uses them.
 
 --retest cNNN: the first of the N rounds re-tests the proposal of cNNN, a round that was voided (for example
 void:canary_infra when the trial account ran out of credits), so its change was never measured. The new candidate
@@ -1049,6 +1131,8 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--seed", type=int, help="run.seed (default: the base yaml's)")
     s.add_argument("--workspace-root", help="proposer workspaces (default: the base yaml's)")
     s.add_argument("--out", help="run folder <tree>/decorum/evolver/runs/<id> (default runs/explore-<UTC stamp>)")
+    s.add_argument("--full-attempts", type=int, default=1, metavar="N", help=FULL_ATTEMPTS_HELP + " (default 1)")
+    s.add_argument("--no-canary", action="store_true", help=NO_CANARY_HELP)
     s.add_argument("--skip-credit-check", action="store_true", help=CREDIT_HELP)
     s.set_defaults(func=cmd_start)
     c = sub.add_parser("continue", prog="evolve-continue.sh", description=CONTINUE_HELP,
@@ -1061,6 +1145,13 @@ def parser() -> argparse.ArgumentParser:
                    "round that was voided (outcome void:...): no proposer session and no proposer cost; then stage 0, "
                    "canary, full pass and the decision as usual. Refused for a rejected or flagged candidate and while "
                    "a round is in progress")
+    c.add_argument("--full-attempts", type=int, metavar="N",
+                   help=FULL_ATTEMPTS_HELP + ", for the rounds started from now on (default: the value in force)")
+    canary = c.add_mutually_exclusive_group()
+    canary.add_argument("--no-canary", dest="canary", action="store_false", default=None,
+                        help=NO_CANARY_HELP + ", for the rounds started from now on")
+    canary.add_argument("--canary", dest="canary", action="store_true", default=None,
+                        help="run the canary again (after --no-canary), for the rounds started from now on")
     c.add_argument("--skip-credit-check", action="store_true", help=CREDIT_HELP)
     c.set_defaults(func=cmd_continue)
     return top

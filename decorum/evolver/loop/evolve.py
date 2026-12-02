@@ -61,8 +61,8 @@ from typing import Protocol
 
 import yaml
 
-from loop import (audit, dataset_file, decisions, digest, finalists, handover, hashes, order_gate, preflight, promote,
-                  setup_check, workspace)
+from loop import (audit, dataset_file, decisions, digest, explore_settings, finalists, handover, hashes, order_gate,
+                  preflight, promote, setup_check, workspace)
 from loop import proposer as proposer_lib
 from loop.archive import (ROUND_BUCKETS, Archive, call_number, money, read_json, trial_cost, utc_now,
                           write_json_atomic, write_text_atomic)
@@ -286,6 +286,7 @@ class CallSpec:
     tasks: tuple[str, ...] | None
     concurrency: int
     abort_after_invalid: int | None
+    attempts: int = 1  # `--attempts`: N for an explore run's full pass (`explore_settings`), else 1
 
 
 # ---------------------------------------------------------------------------------------------- money
@@ -297,11 +298,13 @@ def stage_reserve(cfg: dict, bucket: str, trials: int) -> float:
     return money(trials * cfg["eval"]["fallback_trial_cost_usd"])
 
 
-def round_reserve(cfg: dict, n_tasks: int) -> float:
+def round_reserve(cfg: dict, n_tasks: int, full_attempts: int = 1, canary: bool = True) -> float:
     """EA-22: the proposer fallback plus the planned trials of one round up to its decision: canary 3, full pass,
-    sentinels, confirmation 3 (31 trials and $56.50 with the defaults)."""
+    sentinels, confirmation 3 (31 trials and $56.50 with the defaults). An explore run counts its settings in force
+    (`explore_settings`): a full pass of `full_attempts` x the tasks, and no canary when it is off."""
     sentinels = cfg["gates"]["sentinels_treatment"] + cfg["gates"]["sentinels_always"]
-    return money(cfg["proposer"]["fallback_cost_usd"] + stage_reserve(cfg, "full", 3 + n_tasks + sentinels + 3))
+    trials = (3 if canary else 0) + n_tasks * full_attempts + sentinels + 3
+    return money(cfg["proposer"]["fallback_cost_usd"] + stage_reserve(cfg, "full", trials))
 
 
 def reserved_final_usd(cfg: dict, n_validation: int, n_test: int) -> float:
@@ -346,10 +349,11 @@ def _floor(usd: float) -> float:
     return max(0.0, math.floor(round(usd * 10_000, 6)) / 10_000)
 
 
-def _call_cap(ctx: Ctx, bucket: str, left: float, already_spent: float) -> float:
-    """The `--max-cost-usd` of a call (EA-22 table, EA-49): the smaller of its stage cap and the money left."""
+def _call_cap(ctx: Ctx, bucket: str, left: float, already_spent: float, attempts: int = 1) -> float:
+    """The `--max-cost-usd` of a call (EA-22 table, EA-49): the smaller of its stage cap and the money left. A call
+    of `attempts` N (an explore run's full pass) has N times its stage cap: the cap is per pass of the tasks."""
     caps = ctx.config["budget"]["stage_caps_usd"]
-    cap = min(caps["full" if bucket == "noise" else bucket], left)
+    cap = min(caps["full" if bucket == "noise" else bucket] * attempts, left)
     if bucket == "noise":
         cap = min(cap, caps["noise"] - ctx.archive.spent("noise") + already_spent)
     return _floor(cap)
@@ -376,9 +380,21 @@ def _stop_exit(reason: str) -> int:
     return CAP if reason == "budget" else OK
 
 
+def explore_settings_now(ctx: Ctx) -> dict | None:
+    """The explore settings in force for the next round (`host/explore/settings.json`); None outside explore runs."""
+    return explore_settings.read(ctx.run_dir) if ctx.config["run"]["kind"] == "explore" else None
+
+
+def round_settings(ctx: Ctx, cid: str) -> dict:
+    """The explore settings `cid`'s round started with (`meta.explore`; the defaults outside explore runs)."""
+    return explore_settings.of_meta(ctx.archive.get(cid))
+
+
 def _round_admission(ctx: Ctx) -> float | None:
     left = money_left(ctx, rounds=True)
-    return left if left >= round_reserve(ctx.config, len(ctx.dataset["tasks"])) else None
+    settings = explore_settings_now(ctx) or explore_settings.DEFAULTS
+    reserve = round_reserve(ctx.config, len(ctx.dataset["tasks"]), settings["full_attempts"], settings["canary"])
+    return left if left >= reserve else None
 
 
 def should_stop(ctx: Ctx) -> str | None:
@@ -523,7 +539,8 @@ def _request(ctx: Ctx, cid: str, spec: CallSpec, max_cost: float) -> EvalRequest
     return EvalRequest(version_dir=ctx.archive.version_dir(spec.owner), dataset=ctx.dataset["path"], out=out,
                        bucket=spec.bucket, candidate=cid, concurrency=spec.concurrency, max_cost_usd=max_cost,
                        version_sha256=ctx.archive.get(spec.owner)["version_sha256"], tasks=spec.tasks,
-                       abort_after_invalid=spec.abort_after_invalid, resume=(out / "results.json").exists(),
+                       abort_after_invalid=spec.abort_after_invalid, attempts=spec.attempts,
+                       resume=(out / "results.json").exists(),
                        models_baseline=tuple(ctx.state()["models_baseline"]))
 
 
@@ -583,7 +600,7 @@ def _evaluate_state(ctx: Ctx, cid: str, specs: list[CallSpec], *, resume_stopped
             return None
         requests = []
         for i in todo:
-            cap = _call_cap(ctx, specs[i].bucket, left, _entry_usd(ctx, cid, specs[i]))
+            cap = _call_cap(ctx, specs[i].bucket, left, _entry_usd(ctx, cid, specs[i]), specs[i].attempts)
             left -= cap
             requests.append(_request(ctx, cid, specs[i], cap))
         for i, result in zip(todo, _launch(ctx, cid, requests, generation)):
@@ -646,21 +663,31 @@ def _say_progress(ctx: Ctx, cid: str, req: EvalRequest, trials: list[dict] | Non
 
 def _say_scoreboard(ctx: Ctx, cid: str) -> None:
     """One terminal line when a round ends: the child's full pass against its parent on the same tasks, the base,
-    the best flagged version so far (scores as `select.score`, the sum of per-task pass rates) and the run's spend."""
+    the best flagged version so far (scores as `select.score`, the sum of per-task pass rates; in an explore run a
+    version's own full pass counts, `decisions.own_full_score`) and the run's spend. A full pass of N attempts per
+    task shows the child's passes of its scored trials: `c006 37/40 (92%) over 2 attempts`."""
     from loop import select as scoring
     tasks = list(ctx.dataset["tasks"])
     n = len(tasks)
+    own_full = decisions.own_full_score(ctx.archive)
     meta, decision = ctx.archive.get(cid), ctx.archive.decision(cid) or {}
     full = decision.get("full") or {}
+    attempts = round_settings(ctx, cid)["full_attempts"]
     if full:
         scored = len(full.get("scored") or [])
         total, mean = float(full.get("total") or 0), float(full.get("parent_mean_on_scored") or 0)
-        child = (f"{cid} {total:g}/{scored} ({_pct(total, scored)}) vs parent {meta['parent']} {mean:g}/{scored} "
-                 f"({_pct(mean, scored)})")
+        if attempts > 1:
+            trials = [a for a in ctx.archive.attempts(cid) if a["stage"] == "full" and a["scored"]]
+            passes = sum(map(scoring.passed, trials))
+            shown = f"{passes}/{len(trials)} ({_pct(passes, len(trials))}) over {attempts} attempts"
+        else:
+            shown = f"{total:g}/{scored} ({_pct(total, scored)})"
+        child = f"{cid} {shown} vs parent {meta['parent']} {mean:g}/{scored} ({_pct(mean, scored)})"
     else:
         child = f"{cid} no full pass"
-    base = float(scoring.score(ctx.archive.attempts("c000"), tasks))
-    best_id, best = max(((c, float(scoring.score(ctx.archive.attempts(c), tasks))) for c in ctx.state()["flagged"]),
+    base = float(scoring.score(ctx.archive.attempts("c000"), tasks, own_full))
+    best_id, best = max(((c, float(scoring.score(ctx.archive.attempts(c), tasks, own_full)))
+                         for c in ctx.state()["flagged"]),
                         key=lambda x: (x[1], int(x[0][1:])), default=("c000", base))
     outcome = decision.get("outcome", "?")
     spent = ctx.archive.spent()
@@ -687,7 +714,7 @@ def _after_call(ctx: Ctx, cid: str, result: EvalResult) -> None:
 
 
 def _planned(ctx: Ctx, spec: CallSpec) -> int:
-    return len(spec.tasks) if spec.tasks is not None else len(ctx.dataset["tasks"])
+    return spec.attempts * (len(spec.tasks) if spec.tasks is not None else len(ctx.dataset["tasks"]))
 
 
 def _entry_id(cid: str, bucket: str, n: int) -> str:
@@ -1200,6 +1227,9 @@ def _st_stage0(ctx: Ctx, cid: str) -> str:
     ctx.backend.fault_point("stage0:before_marker")
     write_json_atomic(candidate / "stage0" / "check-result.json", records)
     if not findings:
+        if not round_settings(ctx, cid)["canary"]:  # an explore round started with --no-canary: G1 is skipped
+            ctx.log.event("canary_skipped", candidate=cid, state="stage0")
+            return "full"
         return "canary"
     if result["repair"] and not meta.get("retest_of"):  # a re-test has no session to repair: its findings reject
         return "repair"
@@ -1290,10 +1320,11 @@ def _st_full(ctx: Ctx, cid: str) -> str:
     """G2.1 to G2.6: the sentinels, the cursor and `full_passes_started` are written in one atomic write before
     either call starts, and reused on resume (EA-45); then the full pass and the parent sentinels in one window."""
     cfg, meta, st = ctx.config, ctx.archive.get(cid), ctx.state()
+    n = round_settings(ctx, cid)["full_attempts"]  # 1 but in an explore round started with --full-attempts N
     if not st["full_start"] or st["full_start"]["candidate"] != cid:
         _check_paid(ctx, cid)
         sentinels = cfg["gates"]["sentinels_treatment"] + cfg["gates"]["sentinels_always"]
-        if admit(ctx, "full", len(ctx.dataset["tasks"]) + sentinels) is None:
+        if admit(ctx, "full", n * len(ctx.dataset["tasks"]) + sentinels) is None:
             return _void_budget(ctx, cid, "full")
         treatment, always, cursor = ctx.decisions.pick_sentinels(cid)
         ctx.archive.update_state(
@@ -1302,8 +1333,8 @@ def _st_full(ctx: Ctx, cid: str) -> str:
             full_passes_started=st["full_passes_started"] + 1)
     ctx.backend.fault_point("full:after_full_start")
     start = ctx.state()["full_start"]
-    abort = cfg["eval"]["abort_after_invalid"]
-    specs = [CallSpec("full", 1, cid, None, cfg["eval"]["concurrency_full"], abort),
+    abort = cfg["eval"]["abort_after_invalid"] * n  # the same limit per pass of the tasks
+    specs = [CallSpec("full", 1, cid, None, cfg["eval"]["concurrency_full"], abort, attempts=n),
              CallSpec("sentinel", 1, meta["parent"], tuple(start["sentinel_treatment"] + start["sentinel_always"]),
                       cfg["eval"]["concurrency_sentinel"], None)]
     results = _evaluate_state(ctx, cid, specs)
@@ -1386,7 +1417,9 @@ def _st_decide(ctx: Ctx, cid: str) -> str:
         ctx.backend.fault_point("decide:before_marker")
         _write_decision(ctx, cid, decision)
     flagged = ctx.archive.decision(cid)["outcome"] == "flagged"
-    return "fresh" if flagged and ctx.config["run"]["kind"] != "setup" else "record"
+    # G3.5's fresh pass: main runs only. A setup run has none; an explore run neither (owner decision): its child's
+    # own full pass is its score (`decisions.own_full_score`).
+    return "fresh" if flagged and ctx.config["run"]["kind"] not in ("setup", "explore") else "record"
 
 
 def _st_fresh(ctx: Ctx, cid: str) -> str:
@@ -1511,6 +1544,9 @@ def _close_round(ctx: Ctx, cid: str) -> None:
 def _new_round(ctx: Ctx, selection: dict, **fields) -> str:
     """State `select` (EA-11): `state.json` first (`next_candidate`, `current`, `round`), then the folder and
     `meta.json`, the marker (with `fields`: `retest_of` for a re-test round)."""
+    settings = explore_settings_now(ctx)
+    if settings is not None:  # an explore round keeps the settings in force now, whatever changes later
+        fields = {**fields, "explore": settings}
     cid = ctx.archive.allocate()
     ctx.backend.fault_point("select:before_marker")
     parent = ctx.archive.get(selection["parent"])
@@ -1519,6 +1555,8 @@ def _new_round(ctx: Ctx, selection: dict, **fields) -> str:
                                  round=ctx.state()["round"], selection=selection["selection"],
                                  s_snapshot=selection["s_snapshot"], **fields))
     ctx.log.event("round", candidate=cid, state="select", parent=parent["id"], **fields)
+    if settings is not None:
+        ctx.log.say(f"r{ctx.state()['round']} {cid}: {explore_settings.describe(settings)}")
     return cid
 
 
@@ -2053,6 +2091,10 @@ def cmd_status(args: argparse.Namespace) -> int:
     lines = [f"run {st['run_id']}  phase {st['phase']}  round {st['round']}  current {current}",
              "hold: none" if hold is None else f"hold: {hold['reason']} since {hold['at']}: {hold['detail']}",
              "stop: none" if st["stop"] is None else f"stop: {st['stop']['reason']} at {st['stop']['at']}"]
+    if cfg["run"]["kind"] == "explore":
+        settings = explore_settings.describe(explore_settings.read(archive.run_dir))
+        lines.append(f"explore settings for the next round: {settings}; a flagged child is scored on its own full "
+                     "pass (no fresh pass)")
     flagged = []
     for cid in st["flagged"]:
         meta = archive.get(cid)

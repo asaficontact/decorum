@@ -3,8 +3,9 @@
 An explore run evolves one version on one dataset file for as many rounds as you ask for. It runs outside the
 preregistered protocol: no order gate, no signatures, no VALIDATION or TEST split (`run.kind: explore`). Each round
 is the Evolver's normal round: select, propose, stage 0, canary, full pass with parent sentinels, confirm, decide,
-then a fresh pass for an accepted child, then record. The code is `decorum/evolver/loop/explore.py`. The two scripts
-only find node, `ENV_FILE` and `SWEPRO_DIR`, then call it.
+then record. Unlike a main run, an accepted child gets **no fresh pass**: its own full pass is its score (see "How an
+explore run scores"). The code is `decorum/evolver/loop/explore.py`. The two scripts only find node, `ENV_FILE` and
+`SWEPRO_DIR`, then call it.
 
 ## Commands
 
@@ -27,7 +28,7 @@ SWEPRO_DIR=decorum/evolver/loop/tests/fixtures/swebench-pro decorum/evolver/evol
 `start` prints the report path and the exact `continue` command last. `--help` on either script lists every flag.
 
 The flags of `continue`: `--run` (required), `--rounds N` (default 1), `--budget-usd X`, `--release-hold "<reason>"`,
-`--retest cNNN` and `--skip-credit-check` (both below).
+`--retest cNNN`, `--full-attempts N`, `--no-canary`, `--canary` and `--skip-credit-check` (all below).
 
 The flags of `start`:
 
@@ -49,7 +50,52 @@ The flags of `start`:
 - `--trial-cost-usd`, `--budget-usd`: see Costs.
 - `--config`: the base yaml. The default is `loop/configs/pilot.yaml`; the limits and gates come from it.
 - `--out`: the run folder. It must be `decorum/evolver/runs/<id>`.
+- `--full-attempts N` (default 1) and `--no-canary`: the round settings (see "Round settings").
 - `--skip-credit-check`: skip the credit check (see "Credit and key check").
+
+## How an explore run scores (no fresh pass)
+
+In a main run (the preregistered experiment) a child's own full pass is evidence, never score (SC-1): an accepted
+child is scored by one more full pass, the fresh pass (G3.5), and until then its score is provisional. An explore run
+has no fresh pass (owner decision, 2026-12-02): an accepted child goes from the decision straight to record, and its
+own full-pass attempts **are** its score: per task, its passes over its scored attempts in that pass; the version's
+score is the sum over the tasks. That score, not a provisional one, ranks it when the next parent is chosen (SEL),
+and it is what "best so far" on the scoreboard line, `report/summary.md`, `report/round-<n>.md` and `evolve.py
+status` show. It saves a whole pass per accepted round (about $33 at 20 Kimi trials). Each decision records the rule
+it was made under (`host/<cNNN>/decision-inputs.json`, `own_full_score: true`), so `evolve.py readjudicate` and
+`evolve.py audit` decide again by that rule and pass.
+
+## Round settings: `--full-attempts N`, `--no-canary`
+
+- `--full-attempts N` (default 1): the child's full pass runs every task N times (`evaluate.sh --attempts N`). Its
+  score on a task is its passes over N (over the attempts that were scored, if some were infra errors). With N = 2 a
+  child that passes a task once of twice scores 0.5 on it. The decision reads the attempts this way: the child's
+  total is the sum of its per-task rates, compared with the parent's mean on the same tasks; a task the parent never
+  passed is a fix when any attempt passed it (a qualifying fix when a passing attempt shows the plan's expected
+  decision); a task the parent always passed is lost when the child passed fewer than half of its attempts; then the
+  confirmation runs as before. N = 1 is exactly the old rule. A full pass costs N x the tasks: the budget check, the
+  call's cost cap (the `full` stage cap x N) and its invalid-trial limit (3 x N) scale with N. The parent's sentinels,
+  a drift re-run of the parent and the confirmation stay one trial per task: they compare pass rates, which N does
+  not bias, and one trial keeps them cheap.
+- `--no-canary`: the round skips the canary (stage 0 goes straight to the full pass; saves 3 trials). The canary
+  checks that the change fires on a treatment task before the full pass is paid for; without it, a change that never
+  fires is caught only in the decision (no qualifying fix).
+- Both can change during a run. `evolve-start.sh` sets them; `evolve-continue.sh --full-attempts N`, `--no-canary`
+  and `--canary` (turns the canary back on) change them for the rounds started from then on. A round keeps the values
+  it started with (copied into its `meta.json` as `explore`), so a round killed mid-way and resumed runs as it began.
+  A `--retest` round uses the settings in force when it starts.
+- They live in `<run>/host/explore/settings.json` (with a history of changes). `start` and `continue` print the values
+  in force; `evolve.py status`, `report/round-<n>.md` (the round's own values) and `report/summary.md` (the values in
+  force, and a settings column per round) show them; the scoreboard line shows N, for example
+  `round 3: c006 37/40 (92%) over 2 attempts vs parent c003 17/20 (85%), flagged | ...`.
+- While a round is running in another terminal, change the settings for its next round with `--rounds 0`:
+
+```sh
+/Users/tawab/Projects/decorum/decorum/evolver/evolve-continue.sh --run /Users/tawab/Projects/decorum/decorum/evolver/runs/explore-<stamp> --rounds 0 --full-attempts 2
+/Users/tawab/Projects/decorum/decorum/evolver/evolve-continue.sh --run /Users/tawab/Projects/decorum/decorum/evolver/runs/explore-<stamp> --rounds 0 --no-canary
+/Users/tawab/Projects/decorum/decorum/evolver/evolve-continue.sh --run /Users/tawab/Projects/decorum/decorum/evolver/runs/explore-<stamp> --rounds 2 --canary --full-attempts 1
+/Users/tawab/Projects/decorum/decorum/evolver/evolve-start.sh --version v000-base --dataset swe-pro-hard-mix-20-14vh-4h-2m --full-attempts 2 --no-canary
+```
 
 ## Re-test a voided round's change (`--retest`)
 
@@ -64,8 +110,8 @@ credits during the canary, so the proposal never got measured. Re-test it instea
   new candidate's version name (`manifest.json` `name`; the rest of the manifest and every rule file are unchanged),
   c004's `proposal.md` and `check_plan.json`, and the diff guard's record of c004's last proposer turn (paths renamed).
   The parent is c004's parent, its task classes taken now. No proposer session runs and no proposer cost is charged.
-- Then the round goes on as any round: stage 0 on the new candidate, canary, full pass with sentinels, confirmation,
-  decision, a fresh pass if accepted, record. One difference: there is no session to repair, so a stage 0 finding
+- Then the round goes on as any round, with the round settings in force: stage 0 on the new candidate, canary
+  (unless off), full pass with sentinels, confirmation, decision, record. One difference: there is no session to repair, so a stage 0 finding
   rejects the re-test (no repair turn).
 - `--retest` is the one round of the command. With `--rounds N` it is the first of the N: N-1 normal rounds follow.
   `--rounds 0` is refused.
@@ -118,7 +164,7 @@ A missing image (`No such image`) while Docker answers is not waited for.
 |---|---|---|
 | Base pass, imported (`--base-results`) | 0 | $0 |
 | Base pass, run for real | N per pass | about $33 a pass |
-| One round | canary 3 + full pass N + sentinels 5 + confirmation up to 3, plus a fresh pass N when the child is accepted | about $50 to $85 |
+| One round | canary 3 (0 with `--no-canary`) + full pass (tasks x `--full-attempts`) + sentinels 5 + confirmation up to 3 | about $50 at N = 1, about $85 at N = 2 |
 | Proposer, Codex `gpt-6.2-sol` | 1 session, plus 1 repair turn if stage 0 asks for it | at most `--proposer-cap-usd` each ($10) |
 
 `--trial-cost-usd` is the **assumed** cost of one trial. The default is 1.65, the Kimi forum trials of phase 1's
@@ -126,8 +172,9 @@ base-1. It sets two things:
 
 - Each call's cost cap: its planned trials x the trial cost x 1.5. A call that reaches its cap stops, the round is
   `void:budget` and the run stops.
-- The default `--budget-usd`: the base passes, plus for each round all its trials and two proposer caps, rounded up
-  to $10.
+- The default `--budget-usd`: the base passes, plus for each round all its trials (at the starting
+  `--full-attempts` and canary setting) and two proposer caps, rounded up to $10. Raising `--full-attempts` later
+  may need `--budget-usd`.
 
 `--budget-usd` is the run's hard cap. `evolve-continue.sh --budget-usd X` raises it through `evolve.py raise-cap`;
 it never lowers it. The cap can go up to 10 x the starting cap.
