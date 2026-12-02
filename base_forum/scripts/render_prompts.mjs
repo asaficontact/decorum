@@ -2,7 +2,7 @@
 // render_prompts: save each agent's exact system prompt into a forum trial's folder, verified against the hash the
 // kernel recorded (summary.json `system_prompt_sha256`, trace.ts promptSha256 of pi's `session.systemPrompt`).
 //
-//   node base_forum/scripts/render_prompts.mjs <job-or-trial>... [--version-dir DIR] [--kernel-dir DIR] [--pi-package-dir DIR]... [--force] [--quiet] [--debug-dir DIR]
+//   node base_forum/scripts/render_prompts.mjs <job-or-trial>... [--version-dir DIR] [--kernel-dir DIR] [--pi-package-dir DIR]... [--force] [--quiet] [--timeout-sec N] [--debug-dir DIR]
 //
 // A folder with agent/decorum/summary.json, or with result.json and no `*__*` subfolders, is a trial; any other
 // folder is a job, whose `*__*` subfolders are its trials (`--jobs` is accepted and ignored: jobs and trials are told apart by their contents).
@@ -23,7 +23,8 @@
 // respawn whose prompt differs) only when the reconstruction's sha256 equals the recorded one, and always
 // agent/decorum/prompts/index.json, {agent: {sha256, verified, reason?}} with the recorded sha256. A trial whose
 // index.json already marks every agent verified (with the hashes summary.json records) is skipped (--force renders it again). Never fails on one trial:
-// errors become `verified: false` with a reason. Exit 0 unless the arguments are wrong.
+// errors become `verified: false` with a reason. Exit 0 unless the arguments are wrong. Every scratch folder it makes
+// (render-prompts-* under the temp dir) is removed at the end, on SIGTERM/SIGINT and at --timeout-sec.
 
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -38,7 +39,7 @@ export const SANDBOX_PI_PACKAGE_DIRS = ["/opt/decorum/deps/node_modules/@earendi
 export const PROMPTS_SUBDIR = "prompts";
 export const INDEX_FILE = "index.json";
 
-const USAGE = "usage: node render_prompts.mjs <job-or-trial>... [--version-dir DIR] [--kernel-dir DIR] [--pi-package-dir DIR]... [--force] [--quiet] [--debug-dir DIR]";
+const USAGE = "usage: node render_prompts.mjs <job-or-trial>... [--version-dir DIR] [--kernel-dir DIR] [--pi-package-dir DIR]... [--force] [--quiet] [--timeout-sec N] [--debug-dir DIR]";
 
 export function sha256(text) {
 	return typeof text === "string" && text.length > 0 ? createHash("sha256").update(text).digest("hex") : null;
@@ -82,6 +83,27 @@ export function trialDirs(paths) {
 // The kernel, imported read-only (one module set per kernel folder)
 
 const kernels = new Map();
+/** Every scratch folder this process made (kernel work folders, staged kernel copies): removed by cleanup(). */
+const tempDirs = new Set();
+
+function scratchDir(prefix) {
+	const d = mkdtempSync(join(tmpdir(), prefix));
+	tempDirs.add(d);
+	return d;
+}
+
+/** Removes every scratch folder and forgets the kernels whose work folders they were. Also runs at process exit. */
+export function cleanup() {
+	for (const d of tempDirs) rmSync(d, { recursive: true, force: true });
+	tempDirs.clear();
+	kernels.clear();
+}
+process.on("exit", cleanup);
+for (const [sig, code] of [["SIGTERM", 143], ["SIGINT", 130]])
+	process.on(sig, () => {
+		cleanup();
+		process.exit(code);
+	});
 
 async function importKernel(kernelDir) {
 	let k = kernels.get(kernelDir);
@@ -102,7 +124,7 @@ async function importKernel(kernelDir) {
 		mod("models.ts"),
 		import(pathToFileURL(join(piDir, piEntry)).href),
 	]);
-	const work = mkdtempSync(join(tmpdir(), "render-prompts-"));
+	const work = scratchDir("render-prompts-");
 	const modelRuntime = await pi.ModelRuntime.create({ authPath: join(work, "pi-auth.json"), modelsPath: join(work, "pi-models.json") });
 	faux.registerFaux(modelRuntime, "smoke");
 	const fauxModels = { manager: await models.resolveModel(modelRuntime, "faux/manager"), member: await models.resolveModel(modelRuntime, "faux/member") };
@@ -113,7 +135,7 @@ async function importKernel(kernelDir) {
 
 /** A kernel snapshot without node_modules (a Prime job's .runtime), copied to a scratch folder that links the host's. */
 function stagedKernel(runtimeDir, hostKernelDir) {
-	const root = mkdtempSync(join(tmpdir(), "render-prompts-kernel-"));
+	const root = scratchDir("render-prompts-kernel-");
 	cpSync(join(runtimeDir, "kernel"), join(root, "kernel"), { recursive: true });
 	cpSync(join(runtimeDir, "prompts"), join(root, "prompts"), { recursive: true });
 	symlinkSync(join(hostKernelDir, "node_modules"), join(root, "kernel", "node_modules"));
@@ -512,7 +534,11 @@ export function parseArgs(argv) {
 		if (a === "--force") o.force = true;
 		else if (a === "--quiet") o.quiet = true;
 		else if (a === "--jobs") continue;
-		else if (a === "--pi-package-dir") {
+		else if (a === "--timeout-sec") {
+			const val = Number(argv[++i]);
+			if (!(val > 0)) throw new Error(`${a} needs a positive number of seconds`);
+			o.timeoutSec = val;
+		} else if (a === "--pi-package-dir") {
 			const val = argv[++i];
 			if (!val) throw new Error(`${a} needs a folder`);
 			o.piPackageDirs.push(val);
@@ -540,48 +566,58 @@ export async function main(argv) {
 		process.stderr.write(`${USAGE}\n`);
 		return o.help ? 0 : 2;
 	}
+	if (o.timeoutSec) {
+		// a deadline of its own: the launchers never wait on it longer than this (the scratch folders go too)
+		setTimeout(() => {
+			process.stderr.write(`render_prompts: stopped after ${o.timeoutSec} s\n`);
+			cleanup();
+			process.exit(0);
+		}, o.timeoutSec * 1000).unref();
+	}
 	const trials = trialDirs(o.paths);
 	const opts = { force: o.force, versionDir: o.versionDir, kernelDir: o.kernelDir, debugDir: o.debugDir, piPackageDirs: o.piPackageDirs, stagedKernels: new Map() };
 	const tally = { trials: 0, skipped: 0, notForum: 0, noSummary: 0, agents: 0, verified: 0, byRole: {} };
-	for (const t of trials) {
-		let r;
-		try {
-			r = await renderTrial(t, opts);
-		} catch (e) {
-			process.stderr.write(`render_prompts: ${basename(t)}: ${e?.message ?? e}\n`);
-			continue;
-		}
-		if (r.status === "skipped") tally.skipped++;
-		else if (r.status === "not_forum") tally.notForum++;
-		else if (r.status === "no_summary") tally.noSummary++;
-		if (r.status !== "rendered") continue;
-		tally.trials++;
-		const entries = Object.entries(r.index);
-		for (const [name, e] of entries) {
-			const role = name === "manager" ? "manager" : "member";
-			const b = (tally.byRole[role] ??= { verified: 0, total: 0 });
-			b.total++;
-			tally.agents++;
-			if (e.verified) {
-				b.verified++;
-				tally.verified++;
+	try {
+		for (const t of trials) {
+			let r;
+			try {
+				r = await renderTrial(t, opts);
+			} catch (e) {
+				process.stderr.write(`render_prompts: ${basename(t)}: ${e?.message ?? e}\n`);
+				continue;
+			}
+			if (r.status === "skipped") tally.skipped++;
+			else if (r.status === "not_forum") tally.notForum++;
+			else if (r.status === "no_summary") tally.noSummary++;
+			if (r.status !== "rendered") continue;
+			tally.trials++;
+			const entries = Object.entries(r.index);
+			for (const [name, e] of entries) {
+				const role = name === "manager" ? "manager" : "member";
+				const b = (tally.byRole[role] ??= { verified: 0, total: 0 });
+				b.total++;
+				tally.agents++;
+				if (e.verified) {
+					b.verified++;
+					tally.verified++;
+				}
+			}
+			if (!o.quiet) {
+				const ok = entries.filter(([, e]) => e.verified).length;
+				const bad = entries.filter(([, e]) => !e.verified).map(([n, e]) => `${n}: ${e.reason}`);
+				process.stdout.write(`${basename(t)}: ${ok}/${entries.length} verified${bad.length ? `\n  ${bad.join("\n  ")}` : ""}\n`);
 			}
 		}
-		if (!o.quiet) {
-			const ok = entries.filter(([, e]) => e.verified).length;
-			const bad = entries.filter(([, e]) => !e.verified).map(([n, e]) => `${n}: ${e.reason}`);
-			process.stdout.write(`${basename(t)}: ${ok}/${entries.length} verified${bad.length ? `\n  ${bad.join("\n  ")}` : ""}\n`);
-		}
+		const roles = Object.entries(tally.byRole)
+			.map(([r, b]) => `${r} ${b.verified}/${b.total}`)
+			.join(", ");
+		process.stdout.write(
+			`render_prompts: ${tally.verified}/${tally.agents} agents verified in ${tally.trials} trials${roles ? ` (${roles})` : ""}; ` +
+				`skipped ${tally.skipped} already verified; ${tally.notForum} not forum mode; ${tally.noSummary} without summary.json\n`,
+		);
+	} finally {
+		cleanup();
 	}
-	const roles = Object.entries(tally.byRole)
-		.map(([r, b]) => `${r} ${b.verified}/${b.total}`)
-		.join(", ");
-	process.stdout.write(
-		`render_prompts: ${tally.verified}/${tally.agents} agents verified in ${tally.trials} trials${roles ? ` (${roles})` : ""}; ` +
-			`skipped ${tally.skipped} already verified; ${tally.notForum} not forum mode; ${tally.noSummary} without summary.json\n`,
-	);
-	for (const k of kernels.values()) rmSync(k.work, { recursive: true, force: true });
-	for (const s of opts.stagedKernels.values()) rmSync(dirname(s), { recursive: true, force: true });
 	return 0;
 }
 

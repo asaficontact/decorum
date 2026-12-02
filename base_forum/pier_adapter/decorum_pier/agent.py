@@ -225,7 +225,27 @@ def node_executable() -> str:
 # Each agent's exact system prompt, saved into the trial after the kernel ran (base_forum/scripts/render_prompts.mjs):
 # agent/decorum/prompts/<agent>.md when it hashes to summary.json's system_prompt_sha256, and prompts/index.json.
 RENDER_PROMPTS = BASE_FORUM_DIR / "scripts" / "render_prompts.mjs"
-RENDER_PROMPTS_TIMEOUT_SEC = 300
+# The renderer stops itself at this deadline (--timeout-sec, scratch folders removed); a few seconds of grace after it.
+RENDER_PROMPTS_TIMEOUT_SEC = 60
+
+
+def _render_prompts_command(trial: Path, version_dir, extra_args, timeout: float) -> list[str] | None:
+    """The renderer's command for one trial, or None when there is nothing to render: no summary.json, or not a
+    forum (schema 2) summary, the only kind that records the agents' system-prompt hashes."""
+    summary_path = trial / "agent" / "decorum" / "summary.json"
+    if not summary_path.exists():
+        return None
+    summary = json.loads(summary_path.read_text())
+    if summary.get("mode") != "forum" or summary.get("schema_version") != 2:
+        return None
+    args = [node_executable(), str(RENDER_PROMPTS), str(trial), "--quiet", "--timeout-sec", str(int(max(1, timeout)))]
+    if version_dir is not None:
+        args += ["--version-dir", str(version_dir)]
+    return args + list(extra_args)
+
+
+def _render_prompts_env() -> dict[str, str]:
+    return {**os.environ, "DECORUM_ROOT": str(DECORUM_ROOT)}
 
 
 def render_prompt_files(
@@ -236,33 +256,59 @@ def render_prompt_files(
     timeout: float = RENDER_PROMPTS_TIMEOUT_SEC,
     logger: logging.Logger | None = None,
 ) -> bool:
-    """Run render_prompts.mjs on one trial folder (one with agent/decorum/summary.json), on the host, with the host
-    repository's kernel. Best effort: never raises, never fails a trial. True when the renderer ran and exited 0
-    (which agents it verified is in prompts/index.json)."""
+    """Run render_prompts.mjs on one trial folder and wait for it (at most `timeout` seconds and a little grace; then
+    SIGTERM, which removes its scratch folders, then SIGKILL). Blocking: call it from a thread (run_prime.py uses
+    asyncio.to_thread). Best effort: never raises. True when the renderer ran and exited 0 (which agents it verified
+    is in prompts/index.json)."""
     log = logger or logging.getLogger(__name__)
-    trial = Path(trial_dir)
     try:
-        summary_path = trial / "agent" / "decorum" / "summary.json"
-        if not summary_path.exists():
+        args = _render_prompts_command(Path(trial_dir), version_dir, extra_args, timeout)
+        if args is None:
             return False
-        summary = json.loads(summary_path.read_text())
-        if summary.get("mode") != "forum" or summary.get("schema_version") != 2:
-            return False  # only forum mode (schema 2) records the agents' system-prompt hashes
-        args = [node_executable(), str(RENDER_PROMPTS), str(trial), "--quiet"]
-        if version_dir is not None:
-            args += ["--version-dir", str(version_dir)]
-        args += list(extra_args)
-        env = {**os.environ, "DECORUM_ROOT": str(DECORUM_ROOT)}
-        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=env)
-        if r.returncode != 0:
-            log.warning(f"decorum: render_prompts exited {r.returncode}: {(r.stderr or r.stdout).strip()[-500:]}")
+        p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=_render_prompts_env())
+        try:
+            out, err = p.communicate(timeout=timeout + 10)
+        except subprocess.TimeoutExpired:
+            p.terminate()
+            try:
+                p.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.communicate()
+            log.warning(f"decorum: render_prompts did not finish in {timeout} s")
             return False
-        line = r.stdout.strip().splitlines()[-1:] or [""]
+        if p.returncode != 0:
+            log.warning(f"decorum: render_prompts exited {p.returncode}: {(err or out).strip()[-500:]}")
+            return False
+        line = out.strip().splitlines()[-1:] or [""]
         log.info(f"decorum: {line[0]}")
         return True
     except Exception as e:
         log.warning(f"decorum: agent/decorum/prompts not rendered ({e})")
         return False
+
+
+def spawn_render_prompt_files(
+    trial_dir: str | os.PathLike[str],
+    version_dir: str | os.PathLike[str] | None = None,
+    *,
+    extra_args: list[str] | tuple[str, ...] = (),
+    timeout: float = RENDER_PROMPTS_TIMEOUT_SEC,
+    logger: logging.Logger | None = None,
+) -> subprocess.Popen | None:
+    """Start render_prompts.mjs on one trial folder in the background and return at once (the Pier hook runs in
+    Pier's event loop, which must not wait on it). The renderer ends itself after `timeout` seconds. Best effort: never
+    raises. Returns the process, or None when nothing was started."""
+    log = logger or logging.getLogger(__name__)
+    try:
+        args = _render_prompts_command(Path(trial_dir), version_dir, extra_args, timeout)
+        if args is None:
+            return None
+        return subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                env=_render_prompts_env(), start_new_session=True)  # fmt: skip
+    except Exception as e:
+        log.warning(f"decorum: agent/decorum/prompts not rendered ({e})")
+        return None
 
 
 def host_hashes(version_dir: Path, decorum_dir: Path = DECORUM_DIR) -> dict[str, str]:
@@ -801,8 +847,9 @@ chmod a+r {FINAL_DIFF} {FINAL_DIFF_META}
             self.logger.warning(f"decorum: no {summary_path}; the runtime did not finish")
             return
         if self.MODE == "forum":
-            # each agent's system prompt, verified against the summary's hashes (best effort, on the host)
-            render_prompt_files(self.logs_dir.parent, self.version_dir, logger=self.logger)
+            # each agent's system prompt, verified against the summary's hashes: on the host, in the background (this
+            # hook runs in Pier's event loop), best effort
+            spawn_render_prompt_files(self.logs_dir.parent, self.version_dir, logger=self.logger)
         try:
             summary = json.loads(summary_path.read_text())
             trajectory = build_trajectory(summary, out, agent_name=self.name(), version=self.version() or "unknown")

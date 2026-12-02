@@ -26,9 +26,9 @@ NODE = shutil.which("node")
 needs_kernel = pytest.mark.skipif(NODE is None or not PI_DIR.exists(), reason="needs node and npm ci in decorum/kernel/")
 
 
-def render(*args, check=True):
+def render(*args, check=True, env=None):
     r = subprocess.run([NODE, str(RENDER), *map(str, args), "--pi-package-dir", os.path.realpath(PI_DIR)],
-                       capture_output=True, text=True, timeout=300)
+                       capture_output=True, text=True, timeout=300, env=env)
     if check:
         assert r.returncode == 0, r.stdout + r.stderr
     return r
@@ -155,6 +155,30 @@ def test_a_trial_without_summary_or_outside_forum_mode_is_left_alone(trial, tmp_
     r = render(bare, single)
     assert "1 not forum mode; 1 without summary.json" in r.stdout
     assert not (bare / "agent" / "decorum" / "prompts").exists() and not (single / "agent" / "decorum" / "prompts").exists()
+
+
+@needs_kernel
+def test_no_scratch_folder_is_left_behind(trial, tmp_path):
+    """The kernel work folders and pi agent dirs (render-prompts-* under the temp dir) are removed after a run, after
+    a run cut short by --timeout-sec, and after SIGTERM."""
+    tmp = tmp_path / "tmp"
+    tmp.mkdir()
+    env = {**os.environ, "TMPDIR": str(tmp)}
+    render(trial, "--force", env=env)
+    assert json.loads((prompts(trial) / "index.json").read_text())["manager"]["verified"] is True
+    assert list(tmp.iterdir()) == []
+    r = render(trial, "--force", "--timeout-sec", "0.001", env=env)
+    assert "stopped after 0.001 s" in r.stderr
+    assert list(tmp.iterdir()) == []
+    p = subprocess.Popen([NODE, str(RENDER), str(trial), "--force", "--pi-package-dir", os.path.realpath(PI_DIR)],
+                         env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    for _ in range(200):  # until the kernel's work folder exists, then stop it
+        if any(tmp.iterdir()) or p.poll() is not None:
+            break
+        subprocess.run(["sleep", "0.05"])
+    p.terminate()
+    p.communicate(timeout=60)
+    assert list(tmp.iterdir()) == []
 
 
 @needs_kernel

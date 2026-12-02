@@ -995,16 +995,38 @@ def test_render_prompt_files_never_raises(tmp_path, monkeypatch):
     (out / "summary.json").write_text(json.dumps({"mode": "forum", "schema_version": 2}))
     monkeypatch.setattr(agent_module, "node_executable", lambda: (_ for _ in ()).throw(RuntimeError("node is not on PATH")))
     assert agent_module.render_prompt_files(tmp_path) is False
+    assert agent_module.spawn_render_prompt_files(tmp_path) is None
     monkeypatch.undo()
     if shutil.which("node"):
         monkeypatch.setattr(agent_module, "RENDER_PROMPTS", tmp_path / "missing.mjs")
         assert agent_module.render_prompt_files(tmp_path) is False
+        p = agent_module.spawn_render_prompt_files(tmp_path)
+        assert p is not None and p.wait(timeout=30) != 0
+
+
+def test_render_prompt_files_stops_a_renderer_that_overruns_its_cap(tmp_path, monkeypatch):
+    """The blocking form waits at most the cap and a little grace, then stops the renderer; it never raises."""
+    out = tmp_path / "agent" / "decorum"
+    out.mkdir(parents=True)
+    (out / "summary.json").write_text(json.dumps({"mode": "forum", "schema_version": 2}))
+    hang = tmp_path / "hang.sh"
+    hang.write_text("#!/bin/sh\nexec sleep 600\n")
+    hang.chmod(0o755)
+    monkeypatch.setattr(agent_module, "node_executable", lambda: str(hang))
+    real = agent_module.subprocess.Popen
+
+    class QuickTimeout(real):
+        def communicate(self, input=None, timeout=None):
+            return super().communicate(input, None if timeout is None else min(timeout, 0.5))
+
+    monkeypatch.setattr(agent_module.subprocess, "Popen", QuickTimeout)
+    assert agent_module.render_prompt_files(tmp_path) is False
 
 
 def test_populate_context_post_run_renders_the_prompts_of_a_forum_trial(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_module, "host_hashes", fake_hashes([]))
     calls: list = []
-    monkeypatch.setattr(agent_module, "render_prompt_files", lambda trial, version_dir, logger=None: calls.append((trial, version_dir)) or True)
+    monkeypatch.setattr(agent_module, "spawn_render_prompt_files", lambda trial, version_dir, logger=None: calls.append((trial, version_dir)))
     logs = tmp_path / "trial__1" / "agent"
     (logs / "decorum").mkdir(parents=True)
     (logs / "decorum" / "summary.json").write_text(json.dumps({"mode": "forum", "schema_version": 2}))
@@ -1040,7 +1062,9 @@ def test_render_prompt_files_verifies_every_agent_of_a_faux_trial(tmp_path):
                        env={**os.environ, "GIT_CONFIG_GLOBAL": str(tmp_path / "gitconfig")})  # fmt: skip
     assert r.returncode == 0, r.stdout + r.stderr
     pi = os.path.realpath(RUNTIME_DIR / "node_modules" / "@earendil-works" / "pi-coding-agent")
-    assert agent_module.render_prompt_files(trial, version, extra_args=["--pi-package-dir", pi]) is True
+    p = agent_module.spawn_render_prompt_files(trial, version, extra_args=["--pi-package-dir", pi])
+    assert p is not None and p.wait(timeout=120) == 0, "the Pier hook's background form"
+    assert agent_module.render_prompt_files(trial, version, extra_args=["--pi-package-dir", pi]) is True  # a skip now
     summary = json.loads((out / "summary.json").read_text())
     index = json.loads((out / "prompts" / "index.json").read_text())
     names = ["manager", *(m["name"] for m in summary["members"])]

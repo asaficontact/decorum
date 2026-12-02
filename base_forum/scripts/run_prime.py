@@ -1454,8 +1454,9 @@ class Coordinator:
     async def render_prompts(self, trial, runtime_dir):
         """agent/decorum/prompts/: each agent's exact system prompt, rebuilt on the host by render_prompts.mjs (the
         job's .runtime kernel and version) and written only where it hashes to summary.json's system_prompt_sha256,
-        with prompts/index.json. Run after the last sync of agent/decorum. Best effort: never raised, never fails the
-        trial (a trial without summary.json is left alone)."""
+        with prompts/index.json. Run in the trial's cleanup, once its sandboxes are deleted: it reads only local files
+        (the last sync of agent/decorum is done), so no sandbox bills while it runs. Capped at a minute
+        (render_prompt_files). Best effort: never raised, never fails the trial (no summary.json: left alone)."""
         if not (trial / "agent/decorum/summary.json").exists():
             return
         try:
@@ -1690,7 +1691,6 @@ class Coordinator:
                     OUT, trial / "agent/decorum", env={"PI_OFFLINE": "1", "PI_TELEMETRY": "0"})
                 result["agent_execution"] = {k: state["jobs"]["agent"][k] for k in ["started_at", "finished_at"]}
                 await self.record_final_diff(trial, state, sandbox, adapter, "ok" if rc == 0 else "failed")
-                await self.render_prompts(trial, runtime_dir)
                 if rc:
                     raise RuntimeError(f"Decorum exited {rc}; see agent/decorum/stdout.txt")
                 phase("capturing patch")
@@ -1735,7 +1735,6 @@ class Coordinator:
                             f'[ -f {OUT}/summary.json ] && break; kill -0 "$pid" 2>/dev/null || {{ sleep 1; break; }}; '
                             f'sleep 1; done; fi', timeout=60)
                         await self.sync(agent["id"], OUT, trial / "agent/decorum")
-                        await self.render_prompts(trial, runtime_dir)
                         if adapter is not None:
                             await self.record_final_diff(trial, state, agent["id"], adapter,
                                                          "cancelled" if isinstance(exc, (Cancelled, TimeoutError)) else "failed")
@@ -1772,6 +1771,12 @@ class Coordinator:
                     # The abort landed during cleanup: the result is still written; the abort cleanup deletes what
                     # is left.
                     late = cancel
+                if late is None and not (aborted or self.aborted):
+                    # The sandboxes are gone (nothing bills while it runs): agent/decorum/prompts from local files.
+                    try:
+                        await self.render_prompts(trial, runtime_dir)
+                    except asyncio.CancelledError as cancel:
+                        late = cancel
                 for role, field in [("agent", "agent_execution"), ("verifier", "verifier")]:
                     timing = state["jobs"].get(role, {})
                     if timing.get("finished_at"):
