@@ -301,7 +301,7 @@ def test_two_full_attempts_per_task(tree, tmp_path, use, capsys):  # noqa: F811
     assert "(2 attempts per task)" in d["summary"]
     score = decisions.version_score(Archive(run), "c001")
     assert score.value == 19 and not score.provisional
-    assert re.search(r"round 1: c001 38/40 \(95%\) over 2 attempts vs parent c000 18/20 \(90%\)", out)
+    assert re.search(r"round 1: c001 19/20 \(95%; 38/40 trials passed over 2 attempts\) vs parent c000 18/20 \(90%\)", out)
     # admission and the call: 2 x 20 trials, twice the full stage cap, the invalid limit per pass of the tasks
     full_call = next(c for c in calls(run) if c["out"].endswith("c001/eval/full-1"))
     cmd = full_call["command"]

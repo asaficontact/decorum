@@ -529,16 +529,25 @@ def credit_gate(cfg: dict, tree: Path, when: str) -> None:
                           + " | ".join(result.refusals) + " (--skip-credit-check skips the check)")
 
 
-def _round_gate(ctx: evolve.Ctx) -> None:
+def _round_gate(ctx: evolve.Ctx, credit_check: bool, retest: str | None) -> None:
+    """Before each round's paid steps: before a NEW round, the budget check (`require_round_budget`, one round at
+    the settings in force); then the credit check unless `--skip-credit-check`."""
     st = ctx.state()
-    credit_gate(ctx.config, ctx.tree, f"round {st['round'] if st['current'] else st['round'] + 1}")
+    if st["current"] is None:
+        first_retest = bool(retest) and not any(m.get("retest_of") == retest for m in ctx.archive.all())
+        try:
+            require_round_budget(ctx.run_dir, ctx.config, explore_settings.read(ctx.run_dir), 1, retest=first_retest)
+        except ExploreError as e:
+            raise evolve.Exit(evolve.ENV, str(e)) from e
+    if credit_check:
+        credit_gate(ctx.config, ctx.tree, f"round {st['round'] if st['current'] else st['round'] + 1}")
 
 
 def run_rounds(run_dir: Path, rounds: int, retest: str | None = None, credit_check: bool = True) -> int:
-    """`evolve.py run --rounds n [--retest cNNN]`: the round left mid-way first, then n more; the credit check
-    before each round's paid steps unless `credit_check` is false."""
+    """`evolve.py run --rounds n [--retest cNNN]`: the round left mid-way first, then n more; before each new round
+    the budget check, and before each round's paid steps the credit check unless `credit_check` is false."""
     argv = ["run", "--run", str(run_dir), "--rounds", str(rounds)] + (["--retest", retest] if retest else [])
-    with evolve.before_each_round(_round_gate if credit_check else None):
+    with evolve.before_each_round(lambda ctx: _round_gate(ctx, credit_check, retest)):
         return evolve.main(argv)
 
 
@@ -641,6 +650,33 @@ def cmd_start(args: argparse.Namespace) -> int:
     return _finish(run_dir, code)
 
 
+def require_round_budget(run_dir: Path, cfg: dict, settings: dict, rounds: int, *, retest: bool = False) -> None:
+    """Refuse, before anything is spent, `rounds` new rounds the run's cap cannot cover at the settings in force:
+    each round's reserve as the loop admits it (`evolve.round_reserve`: the proposer fallback and the round's trials
+    with `--full-attempts` and the canary setting, at the stage cost). A round left half done is not counted (it is finished
+    first; its own calls are capped as they run). Without this a round can be voided by the budget half way, after
+    its proposer and canary were paid for."""
+    archive = Archive(run_dir)
+    st = archive.state()
+    new = max(rounds - (1 if st["current"] is not None and rounds > 0 else 0), 0)
+    if not new:
+        return
+    n_tasks = len(dataset_file.load(dataset_file.resolve(evolve._tree(run_dir), cfg["datasets"]["evolve"])).tasks)
+    trial = float(cfg["eval"]["fallback_trial_cost_usd"])
+    # the loop's own reserve for a round (EA-22), so this check and its admission always agree
+    needed = new * evolve.round_reserve(cfg, n_tasks, settings["full_attempts"], settings["canary"])
+    spend = archive.spend()  # as evolve.money_left(rounds=True)
+    left = min(float(st["run_cap_usd"]) - spend["total_usd"] - spend["reserved_final_usd"],
+               float(cfg["budget"]["rounds_usd"]) - archive.spent(evolve.ROUND_BUCKETS))
+    if needed > left + 1e-9:
+        suggest = math.ceil((float(st["run_cap_usd"]) - left + needed) / 10) * 10
+        raise ExploreError(
+            f"{new} more round(s) at {settings['full_attempts']} attempt(s) per task "
+            f"(canary {'on' if settings['canary'] else 'off'}) can cost up to about ${needed:,.2f} at the assumed "
+            f"${trial:g} per trial, and the run has ${left:,.2f} left of its ${float(st['run_cap_usd']):,.2f} cap. "
+            f"Nothing was started. Add --budget-usd {suggest} (or more) to raise the cap.")
+
+
 def cmd_continue(args: argparse.Namespace) -> int:
     if args.rounds < 0:
         raise ExploreError("--rounds is 0 or more")
@@ -683,6 +719,9 @@ def cmd_continue(args: argparse.Namespace) -> int:
         code = evolve.main(["release-hold", "--run", str(run_dir), "--reason", args.release_hold])
         if code:
             return _finish(run_dir, code)
+    if args.rounds > 0:  # the next new round, before anything runs (each later round is checked as it starts)
+        require_round_budget(run_dir, cfg, settings, 1 + (1 if archive.state()["current"] is not None else 0),
+                             retest=bool(args.retest))
     record = base_record(run_dir)
     if not (run_dir / "task_classes.json").exists() and record and record["mode"] == "fresh" \
             and not args.skip_credit_check:

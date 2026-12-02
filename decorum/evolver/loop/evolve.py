@@ -598,11 +598,12 @@ def _evaluate_state(ctx: Ctx, cid: str, specs: list[CallSpec], *, resume_stopped
         left = admit(ctx, bucket, sum(_planned(ctx, specs[i]) for i in todo), own)
         if left is None:
             return None
-        requests = []
-        for i in todo:
-            cap = _call_cap(ctx, specs[i].bucket, left, _entry_usd(ctx, cid, specs[i]), specs[i].attempts)
-            left -= cap
-            requests.append(_request(ctx, cid, specs[i], cap))
+        # each call's cap (its stage cap, N times for a full pass of N attempts); when together they exceed the money
+        # left, each gets its share of it in proportion, so the first call never takes all of it and leaves the other
+        # call of the window (the parent's sentinels) a cap of 0, which voids the round on the budget (EA-22, EA-29)
+        wanted = [_call_cap(ctx, specs[i].bucket, left, _entry_usd(ctx, cid, specs[i]), specs[i].attempts) for i in todo]
+        scale = min(1.0, left / sum(wanted)) if sum(wanted) > 0 else 1.0
+        requests = [_request(ctx, cid, specs[i], _floor(cap * scale)) for i, cap in zip(todo, wanted)]
         for i, result in zip(todo, _launch(ctx, cid, requests, generation)):
             results[i] = result
     for spec, result in zip(specs, results):
@@ -665,7 +666,7 @@ def _say_scoreboard(ctx: Ctx, cid: str) -> None:
     """One terminal line when a round ends: the child's full pass against its parent on the same tasks, the base,
     the best flagged version so far (scores as `select.score`, the sum of per-task pass rates; in an explore run a
     version's own full pass counts, `decisions.own_full_score`) and the run's spend. A full pass of N attempts per
-    task shows the child's passes of its scored trials: `c006 37/40 (92%) over 2 attempts`."""
+    task also shows its trials: `c006 18.5/20 (92%; 37/40 trials passed over 2 attempts)`."""
     from loop import select as scoring
     tasks = list(ctx.dataset["tasks"])
     n = len(tasks)
@@ -679,7 +680,8 @@ def _say_scoreboard(ctx: Ctx, cid: str) -> None:
         if attempts > 1:
             trials = [a for a in ctx.archive.attempts(cid) if a["stage"] == "full" and a["scored"]]
             passes = sum(map(scoring.passed, trials))
-            shown = f"{passes}/{len(trials)} ({_pct(passes, len(trials))}) over {attempts} attempts"
+            shown = (f"{total:g}/{scored} ({_pct(total, scored)}; {passes}/{len(trials)} trials passed over "
+                     f"{attempts} attempts)")
         else:
             shown = f"{total:g}/{scored} ({_pct(total, scored)})"
         child = f"{cid} {shown} vs parent {meta['parent']} {mean:g}/{scored} ({_pct(mean, scored)})"

@@ -87,7 +87,7 @@ it was made under (`host/<cNNN>/decision-inputs.json`, `own_full_score: true`), 
 - They live in `<run>/host/explore/settings.json` (with a history of changes). `start` and `continue` print the values
   in force; `evolve.py status`, `report/round-<n>.md` (the round's own values) and `report/summary.md` (the values in
   force, and a settings column per round) show them; the scoreboard line shows N, for example
-  `round 3: c006 37/40 (92%) over 2 attempts vs parent c003 17/20 (85%), flagged | ...`.
+  `round 3: c006 18.5/20 (92%; 37/40 trials passed over 2 attempts) vs parent c003 17/20 (85%), flagged | ...`.
 - While a round is running in another terminal, change the settings for its next round with `--rounds 0`:
 
 ```sh
@@ -204,6 +204,14 @@ it never lowers it. The cap can go up to 10 x the starting cap.
 
 The keys are read by name from `ENV_FILE`. The default is this checkout's `base_forum/.env`, else the main
 worktree's. The scripts never read the file.
+
+## The budget for each round
+
+Before a new round starts (`evolve-continue.sh`, and between the rounds of one command), the run checks that its
+cap can cover the round at the settings in force (`evolve.round_reserve`: the proposer and the round's trials, with
+`--full-attempts`, at `--trial-cost-usd`). If not, nothing starts and the message names the `--budget-usd` to give.
+The calls of the full-pass window share the money left in proportion when their caps do not all fit, so a larger
+`--full-attempts` never leaves the parent's sentinels a cap of 0.
 
 ## Your working checkout
 

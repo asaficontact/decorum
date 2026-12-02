@@ -393,3 +393,19 @@ def test_continue_counts_a_round_left_half_done_as_one_of_its_rounds(tree, tmp_p
     assert decision(run, "c001")["outcome"] == "flagged" and state(run)["round"] == 1
     assert not (run / "candidates" / "c002").exists()
     assert str(explore.EVOLVER / "evolve-continue.sh") in resumed.stdout  # the printed command has full paths
+
+
+def test_continue_refuses_rounds_the_cap_cannot_cover_before_anything_is_spent(tree):
+    assert explore_proc("start", *start_args(tree)).returncode == 0
+    run = run_dir(tree)
+    spent = read_json(run / "spend.json")
+    refused = explore_proc("continue", "--run", str(run), "--rounds", "1", "--full-attempts", "4")
+    assert refused.returncode == 2, (refused.stdout, refused.stderr)
+    assert "r2 c002" not in refused.stdout  # refused before the round's select
+    assert "Nothing was started" in refused.stderr and "--budget-usd" in refused.stderr
+    assert not (run / "candidates" / "c002").exists() and read_json(run / "spend.json") == spent
+    suggest = re.search(r"--budget-usd (\d+)", refused.stderr).group(1)
+    done = explore_proc("continue", "--run", str(run), "--rounds", "1", "--budget-usd", suggest)
+    assert done.returncode == 0, done.stderr
+    # the full pass of 4 attempts and the parent's sentinels share the money left: no void on the budget
+    assert decision(run, "c002")["outcome"] == "flagged", decision(run, "c002")
