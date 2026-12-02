@@ -28,9 +28,10 @@ The decisions of a round are taken behind a narrow seam, `Decisions` (below), an
 made in `_make_context`: `backend: fake` is `loop/fake/backend.py`; `local`, `prime` and `faux` run the tree's
 `evaluate.sh` (`backend.EvaluateShBackend`, 06 WE5.7). `proposer.kind: fake` is `loop/fake/proposer.py`;
 `claude_code` is E4's `proposer.py` session (`ClaudeCodeProposer`). Either proposer works in a real exported
-workspace built by E4's `workspace.py` (EA-47). `check.sh` and `new_version.sh` are phase 1's real scripts on every
-real backend (`backend.ScriptCommands`, 06 WE7.1); only `backend: fake` keeps their fakes
-(`loop.fake.backend.FakeCommands`).
+workspace built by E4's `workspace.py` (EA-47). On every real backend stage 0's smoke is the kernel's free faux lead
+trial and `new_version.sh` is phase 1's real script (`backend.ScriptCommands`, 06 WE7.1); phase 1's `check.sh` is
+never run. Only `backend: fake` keeps their fakes (`loop.fake.backend.FakeCommands`). Trials run in the run's
+`eval.mode`, `lead` (docs/PRDs/evolver-prompt/PLAN.md 4.2).
 """
 
 if __package__ in (None, ""):  # run as a script: import as the `loop` package, not from loop/ itself
@@ -66,10 +67,14 @@ from loop import proposer as proposer_lib
 from loop.archive import (ROUND_BUCKETS, Archive, call_number, money, read_json, trial_cost, utc_now,
                           write_json_atomic, write_text_atomic)
 from loop.backend import (Backend, CheckResult, EvalRequest, EvalResult, EvaluateShBackend, ScriptCommands,
-                          clean_tree, git_head)
+                          clean_tree, eval_mode, git_head)
 
 EVOLVER = paths.OWN
 DEFAULT_CONFIG = EVOLVER / "loop" / "config.yaml"
+# The version `c000` is copied from (`run.base_version`, relative to the tree): the lead base, `v000-base` plus
+# playbook/lead.md (docs/PRDs/evolver-prompt/PLAN.md 4.4), kept outside decorum/versions/.
+DEFAULT_BASE_VERSION = "decorum/evolver_prompt/versions/v001-lead-base"
+MODES = ("lead",)  # eval.mode: the prompt Evolver evolves the lead's prompt, so its trials run in lead mode
 OK, CRASH, ENV, CAP, HOLD = 0, 1, 2, 3, 4
 STATES = ("select", "propose", "stage0", "repair", "canary", "full", "parent_rerun", "confirm", "decide", "fresh",
           "record")
@@ -82,7 +87,7 @@ CONFIG_KEYS = {
     "eval": ("concurrency_full", "concurrency_sentinel", "concurrency_small", "concurrency_total", "retry_infra",
              "abort_after_invalid", "trial_margin_sec", "fallback_trial_cost_usd", "lock_path"),
     "proposer": ("kind", "fallback_cost_usd", "isolation_level", "isolation_accepted", "timeout_sec"),
-    "limits": ("rule_files", "rulebook_keys", "changed_lines"),
+    "limits": ("changed_lines", "prompt_bytes"),
     "gates": ("sentinels_treatment", "sentinels_always"),
     "budget": ("run_usd", "rounds_usd", "stage_caps_usd"),
     "stop": ("max_full_passes", "max_rounds"),
@@ -160,7 +165,7 @@ class Stage0Context:
     """What one stage 0 try has to look at (the fields of E2's `gates.Stage0Inputs` that only the host knows).
     `proposal` and `plan` are the bytes of `proposal.md` and `check_plan.json` (None when absent);
     `changed_paths` is the workspace's change set under `repo/`, relative to it, tracked and untracked (None
-    when its baseline is gone); `gate` is the host's full `check.sh` run (EA-54); `guard` holds the records of
+    when its baseline is gone); `gate` is the host's faux lead smoke (G0.6, EA-54); `guard` holds the records of
     `workspace.diff_guard` that `changed_paths` does not already say (links and special files, `.git` names, a
     changed parent copy, a tree too large to walk: G0.2; entries a version folder does not hold: G0.4)."""
 
@@ -513,13 +518,14 @@ def _rel(ctx: Ctx, path: Path) -> str:
 
 
 def _request(ctx: Ctx, cid: str, spec: CallSpec, max_cost: float) -> EvalRequest:
-    """The call of `spec`, with `--resume` when its out folder already holds a `results.json` (EA-14)."""
+    """The call of `spec`, with `--resume` when its out folder already holds a `results.json` (EA-14), in the run's
+    `eval.mode` (`--mode lead`)."""
     out = _out(ctx, cid, spec)
     return EvalRequest(version_dir=ctx.archive.version_dir(spec.owner), dataset=ctx.dataset["path"], out=out,
                        bucket=spec.bucket, candidate=cid, concurrency=spec.concurrency, max_cost_usd=max_cost,
                        version_sha256=ctx.archive.get(spec.owner)["version_sha256"], tasks=spec.tasks,
                        abort_after_invalid=spec.abort_after_invalid, resume=(out / "results.json").exists(),
-                       models_baseline=tuple(ctx.state()["models_baseline"]))
+                       models_baseline=tuple(ctx.state()["models_baseline"]), mode=eval_mode(ctx.config))
 
 
 def _final(ctx: Ctx, cid: str, spec: CallSpec, resume_stopped: bool) -> EvalResult | None:
@@ -1088,10 +1094,16 @@ def _st_propose(ctx: Ctx, cid: str) -> str:
     return _after_session(ctx, cid, 1, ws, result)
 
 
+def smoke_enabled(cfg: dict) -> bool:
+    """`stage0.smoke` (default true): stage 0 runs the free faux lead smoke of the child (G0.6)."""
+    return bool((cfg.get("stage0") or {}).get("smoke", True))
+
+
 def _st_stage0(ctx: Ctx, cid: str) -> str:
-    """G0.1 to G0.9. The host runs the full gate on its own copy of the child, with the parent beside it (EA-54),
-    and hands the try to the `stage0` decision with the diff guard's record of the turn (G0.2, G0.4). Free and
-    deterministic, so a resumed `stage0` runs its try again; it needs no workspace."""
+    """G0.1 to G0.9. The host runs the faux lead smoke (`stage0.smoke`, G0.6; no check.sh) on its own copy of the
+    child, with the parent beside it (EA-54), and hands the try to the `stage0` decision with the diff guard's record
+    of the turn (G0.2, G0.4). Free and deterministic, so a resumed `stage0` runs its try again; it needs no
+    workspace."""
     meta = ctx.archive.get(cid)
     try_n = 2 if (_proposer_dir(ctx, cid) / "result-2.json").exists() else 1
     host_try = ctx.archive.host_dir / cid / "stage0" / f"try-{try_n}"
@@ -1099,12 +1111,14 @@ def _st_stage0(ctx: Ctx, cid: str) -> str:
     shutil.copytree(ctx.archive.version_dir(cid), host_try / meta["version_name"])
     shutil.copytree(ctx.archive.version_dir(meta["parent"]), host_try / meta["parent_version_name"])
     (host_try / "tmp").mkdir()
-    for _ in range(2):  # 02 section 6.2: exit 2 is run once more; again 2 stops the run
+    check = CheckResult(0, False, [])  # `stage0.smoke: false`: the prompt check alone
+    for _ in range(2 if smoke_enabled(ctx.config) else 0):  # 02 section 6.2: exit 2 is run once more; again 2 stops
         check = ctx.backend.check(host_try / meta["version_name"], host_try, {"TMPDIR": str(host_try / "tmp")})
         if check.exit_code != 2:
             break
     else:
-        raise Exit(ENV, f"{cid}: check.sh exited 2 twice")
+        if smoke_enabled(ctx.config):
+            raise Exit(ENV, f"{cid}: the faux lead smoke exited 2 twice")
     guard = read_json(_proposer_dir(ctx, cid) / f"diff-guard-{try_n}.json")
     candidate = ctx.archive.candidates_dir / cid
     result = ctx.decisions.stage0(cid, Stage0Context(
@@ -1550,6 +1564,11 @@ def validate_config(cfg: object) -> list[str]:
         problems.append("run.kind must be main, setup or explore, run.tier full or pilot")
     problems += _dataset_problems(cfg)
     problems += _trials_problems(cfg)
+    if eval_mode(cfg) not in MODES:
+        problems.append(f"eval.mode must be lead (the prompt Evolver runs its trials in lead mode), not "
+                        f"{eval_mode(cfg)!r}")
+    if not isinstance((cfg.get("stage0") or {}).get("smoke", True), bool):
+        problems.append("stage0.smoke must be true or false")
     if not isinstance(cfg["proposer"].get("allow_shared_trial_key", False), bool):
         problems.append("proposer.allow_shared_trial_key must be true or false")
     if cfg["proposer"]["isolation_level"] not in ISOLATION_LEVELS:
@@ -1608,6 +1627,13 @@ def _trials_problems(cfg: dict) -> list[str]:
     return problems
 
 
+def base_version(tree: Path, cfg: dict) -> Path:
+    """The folder `c000` is copied from: `run.base_version` (relative to the tree, or absolute), by default the lead
+    base `decorum/evolver_prompt/versions/v001-lead-base`."""
+    value = str((cfg.get("run") or {}).get("base_version") or DEFAULT_BASE_VERSION)
+    return Path(value) if os.path.isabs(value) else Path(tree) / value
+
+
 def load_dataset(tree: Path, name: str) -> dict:
     """A split's dataset file (`contracts/layouts.md` section 6), read through `dataset_file.load`: `name` is a slug
     under `decorum/evolver_prompt/splits/` or, in an explore run, the path of a dataset file (`dataset_file.resolve`)."""
@@ -1637,7 +1663,7 @@ def _make_context(run_dir: Path, archive: Archive) -> Ctx:
     """The run's backend, proposer and decisions (02 section 3). `loop.fake` is imported here and only here. A
     scenario file (`DECORUM_FAKE_SCENARIO`) is required with `backend: fake` or `proposer.kind: fake` and ignored
     otherwise; its SHA-256 is logged, so a resume on a changed scenario is visible. A real backend (`local`, `prime`,
-    `faux`) runs the tree's `evaluate.sh`, `check.sh` and `new_version.sh` (`ScriptCommands`, 06 WE7.1): the fakes of
+    `faux`) runs the tree's `evaluate.sh`, the faux lead smoke and `new_version.sh` (`ScriptCommands`, 06 WE7.1): the fakes of
     the two commands live only in `FakeBackend`. The decisions are always the real gates (`decisions.GateDecisions`)."""
     cfg, st = archive.config(), archive.state()
     tree = _tree(run_dir)
@@ -1663,7 +1689,7 @@ def _make_context(run_dir: Path, archive: Archive) -> Ctx:
                                     trial_margin_sec=cfg["eval"]["trial_margin_sec"],
                                     trial_env=proposer_lib.trial_env(cfg.get("trials")),
                                     commands=ScriptCommands(tree, log_dir=run_dir / "host", gate_timeout_sec=float(
-                                        (cfg.get("stage0") or {}).get("gate_timeout_sec", 1800)),
+                                        (cfg.get("stage0") or {}).get("gate_timeout_sec", 600)),
                                         gate_tree=_gate_tree(run_dir, cfg, st)),
                                     on_wait=lambda message: log.event("lock_wait", message=message), **common)
     if cfg["proposer"]["kind"] == "fake":
@@ -1782,9 +1808,9 @@ def cmd_init(args: argparse.Namespace) -> int:
     commit = git_head(tree)
     if commit is None:
         raise Exit(ENV, f"{tree} is not a git checkout: init records harness_commit and guides_commit")
-    base = tree / "decorum" / "versions" / "v000-base"
+    base = base_version(tree, cfg)
     if not base.is_dir():
-        raise Exit(ENV, f"{base} is missing")
+        raise Exit(ENV, f"{base} is missing (run.base_version; the lead base is S3's v001-lead-base)")
     try:
         run_dir.mkdir(parents=True)  # exclusive: of two inits on one id, the second stops here
     except FileExistsError as e:

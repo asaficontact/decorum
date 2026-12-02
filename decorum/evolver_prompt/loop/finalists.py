@@ -39,7 +39,7 @@ from typing import NamedTuple
 
 import yaml
 
-from loop import hashes, paths
+from loop import behaviour, hashes, paths
 from loop import select as selection
 from loop.archive import (BUCKETS, ROUND_BUCKETS, Archive, money, read_json, trial_cost, utc_now, write_json_atomic,
                           write_text_atomic)
@@ -48,9 +48,9 @@ from loop.backend import Backend, EvalRequest, EvalResult, models_changed, trial
 OK, CRASH, ENV, CAP, HOLD = 0, 1, 2, 3, 4
 SCHEMA_VERSION = 1
 BASE = "c000"
-OPTIONAL_ARMS = ("c-star", "c-open", "single")
-EFFECTS = ("allow", "refuse", "defer", "notify", "route")
-NON_ALLOW = ("refuse", "defer", "notify", "route")
+MODE = "lead"  # every VALIDATION and TEST call of the prompt Evolver (docs/PRDs/evolver-prompt/PLAN.md 4.2)
+LEAD_ARMS = ("winner", "base")  # the test arms on the prompt surface: no describe arm, no comparison rulebook
+OPTIONAL_ARMS: tuple[str, ...] = ()
 SIM_REPORTS = Path(__file__).resolve().parent / "tests" / "sim" / "reports"
 BOUND_LABEL = "best-of-N bound (oracle selector, an upper bound; no real selector reaches it)"
 EVOLVE_LABEL = "EVOLVE, selected, biased upward: not a result"
@@ -260,24 +260,20 @@ def per_repository(comp: Comparison, repo_of: Mapping[str, str]) -> dict:
 
 
 def primary_verdict(comparisons: Mapping[str, Comparison], tier: str) -> dict:
-    """XP-37: "supported" only if C1, C2 and C3 all have 95% intervals above zero (in the winner's favour). In the
-    pilot the primary analysis cannot be made (`05` section 17)."""
+    """XP-37 on the prompt surface: "supported" only if C1 (winner minus base, both in lead mode) has a 95% interval
+    above zero. There is no C2 (comparison rulebook) or C3 (describe arm). In the pilot the primary analysis cannot be
+    made (`05` section 17)."""
     if tier == "pilot":
         return {"verdict": "not made", "reason": "pilot tier: C1 only; the primary analysis of XP-37 cannot be made"}
-    if "C1" in comparisons and comparisons["C1"].status == "base_won":
+    c1 = comparisons.get("C1")
+    if c1 is not None and c1.status == "base_won":
         return {"verdict": "not supported", "reason": "the base won VALIDATION, so no evolved version went to TEST "
                                                       "and C1 has no estimate (XP-19)"}
-    missing = [c for c in ("C1", "C2", "C3") if c not in comparisons or comparisons[c].interval is None]
-    if missing:
-        why = {"not_testable": "not testable for this winner (XP-36: the evolved delta has no rule file)",
-               "not_planned": "not planned"}
-        return {"verdict": "not supported", "reason": "; ".join(
-            f"{c} {why.get(comparisons[c].status, 'not estimated') if c in comparisons else 'not planned'}"
-            for c in missing)}
-    if all(comparisons[c].interval.low > 0 for c in ("C1", "C2", "C3")):
-        return {"verdict": "supported", "reason": "C1, C2 and C3 all have 95% intervals above zero"}
-    below = [c for c in ("C1", "C2", "C3") if comparisons[c].interval.low <= 0]
-    return {"verdict": "not supported", "reason": f"the interval of {', '.join(below)} does not lie above zero"}
+    if c1 is None or c1.interval is None:
+        return {"verdict": "not supported", "reason": "C1 not estimated" if c1 is not None else "C1 not planned"}
+    if c1.interval.low > 0:
+        return {"verdict": "supported", "reason": "C1 has a 95% interval above zero"}
+    return {"verdict": "not supported", "reason": "the interval of C1 does not lie above zero"}
 
 
 # ============================================================================================ results
@@ -382,58 +378,50 @@ def choose_winner(validation: Mapping[str, Fraction], evolve_scores: Mapping[str
     return BASE, True
 
 
-def _rule_files(version_dir: Path) -> dict[str, bytes]:
-    rules = Path(version_dir) / "rules"
-    if not rules.is_dir():
-        return {}
-    return {p.name[:-3]: p.read_bytes() for p in sorted(rules.glob("*.ts"))
-            if p.is_file() and not p.name.endswith(".test.ts")}
-
-
-def delta_rules(winner_dir: str | Path, base_dir: str | Path) -> list[str]:
-    """XP-36: the evolved delta, every rule key whose `rules/<key>.ts` is in the winner's version folder and is
-    absent from the base's or differs from it, sorted. Test files (`*.test.ts`), deleted rules and rulebook values
-    are not in it (they cannot be described only)."""
-    winner, base = _rule_files(Path(winner_dir)), _rule_files(Path(base_dir))
-    return sorted(k for k, data in winner.items() if base.get(k) != data)
-
-
 def start_order(names: Iterable[str], seed: int | str) -> list[str]:
     """XP-21: the seeded order in which the arms of a window start: by sha256("<seed>:arm-order:<name>")."""
     return sorted(names, key=lambda n: (hashlib.sha256(f"{seed}:arm-order:{n}".encode()).hexdigest(), n))
 
 
-def arm_names(cfg: Mapping, *, winner_is_base: bool, describe_rules: Sequence[str]) -> list[str]:
-    """The arms of the test (`05` sections 9 and 17): `test.arms` and `test.optional_arms`, without the describe
-    arm when the evolved delta has no rule file (XP-36.3). When the base won VALIDATION (XP-19): base,
-    base-describe and `c-hand`, and no evolved version in any role; in the pilot no test at all."""
-    planned = list(cfg["test"]["arms"])
+def arm_problems(cfg: Mapping) -> list[str]:
+    """The configured arms the prompt surface cannot run: only `winner` and `base`, in lead mode. A describe arm
+    (`describe_only` has no meaning for a prompt), a comparison rulebook (`c-hand`, `c-star`, `c-open`,
+    `test.comparison_version`) and the `single` arm belong to the rules Evolver."""
+    test = cfg.get("test") or {}
+    out = [f"test.arms names {a!r}: the prompt Evolver tests only {', '.join(LEAD_ARMS)} (lead mode); describe and "
+           "comparison-rulebook arms belong to the rules Evolver" for a in test.get("arms") or [] if a not in LEAD_ARMS]
+    out += [f"test.optional_arms names {a!r}: the prompt Evolver has no optional arms (lead mode only)"
+            for a in test.get("optional_arms") or []]
+    if test.get("comparison_version"):
+        out.append("test.comparison_version is set: the prompt Evolver has no comparison rulebook arm")
+    return out
+
+
+def arm_names(cfg: Mapping, *, winner_is_base: bool, describe_rules: Sequence[str] = ()) -> list[str]:
+    """The arms of the test on the prompt surface: `test.arms` (a subset of winner, base; anything else is refused).
+    When the base won VALIDATION (XP-19): base alone (no evolved version in any role); in the pilot no test at all.
+    `describe_rules` is kept for the callers and must be empty: there is no describe arm."""
+    problems = arm_problems(cfg) + (["describe rules given: the prompt surface has no describe arm"]
+                                    if describe_rules else [])
+    if problems:
+        raise FinalistsError(ENV, "; ".join(problems))
+    planned = [a for a in LEAD_ARMS if a in cfg["test"]["arms"]]
     if winner_is_base:
-        if cfg["run"]["tier"] == "pilot":
-            return []
-        return ["base"] + (["base-describe"] if "winner-describe" in planned else []) + \
-            (["c-hand"] if "c-hand" in planned else [])
-    names = [a for a in planned if not (a == "winner-describe" and not describe_rules)]
-    return names + [a for a in cfg["test"].get("optional_arms") or [] if a not in names]
+        return [] if cfg["run"]["tier"] == "pilot" else [a for a in planned if a == "base"]
+    return planned
 
 
-def arm_definition(name: str, cfg: Mapping, winner: str, describe_rules: Sequence[str]) -> dict:
-    """Version, mode, rule modes and attempts of one arm (the table of `05` section 9)."""
+def arm_definition(name: str, cfg: Mapping, winner: str, describe_rules: Sequence[str] = ()) -> dict:
+    """Version, mode, rule modes and attempts of one arm: the winner or the base, in lead mode (`all=enforce`, the
+    only rule mode lead mode accepts)."""
     attempts = int(cfg["test"]["attempts"])
     defs = {
-        "winner": (f"candidates/{winner}/version", "forum", {"all": "enforce"}, attempts),
-        "base": (f"candidates/{BASE}/version", "forum", {"all": "enforce"}, attempts),
-        "winner-describe": (f"candidates/{winner}/version", "forum",
-                            {k: "describe_only" for k in describe_rules}, attempts),
-        "base-describe": (f"candidates/{BASE}/version", "forum", {"all": "describe_only"}, attempts),
-        "c-hand": (f"decorum/versions/{cfg['test'].get('comparison_version') or 'c-hand'}", "forum",
-                   {"all": "enforce"}, attempts),
-        "c-star": ("decorum/versions/c-star", "forum", {"all": "enforce"}, 1),
-        "c-open": ("decorum/versions/c-open", "forum", {"all": "enforce"}, 1),
-        "single": ("decorum/versions/v000-base", "single", {"all": "enforce"}, 1),
+        "winner": (f"candidates/{winner}/version", MODE, {"all": "enforce"}, attempts),
+        "base": (f"candidates/{BASE}/version", MODE, {"all": "enforce"}, attempts),
     }
     if name not in defs:
-        raise FinalistsError(ENV, f"unknown test arm {name!r} (05 section 9)")
+        raise FinalistsError(ENV, f"unknown test arm {name!r}: the prompt Evolver tests only "
+                                  f"{', '.join(LEAD_ARMS)} (lead mode)")
     version, mode, rule_modes, n = defs[name]
     return {"name": name, "version": version, "mode": mode, "rule_modes": rule_modes, "attempts": n,
             "out": f"finalists/test/{name}"}
@@ -698,7 +686,7 @@ def run_validation(run: Run, finalists: Sequence[str]) -> dict[str, list[dict]]:
                                    bucket="validation", candidate=cid, concurrency=concurrency, max_cost_usd=0.0,
                                    version_sha256=meta["version_sha256"], attempts=passes,
                                    resume=(out / "results.json").exists(),
-                                   models_baseline=tuple(st["models_baseline"])))
+                                   models_baseline=tuple(st["models_baseline"]), mode=MODE))
     results: dict[str, EvalResult] = {}
     todo = []
     for req in requests:
@@ -733,7 +721,7 @@ def run_validation(run: Run, finalists: Sequence[str]) -> dict[str, list[dict]]:
         results.update({r.request.candidate: r for r in launched})
     check_combinable(run, [{"name": f"finalist {cid}", "results": results[cid].results,
                             "version_sha256": run.archive.get(cid)["version_sha256"],
-                            "version": f"candidates/{cid}/version", "mode": "forum",
+                            "version": f"candidates/{cid}/version", "mode": MODE,
                             "out": f"finalists/validation/{cid}"} for cid in finalists],
                      kernel_sha256=st["kernel_sha256"], harness_commit=st["harness_commit"])
     return {cid: read_trials(results[cid].results, fallback) for cid in finalists}
@@ -810,17 +798,17 @@ def finalists(run: Run) -> dict:
         trials = run_validation(run, picks.finalists)
         scores = {cid: validation_score(trials[cid], dataset["tasks"]) for cid in picks.finalists}
         winner, winner_is_base = choose_winner({c: s[0] for c, s in scores.items()}, picks.scores)
-    describe = [] if winner_is_base else delta_rules(run.archive.version_dir(winner), run.archive.version_dir(BASE))
+    describe: list[str] = []  # no describe arm on the prompt surface
     write_validation(run, dataset["ref"], picks, scores, winner, winner_is_base)
     plan = write_plan(run, picks, winner, winner_is_base, describe)
     run.event("finalists", finalists=picks.finalists, winner=winner, winner_is_base=winner_is_base,
               describe_rules=plan["describe_rules"], arms=[a["name"] for a in plan["arms"]])
     if winner_is_base:
-        run.say("The search did not produce a rulebook that beat the base on VALIDATION; the base is final (XP-19). "
+        run.say("The search did not produce a lead prompt that beat the base on VALIDATION; the base is final (XP-19). "
                 "Validation selection is noisy (2 passes on 20 tasks); this does not show that no evolved version "
                 "is better.")
     else:
-        run.say(f"winner {winner}; describe rules: {', '.join(describe) or 'none (C3 not testable, XP-36)'}")
+        run.say(f"winner {winner} (lead prompt)")
     run.say("test arms: " + (", ".join(a["name"] for a in plan["arms"]) or "none: no test (05 section 17)"))
     return plan
 
@@ -897,7 +885,7 @@ def check_combinable(run: Run, calls: Sequence[Mapping], *, kernel_sha256: str, 
         if results["kernel_sha256"] != kernel_sha256:
             raise FinalistsError(ENV, f"XP-27: {name} ran another kernel")
         backends.add(results["backend"])
-        if call["mode"] == "forum":
+        if call["mode"] in ("forum", MODE):
             models.add(json.dumps(results["models"], sort_keys=True))
             thinking.add(json.dumps(results["thinking"], sort_keys=True))
             rulebook = run.version_path(call["version"]) / "rulebook.yaml"
@@ -922,21 +910,6 @@ def check_arm_results(run: Run, plan: Mapping, results_by_arm: Mapping[str, dict
                      kernel_sha256=plan["kernel_sha256"], harness_commit=plan["harness_commit"])
 
 
-def describe_arm_check(summaries: Iterable[Mapping], describe_rules: Sequence[str]) -> list[str]:
-    """Q-E9-4 on the describe arm's trials: each `summary.json` shows `describe_only` for exactly the rules of
-    `plan.describe_rules`, and those rules made no decision other than allow. Returns the problems."""
-    problems = []
-    for i, summary in enumerate(summaries):
-        modes = summary.get("rule_modes") or {}
-        if set(modes) != set(describe_rules) or any(v != "describe_only" for v in modes.values()):
-            problems.append(f"trial {i}: rule_modes {sorted(modes)} is not {sorted(describe_rules)}")
-        for rule in describe_rules:
-            for hook, counts in ((summary.get("rules") or {}).get(rule, {}).get("by_hook") or {}).items():
-                if any(counts.get(e) for e in NON_ALLOW):
-                    problems.append(f"trial {i}: {rule} made a non-allow decision at {hook}")
-    return problems
-
-
 _RECORD = re.compile(r"\b([0-9a-f]{64})\b")
 _DATE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
 
@@ -953,7 +926,7 @@ def recorded_hash(text: str, version: str) -> tuple[str | None, str | None]:
 
 
 def freeze_check(run: Run, preregistration: str, baseline_results: str,
-                 versions: Sequence[str] = ("v000-base", "c-hand")) -> list[str]:
+                 versions: Sequence[str] = ("v000-base",)) -> list[str]:
     """Q-E9-2 (E-17, Q-M6-9), before VALIDATION: `hash version` of each frozen version equals the value recorded in
     both files; the comparison rulebooks' entries are dated no later than round 1 (the first candidate's `created_at` date);
     `state.phase` is `finalists`. Returns the problems (empty when the freeze holds)."""
@@ -1006,60 +979,26 @@ def _fingerprints(run: Run) -> list[dict]:
 
 def comparisons_for(plan: Mapping, rates: Mapping[str, Mapping[str, Fraction]], tasks: Sequence[str], *,
                     resamples: int, seed: int | str, level: float) -> dict[str, Comparison]:
-    """The planned comparisons C1 to C3 and the two contrasts of XP-38. When the base won (XP-19), C1 is not
-    estimated ("no evolved version beat the base on VALIDATION"), and C2, C3 and the contrasts are the base's."""
+    """The planned comparison of the prompt surface: C1, the winner's lead prompt minus the base's, both in lead mode.
+    When the base won (XP-19), C1 is not estimated ("no evolved version beat the base on VALIDATION")."""
     if plan["winner_is_base"]:
-        specs = [("C1", None, None, "primary"), ("C2", "base", "c-hand", "primary"),
-                 ("C3", "base", "base-describe", "primary"), ("base-minus-c-hand", "base", "c-hand", "descriptive"),
-                 ("describe-minus-base", "base-describe", "base", "descriptive")]
-    else:
-        specs = [("C1", "winner", "base", "primary"), ("C2", "winner", "c-hand", "primary"),
-                 ("C3", "winner", "winner-describe", "primary"),
-                 ("base-minus-c-hand", "base", "c-hand", "descriptive"),
-                 ("describe-minus-base", "winner-describe", "base", "descriptive")]
-    out = {}
-    for cid, a, b, role in specs:
-        if a is None:
-            out[cid] = Comparison(cid, "winner", "base", role, status="base_won")
-        elif a in rates and b in rates:
-            out[cid] = compare(cid, a, b, rates[a], rates[b], tasks, role=role, resamples=resamples, seed=seed,
-                               level=level)
-        else:
-            describe = "describe" in (a + b) and plan["tier"] != "pilot"
-            out[cid] = Comparison(cid, a, b, role, status="not_testable" if describe else "not_planned")
-    return out
+        return {"C1": Comparison("C1", "winner", "base", "primary", status="base_won")}
+    if "winner" in rates and "base" in rates:
+        return {"C1": compare("C1", "winner", "base", rates["winner"], rates["base"], tasks, role="primary",
+                              resamples=resamples, seed=seed, level=level)}
+    return {"C1": Comparison("C1", "winner", "base", "primary", status="not_planned")}
 
 
 WORDING = {
-    "supported": "The claim is supported in this experiment: this evolved rulebook beat the base and one hand-written "
-                 "rulebook by a large margin, and enforcing its evolved rules added to describing them.",
+    "supported": "The claim is supported in this experiment: this evolved lead prompt beat the base prompt on "
+                 "held-out tasks.",
     "not supported": "The claim is not supported by this experiment.",
-    ("C1", "above zero"): "The evolved rulebook passed more held-out tasks than the base",
-    ("C1", "includes zero"): "No difference between the evolved rulebook and the base was detected. The test could "
-                             "detect about {mde}; smaller effects are not excluded",
-    ("C1", "below zero"): "The evolved rulebook passed fewer held-out tasks than the base",
-    ("C2", "above zero"): "The evolved rulebook beat one hand-written fixed rulebook",
-    ("C2", "includes zero"): "The evolved rulebook was not shown to beat a hand-written fixed rulebook",
-    ("C2", "below zero"): "The evolved rulebook was not shown to beat a hand-written fixed rulebook",
-    ("C3", "above zero"): "Enforcing the winner's evolved rules passed more tasks than describing them. The gain is "
-                          "not explained by rule text alone",
-    ("C3", "includes zero"): "Enforcement was not shown to add to the rule text. A gain over the base, if any, may "
-                             "come from the text",
-    ("C3", "below zero"): "Enforcement was not shown to add to the rule text. A gain over the base, if any, may "
-                          "come from the text",
-    "C1C3": "The search found a better rulebook; this experiment cannot say that enforcement is why.",
-    ("C2", "above zero", "base"): "The base rulebook beat one hand-written fixed rulebook",
-    ("C2", "includes zero", "base"): "The base rulebook was not shown to beat a hand-written fixed rulebook",
-    ("C2", "below zero", "base"): "The base rulebook was not shown to beat a hand-written fixed rulebook",
-    ("C3", "above zero", "base"): "Enforcing the base's rules passed more tasks than describing them all "
-                                  "(`all=describe_only`); this measures enforcement of the whole base rulebook, not "
-                                  "of an evolved change",
-    ("C3", "includes zero", "base"): "Enforcement of the base rulebook was not shown to add to its rule text "
-                                     "(`all=describe_only`)",
-    ("C3", "below zero", "base"): "Enforcement of the base rulebook was not shown to add to its rule text "
-                                  "(`all=describe_only`)",
-    "base_won": "The search did not produce a rulebook that beat the base on VALIDATION. Validation selection is noisy "
-                "(2 passes on 20 tasks); this does not show that no evolved version is better.",
+    ("C1", "above zero"): "The evolved lead prompt passed more held-out tasks than the base prompt",
+    ("C1", "includes zero"): "No difference between the evolved lead prompt and the base prompt was detected. The "
+                             "test could detect about {mde}; smaller effects are not excluded",
+    ("C1", "below zero"): "The evolved lead prompt passed fewer held-out tasks than the base prompt",
+    "base_won": "The search did not produce a lead prompt that beat the base on VALIDATION. Validation selection is "
+                "noisy (2 passes on 20 tasks); this does not show that no evolved version is better.",
 }
 
 
@@ -1089,28 +1028,18 @@ def mde_text(mde: Mapping, design: str) -> str:
     return f"{sparse} points if the gain is concentrated on a few tasks, or about {diffuse} if it is spread over many"
 
 
-XP36_LIMITS = [
-    "A change to a rulebook value (a rule's value, a kernel option, a thread type) cannot be made describe-only; "
-    "such a change stays enforced in both arms and C3 does not measure it.",
-    "For a built-in rule the winner changed, the whole rule is described and not enforced in the describe arm, "
-    "including what it enforced in the base.",
-    "If the delta has no rule file (rulebook values only, or only a deleted rule), the describe arm is left out "
-    "and C3 is not testable for this winner; the claim cannot then be called supported.",
-    "A described but unenforced `defer` or `route` rule may mislead agents (they read that an action will be "
-    "deferred or routed, and it is not), so the twin can do worse for that reason alone and C3 can overstate "
-    "what enforcement adds.",
-]
 REPORT_NOTES = [
     "The best-of-N curve is a bound: it assumes an oracle that always picks a passing attempt. A task with fewer "
     "than N scored attempts counts as passed if any of its attempts passed, which biases the curve upward and keeps "
     "it a bound (XP-32).",
     "Spend of the TEST arms is entered in spend.json as `<arm>:test:1`, with the arm name in the `candidate` field "
     "(02 section 5.7); VALIDATION calls are `<finalist>:validation:1`.",
+    "Both arms run in lead mode (one lead agent delegating to subagents); only `playbook/lead.md` differs.",
 ]
 
 
 def conclusions(plan: Mapping, comps: Mapping[str, Comparison], verdict: Mapping, mde: Mapping) -> list[str]:
-    """The sentences of `05` section 13 for this result, each with its estimate and interval."""
+    """The sentences of `05` section 13 for this result (C1 only), with its estimate and interval."""
     design = "pilot" if plan["tier"] == "pilot" else "full"
     figure = mde_text(mde, design)
     lines = []
@@ -1120,37 +1049,16 @@ def conclusions(plan: Mapping, comps: Mapping[str, Comparison], verdict: Mapping
         lines.append(f"Primary analysis not made: {verdict['reason']}.")
     if plan["winner_is_base"]:
         lines.append(WORDING["base_won"])
-    for cid in ("C1", "C2", "C3"):
-        c = comps.get(cid)
-        if c is None or c.status == "base_won":
-            if c is not None:
-                lines.append("C1: no evolved version beat the base on VALIDATION (XP-19).")
-            continue
-        if c.interval is None:
-            what = "not testable for this winner (XP-36)" if c.status == "not_testable" else "not planned"
-            lines.append(f"{cid}: {what}.")
-            continue
+    c = comps.get("C1")
+    if c is not None and c.status == "base_won":
+        lines.append("C1: no evolved version beat the base on VALIDATION (XP-19).")
+    elif c is not None and c.interval is None:
+        lines.append("C1: not planned.")
+    elif c is not None:
         shown = "shown" if c.shown else "not shown"
-        key = (cid, c.direction, "base") if plan["winner_is_base"] else (cid, c.direction)
-        text = WORDING[key].format(mde=figure)
-        lines.append(f"{cid} ({c.a} minus {c.b}), {shown}: {text} (estimate {c.interval.estimate:+.1f} points, 95% "
-                     f"interval {c.interval.low:+.1f} to {c.interval.high:+.1f}).")
-    c1, c3 = comps.get("C1"), comps.get("C3")
-    if c1 is not None and c3 is not None and c1.direction == "above zero" and c3.direction == "includes zero":
-        lines.append(WORDING["C1C3"])
-    for cid in ("base-minus-c-hand", "describe-minus-base"):
-        c = comps.get(cid)
-        if c is not None and c.interval is not None:
-            lines.append(f"{cid} ({c.a} minus {c.b}), descriptive (XP-38): estimate {c.interval.estimate:+.1f} points, "
-                         f"95% interval {c.interval.low:+.1f} to {c.interval.high:+.1f}.")
-    c3 = comps.get("C3")
-    if c3 is not None and c3.status != "not_planned":
-        if plan["winner_is_base"]:
-            lines.append("Limits of C3 (XP-36): the base won, so the describe arm uses `all=describe_only`, which "
-                         "measures enforcement of the base's whole rulebook, not of an evolved change.")
-        else:
-            lines.append("Limits of C3 (XP-36):")
-            lines += [f"{i}. {text}" for i, text in enumerate(XP36_LIMITS, start=1)]
+        lines.append(f"C1 ({c.a} minus {c.b}), {shown}: {WORDING[('C1', c.direction)].format(mde=figure)} (estimate "
+                     f"{c.interval.estimate:+.1f} points, 95% interval {c.interval.low:+.1f} to "
+                     f"{c.interval.high:+.1f}).")
     lines.append("Notes:")
     lines += [f"- {note}" for note in REPORT_NOTES]
     return lines
@@ -1219,20 +1127,36 @@ def _proposal_change(path: Path) -> str:
     return m.group(1).strip() if m else ""
 
 
-def _rule_activity(trials: Sequence[Mapping]) -> dict[tuple[str, str, str], int]:
-    """T11: decisions by rule, hook and effect, summed over the arm's `summary.json` files (read through each
-    trial's `trial_dir`)."""
-    totals: dict[tuple[str, str, str], int] = {}
+def _trial_folder(trial_dir: str | Path) -> Path:
+    """The folder holding a trial's `summary.json` and `sessions/`: the trial folder itself, or its
+    `agent/decorum/` (layouts.md 8.5)."""
+    path = Path(str(trial_dir))
+    return path if (path / "summary.json").is_file() else path / "agent" / "decorum"
+
+
+def _behaviour_activity(trials: Sequence[Mapping]) -> dict[tuple[str, str], int]:
+    """T11 on the prompt surface: the lead's behaviour summed over the arm's trials (`behaviour.profile`, read
+    through each trial's `trial_dir`): spawns (all, by role, forks), follow-ups, bash and test commands of the lead
+    and of the subagents."""
+    totals: dict[tuple[str, str], int] = {}
+
+    def add(key: tuple[str, str], n: int) -> None:
+        totals[key] = totals.get(key, 0) + int(n)
+
     for t in trials:
-        path = Path(str(t["trial_dir"])) / "summary.json"
-        if not path.is_file():
+        folder = _trial_folder(t["trial_dir"])
+        if not (folder / "summary.json").is_file():
             continue
-        for rule, entry in (read_json(path).get("rules") or {}).items():
-            for hook, counts in (entry.get("by_hook") or {}).items():
-                for effect in EFFECTS:
-                    if counts.get(effect):
-                        key = (rule, hook, effect)
-                        totals[key] = totals.get(key, 0) + int(counts[effect])
+        p = behaviour.profile(folder)
+        add(("spawns", "all"), p["spawns"])
+        for role, n in p["by_role"].items():
+            add(("spawns", f"role {role}"), n)
+        add(("spawns", "forks"), p["forks"])
+        add(("follow-ups", "all"), p["messages"])
+        for agent, counts in p["commands"].items():
+            scope = "lead" if agent == behaviour.LEAD else "subagents"
+            add(("bash commands", scope), counts["bash"])
+            add(("test commands", scope), counts["tests"])
     return totals
 
 
@@ -1336,8 +1260,7 @@ def analyse(run: Run) -> dict:
     if plan is not None and not plan["winner_is_base"]:
         w = plan["winner"]
         lines = [f"# What the winner changed: {w}", "", f"Lineage: {' <- '.join(run.archive.lineage(w))}", "",
-                 f"Rule files of the evolved delta (describe rules, XP-36): {', '.join(plan['describe_rules']) or 'none'}",
-                 ""]
+                 "The evolved file: `playbook/lead.md` (the lead's system prompt).", ""]
         for cid in run.archive.lineage(w):
             if cid == BASE:
                 continue
@@ -1437,8 +1360,9 @@ def _analyse_test(run: Run, plan: Mapping, out: Path, files: dict, *, seed, resa
            c.direction, c.better if c.interval else None, c.equal if c.interval else None,
            c.worse if c.interval else None, _num(c.sign_test_p, 6)] for c in comps.values()])
     files["T7"] = files["F3"] = "paired.csv"
-    write_json_atomic(out / "verdict.json", {**verdict, "rule": "XP-37: supported only if C1, C2 and C3 all have "
-                                                               "95% intervals above zero"})
+    write_json_atomic(out / "verdict.json", {**verdict, "rule": "XP-37 on the prompt surface: supported only if C1 "
+                                                               "(winner minus base, lead mode) has a 95% interval "
+                                                               "above zero"})
     lines = conclusions(plan, comps, verdict, mde)
     write_text_atomic(out / "conclusions.md", "\n\n".join(lines) + "\n")
     files["T7 verdict"] = "verdict.json, conclusions.md"
@@ -1509,13 +1433,13 @@ def _analyse_test(run: Run, plan: Mapping, out: Path, files: dict, *, seed, resa
         oracle = {"curve_pp": {n: _pp(v) for n, v in curve.items()}, "n_star": ns, "label": BOUND_LABEL,
                   "winner_pass_at_1_pp": _pp(target), "statement": statement}
 
-    # T11 rule activity
+    # T11 behaviour activity (the prompt surface's counterpart of the rule activity)
     activity_rows = []
     for name in arm_order:
-        for (rule, hook, effect), n in sorted(_rule_activity(trials[name]).items()):
-            activity_rows.append([name, rule, hook, effect, n])
-    _csv(out / "rule_activity.csv", ["arm", "rule", "hook", "effect", "count"], activity_rows)
-    files["T11"] = "rule_activity.csv"
+        for (measure, scope), n in sorted(_behaviour_activity(trials[name]).items()):
+            activity_rows.append([name, measure, scope, n])
+    _csv(out / "behaviour_activity.csv", ["arm", "measure", "scope", "count"], activity_rows)
+    files["T11"] = "behaviour_activity.csv"
 
     return {
         "test": "complete",
