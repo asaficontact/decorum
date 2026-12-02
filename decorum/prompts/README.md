@@ -14,6 +14,8 @@ kernel hash (V-3).
 | `nudge.md.j2` | The kernel's re-prompt to a member whose turn ended with its task in progress (H-10) |
 | `refusal.md.j2` | A refused action's tool error, `Refused by the rulebook (<rule key>): <reason>` (T-2) |
 | `manager_sent_back.md.j2` | The re-prompt to the manager when `trial.end` is refused (H-2) |
+| `lead.md.j2` | Lead mode only: the lead's fixed frame (team tools, caps, roles), followed by the version's `playbook/lead.md`; ends with the lead-mode marker |
+| `subagent.md.j2` | Lead mode only: each subagent's frame, followed by its role card; ends with the lead-mode marker |
 
 Each template begins with a `{# ... -#}` header declaring its variables, one `@var <name>: <type> -- <meaning>`
 per line (TP-3). The header format, the context check and the environment are in `kernel/src/templates.ts`;

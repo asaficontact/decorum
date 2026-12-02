@@ -1,10 +1,10 @@
 {#
 decorum-template: subagent.md.j2
 Rendered for: each subagent's system prompt in lead mode, appended to pi's own (Evolver_prompt PLAN 2.2). Then the
-role card's text (when the lead gave a role) and playbook/member.md, verbatim. Ends with the lead-mode marker line.
+role card's text (when the lead gave a role). playbook/member.md is the forum's and is not included. Ends with the
+lead-mode marker line.
 @var name: string -- The subagent's name (sub-1, sub-2, ...).
 @var role: {name: string, tools: string, body: string}|null -- The role card the lead gave (tools is "inherit" or "no_edit"; body is the card's text, may be empty), or null.
-@var playbook: string -- The text of playbook/member.md, verbatim; may be empty.
 -#}
 # Your role: subagent "{{ name }}" of the lead
 
@@ -26,10 +26,6 @@ You have no edit or write tool: report the changes you would make instead.
 
 {{ role.body }}
 {% endif %}
-{% endif %}
-{% if playbook %}
-
-{{ playbook }}
 {% endif %}
 
 <!-- decorum-agent: {{ name }} role: subagent -->

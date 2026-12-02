@@ -166,7 +166,7 @@ test("dispatch: the lead runs with the full coding tools plus the two team tools
 	assert.ok(leadPrompt.indexOf("LEAD-PLAYBOOK-MARK") > leadPrompt.indexOf("## Finishing"), "playbook/lead.md follows the frame");
 	assert.ok(leadPrompt.includes(leadMarker("lead", "lead")));
 	assert.ok(subPrompt.includes('# Your role: subagent "sub-1" of the lead'));
-	assert.ok(subPrompt.includes(readFileSync(join(BASE_DIR, "playbook", "member.md"), "utf8").trimEnd()), "playbook/member.md verbatim");
+	assert.ok(!subPrompt.includes(readFileSync(join(BASE_DIR, "playbook", "member.md"), "utf8").trimEnd().slice(0, 60)), "playbook/member.md is the forum's and is not in a subagent's prompt");
 	assert.ok(!subPrompt.includes("## Role:"), "no role given");
 	assert.ok(!subPrompt.includes("LEAD-PLAYBOOK-MARK"));
 	assert.equal(runtime.versionDir !== null && runtime.lead !== null, true);

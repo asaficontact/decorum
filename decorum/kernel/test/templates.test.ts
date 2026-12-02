@@ -176,7 +176,7 @@ const VARIANTS: [string, string, (c: Record<string, unknown>) => Record<string, 
 	["digest.md.j2", "digest.one-line", (c) => ({ lines: (c.lines as string[]).slice(0, 1), status: null })],
 	["brief.md.j2", "brief.no-thread", (c) => ({ thread: null, collaborators: ["m2", "m4"], task: { ...(c.task as object), files: [], labels: [], depends_on: [] } })],
 	["lead.md.j2", "lead.small-no-roles", () => ({ max_subagents: 2, max_live: 1, roles: [], playbook: "" })],
-	["subagent.md.j2", "subagent.no-role", () => ({ role: null, playbook: "" })],
+	["subagent.md.j2", "subagent.no-role", () => ({ role: null })],
 ];
 
 test("Q-M4-18: every template renders its fixture and the other branches cleanly; snapshots approved in review", () => {

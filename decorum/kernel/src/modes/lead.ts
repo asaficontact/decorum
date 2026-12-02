@@ -6,8 +6,8 @@
 //
 // Like single, vote and peer review, lead mode loads no rule and raises no hook (K-6): its trace is the frozen schema 1
 // trace (`rt.legacy`) and its summary.json is the legacy summary plus the `lead` member (leadSummary). The version
-// folder gives the role cards (team/*.md), playbook/lead.md (the lead's prompt after the fixed frame lead.md.j2) and
-// playbook/member.md (each subagent's, after subagent.md.j2). trial.ts dispatches `mode === "lead"` here.
+// folder gives the role cards (team/*.md) and playbook/lead.md (the lead's prompt after the fixed frame lead.md.j2).
+// Subagents get subagent.md.j2 and their role card only: playbook/member.md is the forum's (threads, close_task). trial.ts dispatches `mode === "lead"` here.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -56,8 +56,6 @@ export interface LeadTeam {
 	readonly roleCards: ReadonlyMap<string, RoleCard>;
 	/** playbook/lead.md, verbatim ("" when absent). */
 	readonly leadPlaybook: string;
-	/** playbook/member.md, verbatim ("" when absent). */
-	readonly memberPlaybook: string;
 	/** Accepted spawn_subagent calls (refused calls are not counted). */
 	spawns: number;
 	/** Accepted message_subagent calls. */
@@ -78,7 +76,7 @@ export interface LeadSummary {
 }
 
 /**
- * The team of a lead trial, read from the version folder (role cards, the two playbook files) and the run's rulebook
+ * The team of a lead trial, read from the version folder (role cards, playbook/lead.md) and the run's rulebook
  * (the comparison view's caps: team.max -> max_workers_total, null -> 6; team.max_live -> max_live_workers). A broken
  * role card throws RuleConfigError (C-8; main.ts exit 2).
  */
@@ -94,7 +92,6 @@ export function loadLeadTeam(versionDir: string, rulebook: Rulebook): LeadTeam {
 		maxLive: rulebook.budget.max_live_workers,
 		roleCards: loadRoleCards(versionDir, tt),
 		leadPlaybook: read("lead.md"),
-		memberPlaybook: read("member.md"),
 		spawns: 0,
 		messages: 0,
 		live: 0,
@@ -198,7 +195,6 @@ async function startAndRun(rt: ForumRuntime, team: LeadTeam, rec: SubagentRecord
 		const appendPrompt = renderSubagent({
 			name: rec.name,
 			role: card === null ? null : { name: card.name, tools: card.tools, body: card.body },
-			playbook: team.memberPlaybook.trimEnd(),
 		});
 		const dir = join(rt.o.outDir, SESSIONS_DIR, rec.name);
 		log(rt, `lead: ${rec.name} starts (${rec.role ?? "general"}${rec.fork_of ? `, fork of ${rec.fork_of}` : ""})`);

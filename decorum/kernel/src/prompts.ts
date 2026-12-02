@@ -124,7 +124,6 @@ export interface LeadPromptContext {
 export interface SubagentPromptContext {
 	readonly name: string;
 	readonly role: { readonly name: string; readonly tools: "inherit" | "no_edit"; readonly body: string } | null;
-	readonly playbook: string;
 }
 
 // ---------------------------------------------------------------------------------------------------------

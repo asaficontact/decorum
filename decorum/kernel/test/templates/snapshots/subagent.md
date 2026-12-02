@@ -14,8 +14,4 @@ You have no edit or write tool: report the changes you would make instead.
 
 You review a change you did not write, and you run the tests yourself.
 
-# How you work
-
-1. Plan before you edit.
-
 <!-- decorum-agent: sub-2 role: subagent -->

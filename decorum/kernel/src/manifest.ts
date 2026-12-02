@@ -92,7 +92,7 @@ function scoreProblems(s: unknown, where: string): string[] {
 	const out = keyProblems(s, SCORE_KEYS, where);
 	const bad = (k: string, what: string) => k in s && out.push(`${where}.${k}: ${what}`);
 	if (!(isString(s.dataset) && DATASET_REF.test(s.dataset))) bad("dataset", "must be <slug>@<12 hex>");
-	if (!["forum", "single", "vote", "peer-review"].includes(s.mode as string)) bad("mode", "must be forum, single, vote or peer-review");
+	if (!["forum", "single", "vote", "peer-review", "lead"].includes(s.mode as string)) bad("mode", "must be forum, single, vote, peer-review or lead");
 	if (!["enforce", "describe_only", "per_rule"].includes(s.rule_mode as string)) bad("rule_mode", "must be enforce, describe_only or per_rule");
 	if (!(isObject(s.rule_modes) && Object.values(s.rule_modes).every((v) => v === "describe_only")))
 		bad("rule_modes", "must be a map of rule key to describe_only");
