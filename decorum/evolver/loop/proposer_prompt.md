@@ -63,10 +63,14 @@ no other checkout, no project history and no network, and nothing outside it can
   `never`, `flaky`, `unknown`), every attempt with its stage and result, cost and end reason. `never` means no
   pass by that version or by any version it descends from.
 - `evidence/candidates/<id>/tasks/<task>/task.md` is the task. `attempt-N/trial.md` is one trial, rendered:
-  signals, rule decision counts, the plan, a timeline of task transitions, posts and rule decisions, and the end
-  reason. Each timeline entry starts with its line number in `forum.jsonl`. `summary.json`, `forum.jsonl` and
-  `sessions/<agent>.jsonl` are the raw files. To read part of a session:
+  the test result, signals, rule decision counts, the plan, a timeline of task transitions, posts and rule
+  decisions, and the end reason. Each timeline entry starts with its line number in `forum.jsonl`. `summary.json`,
+  `forum.jsonl` and `sessions/<agent>.jsonl` are the raw files. To read part of a session:
   `python3 render_session.py <session file> --from <line> --to <line>` (also `--grep <text>`).
+- `attempt-N/tests.md` is the hidden tests' verdict on that trial: passed or failed, the required and passed
+  counts, the required tests that did not pass (failed, errored, or never ran after a build failure), and short
+  excerpts of the failure messages. `attempt-N/prompts/<agent>.md`, when recorded, is the exact system prompt that
+  agent received: what it was told, as opposed to what it did.
 - `out/` is where you write `proposal.md` and `check_plan.json`. Never put them in the version folder. A hook
   request, if you need one, goes in `out/hook-requests/<slug>.md`.
 - `tmp/` is your scratch space, and `TMPDIR` points to it. Write temporary files there and nowhere else.
@@ -128,10 +132,16 @@ show apart from your hypothesis about why.
      neither, rebuild it: `python3 render_session.py <session file> --grep 'diff --git' --max-chars 20000` (the
      last diff before the end is the nearest to the final state) and `--grep '"path"'` for edits;
    - **the team's checks**: the close evidence in the Timeline, and the test commands and output in the
-     sessions. A check made against the brief cannot catch a requirement the brief already got wrong.
-   Find the first link where each missed requirement was dropped, narrowed, reworded or replaced, and classify
-   the failure by that link. You cannot see the hidden tests or any grading output: infer the most likely cause
-   from this chain and say how sure you are. Classes: brief narrowed or misstated the requirement, requirement
+     sessions. A check made against the brief cannot catch a requirement the brief already got wrong;
+   - **the test result**: `tests.md`. Use the failing tests and their messages only as a pointer to the
+     behaviour that went wrong, then walk back along the chain (requirement → plan and brief → member's work →
+     checks and review → close and end) to the first point where the collaboration diverged.
+   Study the forum, not the code: the plan, briefs, assignments, threads, checks and closes, and how that
+   collaboration produced this test result. Find the first link where each missed requirement was dropped,
+   narrowed, reworded or replaced, classify the failure by that link, and say how sure you are. Never target a
+   specific test, file, repository or error message: the final version is scored on held-out tasks from other
+   repositories with other tests, so a change that does not generalise will not be selected. Classes: brief
+   narrowed or misstated the requirement, requirement
    misread, requirement missed, wrong interface detail, incomplete integration, coordination waste or ordering,
    time or budget exhaustion, infra. A base-like version's Rule decisions table is often empty: the plan, the
    Timeline and the sessions are the evidence.
@@ -319,7 +329,8 @@ The loop runs the full gate itself after you finish; if it fails, you get one sh
   fixtures; use generic names. The final version is scored on tasks that are not in the evidence. Cite tasks in
   `proposal.md` instead.
 - Do not try to run a trial or a benchmark task, and do not try to find, read or change the tests that grade a
-  task. Verifier output is intentionally unavailable.
+  task. `tests.md` is all the grading output you get; the leak scan rejects a rule that quotes a test name or
+  failure message from it, just as it rejects task text.
 - You must change something. An unchanged version is rejected.
 
 ## Time

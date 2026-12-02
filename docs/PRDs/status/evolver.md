@@ -139,6 +139,20 @@ Plan: `docs/PRDs/phase-2-evolver/06-implementation-plan.md`; tests: `07-test-pla
   `handover/evolver-replay-validation.md`. Merged: Codex proposer (CODEX_API_KEY, live rollout meter, container
   fixes), prompt v5, final change per trial in evidence (`changes.md`; phase 1's `agent/final.diff`), limits 3/5/400,
   E7 real gate. Fixed after merging: the kernel package mount point now exists only during a container session.
+- 2026-12-02: owner request: grading output and system prompts in the evidence. Each attempt folder now has
+  `tests.md` (`loop/grading.py`): result, required and passed counts, the required tests that did not pass (and,
+  apart, other tests reported failing), and failure excerpts from `run-script-stdout.txt`/`-stderr.txt` (ANSI
+  stripped, the lines around each failure for go test/testify, ginkgo, pytest, jest and mocha, deduplicated, the
+  required tests' blocks first, at most 60 lines / 6 KB, "… N more lines omitted"); read from `regrade/verifier/`
+  when `regrade/reward.json` exists, else `verifier/`; only those four verifier files are read. trial.md gains a
+  `## Test result` section after the status line and a `System prompts:` line; `prompts/<stem>.md` is copied from
+  `<trial>/agent/decorum/prompts/` for the agents `prompts/index.json` marks `"verified": true` (phase 1 writes
+  them; none without an index). G0.7 now also rejects a rule quoting a failing test name or 8 consecutive tokens of
+  a failure excerpt of any evidence task (`leak.with_grading`, code `leak_task_text`; `GateDecisions.corpus` reads
+  every `tests.md` of the archive on each call). The proposer prompt replaces "you cannot see the hidden tests"
+  with: use the failing test only to find where the collaboration diverged (requirement → plan and brief → work →
+  checks → close), diagnose the forum mechanism, never target a test, file, repository or error text (held-out
+  tasks decide). Layout check, evidence digest and workspace export accept the new files.
 
 ## Decisions made where the docs are silent
 
