@@ -34,7 +34,7 @@ Entry format:
 ## Entries
 
 ## 2026-12-02 — Lead mode for the prompt Evolver (relock #3)
-- What: `--mode lead` added to `cli.md` (evaluate.sh flag table, rule-mode and comparison-mode notes),
+- What: `--mode lead` added to `cli.md` (evaluate.sh flag table, rule-mode and comparison-mode notes), the job-config schema of `layouts.md` 9.3,
   `results.schema.json` (mode enum; classed as a comparison mode: rule mode `enforce`, never `rule_invalid`),
   `manifest.schema.json` (scores mode enum; change component `prompt`, key = the file such as `playbook/lead.md`),
   `layouts.md` 1.4 (`playbook/lead.md`: read in lead mode only). The kernel gains `modes/lead.ts`: a lead agent with

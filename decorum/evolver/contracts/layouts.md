@@ -960,7 +960,7 @@ and stays open (readers ignore members they do not know). Fixture: `fixtures/job
         "version_dir": { "type": "string", "pattern": "^/" },
         "version_sha256": { "$ref": "#/$defs/sha256" },
         "kernel_sha256": { "$ref": "#/$defs/sha256" },
-        "mode": { "enum": ["forum", "single", "vote", "peer-review"] },
+        "mode": { "enum": ["forum", "single", "vote", "peer-review", "lead"] },
         "rule_mode": { "enum": ["enforce", "describe_only", "per_rule"] },
         "rule_modes": {
           "type": "object",
