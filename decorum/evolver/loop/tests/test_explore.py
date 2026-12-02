@@ -260,7 +260,8 @@ def test_the_config_of_an_explore_run():
     args = explore.parser().parse_args(["start", "--version", "v000-base", "--dataset", "x", "--parallel", "6",
                                         "--trial-cost-usd", "2", "--rounds", "2", "--base-passes", "2"])
     cfg, warnings = explore.build_config(base, args, dataset, "base_forum/tasks/datasets/x.json", "20261201-223015")
-    assert warnings == [] and "allow_shared_trial_key" not in cfg["proposer"]
+    # the default trials (Luna) use the codex proposer's key: the shared-key flag is set, with a warning
+    assert len(warnings) == 1 and "OPENAI_API_KEY" in warnings[0] and cfg["proposer"]["allow_shared_trial_key"] is True
     assert cfg["run"]["kind"] == "explore" and cfg["run"]["slug"] == "fixture-20-12012230"
     assert cfg["trials"] == explore.DEFAULT_TRIALS and cfg["noise"]["passes"] == 2
     ev = cfg["eval"]
