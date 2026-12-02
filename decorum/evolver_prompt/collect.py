@@ -44,13 +44,17 @@ FIXTURES = paths.contracts(TREE) / "fixtures"
 HOOKS = tuple(json.loads((paths.contracts(TREE) / "hook-effects.json").read_text())["hooks"])
 
 USAGE = ("usage: evaluate.sh <version> <dataset> [--attempts n] [--tasks id,id,...|@file] "
-         "[--mode forum|single|vote|peer-review] [--backend local|prime|faux] [--rule-mode <entry>]... "
+         "[--mode forum|single|vote|peer-review|lead] [--backend local|prime|faux] [--rule-mode <entry>]... "
          "[--concurrency n] [--max-cost-usd x] [--abort-after-invalid n] [--retry-infra n] [--resume] [--out dir] "
          "[--no-manifest-write] [--allow-unlocked] [--dry-run]")
 VALUE_FLAGS = {"--attempts", "--tasks", "--mode", "--backend", "--rule-mode", "--concurrency", "--max-cost-usd",
                "--abort-after-invalid", "--retry-infra", "--out"}
 SWITCHES = {"--resume", "--no-manifest-write", "--allow-unlocked", "--dry-run"}
-MODES = ("forum", "single", "vote", "peer-review")
+MODES = ("forum", "single", "vote", "peer-review", "lead")
+# Lead mode (docs/PRDs/evolver-prompt/PLAN.md 2, 4.2) is scored as a comparison mode: TR-7 validity, no rule loaded
+# (`--rule-mode all=enforce` only, `rule_errors` 0), the manager model for the lead and the member model for its
+# subagents. The prompt Evolver calls evaluate.sh with `--mode lead`. Every mode but forum is a comparison mode.
+LEAD_SESSIONS = ("manager", "lead")  # the session folders that answer with the manager model (forum, lead mode)
 BACKENDS = ("local", "prime", "faux")
 DEFAULT_CONCURRENCY = {"local": 2, "prime": 10, "faux": 1}
 THINKING = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
@@ -295,8 +299,12 @@ class Call:
 
 
 def resolve_version(arg: str) -> tuple[Path, str, list[str]]:
-    """The version folder, its name (cli.md 1.2) and its rule keys (the `rules/<key>.ts` files)."""
-    folder = (Path(arg) if "/" in arg else TREE / "decorum" / "versions" / arg).resolve()
+    """The version folder, its name (cli.md 1.2) and its rule keys (the `rules/<key>.ts` files). A bare name is a
+    folder of `decorum/versions/`, else of this clone's own `versions/` (the lead base, PLAN.md 4.4)."""
+    folder = Path(arg) if "/" in arg else TREE / "decorum" / "versions" / arg
+    if "/" not in arg and not folder.is_dir() and (EVOLVER / "versions" / arg).is_dir():
+        folder = EVOLVER / "versions" / arg
+    folder = folder.resolve()
     if not folder.is_dir():
         raise UsageError(f"no version folder at {folder}")
     manifest = read_dict(folder / "manifest.json")
@@ -783,12 +791,13 @@ def run_kernel_trial(decorum: Path, task: str, call: Call, log: Log | None) -> N
 
 def relabel_sessions(decorum: Path, call: Call) -> None:
     """The scripted agents answer as `faux/<script>`; their assistant messages in the session files are relabelled
-    with the call's models (the manager's session with the manager model, every other with the member model), as
+    with the call's models (the manager's or the lead's session with the manager model, every other with the member
+    model), as
     `summary.json` `models` is (cli.md 6.1: the trial and results.json agree). So the model ids the host reads from
     the sessions (02 EA-46, the hold `model_changed`) are the same whether a faux trial is the scripted trial or a
     fixture copy (a `"rule_error"` entry)."""
     for session in decorum.glob("sessions/*/*.jsonl"):
-        spec = call.models["manager"] if session.parent.name == "manager" else \
+        spec = call.models["manager"] if session.parent.name in LEAD_SESSIONS else \
             (call.models["member"] or call.models["manager"])
         provider, _, model = spec.partition("/")
         lines = []
