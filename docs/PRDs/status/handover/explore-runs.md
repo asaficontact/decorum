@@ -17,7 +17,7 @@ decorum/evolver/evolve-start.sh --version v000-base --dataset swe-pro-hard-mix-2
     --base-results /Users/tawab/Projects/decorum-phase1-notes/base1-hard20-results.md
 
 # continue: finish a round left half done, run 2 more rounds, raise the cap to $400
-decorum/evolver/evolve-continue.sh --run decorum/evolver/runs/explore-<stamp> --rounds 2 --budget-usd 400
+/Users/tawab/Projects/decorum/decorum/evolver/evolve-continue.sh --run /Users/tawab/Projects/decorum/decorum/evolver/runs/explore-<stamp> --rounds 2 --budget-usd 400
 
 # free smoke run (fake backend and fake proposer, the fixture dataset; no model, no Docker)
 SWEPRO_DIR=decorum/evolver/loop/tests/fixtures/swebench-pro decorum/evolver/evolve-start.sh --version v000-base \
@@ -92,6 +92,14 @@ it never lowers it. The cap can go up to 10 x the starting cap.
 
 The keys are read by name from `ENV_FILE`. The default is this checkout's `base_forum/.env`, else the main
 worktree's. The scripts never read the file.
+
+## Your working checkout
+
+You can keep working in the checkout while a run goes on. Stage 0 runs phase 1's gate (`check.sh`) on a clean copy
+of the commit the run started from (`<workspace root>/gate-trees/<run>`, a `git clone --shared`, rebuilt when it is
+not clean), so uncommitted or untracked files in the checkout never fail a round. Trials (`evaluate.sh`) and the
+loop still run from the checkout's files: do not change `base_forum/`, `decorum/evolver/` or `decorum/kernel` while
+a round runs, and do not `git pull` mid-round. `--rounds N` counts a round left half done as one of the N.
 
 ## Where results land
 

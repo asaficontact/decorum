@@ -501,7 +501,7 @@ def run_rounds(run_dir: Path, rounds: int) -> int:
 
 
 def continue_command(run_dir: Path, rounds: int = 1) -> str:
-    return f"decorum/evolver/evolve-continue.sh --run {run_dir} --rounds {rounds}"
+    return f"{EVOLVER / 'evolve-continue.sh'} --run {Path(run_dir).resolve()} --rounds {rounds}"
 
 
 def _finish(run_dir: Path, code: int) -> int:
@@ -600,7 +600,9 @@ def cmd_continue(args: argparse.Namespace) -> int:
             return _finish(run_dir, code)
     code = finish_base(run_dir)
     if code == evolve.OK:
-        code = run_rounds(run_dir, args.rounds)
+        # a round left half done (its candidate still current) is finished first and counts as one of --rounds
+        in_progress = Archive(run_dir).state()["current"] is not None
+        code = run_rounds(run_dir, args.rounds - 1 if in_progress and args.rounds > 0 else args.rounds)
     return _finish(run_dir, code)
 
 
@@ -876,13 +878,16 @@ def summary_report(view: RunView) -> str:
         for m in view.rounds:
             d = view.archive.decision(m["id"])
             f = (d or {}).get("full") or {}
-            vs = f"{f.get('total')} / {f.get('parent_mean_on_scored')}" if f else "-"
+            n_scored = len(f.get("scored") or []) if f else 0
+            vs = (f"{f.get('total')} / {f.get('parent_mean_on_scored')} of {n_scored} "
+                  f"({_pct(f.get('total'), n_scored)} vs {_pct(f.get('parent_mean_on_scored'), n_scored)})") if f else "-"
             L.append(f"| {m['round']} | {view.name(m['id'])} | {m['parent']} | "
                      f"{d['outcome'] if d else 'in progress: ' + m['stage']} | {vs} | {_usd(view.cost({m['id']}))} | "
                      f"[round-{m['round']}.md](round-{m['round']}.md) |")
     best, score = view.best()
     L += ["", "## Current best version", "",
-          f"- **{view.name(best)}**: score {_num(score)} of {len(view.tasks)} (the highest-scoring flagged version; "
+          f"- **{view.name(best)}**: score {_num(score)} of {len(view.tasks)} ({_pct(score, len(view.tasks))}; base "
+          f"{_num(view.score('c000'))}, {_pct(view.score('c000'), len(view.tasks))}) (the highest-scoring flagged version; "
           f"the base when nothing was accepted); folder `{view.archive.version_dir(best)}`",
           f"- Flagged versions: {', '.join(view.name(c) for c in st['flagged'])}"]
     if view.rounds:
@@ -892,6 +897,13 @@ def summary_report(view: RunView) -> str:
     if st["hold"]:
         L += [f"The run is held ({st['hold']['reason']}); look first, then add `--release-hold \"<reason>\"`.", ""]
     return "\n".join(L)
+
+
+def _pct(value: object, of: int) -> str:
+    try:
+        return f"{100 * float(value) / of:.0f}%" if of else "-"
+    except (TypeError, ValueError):
+        return "-"
 
 
 def write_reports(run_dir: Path) -> Path:
