@@ -27,6 +27,17 @@ decorum/evolver_prompt/results/*
 !decorum/evolver_prompt/splits/.gitkeep
 !decorum/evolver_prompt/runs/.gitkeep
 !decorum/evolver_prompt/results/.gitkeep
+# The Silo-Bench Evolver clone (docs/PRDs/evolver-silo/PLAN.md): the same three folders, and its task folders.
+decorum/evolver_silo/splits/*
+decorum/evolver_silo/runs/*
+decorum/evolver_silo/results/*
+!decorum/evolver_silo/splits/.gitkeep
+!decorum/evolver_silo/runs/.gitkeep
+!decorum/evolver_silo/results/.gitkeep
+decorum/evolver_silo/tasks/*
+!decorum/evolver_silo/tasks/.gitkeep
+# Keys read by name (ENV_FILE's default for this arm): never committed.
+decorum/evolver_silo/.env
 # Python and Node caches
 __pycache__/
 .pytest_cache/

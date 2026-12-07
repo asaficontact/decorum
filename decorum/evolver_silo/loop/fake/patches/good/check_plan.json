@@ -1,0 +1,10 @@
+{
+  "treatment_tasks": __TREATMENT_JSON__,
+  "expected": {
+    "metric": "rule_blocks",
+    "rule": "hear_before_finalize",
+    "min_count": 1
+  },
+  "rationale": "In every parent trace on both tasks at least one agent finalized before it had read the other agents' messages, and the team's answers differed.",
+  "expected_effect": "The rule blocks a finalize that comes before the agent has heard from three others, so agents read first and submit the same answer."
+}

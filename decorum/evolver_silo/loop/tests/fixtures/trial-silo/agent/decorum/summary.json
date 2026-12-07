@@ -1,0 +1,127 @@
+{
+  "schema_version": 1,
+  "harness": "silo-bench",
+  "mode": "silo",
+  "valid": true,
+  "validity": "valid",
+  "infra_reason": null,
+  "end_reason": "all_finalized",
+  "cost_usd": 0.0,
+  "duration_sec": 180.0,
+  "rule_errors": 0,
+  "rule_mode": "enforce",
+  "models": {
+    "authority": "scripted/scripted",
+    "worker": "scripted/scripted",
+    "authority_thinking": "on",
+    "worker_thinking": "on"
+  },
+  "version": {
+    "name": "v000-silo-base",
+    "sha256": "ad56167246cb160832f882223f4d27df244f865ec145fbb662503a7d01e4cae0"
+  },
+  "silo": {
+    "sha256": "0abd42f149fa982e4a37b81c22264bd3571efca2188c95128537cfc5c09d6e93",
+    "max_rounds": 30,
+    "context_limit": null,
+    "llm_params": {},
+    "scripted": true
+  },
+  "task": {
+    "id": "I-01_s0",
+    "task_type": "I-01",
+    "seed": 0,
+    "n_agents": 5,
+    "segmented": false,
+    "attempt": 1
+  },
+  "team": {
+    "success": true,
+    "partial_score": 1.0,
+    "agents_correct": 1.0,
+    "agents_finalized": 5,
+    "rounds": 3,
+    "timed_out": false,
+    "halted_agents": 0,
+    "failure_labels": [],
+    "tokens_in": 3300,
+    "tokens_out": 450,
+    "llm_calls": 15,
+    "replies": 15,
+    "unparsed_replies": 0,
+    "actions": {
+      "post": 10,
+      "read": 10,
+      "wait": 5,
+      "finalize": 5,
+      "other": 0
+    },
+    "messages": {
+      "sent": 10,
+      "by_pair": {
+        "0->1": 1,
+        "0->2": 1,
+        "1->2": 1,
+        "1->3": 1,
+        "2->3": 1,
+        "2->4": 1,
+        "3->0": 1,
+        "3->4": 1,
+        "4->0": 1,
+        "4->1": 1
+      }
+    },
+    "blocks": {
+      "total": 0,
+      "by_rule": {},
+      "by_pair": {}
+    }
+  },
+  "rules": [],
+  "wiring": {
+    "edges": [
+      [
+        0,
+        1
+      ],
+      [
+        0,
+        2
+      ],
+      [
+        0,
+        3
+      ],
+      [
+        0,
+        4
+      ],
+      [
+        1,
+        2
+      ],
+      [
+        1,
+        3
+      ],
+      [
+        1,
+        4
+      ],
+      [
+        2,
+        3
+      ],
+      [
+        2,
+        4
+      ],
+      [
+        3,
+        4
+      ]
+    ],
+    "complete": true,
+    "prompt_changes": []
+  }
+}

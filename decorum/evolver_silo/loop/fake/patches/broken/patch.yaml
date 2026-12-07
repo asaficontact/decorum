@@ -1,0 +1,8 @@
+# The good patch with a manifest entry that says nothing: stage 0's check of the version's own files refuses a
+# change entry without a `why` (gates.version_findings, code version_invalid).
+base: good
+changes:
+  - component: rule
+    key: "rulebook.py:hear_before_finalize"
+    what: "Added the rule hear_before_finalize."
+    why: ""

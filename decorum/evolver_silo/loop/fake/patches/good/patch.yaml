@@ -1,0 +1,7 @@
+# The worked example of the Silo-Bench surface: one rule appended to rulebook.py, which blocks an agent's finalize
+# until it has heard from three other agents. `append/` files are appended to the child's files.
+changes:
+  - component: rule
+    key: "rulebook.py:hear_before_finalize"
+    what: "Added the rule hear_before_finalize: an agent may not finalize before it has heard from three other agents (blocks an agent at most 3 times)."
+    why: "Agents finalized on their own part before reading what the others had sent, so the team's answers differed."

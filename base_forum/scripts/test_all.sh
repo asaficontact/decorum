@@ -25,6 +25,9 @@
 #   evolver      the Evolver's free tests: decorum/evolver/loop/tests (Q-E0-1 to Q-E0-4 from E0 on)
 #   evolver-prompt  the prompt Evolver clone's free tests: decorum/evolver_prompt/loop/tests, in its own pytest
 #                process (its package is also named `loop`), with the evolver suite's markers
+#   evolver-silo    the Silo-Bench Evolver clone's free tests: decorum/evolver_silo/loop/tests, in its own pytest
+#                   process. The tests that run Silo-Bench's bridge (marker needs_silo_bench; no model) are
+#                   deselected unless a Silo-Bench checkout and its Python are found (SILO_BENCH_DIR, SILO_PYTHON)
 #   gate         the version scripts and the check gate in temporary trees (W6.4): decorum/evolver/tests
 #
 # Temporary files: every suite runs with TMPDIR set to its own fresh folder under one per-run root
@@ -38,7 +41,7 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-ALL_SUITES=(runtime coverage typecheck adapter scripts viewer-py viewer-node contracts evolver evolver-prompt gate)
+ALL_SUITES=(runtime coverage typecheck adapter scripts viewer-py viewer-node contracts evolver evolver-prompt evolver-silo gate)
 PY_TEST_DEPS=(--with pytest --with jsonschema --with pyyaml)
 
 if [ "${1:-}" = --list ]; then printf '%s\n' "${ALL_SUITES[@]}"; exit 0; fi
@@ -188,6 +191,9 @@ for suite in "${SUITES[@]}"; do
         -m "$(evolver_markers)" ;;
     evolver-prompt)
       pytest_suite evolver-prompt "$ROOT" uv run --no-project "${PY_TEST_DEPS[@]}" -- decorum/evolver_prompt/loop/tests \
+        -m "$(evolver_markers)" ;;
+    evolver-silo)
+      pytest_suite evolver-silo "$ROOT" uv run --no-project "${PY_TEST_DEPS[@]}" -- decorum/evolver_silo/loop/tests \
         -m "$(evolver_markers)" ;;
     gate)
       pytest_suite gate "$ROOT" uv run --no-project "${PY_TEST_DEPS[@]}" -- decorum/evolver/tests ;;

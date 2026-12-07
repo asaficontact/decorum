@@ -1,0 +1,39 @@
+# Q-E1-4 (07): one flagged round that visits every state, decided by the real gates: the proposer's first turn
+# is oversize (fail_then_repair), so stage 0 finds rulebook.py over the size limits (too_many_lines,
+# version_too_large) and the repair turn applies the good patch; every always-task sentinel of the parent fails (the
+# rule-error knob: a valid failed trial), so the drift trigger fires (flips), the hold sentinel_drift is set and the
+# parent is re-run; the confirmation call re-runs the two qualifying fixes; the fresh pass runs. Every child shows
+# the plan's signature (one block by the rule hear_before_finalize) on every task.
+seed: 7
+label: local
+cost_usd: 1.0
+versions:
+  "*":
+    activation: {metric: rule_blocks, rule: hear_before_finalize, count: 1}
+  v000-silo-base:  # the base (PLAN.md section 2); the Silo fixture trial has no block, the base shows 0 (CP-7)
+    activation: {metric: rule_blocks, rule: hear_before_finalize, count: 0}
+    tasks:
+      instance_fixture__alpha-1111111111111111111111111111111111111111-v0000000000000000000000000000000000000000: {rewards: [0, 0, 0, 0, 0]}
+      instance_fixture__beta-2222222222222222222222222222222222222222-v0000000000000000000000000000000000000000: {rewards: [0, 0, 0, 0, 0]}
+calls:
+  eval/sentinel-1:
+    rule_error_on:
+      - [instance_fixture__alpha-125c151dba18c0df4ed43a1804ab7f66c877e275-v0000000000000000000000000000000000000000, 1]
+      - [instance_fixture__alpha-d32543a4da9075890404429d0c9254dab8a92e48-v0000000000000000000000000000000000000000, 1]
+      - [instance_fixture__alpha-361198105d0fab30495cfa25611a051afd4b272b-v0000000000000000000000000000000000000000, 1]
+      - [instance_fixture__alpha-b112e1854ed7316b59864387bf07df1222a3a0b0-v0000000000000000000000000000000000000000, 1]
+      - [instance_fixture__beta-3c577c46e6a55aee8917feb5cc8c23bce4346d4d-v0000000000000000000000000000000000000000, 1]
+      - [instance_fixture__beta-726ca6f99d1fb4587c3eaf617c7fa69e6e6c9449-v0000000000000000000000000000000000000000, 1]
+      - [instance_fixture__beta-d1c67eb15978c863a8a04d75bbc1e4d99d92a891-v0000000000000000000000000000000000000000, 1]
+      - [instance_fixture__beta-968a802c6cec669dfc55cea65a840bd3989d1cf1-v0000000000000000000000000000000000000000, 1]
+      - [instance_fixture__gamma-b26d00f3cd68bccf8cf3375a2421103f77ead205-v0000000000000000000000000000000000000000, 1]
+      - [instance_fixture__gamma-76d4949936f8de81328714648ae3a65c3a4b37b1-v0000000000000000000000000000000000000000, 1]
+      - [instance_fixture__gamma-06aa07d9f6751292cb6e0d1b2c487c9eaa29a081-v0000000000000000000000000000000000000000, 1]
+      - [instance_fixture__gamma-44c2a53933d8ac8f31bd517a17bffc8cf3c7ea27-v0000000000000000000000000000000000000000, 1]
+      - [instance_fixture__gamma-10d39c178b2b7db6f4bc09f8760948a6890b077c-v0000000000000000000000000000000000000000, 1]
+      - [instance_fixture__delta-271d681e0092f163b595b0d977eee26cb8a86931-v0000000000000000000000000000000000000000, 1]
+      - [instance_fixture__delta-03b1d850ef0bcaa9c088fff55a1b57161d9fcd0d-v0000000000000000000000000000000000000000, 1]
+      - [instance_fixture__delta-6e17f91edf546711be7c128d276cb783a209e0fa-v0000000000000000000000000000000000000000, 1]
+      - [instance_fixture__epsilon-8fa3ea65c8aecd83dcb95f4b2d75f0b9d23f1bdc-v0000000000000000000000000000000000000000, 1]
+      - [instance_fixture__epsilon-57b3f8ee8f0daf9c545819566d80fa59173473e9-v0000000000000000000000000000000000000000, 1]
+proposer: {patch: oversize, knobs: [fail_then_repair]}

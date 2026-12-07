@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "name": "fixture-2",
+  "benchmark": "swebenchpro",
+  "description": "Two made-up tasks (TASK_A, TASK_B) for Evolver tests.",
+  "how": "hand-written Evolver test fixture (WE0.5); made-up task ids",
+  "created_at": "2026-12-02T12:00:00Z",
+  "tasks": [
+    "instance_fixture__alpha-1111111111111111111111111111111111111111-v0000000000000000000000000000000000000000",
+    "instance_fixture__beta-2222222222222222222222222222222222222222-v0000000000000000000000000000000000000000"
+  ],
+  "hash": "1a28e53ed940",
+  "task_meta": {
+    "instance_fixture__alpha-1111111111111111111111111111111111111111-v0000000000000000000000000000000000000000": {
+      "repo": "fixture/alpha",
+      "language": "python",
+      "patch_lines": 42
+    },
+    "instance_fixture__beta-2222222222222222222222222222222222222222-v0000000000000000000000000000000000000000": {
+      "repo": "fixture/beta",
+      "language": "go",
+      "patch_lines": 17
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "task": {
+    "path": "/faux/tasks/I-01_s0"
+  },
+  "trial_name": "I-01_s0__fixture",
+  "agent": {
+    "name": "silo-bench-team",
+    "kwargs": {
+      "version": "v000-silo-base"
+    }
+  }
+}

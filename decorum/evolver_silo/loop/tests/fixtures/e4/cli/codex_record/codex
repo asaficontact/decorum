@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""Stand-in Codex CLI (`codex exec --json`, owner decision O-6): appends its arguments and environment names to
+out/calls.jsonl, writes the `broken` edit on the first session and the `good` one on `codex exec resume <id>`
+(knob fail_then_repair), and prints Codex's events: `thread.started` with the session id, one `item.completed`, and
+`turn.completed` with token usage (Codex prints no cost)."""
+import json
+import os
+import sys
+from pathlib import Path
+
+SESSION = "019b0000-0000-7000-8000-00000000c0de"
+argv = sys.argv[1:]
+resumed = argv[:2] == ["exec", "resume"]
+with open("out/calls.jsonl", "a") as f:
+    f.write(json.dumps({"argv": argv, "env": sorted(os.environ)}) + "\n")
+if not os.environ.get("CODEX_API_KEY"):  # as codex-cli 0.170.0 with no auth.json: OPENAI_API_KEY is not read
+    print(json.dumps({"type": "thread.started", "thread_id": SESSION}), flush=True)
+    print(json.dumps({"type": "turn.failed", "error": {"message": "unexpected status 401 Unauthorized: Missing "
+                                                                 "bearer or basic authentication in header"}}), flush=True)
+    sys.exit(1)
+print(json.dumps({"type": "thread.started", "thread_id": SESSION}), flush=True)
+print(json.dumps({"type": "turn.started"}), flush=True)
+rulebook = next(Path("repo/decorum/versions").glob("v002-*")) / "rulebook.py"
+kept = rulebook.read_text().split("\n# stand-in edit:")[0]
+rulebook.write_text(kept + "\n# stand-in edit: " + ("a rule that parses\n" if resumed else "this does not parse(\n"))
+Path("out/proposal.md").write_text("## Evidence\nstand-in\n")
+print(json.dumps({"type": "item.completed", "item": {"id": "item_0", "type": "agent_message", "text": "done"}}),
+      flush=True)
+usage = {"input_tokens": 100000, "cached_input_tokens": 40000, "output_tokens": 2000, "reasoning_output_tokens": 0}
+print(json.dumps({"type": "turn.completed", "usage": usage}), flush=True)

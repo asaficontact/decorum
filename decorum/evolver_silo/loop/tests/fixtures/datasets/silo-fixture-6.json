@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "name": "silo-fixture-6",
+  "benchmark": "silobench",
+  "description": "6 plain Silo-Bench instance file(s), made by silo/make_datasets.py",
+  "how": "6 plain Silo-Bench instance file(s), made by silo/make_datasets.py",
+  "created_at": "2026-12-07T18:18:55Z",
+  "tasks": [
+    "I-01_s0",
+    "I-02_s0",
+    "II-11_s0",
+    "II-12_s0",
+    "III-21_s0",
+    "III-22_s0"
+  ],
+  "hash": "7ff93381a6eb",
+  "task_meta": {
+    "I-01_s0": {
+      "repo": "silo-bench/I-01",
+      "language": "paradigm-i",
+      "patch_lines": 5
+    },
+    "I-02_s0": {
+      "repo": "silo-bench/I-02",
+      "language": "paradigm-i",
+      "patch_lines": 5
+    },
+    "II-11_s0": {
+      "repo": "silo-bench/II-11",
+      "language": "paradigm-ii",
+      "patch_lines": 5
+    },
+    "II-12_s0": {
+      "repo": "silo-bench/II-12",
+      "language": "paradigm-ii",
+      "patch_lines": 5
+    },
+    "III-21_s0": {
+      "repo": "silo-bench/III-21",
+      "language": "paradigm-iii",
+      "patch_lines": 5
+    },
+    "III-22_s0": {
+      "repo": "silo-bench/III-22",
+      "language": "paradigm-iii",
+      "patch_lines": 5
+    }
+  }
+}

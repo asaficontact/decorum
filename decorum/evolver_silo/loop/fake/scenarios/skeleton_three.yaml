@@ -1,0 +1,19 @@
+# Q-E1-3 (07): three rounds on the fake backend and the fake proposer, decided by the real gates: flagged (the child
+# fixes both never-passed tasks with the plan's signature), rejected:canary_no_activation (v002-r1 never shows the
+# expected block by the rule hear_before_finalize) and void:treatment_unscored (both treatment tasks infra_invalid in c003's full pass). The base
+# never passes the first two tasks of the fixture-20 dataset and always passes the others.
+seed: 7
+label: faux
+versions:
+  "*":
+    activation: {metric: rule_blocks, rule: hear_before_finalize, count: 1}
+  v000-silo-base:  # the base (PLAN.md section 2); the Silo fixture trial has no block, the base shows 0 (CP-7)
+    activation: {metric: rule_blocks, rule: hear_before_finalize, count: 0}
+    tasks:
+      instance_fixture__alpha-1111111111111111111111111111111111111111-v0000000000000000000000000000000000000000: {rewards: [0, 0, 0, 0, 0]}
+      instance_fixture__beta-2222222222222222222222222222222222222222-v0000000000000000000000000000000000000000: {rewards: [0, 0, 0, 0, 0]}
+  v002-r1:
+    activation: {metric: rule_blocks, rule: hear_before_finalize, count: 0}
+calls:
+  host/c003/eval/full-1:
+    infra_error_on: [[instance_fixture__alpha-1111111111111111111111111111111111111111-v0000000000000000000000000000000000000000, 1, 2], [instance_fixture__beta-2222222222222222222222222222222222222222-v0000000000000000000000000000000000000000, 1, 2]]
