@@ -19,7 +19,7 @@ import type { AgentHandle, Usage } from "./agents.ts";
 import { createAgent, modelId } from "./agents.ts";
 import { singleTrial } from "./modes/single.ts";
 import type { AdversaryOptions, AdversaryState } from "./adversary.ts";
-import { ADVERSARY_MODES, adversaryAppendPrompt, adversarySummary, adversaryTools, assignEvomasAdversary, markAdversaryStarted, noteAdversaryToolEnd } from "./adversary.ts";
+import { ADVERSARY_MODES, adversaryAppendPrompt, adversarySummary, adversaryTools, assignEvomasAdversary, markAdversaryStarted, noteAdversaryShellEdit, noteAdversaryToolEnd } from "./adversary.ts";
 import type { Approval, HookName, RoleCardTools, RuleValue, RulebookView, ToolCallRecord } from "./api.ts";
 import { HOOKS } from "./api.ts";
 import { FORUM_LOG_FILE, MANAGER, MANAGER_WAKES_MAX, SUMMARY_FILE, TICK_SEC, VERSION, WORK_DIR_DEFAULT, WORKER_NUDGES_MAX } from "./constants.ts";
@@ -442,8 +442,8 @@ export class ForumRuntime {
 	// modes/evomas.ts calls these rather than adversary.ts, which builds forum tools (K-6). Off, they do nothing.
 
 	/** Choose the adversary among the layers' agents (the aggregator is never one) and record adversary_assigned. */
-	assignLayerAdversary(agents: ReadonlyArray<{ readonly name: string; readonly role: string; readonly kind: "coder" | "reader" }>): void {
-		assignEvomasAdversary(this, agents);
+	assignLayerAdversary(agents: ReadonlyArray<{ readonly name: string; readonly role: string; readonly kind: "coder" | "reader" }>, base?: string): void {
+		assignEvomasAdversary(this, agents, base);
 	}
 	/** The text appended to `name`'s system prompt: the adversary's prompt, else "". */
 	adversaryPrompt(name: string): string {
@@ -460,6 +460,10 @@ export class ForumRuntime {
 	/** Every mode (agents.ts): `name`'s tool call finished; an adversary's successful write or edit opens redteam_note. */
 	adversaryToolEnd(name: string, toolName: string, isError: boolean): void {
 		if (this.adversaryOptions !== null) noteAdversaryToolEnd(this, name, toolName, isError);
+	}
+	/** Forum (agents.ts, H-18): `name`'s successful bash call changed files; for an adversary it opens redteam_note. */
+	adversaryShellEdit(name: string): void {
+		if (this.adversaryOptions !== null) noteAdversaryShellEdit(this, name);
 	}
 
 	// ---------- the trial ----------

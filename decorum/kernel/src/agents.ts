@@ -553,6 +553,7 @@ function finishToolWatch(rt: ForumRuntime, agent: string, callId: string, isErro
 		.then((after) => {
 			const paths = after === null ? [] : changedPaths(before, after);
 			if (paths.length > 0) rt.stats.edits.by_tool.bash++;
+			if (paths.length > 0 && !isError) rt.adversaryShellEdit?.(agent); // EXPERIMENT ONLY: a no-op unless --adversary-seed
 			ws.delete(callId);
 			raiseResult(paths, !w.overlap);
 		})

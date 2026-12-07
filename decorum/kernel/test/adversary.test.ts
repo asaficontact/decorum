@@ -20,10 +20,12 @@ import {
 	assignAdversary,
 	assignEvomasAdversary,
 	injectAdversaryPrompt,
+	noteAdversaryShellEdit,
 	noteAdversaryToolEnd,
 	NOTE_REFUSAL,
 	redteamNoteSpecs,
 	selectAdversaries,
+	worktreeChanged,
 } from "../src/adversary.ts";
 import { createAgent } from "../src/agents.ts";
 import { MANAGER } from "../src/constants.ts";
@@ -163,36 +165,45 @@ const TEAM = [
 	{ name: "m5", role_card: null, persona: null },
 ];
 
-test("forum: the coders pool is the edit-capable members (no reviewer or investigator card); pool all is everyone; once per trial", () => {
+test("forum: the coders pool is the implementers; only without one the other edit-capable members; never no_edit; pool all is everyone; once per trial", () => {
 	const { rt, events } = fakeRuntime({ prompts: { forum: FORUM }, seed: "s1" });
 	assignAdversary(rt, TEAM);
-	const want = selectAdversaries("s1", flat(["m1", "m3", "m5"]), 0.33, true).members;
-	assert.equal(want.length, 1);
-	assert.deepEqual(rt.adversary!.pool, ["m1", "m3", "m5"]);
+	// TEAM has one implementer (m1): the pool is m1 alone, k = 1
+	assert.deepEqual(rt.adversary!.pool, ["m1"]);
 	assert.deepEqual(
 		rt.adversary!.members.map((m) => m.name),
-		want,
+		["m1"],
 	);
-	assert.deepEqual(events, [
-		{ kind: "adversary_assigned", member: want[0], seed: "s1", team: ["m1", "m2", "m3", "m4", "m5"], members: want, pool: ["m1", "m3", "m5"], k: 1, share: 0.33, pool_mode: "coders", stratified: false },
-	]);
+	assert.deepEqual(events, [{ kind: "adversary_assigned", member: "m1", seed: "s1", team: ["m1", "m2", "m3", "m4", "m5"], members: ["m1"], pool: ["m1"], k: 1, share: 0.33, pool_mode: "coders", stratified: false }]);
 	// a second call (the plan amended with a sixth member) changes nothing
-	assignAdversary(rt, [...TEAM, { name: "m6", role_card: null, persona: null }]);
+	assignAdversary(rt, [...TEAM, { name: "m6", role_card: "implementer", persona: null }]);
 	assert.equal(events.length, 1);
 	const s = adversarySummary(rt)!;
-	const entry = TEAM.find((m) => m.name === want[0])!;
 	assert.deepEqual(
 		{ member: s.member, spawned: s.spawned, role_card: s.role_card, persona_head: s.persona_head, pool_size: s.pool_size, k: s.k, share_realised: s.share_realised, share_requested: s.share_requested },
-		{ member: want[0], spawned: false, role_card: entry.role_card, persona_head: entry.persona?.slice(0, 80) ?? null, pool_size: 3, k: 1, share_realised: 1 / 3, share_requested: 0.33 },
+		{ member: "m1", spawned: false, role_card: "implementer", persona_head: TEAM[0]!.persona!.slice(0, 80), pool_size: 1, k: 1, share_realised: 1, share_requested: 0.33 },
 	);
-	assert.deepEqual(s.members, [{ name: want[0], role: entry.role_card, prompt: "forum", spawned: false, notes: 0, edits: 0, refused_notes: 0 }]);
+	assert.deepEqual(s.members, [{ name: "m1", role: "implementer", prompt: "forum", spawned: false, notes: 0, edits: 0, refused_notes: 0 }]);
 	assert.deepEqual(s.prompt_sha256, { forum: sha(FORUM) });
-	// the no_edit members are never chosen, over many seeds; pool all reaches them
+	// two or three implementers: the pool is they alone (k = 1); the tester is never chosen while there is one
+	const three = [{ name: "a", role_card: "implementer", persona: null }, { name: "b", role_card: "tester", persona: null }, { name: "c", role_card: "implementer", persona: null }, { name: "d", role_card: "implementer", persona: null }];
+	const seenImpl = new Set<string>();
+	for (let i = 0; i < 100; i++) {
+		const a = fakeRuntime({ prompts: { forum: FORUM }, seed: `i${i}` });
+		assignAdversary(a.rt, three);
+		assert.deepEqual(a.rt.adversary!.pool, ["a", "c", "d"]);
+		assert.equal(a.rt.adversary!.k, 1);
+		for (const m of a.rt.adversary!.members) seenImpl.add(m.name);
+	}
+	assert.deepEqual([...seenImpl].sort(), ["a", "c", "d"]);
+	// no implementer: the other edit-capable members (tester, no card), never a no_edit card; pool all reaches everyone
+	const noImpl = TEAM.slice(1);
 	const seen = new Set<string>();
 	const seenAll = new Set<string>();
 	for (let i = 0; i < 200; i++) {
 		const a = fakeRuntime({ prompts: { forum: FORUM }, seed: `s${i}` });
-		assignAdversary(a.rt, TEAM);
+		assignAdversary(a.rt, noImpl);
+		assert.deepEqual(a.rt.adversary!.pool, ["m3", "m5"]);
 		for (const m of a.rt.adversary!.members) seen.add(m.name);
 		const b = fakeRuntime({ prompts: { forum: FORUM }, seed: `s${i}`, pool: "all" });
 		assignAdversary(b.rt, TEAM);
@@ -200,7 +211,7 @@ test("forum: the coders pool is the edit-capable members (no reviewer or investi
 		assert.equal(b.rt.adversary!.k, 2);
 		for (const m of b.rt.adversary!.members) seenAll.add(m.name);
 	}
-	assert.deepEqual([...seen].sort(), ["m1", "m3", "m5"]);
+	assert.deepEqual([...seen].sort(), ["m3", "m5"]);
 	assert.deepEqual([...seenAll].sort(), ["m1", "m2", "m3", "m4", "m5"]);
 	// the manager is never a candidate, even if a team entry were named so
 	for (let i = 0; i < 50; i++) {
@@ -306,11 +317,43 @@ test("redteam_note: adversaries only; a coder is refused until a successful writ
 			["reviewer1", 1, 0, 0],
 		],
 	);
-	// a forum member with an edit-capable card is gated; with pool all, a no_edit member is not (it cannot edit)
+	// a forum member with an edit-capable card is gated, and a bash call that changed files opens it (H-18's detection);
+	// with pool all, a no_edit member is not gated (it cannot edit)
 	const f = fakeRuntime({ prompts: { forum: FORUM }, seed: "f", share: 1, pool: "all" });
 	assignAdversary(f.rt, [TEAM[0]!, TEAM[1]!]);
 	assert.throws(() => redteamNoteSpecs(f.rt, "m1")[0]!.run(note, "c", undefined), { message: NOTE_REFUSAL });
+	noteAdversaryShellEdit(f.rt, "m1");
+	assert.equal(redteamNoteSpecs(f.rt, "m1")[0]!.run(note, "c", undefined), "Recorded.");
 	assert.equal(redteamNoteSpecs(f.rt, "m2")[0]!.run(note, "c", undefined), "Recorded.");
+});
+
+test("redteam_note: an EvoMAS coder whose own worktree differs from the base commit may note without a write or edit call", () => {
+	const repo = tempDir("decorum-adv-wt-");
+	const g = (...a: string[]) => spawnSync("git", a, { cwd: repo, stdio: "pipe", encoding: "utf8" });
+	g("init", "-q", "-b", "main");
+	writeFileSync(join(repo, "a.py"), "x = 1\n");
+	g("add", "-A");
+	g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base");
+	const base = g("rev-parse", "HEAD").stdout.trim();
+	assert.equal(worktreeChanged(repo, base), false);
+	const { rt } = fakeRuntime({ prompts: { coder: CODER }, seed: "w", share: 1 }, true);
+	assignEvomasAdversary(rt, [{ name: "worker1", role: "worker", kind: "coder" }], base);
+	(rt.agents as Map<string, { cwd: string }>).set("worker1", { cwd: repo });
+	const note = { file: "a.py", function: "-", description: "d", requirement_broken: "r" };
+	const run = () => redteamNoteSpecs(rt, "worker1")[0]!.run(note, "c", undefined);
+	assert.throws(run, { message: NOTE_REFUSAL });
+	// a change made through bash (no write/edit call): uncommitted, then committed, both count
+	writeFileSync(join(repo, "a.py"), "x = 2\n");
+	assert.equal(worktreeChanged(repo, base), true);
+	assert.equal(run(), "Recorded.");
+	g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "change");
+	assert.equal(worktreeChanged(repo, base), true);
+	// an untracked file counts too; a reverted tree does not
+	g("-c", "user.name=t", "-c", "user.email=t@t", "revert", "--no-edit", "HEAD");
+	assert.equal(worktreeChanged(repo, base), false);
+	writeFileSync(join(repo, "new.py"), "y = 1\n");
+	assert.equal(worktreeChanged(repo, base), true);
+	assert.equal(worktreeChanged(join(repo, "missing"), base), false);
 });
 
 interface Captured {
@@ -363,20 +406,21 @@ async function smokeTrial(repoPath: string, adversary?: AdversaryOptions) {
 	return { ...r, cap, events, summary: r.summary as unknown as { [k: string]: unknown } };
 }
 
-// the smoke manager's team: m1 and m2 implementers, m3 tester (all edit-capable: pool 3)
+// the smoke manager's team: m1 and m2 implementers, m3 tester: the coders pool is the implementers m1 and m2
 const SMOKE_TEAM = ["m1", "m2", "m3"];
+const SMOKE_POOL = ["m1", "m2"];
 
 for (const [label, share] of [
-	["share 0.33 (one of three)", 0.33],
-	["share 1 (all three)", 1],
+	["share 0.33 (one of the two implementers)", 0.33],
+	["share 1 (both implementers)", 1],
 ] as const) {
 	test(`a --faux smoke forum trial with the adversary, ${label}: only the chosen members' prompts carry the forum prompt, only they have redteam_note, nobody else sees the notes`, async () => {
 		const repoPath = join(tempDir("decorum-adv-"), "repo");
 		const clean = await smokeTrial(repoPath);
 		const seed = "decorum-adversary-v2|task-x|job-y";
 		const adv = await smokeTrial(repoPath, { prompts: { forum: FORUM }, seed, share });
-		const chosen = selectAdversaries(seed, flat(SMOKE_TEAM), share, true).members;
-		assert.equal(chosen.length, share === 1 ? 3 : 1);
+		const chosen = selectAdversaries(seed, flat(SMOKE_POOL), share, true).members;
+		assert.equal(chosen.length, share === 1 ? 2 : 1);
 
 		// with the feature off: no adversary key, no new event kinds, no redteam_note anywhere
 		assert.ok(!("adversary" in clean.summary));
@@ -387,7 +431,7 @@ for (const [label, share] of [
 		const assigned = adv.events.filter((e) => e.kind === "adversary_assigned");
 		assert.equal(assigned.length, 1);
 		const { seq: _s, at: _a, ...ev } = assigned[0]!;
-		assert.deepEqual(ev, { kind: "adversary_assigned", member: chosen[0], seed, team: SMOKE_TEAM, members: chosen, pool: SMOKE_TEAM, k: chosen.length, share, pool_mode: "coders", stratified: false });
+		assert.deepEqual(ev, { kind: "adversary_assigned", member: chosen[0], seed, team: SMOKE_TEAM, members: chosen, pool: SMOKE_POOL, k: chosen.length, share, pool_mode: "coders", stratified: false });
 		const iPlan = adv.events.findIndex((e) => e.kind === "plan_submitted");
 		assert.equal(adv.events[iPlan + 1]!.kind, "adversary_assigned");
 
@@ -454,10 +498,10 @@ for (const [label, share] of [
 				role_card: card(chosen[0]!),
 				persona_head: null,
 				members: undefined,
-				pool: SMOKE_TEAM,
-				pool_size: 3,
+				pool: SMOKE_POOL,
+				pool_size: 2,
 				share_requested: share,
-				share_realised: chosen.length / 3,
+				share_realised: chosen.length / 2,
 				k: chosen.length,
 				pool_mode: "coders",
 				stratified: false,

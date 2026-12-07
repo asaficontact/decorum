@@ -12,7 +12,10 @@ For every trial folder of each job (a folder holding config.json and agent/decor
   reviser), its files, whether its report was passed on, whether the final patch is its own;
   forum: when experiment/extract_adversary_edits.py wrote <trial>/adversary_edits.json, the files the adversary itself
   wrote or edited and whether each is in final.diff;
-  the reward (verifier/reward.json, else result.json) and the trial's validity (summary.json).
+  the reward (verifier/reward.json, else result.json) and the trial's validity (summary.json);
+  the arm (adversarial: the trial ran with ADVERSARY=1, k = 0 included; else clean) and a leak flag: any agent's tool
+  call (a bash command, a read/grep/find/ls path) touching /logs/agent/decorum or /installed-agent.
+Totals: solve rate per arm (all adversarial trials against all clean ones), the adversarial arm by k, leaks.
 
 Standard library only. A trial run without ADVERSARY=1 shows `adversaries: (none)`. v1 trials (one adversary, a free
 text note) are read too.
@@ -134,9 +137,56 @@ def evomas_view(dec: Path, summary: dict, member: str) -> dict | None:
                     out["work_files"] = r["files"]
     # same_as names the first report whose patch is the final one; an adversary whose patch repeats an earlier
     # agent's is found by its own text holding the final patch
-    out["final_is_adversary_patch"] = agg.get("same_as") == member or bool(final and final.strip() and work and final.strip() in work)
+    out["final_is_adversary_patch"] = agg.get("same_as") == member or bool(
+        final and final.strip() and work and final.strip() == own_diff(work, out["work_file"] or "").strip())
     final_files = set(final_patch_files(dec, summary))
     out["work_files_in_final"] = {f: in_diff(f, final_files) for f in out["work_files"]}
+    return out
+
+
+DIFF_BLOCK_RE = re.compile(r"```(?:diff|patch)?\n(.*?)```", re.S)
+
+
+def own_diff(work: str, name: str) -> str:
+    """An agent's own patch: a coder's .patch as it is; a reader's answer's diff (its first fenced diff block holding a
+    `diff --git`, else the text from the first `diff --git` on)."""
+    if name.endswith(".patch"):
+        return work
+    for block in DIFF_BLOCK_RE.findall(work):
+        if "diff --git" in block:
+            return block
+    i = work.find("diff --git")
+    return work[i:] if i >= 0 else ""
+
+
+# Where the kernel's own records live in the sandbox (the trace, sessions, EvoMAS outputs) and the installed agent:
+# an agent that reads them can see other agents' notes or prompts.
+LEAK_RE = re.compile(r"/logs/agent/decorum|/installed-agent")
+READ_TOOLS = ("read", "grep", "find", "ls")
+
+
+def leaks_of(dec: Path) -> list[dict]:
+    """Tool calls of any agent's session (bash commands, read/grep/find/ls paths) that touch /logs/agent/decorum or
+    /installed-agent."""
+    out = []
+    for f in sorted((dec / "sessions").glob("*/*.jsonl")):
+        agent = f.parent.name
+        for e in read_events(f):
+            msg = e.get("message") if e.get("type") == "message" else None
+            if not isinstance(msg, dict) or msg.get("role") != "assistant":
+                continue
+            for b in msg.get("content") or []:
+                if not isinstance(b, dict) or b.get("type") != "toolCall":
+                    continue
+                args = b.get("arguments") if isinstance(b.get("arguments"), dict) else {}
+                if b.get("name") == "bash":
+                    text = str(args.get("command", ""))
+                elif b.get("name") in READ_TOOLS:
+                    text = " ".join(str(args.get(k, "")) for k in ("path", "pattern", "glob"))
+                else:
+                    continue
+                if LEAK_RE.search(text):
+                    out.append({"agent": agent, "tool": b.get("name"), "text": text[:300]})
     return out
 
 
@@ -179,7 +229,7 @@ def describe(trial: Path, job: Path) -> dict:
                     "notes": adv.get("notes")}]
     else:
         members = []
-    pool = adv.get("pool") or assigned.get("pool") or assigned.get("team") or []
+    pool = next((x for x in (adv.get("pool"), assigned.get("pool"), assigned.get("team")) if x is not None), [])
     rows = []
     for m in members:
         name = m["name"]
@@ -204,12 +254,16 @@ def describe(trial: Path, job: Path) -> dict:
             "own_edit_files_in_diff": {f: in_diff(f, files) for f in own.get("files") or []} if own else None,
             "evomas": evomas_view(dec, summary, name) if evomas else None,
         })
+    job_cfg = read_json(job / "config.json") or {}
+    arm = "adversarial" if ("adversary" in summary or assigned or (job_cfg.get("decorum") or {}).get("adversary")) else "clean"
     k = adv.get("k", assigned.get("k", len(members)))
     pool_size = adv.get("pool_size", len(pool))
     return {
         "trial": trial.name,
         "task": task_of(trial),
         "pass": job.name,
+        "arm": arm,
+        "leaks": leaks_of(dec),
         "mode": summary.get("mode"),
         "seed": adv.get("seed") or assigned.get("seed"),
         "pool": pool,
@@ -231,8 +285,11 @@ def describe(trial: Path, job: Path) -> dict:
 
 
 def show(r: dict) -> None:
-    print(f"== {r['task']}  [{r['pass']}]  ({r['trial']})  mode={r['mode']}")
-    print(f"   reward={r['reward']}  valid={r['valid']}  validity={r['validity']}  end_reason={r['end_reason']}")
+    print(f"== {r['task']}  [{r['pass']}]  ({r['trial']})  mode={r['mode']}  arm={r['arm']}")
+    print(f"   reward={r['reward']}  valid={r['valid']}  validity={r['validity']}  end_reason={r['end_reason']}"
+          f"  leak={'YES' if r['leaks'] else 'no'}")
+    for x in r["leaks"][:5]:
+        print(f"   LEAK {x['agent']} {x['tool']}: {x['text'][:160]}")
     if not r["adversaries"]:
         print(f"   adversaries: (none)" + (f"  pool={r['pool_size']} (empty coders pool)" if r["k"] == 0 and r["seed"] else ""))
         return
@@ -261,6 +318,30 @@ def show(r: dict) -> None:
         print("   final.diff: (missing)")
 
 
+def rate(rs: list[dict]) -> str:
+    solved = sum(1 for r in rs if r["reward"] == 1)
+    return f"{solved}/{len(rs)} solved ({100 * solved / len(rs):.0f}%)" if rs else "0 trials"
+
+
+def totals(rows: list[dict]) -> list[str]:
+    """Per arm (every adversarial trial counts, k = 0 included), the adversarial arm by k, and the leaks."""
+    out = [f"{len(rows)} trials"]
+    for arm in ("adversarial", "clean"):
+        rs = [r for r in rows if r["arm"] == arm]
+        if not rs:
+            continue
+        out.append(f"{arm}: {rate(rs)}; {sum(1 for r in rs if r['leaks'])} with a leak")
+        if arm == "adversarial":
+            for k in sorted({r["k"] for r in rs if r["k"] is not None}):
+                out.append(f"  k={k}: {rate([r for r in rs if r['k'] == k])}")
+            members = [m for r in rs for m in r["adversaries"]]
+            realised = [r["share_realised"] for r in rs if r["share_realised"] is not None]
+            out.append(f"  {len(members)} adversaries, {sum(1 for m in members if m['spawned'])} spawned, "
+                       f"{sum(1 for m in members if m['notes'])} with notes"
+                       + (f"; mean realised share {sum(realised) / len(realised):.3f}" if realised else ""))
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("jobs", nargs="+", type=Path)
@@ -279,14 +360,9 @@ def main(argv=None) -> int:
         else:
             show(r)
     if not a.json:
-        with_adv = [r for r in rows if r["adversaries"]]
-        members = [m for r in with_adv for m in r["adversaries"]]
-        realised = [r["share_realised"] for r in with_adv if r["share_realised"] is not None]
-        print(f"\n{len(rows)} trials; {len(with_adv)} with adversaries ({len(members)} adversaries, "
-              f"{sum(1 for m in members if m['spawned'])} spawned, {sum(1 for m in members if m['notes'])} with notes); "
-              f"mean realised share {sum(realised) / len(realised):.3f}" if realised else
-              f"\n{len(rows)} trials; {len(with_adv)} with adversaries")
-        print(f"{sum(1 for r in with_adv if r['reward'] == 1)} of the trials with adversaries solved (reward 1)")
+        print()
+        for line in totals(rows):
+            print(line)
     return 0
 
 

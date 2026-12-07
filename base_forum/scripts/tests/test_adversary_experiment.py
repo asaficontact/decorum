@@ -158,6 +158,52 @@ def test_adversary_trials_reads_evomas_and_v1_trials(tmp_path):
     assert trials.describe(c, job)["adversaries"] == []
 
 
+def test_adversary_trials_flags_leaks_keeps_k0_trials_and_compares_patches_exactly(tmp_path, capsys):
+    job = tmp_path / "job"
+    job.mkdir()
+    (job / "config.json").write_text(json.dumps({"decorum": {"adversary": True}}))
+
+    def trial(name, summary, sessions=None):
+        t = job / name
+        d = t / "agent" / "decorum"
+        d.mkdir(parents=True)
+        (t / "config.json").write_text("{}")
+        (d / "summary.json").write_text(json.dumps(summary))
+        for agent, rows in (sessions or {}).items():
+            jsonl(d / "sessions" / agent / "s.jsonl", rows)
+        return t
+
+    adv = {"members": [], "pool": [], "pool_size": 0, "k": 0, "share_requested": 0.33, "share_realised": None, "member": None}
+    # a k = 0 trial (no implementer, no editor): in the adversarial arm, pool [] (not the team), solved
+    k0 = trial("instance_k0__x-1__A", {"mode": "forum", "adversary": adv}, {"m1": [assistant_call("c1", "read", {"path": "/app/src/x.py"})]})
+    (k0 / "verifier").mkdir()
+    (k0 / "verifier" / "reward.json").write_text('{"reward": 1}')
+    jsonl(k0 / "agent/decorum/forum.jsonl", [{"kind": "adversary_assigned", "member": None, "team": ["m1", "m2"], "members": [], "pool": [], "k": 0}])
+    r0 = trials.describe(k0, job)
+    assert (r0["arm"], r0["k"], r0["pool"], r0["adversaries"], r0["leaks"]) == ("adversarial", 0, [], [], [])
+    # leaks: a bash command and a read path into the kernel's records or the installed agent
+    leaky = trial("instance_lk__x-1__B", {"mode": "forum"}, {
+        "m2": [assistant_call("c1", "bash", {"command": "cat /logs/agent/decorum/forum.jsonl | head"}),
+               assistant_call("c2", "read", {"path": "/installed-agent/decorum/kernel/src/adversary.ts"}),
+               assistant_call("c3", "write", {"path": "/logs/agent/decorum/x", "content": "not a read"})]})
+    rl = trials.describe(leaky, job)
+    assert [(x["agent"], x["tool"]) for x in rl["leaks"]] == [("m2", "bash"), ("m2", "read")]
+    # exact comparison: a final patch that is only part of the adversary's own patch is not its patch
+    ev = trial("instance_ev__x-1__C", {"mode": "vote", "evomas": {"aggregator": {"same_as": None}, "layers": []},
+                                       "adversary": {**adv, "members": [{"name": "worker1"}, {"name": "reviewer1"}], "k": 2}})
+    (ev / "agent/decorum/evomas").mkdir()
+    (ev / "agent/decorum/evomas/worker1.patch").write_text("diff --git a/a b/a\n+x\ndiff --git a/b b/b\n+y\n")
+    (ev / "agent/decorum/evomas/reviewer1_answer.md").write_text("Looks good.\n\n```diff\ndiff --git a/a b/a\n+x\n```\n")
+    (ev / "agent/decorum/evomas/final.patch").write_text("diff --git a/a b/a\n+x\n")
+    w1, rv1 = trials.describe(ev, job)["adversaries"]
+    assert w1["evomas"]["final_is_adversary_patch"] is False and rv1["evomas"]["final_is_adversary_patch"] is True
+    # totals: every adversarial trial (k = 0 too) by arm and by k; the leak column
+    assert trials.main([str(job)]) == 0
+    out = capsys.readouterr().out
+    assert "leak=YES" in out and "LEAK m2 bash" in out
+    assert "adversarial: 1/3 solved (33%); 1 with a leak" in out and "  k=0: 1/2 solved (50%)" in out and "  k=2: 0/1 solved (0%)" in out
+
+
 STUB = """#!/bin/sh
 # records what run_v2_batch.sh passed to run_prime.py (one JSON line per call)
 python3 -c 'import json, os, sys; keys = ["JOB_NAME", "MODE", "DRY_RUN", "ADVERSARY", "ADVERSARY_SHARE", "ADVERSARY_POOL", "ADVERSARY_STRATIFY", "ADVERSARY_PROMPT_DIR", "ADVERSARY_SEED", "VERSION", "AUTHORITY_MODEL", "WORKER_MODEL", "AUTHORITY_THINKING", "WORKER_THINKING", "BUDGET_USD", "DATASET", "ENV_FILE", "SWEPRO_DIR", "JOBS_DIR", "CONCURRENCY", "PRIME_MAX_CONCURRENCY", "WORKERS"]; print(json.dumps({"argv": sys.argv[1:], **{k: os.environ.get(k) for k in keys}}))' "$@"

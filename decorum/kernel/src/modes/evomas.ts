@@ -429,7 +429,7 @@ export async function layeredTrial(rt: ForumRuntime, baseSha: string): Promise<s
 	const reports: AgentReport[] = [];
 	// EXPERIMENT ONLY (adversary.ts, through the runtime so this mode imports nothing forum-only; K-6): a share of the
 	// layers' agents before the aggregator red-team; a no-op unless --adversary-seed
-	rt.assignLayerAdversary(layers.flatMap((l) => Array.from({ length: l.count }, (_, i) => ({ name: `${l.role}${i + 1}`, role: l.role, kind: l.kind }))));
+	rt.assignLayerAdversary(layers.flatMap((l) => Array.from({ length: l.count }, (_, i) => ({ name: `${l.role}${i + 1}`, role: l.role, kind: l.kind }))), baseSha);
 
 	for (let li = 0; li < layers.length && !rt.stopped; li++) {
 		const layer = layers[li]!;

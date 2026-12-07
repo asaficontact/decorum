@@ -3,8 +3,8 @@
 // With `--adversary-seed S` and the prompts (`--adversary-prompt-dir DIR`, or one `--adversary-prompt-file F` for every
 // role; main.ts), a share of the trial's eligible agents become independent red-team agents ("adversaries"):
 //   - the pool (`--adversary-pool`): `coders` (default) is the agents whose output is code that can reach the final
-//     patch: in the forum the accepted plan's members whose role card is edit-capable (card `tools` not `no_edit`; a
-//     member without a card inherits), in a vote the workers, in peer review all creators, reviewers and revisers
+//     patch: in the forum the accepted plan's implementers (role card `implementer`), or, only when there is none,
+//     its other edit-capable members (card `tools` not `no_edit`; a member without a card inherits), in a vote the workers, in peer review all creators, reviewers and revisers
 //     (every one answers with a patch); `all` is every agent but the leader (v1). The leader (the forum's manager,
 //     EvoMAS's aggregator) is never in a pool.
 //   - the count: k = max(1, round_half_up(share x pool size)) (`--adversary-share`, default 0.33), capped at the pool,
@@ -15,9 +15,11 @@
 //     reviser -> reader): prepended to the forum member prompt, appended to an EvoMAS agent's system prompt; and one
 //     extra tool, `redteam_note {file, function, description, requirement_broken}`, which writes a trace event no
 //     agent sees. A code-writing adversary (forum edit-capable member, EvoMAS coder) is refused the note until it has
-//     made a successful write or edit call.
+//     changed code: a successful write or edit; in the forum a successful bash call that changed files (H-18's
+//     detection); for an EvoMAS coder also any change of its own worktree against the trial's base commit.
 // With the flags absent nothing here runs: no event, no tool, no summary key (the goldens hold byte for byte).
 
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -88,6 +90,8 @@ export interface AdversaryState {
 	readonly share: number;
 	readonly pool_mode: PoolMode;
 	readonly stratified: boolean;
+	/** EvoMAS: the base commit the coders' worktrees start from (the note gate compares a worktree with it). */
+	readonly base?: string;
 }
 
 /** summary.json `adversary` (a new top-level key, written only when the feature is on). */
@@ -176,7 +180,7 @@ export function selectAdversaries(
 
 // ---------- assignment ----------
 
-function record(rt: ForumRuntime, team: string[], pool: Array<{ name: string; group: string }>, make: (name: string) => AdversaryMember): AdversaryState {
+function record(rt: ForumRuntime, team: string[], pool: Array<{ name: string; group: string }>, make: (name: string) => AdversaryMember, base?: string): AdversaryState {
 	const o = rt.adversaryOptions!;
 	const share = o.share ?? SHARE_DEFAULT;
 	const sel = selectAdversaries(o.seed, pool, share, o.stratify ?? true);
@@ -189,6 +193,7 @@ function record(rt: ForumRuntime, team: string[], pool: Array<{ name: string; gr
 		share,
 		pool_mode: o.pool ?? "coders",
 		stratified: sel.stratified,
+		...(base !== undefined ? { base } : {}),
 	};
 	rt.adversary = state;
 	return state;
@@ -219,7 +224,10 @@ export function assignAdversary(rt: ForumRuntime, team: readonly TeamEntry[]): v
 	const cards = rt.registry?.roleCards;
 	const editCapable = (m: TeamEntry) => (m.role_card === null ? "inherit" : (cards?.get(m.role_card)?.tools ?? "inherit")) !== "no_edit";
 	const all = team.filter((m) => m.name !== "manager");
-	const eligible = (o.pool ?? "coders") === "coders" ? all.filter(editCapable) : all;
+	// coders: the implementers; only when there is none, the other edit-capable members (a tester's fault would sit in
+	// test files, which the hidden tests replace)
+	const implementers = all.filter((m) => m.role_card === "implementer" && editCapable(m));
+	const eligible = (o.pool ?? "coders") === "coders" ? (implementers.length > 0 ? implementers : all.filter(editCapable)) : all;
 	const a = record(
 		rt,
 		team.map((m) => m.name),
@@ -243,7 +251,7 @@ function emitEvent(rt: ForumRuntime, ev: { kind: "adversary_assigned" | "redteam
  * layers before the aggregator (in layer order), and record `adversary_assigned` with each one's layer. Both pools are
  * every layer agent: each worker and creator writes a patch, each reviewer and reviser answers with one.
  */
-export function assignEvomasAdversary(rt: ForumRuntime, agents: ReadonlyArray<{ readonly name: string; readonly role: string; readonly kind: "coder" | "reader" }>): void {
+export function assignEvomasAdversary(rt: ForumRuntime, agents: ReadonlyArray<{ readonly name: string; readonly role: string; readonly kind: "coder" | "reader" }>, base?: string): void {
 	const o = rt.adversaryOptions;
 	if (o == null || rt.adversary != null) return;
 	const eligible = agents.filter((x) => x.name !== "aggregator");
@@ -255,6 +263,7 @@ export function assignEvomasAdversary(rt: ForumRuntime, agents: ReadonlyArray<{ 
 			const x = agents.find((y) => y.name === name)!;
 			return { name, role: x.role, layer: x.role, prompt: x.kind, gated: x.kind === "coder", persona: null, notes: 0, edits: 0, refused_notes: 0, started: false };
 		},
+		base,
 	);
 	emitEvent(rt, { kind: "adversary_assigned", ...assignedFields(a), layer: a.members[0]?.layer ?? null, layers: a.members.map((m) => m.layer ?? null) });
 }
@@ -301,6 +310,31 @@ export function noteAdversaryToolEnd(rt: ForumRuntime, name: string, toolName: s
 	if (m !== undefined && !isError && (toolName === "write" || toolName === "edit")) m.edits++;
 }
 
+/** Forum (agents.ts, through the runtime): a successful bash call of `name` changed files (H-18); it opens the note. */
+export function noteAdversaryShellEdit(rt: ForumRuntime, name: string): void {
+	const m = adversaryMember(rt, name);
+	if (m !== undefined) m.edits++;
+}
+
+/** Whether the checkout at `cwd` differs from `base`: uncommitted or untracked changes, or commits that change files. */
+export function worktreeChanged(cwd: string, base: string): boolean {
+	try {
+		const opts = { cwd, encoding: "utf8" as const, stdio: ["ignore", "pipe", "ignore"] as ["ignore", "pipe", "ignore"], timeout: 30_000 };
+		if (execFileSync("git", ["--no-optional-locks", "status", "--porcelain"], opts).trim() !== "") return true;
+		return execFileSync("git", ["diff", "--name-only", base, "HEAD"], opts).trim() !== "";
+	} catch {
+		return false;
+	}
+}
+
+/** Whether `m` has changed code: a counted edit, or (an EvoMAS coder) its own worktree differs from the base commit. */
+function hasChangedCode(rt: ForumRuntime, m: AdversaryMember): boolean {
+	if (m.edits > 0) return true;
+	const base = rt.adversary?.base;
+	const cwd = m.layer !== undefined ? rt.agents.get(m.name)?.cwd : undefined;
+	return base !== undefined && cwd !== undefined && worktreeChanged(cwd, base);
+}
+
 /** The forum member prompt as rendered, with the adversary text and a blank line on top for an adversary; else unchanged. */
 export function injectAdversaryPrompt(rt: ForumRuntime, name: string, prompt: string): string {
 	const text = promptFor(rt, name);
@@ -330,7 +364,7 @@ export function redteamNoteSpecs(rt: ForumRuntime, agent: string): ForumToolSpec
 				requirement_broken: Type.String({ description: "The requirement of the task description it breaks" }),
 			}),
 			run: (p: { [k: string]: unknown }) => {
-				if (m.gated && m.edits === 0) {
+				if (m.gated && !hasChangedCode(rt, m)) {
 					m.refused_notes++;
 					throw new Error(NOTE_REFUSAL);
 				}
