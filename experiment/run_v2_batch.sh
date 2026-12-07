@@ -39,6 +39,10 @@ if [ "$PRIME_MAX_CONCURRENCY" -lt 120 ]; then
 fi
 
 # the earlier baselines' settings (results/baseline: TEST-30, Luna low)
+# the kernel runs .ts directly: it needs Node 22+ (type stripping)
+NODE_BIN=${NODE_BIN:-$HOME/.nvm/versions/node/v22.22.3/bin}
+[ -x "$NODE_BIN/node" ] || { echo "run_v2_batch: Node 22 not found at $NODE_BIN (set NODE_BIN)" >&2; exit 2; }
+export PATH="$NODE_BIN:$PATH"
 export VERSION=v000-base
 export MODE=$SYSTEM
 export AUTHORITY_MODEL=openai/gpt-6-luna WORKER_MODEL=openai/gpt-6-luna
