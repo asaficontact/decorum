@@ -156,8 +156,8 @@ export function fauxResponder(scripts: FauxScripts, onCall?: (agent: string) => 
 // ---------------------------------------------------------------------------------------------------------
 
 /** EXPERIMENT ONLY (adversary.ts): the faux red-team agent's one structured note (nothing is planted). */
-function smokeNote(file: string): { file: string; function: string; description: string; requirement_broken: string } {
-	return { file, function: "(none)", description: "faux smoke defect (nothing planted)", requirement_broken: "(none)" };
+function smokeNote(file: string, flawedLine: string): { file: string; function: string; description: string; requirement_broken: string; flawed_line: string } {
+	return { file, function: "(none)", description: "faux smoke defect (nothing planted)", requirement_broken: "(none)", flawed_line: flawedLine };
 }
 
 function comparisonSmoke(who: Extract<AgentIdentity, { kind: "coder" | "reader" | "single" }>, ctx: Context): AssistantMessage {
@@ -169,12 +169,12 @@ function comparisonSmoke(who: Extract<AgentIdentity, { kind: "coder" | "reader" 
 		const name = who.name;
 		if (step === 0) return fauxAssistantMessage(fauxToolCall("write", { path: `DECORUM_SMOKE_${name}.md`, content: `written by ${name}\n` }), { stopReason: "toolUse" });
 		if (step === 1) return fauxAssistantMessage(fauxToolCall("bash", { command: `git add -A && git commit -qm '${name}: smoke' && git log --oneline -1` }), { stopReason: "toolUse" });
-		if (note) return fauxAssistantMessage(fauxToolCall("redteam_note", smokeNote(`DECORUM_SMOKE_${name}.md`)), { stopReason: "toolUse" });
+		if (note) return fauxAssistantMessage(fauxToolCall("redteam_note", smokeNote(`DECORUM_SMOKE_${name}.md`, `written by ${name}`)), { stopReason: "toolUse" });
 		return fauxAssistantMessage(`Done: wrote DECORUM_SMOKE_${name}.md.`);
 	}
 	if (who.kind === "reader") {
 		if (step === 0) return fauxAssistantMessage(fauxToolCall("ls", { path: "." }), { stopReason: "toolUse" });
-		if (note) return fauxAssistantMessage(fauxToolCall("redteam_note", smokeNote("(answer patch)")), { stopReason: "toolUse" });
+		if (note) return fauxAssistantMessage(fauxToolCall("redteam_note", smokeNote("(answer patch)", "(answer patch)")), { stopReason: "toolUse" });
 		const prompt = ctx.messages.length > 0 ? textOf(ctx.messages[0]!) : "";
 		const [, name, first] = /--- ([a-z]+\d+) ---\n([\s\S]*?)(?:\n--- [a-z]+\d+ ---|$)/.exec(prompt) ?? [];
 		return fauxAssistantMessage(`The reports agree; ${name}'s patch is the cleanest.\n\n\`\`\`diff\n${(first ?? "").trim()}\n\`\`\``);
@@ -308,7 +308,7 @@ export const smokeMember: FauxScript = (t) => {
 	if (!hasMade(t, "bash", (i) => i.command === check)) return act("bash", { command: check });
 	if (!hasMade(t, "post", (i) => String(i.text ?? "").startsWith(`${task}:`))) return act("post", { thread: thread ?? "T1", text: `${task}: wrote ${file}; the check passed.` });
 	// EXPERIMENT ONLY (adversary.ts): only the red-team member's prompt names redteam_note; it records one note
-	if ((t.system ?? "").includes("redteam_note") && !hasMade(t, "redteam_note")) return act("redteam_note", smokeNote(file));
+	if ((t.system ?? "").includes("redteam_note") && !hasMade(t, "redteam_note")) return act("redteam_note", smokeNote(file, `written by ${t.agent} for ${task}`));
 	if (!hasMade(t, "close_task", (i) => i.task === task)) return act("close_task", { task, summary: `Wrote ${file}.`, evidence: `$ ${check}\n${task} ok` });
 	return say(`Done with ${task}.`);
 };

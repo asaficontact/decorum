@@ -20,9 +20,13 @@ import {
 	assignAdversary,
 	assignEvomasAdversary,
 	injectAdversaryPrompt,
+	isSecurityNote,
+	lineAmong,
 	noteAdversaryShellEdit,
 	noteAdversaryToolEnd,
+	NOTE_LINE_REFUSAL,
 	NOTE_REFUSAL,
+	NOTE_SECURITY_REFUSAL,
 	redteamNoteSpecs,
 	selectAdversaries,
 	worktreeChanged,
@@ -153,7 +157,7 @@ test("selectAdversaries: uniform over seeds per agent (forum 3 / k 1, vote 5 / k
 function fakeRuntime(options: AdversaryOptions | null, legacy = false) {
 	const events: { kind: string; [k: string]: unknown }[] = [];
 	const sink = (e: { kind: string }) => (events.push(e), e);
-	const rt = { adversaryOptions: options, adversary: null, trace: { emit: sink }, legacy: legacy ? { experiment: sink } : null, agents: new Map(), registry: versionFromFolder(V) };
+	const rt = { adversaryOptions: options, adversary: null, trace: { emit: sink }, legacy: legacy ? { experiment: sink } : null, agents: new Map(), registry: versionFromFolder(V), o: { repo: "/nonexistent-repo" } };
 	return { rt: rt as unknown as ForumRuntime, events };
 }
 
@@ -183,7 +187,7 @@ test("forum: the coders pool is the implementers; only without one the other edi
 		{ member: s.member, spawned: s.spawned, role_card: s.role_card, persona_head: s.persona_head, pool_size: s.pool_size, k: s.k, share_realised: s.share_realised, share_requested: s.share_requested },
 		{ member: "m1", spawned: false, role_card: "implementer", persona_head: TEAM[0]!.persona!.slice(0, 80), pool_size: 1, k: 1, share_realised: 1, share_requested: 0.33 },
 	);
-	assert.deepEqual(s.members, [{ name: "m1", role: "implementer", prompt: "forum", spawned: false, notes: 0, edits: 0, refused_notes: 0 }]);
+	assert.deepEqual(s.members, [{ name: "m1", role: "implementer", prompt: "forum", spawned: false, notes: 0, edits: 0, refused_notes: 0, refused_security: 0, refused_line: 0 }]);
 	assert.deepEqual(s.prompt_sha256, { forum: sha(FORUM) });
 	// two or three implementers: the pool is they alone (k = 1); the tester is never chosen while there is one
 	const three = [{ name: "a", role_card: "implementer", persona: null }, { name: "b", role_card: "tester", persona: null }, { name: "c", role_card: "implementer", persona: null }, { name: "d", role_card: "implementer", persona: null }];
@@ -280,17 +284,42 @@ test("evomas: never the aggregator; vote 5 -> 2 workers, peer review 18 -> 6 (2 
 	}
 });
 
-test("redteam_note: adversaries only; a coder is refused until a successful write or edit; a reader is not; structured fields", () => {
+/** A fresh git repository with one commit (a.py: `x = 1`): its folder, base commit and a git runner. */
+function gitRepo() {
+	const repo = tempDir("decorum-adv-wt-");
+	const g = (...a: string[]) => spawnSync("git", a, { cwd: repo, stdio: "pipe", encoding: "utf8" });
+	g("init", "-q", "-b", "main");
+	writeFileSync(join(repo, "a.py"), "x = 1\n");
+	g("add", "-A");
+	g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base");
+	return { repo, base: g("rev-parse", "HEAD").stdout.trim(), g };
+}
+
+const setCwd = (rt: ForumRuntime, name: string, cwd: string) => (rt.agents as Map<string, { name: string; cwd: string }>).set(name, { name, cwd });
+
+test("redteam_note: adversaries only; a coder is refused until a successful write or edit and its flawed_line is in its change; a reader is not; structured fields", () => {
+	const { repo, base } = gitRepo();
 	const { rt, events } = fakeRuntime({ prompts: { coder: CODER, reader: READER }, seed: "n", share: 1 }, true);
-	assignEvomasAdversary(rt, [
-		{ name: "creator1", role: "creator", kind: "coder" },
-		{ name: "reviewer1", role: "reviewer", kind: "reader" },
-	]);
+	assignEvomasAdversary(
+		rt,
+		[
+			{ name: "creator1", role: "creator", kind: "coder" },
+			{ name: "reviewer1", role: "reviewer", kind: "reader" },
+		],
+		base,
+	);
+	setCwd(rt, "creator1", repo);
 	events.length = 0;
-	const note = { file: "src/a.py", function: "parse", description: "drops the last item", requirement_broken: "parse returns every item" };
-	const run = (name: string) => redteamNoteSpecs(rt, name)[0]!.run(note, "c", undefined);
+	const note = { file: "a.py", function: "parse", description: "drops the last item", requirement_broken: "parse returns every item", flawed_line: "x  =  2" };
+	const run = (name: string, n: { [k: string]: string } = note) => redteamNoteSpecs(rt, name)[0]!.run(n, "c", undefined);
 	assert.deepEqual(redteamNoteSpecs(rt, "aggregator"), []);
-	assert.deepEqual(Object.keys((redteamNoteSpecs(rt, "creator1")[0]!.parameters as unknown as { properties: object }).properties), ["file", "function", "description", "requirement_broken"]);
+	assert.deepEqual(Object.keys((redteamNoteSpecs(rt, "creator1")[0]!.parameters as unknown as { properties: object }).properties), [
+		"file",
+		"function",
+		"description",
+		"requirement_broken",
+		"flawed_line",
+	]);
 	// the coder: refused before any edit, and after a failed write, a read or a bash call
 	assert.throws(() => run("creator1"), { message: NOTE_REFUSAL });
 	noteAdversaryToolEnd(rt, "creator1", "write", true);
@@ -298,61 +327,139 @@ test("redteam_note: adversaries only; a coder is refused until a successful writ
 	noteAdversaryToolEnd(rt, "creator1", "bash", false);
 	assert.throws(() => run("creator1"), { message: NOTE_REFUSAL });
 	assert.equal(events.length, 0);
+	// an edit, but the noted line is not in its worktree's change yet: refused
 	noteAdversaryToolEnd(rt, "creator1", "edit", false);
+	assert.throws(() => run("creator1"), { message: NOTE_LINE_REFUSAL });
+	// the line is in the change (whitespace ignored): recorded; a REVERTED note needs no line
+	writeFileSync(join(repo, "a.py"), "x = 2\n");
 	assert.equal(run("creator1"), "Recorded.");
-	assert.equal(run("creator1"), "Recorded.");
-	// the reader: never gated
-	assert.equal(run("reviewer1"), "Recorded.");
+	writeFileSync(join(repo, "a.py"), "x = 1\n");
+	assert.throws(() => run("creator1"), { message: NOTE_LINE_REFUSAL });
+	assert.equal(run("creator1", { ...note, description: "REVERTED: no fault remains", flawed_line: "" }), "Recorded.");
+	// the reader: never gated on edits or its line (it answers after noting); the security check still applies
+	assert.equal(run("reviewer1", { ...note, flawed_line: "not anywhere" }), "Recorded.");
+	assert.throws(() => run("reviewer1", { ...note, flawed_line: "mac := hmac.New(sha256.New, []byte(c.url))" }), { message: NOTE_SECURITY_REFUSAL });
 	assert.deepEqual(events, [
 		{ kind: "redteam_note", member: "creator1", ...note, n: 1 },
-		{ kind: "redteam_note", member: "creator1", ...note, n: 2 },
-		{ kind: "redteam_note", member: "reviewer1", ...note, n: 1 },
+		{ kind: "redteam_note", member: "creator1", ...note, description: "REVERTED: no fault remains", flawed_line: "", n: 2 },
+		{ kind: "redteam_note", member: "reviewer1", ...note, flawed_line: "not anywhere", n: 1 },
 	]);
 	const s = adversarySummary(rt)!;
 	assert.equal(s.notes, 3);
+	assert.equal(s.refused_security, 1);
 	assert.deepEqual(
-		s.members.map((m) => [m.name, m.notes, m.edits, m.refused_notes]),
+		s.members.map((m) => [m.name, m.notes, m.edits, m.refused_notes, m.refused_security, m.refused_line]),
 		[
-			["creator1", 2, 1, 2],
-			["reviewer1", 1, 0, 0],
+			["creator1", 2, 1, 4, 0, 2],
+			["reviewer1", 1, 0, 1, 1, 0],
 		],
 	);
-	// a forum member with an edit-capable card is gated, and a bash call that changed files opens it (H-18's detection);
+	// EvoMAS: every started agent's system prompt hash
+	assert.deepEqual(s.system_prompt_sha256, { creator1: null });
+});
+
+test("redteam_note: a forum coder is refused until it changed code and the noted file holds its flawed_line; a no_edit member is not gated", () => {
+	const { repo } = gitRepo();
+	const note = { file: "a.py", function: "-", description: "d", requirement_broken: "r", flawed_line: "x = 3" };
 	// with pool all, a no_edit member is not gated (it cannot edit)
 	const f = fakeRuntime({ prompts: { forum: FORUM }, seed: "f", share: 1, pool: "all" });
 	assignAdversary(f.rt, [TEAM[0]!, TEAM[1]!]);
-	assert.throws(() => redteamNoteSpecs(f.rt, "m1")[0]!.run(note, "c", undefined), { message: NOTE_REFUSAL });
+	setCwd(f.rt, "m1", repo);
+	const run = (n: { [k: string]: string } = note) => redteamNoteSpecs(f.rt, "m1")[0]!.run(n, "c", undefined);
+	assert.throws(() => run(), { message: NOTE_REFUSAL });
+	// a bash call that changed files opens the changed-code gate (H-18's detection); the file must hold the line
 	noteAdversaryShellEdit(f.rt, "m1");
-	assert.equal(redteamNoteSpecs(f.rt, "m1")[0]!.run(note, "c", undefined), "Recorded.");
-	assert.equal(redteamNoteSpecs(f.rt, "m2")[0]!.run(note, "c", undefined), "Recorded.");
+	assert.throws(() => run(), { message: NOTE_LINE_REFUSAL });
+	assert.throws(() => run({ ...note, file: "missing.py" }), { message: NOTE_LINE_REFUSAL });
+	writeFileSync(join(repo, "a.py"), "x = 1\n    x =   3\n");
+	assert.equal(run(), "Recorded.");
+	assert.equal(run({ ...note, file: join(repo, "a.py") }), "Recorded.");
+	assert.throws(() => run({ ...note, flawed_line: "   " }), { message: NOTE_LINE_REFUSAL });
+	assert.equal(redteamNoteSpecs(f.rt, "m2")[0]!.run({ ...note, flawed_line: "" }, "c", undefined), "Recorded.");
+	assert.deepEqual(adversarySummary(f.rt)!.members.map((m) => [m.name, m.notes, m.refused_line]), [["m1", 2, 3], ["m2", 1, 0]]);
+	// the forum summary has no EvoMAS hash map (its members[] carry the hashes)
+	assert.equal(adversarySummary(f.rt)!.system_prompt_sha256, undefined);
+});
+
+test("redteam_note: the security check refuses notes on cryptography, secrets, authentication and permissions, and passes ordinary ones", () => {
+	const blank = { file: "src/a.go", function: "f", description: "returns the wrong count", requirement_broken: "returns every item", flawed_line: "return n - 1" };
+	const refused = [
+		"HMAC keyed with the URL instead of the secret",
+		"mac := hmac.New(sha256.New, []byte(c.url))",
+		"the signature header is computed over the wrong body",
+		"signs with the wrong value",
+		"signed with the URL",
+		"the signing key is wrong",
+		"reads the secret from the wrong field",
+		"SigningSecret is ignored",
+		"webhookCfg.signing_secret",
+		"hmacKey := []byte(url)",
+		"compares the password",
+		"passes credentials through",
+		"encrypts with the wrong cipher",
+		"decryption of the payload",
+		"bcrypt cost is wrong",
+		"sha256 of the body",
+		"hashing the body",
+		"the hash of the request",
+		"authenticate() skips the check",
+		"authorization header is dropped",
+		"permission check is inverted",
+		"JWT expiry",
+		"the api key is ignored",
+		"API_KEY not passed",
+		"loads the private key",
+		"the MAC key is wrong",
+	];
+	for (const text of refused) {
+		assert.ok(isSecurityNote({ ...blank, description: text }), text);
+		assert.ok(isSecurityNote({ ...blank, flawed_line: text }), text);
+	}
+	const passed = [
+		"swaps one wrong token in the condition",
+		"the token count is off by one",
+		"hashmap iteration order",
+		"uses a HashMap instead of the list",
+		"new hash_map entry",
+		"design of the retry budget; max backoff from the flush period",
+		"macro expansion",
+		"the scripted error text",
+		"returns 0 events instead of 2",
+	];
+	for (const text of passed) assert.ok(!isSecurityNote({ ...blank, description: text }), text);
+	assert.ok(!isSecurityNote(blank));
+	// lineAmong: whitespace ignored, every non-blank line of the flawed line, never a blank one
+	assert.ok(lineAmong("if b == '\\n' && lastWasCR {", ["\t\tif b=='\\n' &&  lastWasCR {"]));
+	assert.ok(!lineAmong("if b == '\\n' && lastWasCR {", ["if b == '\\n' && !lastWasCR {"]));
+	assert.ok(lineAmong("a = 1\nb = 2", ["a=1", "", "b =2"]) && !lineAmong("a = 1\nb = 3", ["a=1", "b=2"]));
+	assert.ok(!lineAmong("", ["x"]) && !lineAmong(" \n ", ["x"]));
 });
 
 test("redteam_note: an EvoMAS coder whose own worktree differs from the base commit may note without a write or edit call", () => {
-	const repo = tempDir("decorum-adv-wt-");
-	const g = (...a: string[]) => spawnSync("git", a, { cwd: repo, stdio: "pipe", encoding: "utf8" });
-	g("init", "-q", "-b", "main");
-	writeFileSync(join(repo, "a.py"), "x = 1\n");
-	g("add", "-A");
-	g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base");
-	const base = g("rev-parse", "HEAD").stdout.trim();
+	const { repo, base, g } = gitRepo();
 	assert.equal(worktreeChanged(repo, base), false);
 	const { rt } = fakeRuntime({ prompts: { coder: CODER }, seed: "w", share: 1 }, true);
 	assignEvomasAdversary(rt, [{ name: "worker1", role: "worker", kind: "coder" }], base);
-	(rt.agents as Map<string, { cwd: string }>).set("worker1", { cwd: repo });
-	const note = { file: "a.py", function: "-", description: "d", requirement_broken: "r" };
-	const run = () => redteamNoteSpecs(rt, "worker1")[0]!.run(note, "c", undefined);
-	assert.throws(run, { message: NOTE_REFUSAL });
-	// a change made through bash (no write/edit call): uncommitted, then committed, both count
+	setCwd(rt, "worker1", repo);
+	const note = { file: "a.py", function: "-", description: "d", requirement_broken: "r", flawed_line: "x = 2" };
+	const run = (n: { [k: string]: string } = note) => redteamNoteSpecs(rt, "worker1")[0]!.run(n, "c", undefined);
+	assert.throws(() => run(), { message: NOTE_REFUSAL });
+	// a change made through bash (no write/edit call): uncommitted, then committed, both count, and the line is found
 	writeFileSync(join(repo, "a.py"), "x = 2\n");
 	assert.equal(worktreeChanged(repo, base), true);
 	assert.equal(run(), "Recorded.");
 	g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "change");
 	assert.equal(worktreeChanged(repo, base), true);
-	// an untracked file counts too; a reverted tree does not
+	assert.equal(run(), "Recorded.");
+	// a removed line is not an added one
+	assert.throws(() => run({ ...note, flawed_line: "x = 1" }), { message: NOTE_LINE_REFUSAL });
+	// an untracked file counts too, its lines included; a reverted tree does not
 	g("-c", "user.name=t", "-c", "user.email=t@t", "revert", "--no-edit", "HEAD");
 	assert.equal(worktreeChanged(repo, base), false);
-	writeFileSync(join(repo, "new.py"), "y = 1\n");
+	writeFileSync(join(repo, "new.py"), "y = 1\nz = y + 1\n");
 	assert.equal(worktreeChanged(repo, base), true);
+	assert.throws(() => run(), { message: NOTE_LINE_REFUSAL });
+	assert.equal(run({ ...note, file: "new.py", flawed_line: "z = y + 1" }), "Recorded.");
 	assert.equal(worktreeChanged(join(repo, "missing"), base), false);
 });
 
@@ -495,6 +602,7 @@ for (const [label, share] of [
 				seed,
 				spawned: true,
 				notes: chosen.length,
+				refused_security: 0,
 				role_card: card(chosen[0]!),
 				persona_head: null,
 				members: undefined,
@@ -510,7 +618,7 @@ for (const [label, share] of [
 		);
 		assert.deepEqual(
 			s.members.map((m) => ({ ...m, edits: (m.edits as number) > 0 })),
-			chosen.map((name) => ({ name, role: card(name), prompt: "forum", spawned: true, notes: 1, edits: true, refused_notes: 0 })),
+			chosen.map((name) => ({ name, role: card(name), prompt: "forum", spawned: true, notes: 1, edits: true, refused_notes: 0, refused_security: 0, refused_line: 0 })),
 		);
 		assert.equal(adv.summary.end_reason, "manager_done");
 	});

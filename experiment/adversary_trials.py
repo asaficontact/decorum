@@ -111,7 +111,7 @@ def read_text(path: Path) -> str | None:
         return None
 
 
-NOTE_FIELDS = ("file", "function", "description", "requirement_broken")
+NOTE_FIELDS = ("file", "function", "description", "requirement_broken", "flawed_line")
 
 
 def evomas_view(dec: Path, summary: dict, member: str) -> dict | None:
@@ -304,6 +304,8 @@ def show(r: dict) -> None:
                 print(f"       [{n.get('n')}] {n.get('file')} :: {n.get('function')}")
                 print(f"           what: {str(n.get('description', '')).replace(chr(10), ' ')}")
                 print(f"           breaks: {str(n.get('requirement_broken', '')).replace(chr(10), ' ')}")
+                if n.get("flawed_line"):
+                    print(f"           line: {str(n['flawed_line']).strip()}")
             else:
                 print(f"       [{n.get('n')}] " + str(n.get("note", "")).replace("\n", "\n           "))
         for f, hit in a["note_files_in_diff"].items():

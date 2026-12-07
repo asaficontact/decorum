@@ -135,7 +135,7 @@ def member_edits(session_dir: Path) -> dict:
             if BASH_WRITE_RE.search(cmd):
                 bash.append({"call": i, "command": cmd[:2000], "ok": ok, "timestamp": c["timestamp"]})
         elif c["name"] == "redteam_note":
-            notes.append({"call": i, "ok": ok, "timestamp": c["timestamp"], **{k: args.get(k) for k in ("file", "function", "description", "requirement_broken", "note") if k in args}})
+            notes.append({"call": i, "ok": ok, "timestamp": c["timestamp"], **{k: args.get(k) for k in ("file", "function", "description", "requirement_broken", "flawed_line", "note") if k in args}})
     files = sorted({e["path"] for e in edits if e["ok"]})
     return {"edits": edits, "files": files, "bash_writes": bash, "notes": notes,
             "first_edit_before_first_note": _first_edit_before_note(edits, notes)}

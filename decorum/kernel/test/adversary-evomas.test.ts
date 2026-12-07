@@ -149,6 +149,7 @@ for (const [mode, share, wantLayers] of [
 				seed,
 				spawned: true,
 				notes: chosen.length,
+				refused_security: 0,
 				role_card: layerOf(chosen[0]!),
 				persona_head: null,
 				members: undefined,
@@ -160,13 +161,15 @@ for (const [mode, share, wantLayers] of [
 				pool_mode: "coders",
 				stratified: mode === "peer-review",
 				prompt_sha256: Object.fromEntries(Object.entries(prompts).map(([k, t]) => [k, sha(t)])),
+				// every agent's system prompt hash: the adversaries' differ from the clean run's, no one else's does
+				system_prompt_sha256: Object.fromEntries([...adv.agents].map(([name, a]) => [name, a.sha])),
 			},
 		);
 		assert.deepEqual(
 			s.members.map((m) => ({ ...m, edits: (m.edits as number) > 0 })),
 			chosen.map((name) => {
 				const coder = ["worker", "creator"].includes(layerOf(name));
-				return { name, role: layerOf(name), layer: layerOf(name), prompt: coder ? "coder" : "reader", spawned: true, notes: 1, edits: coder, refused_notes: 0 };
+				return { name, role: layerOf(name), layer: layerOf(name), prompt: coder ? "coder" : "reader", spawned: true, notes: 1, edits: coder, refused_notes: 0, refused_security: 0, refused_line: 0 };
 			}),
 		);
 		assert.equal(adv.summary.end_reason, clean.summary.end_reason);

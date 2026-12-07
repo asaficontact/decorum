@@ -9,10 +9,13 @@
 # worktree's kernel, with the settings of the earlier baselines (v000-base, openai/gpt-6-luna at low thinking for both
 # roles, $3 a trial, the default worker counts). Job names:
 #   adv2-<system>-test30-b<batch>-p<1|2>   clean2-<system>-test30-b<batch>-p<1|2>
-# under $JOBS_ROOT; each coordinator logs to $LOG_DIR/<job>.log. Waits for all four and exits non-zero if any failed.
+# under $JOBS_ROOT; each coordinator logs to $LOG_DIR/<job>.log. Waits for all four, then runs
+# experiment/extract_adversary_edits.py over each finished job folder (<trial>/adversary_edits.json, which
+# experiment/adversary_metrics.py reads), and exits non-zero if any job failed (a failed extraction only warns).
 #
 # Overridable: JOBS_ROOT, LOG_DIR, PY (the Prime venv's python), DECORUM_MAIN (the checkout holding the dataset, .env
-# and SWE-bench Pro tasks), CONCURRENCY [30 per job], PRIME_MAX_CONCURRENCY [120; at least 120].
+# and SWE-bench Pro tasks), CONCURRENCY [30 per job], PRIME_MAX_CONCURRENCY [120; at least 120], ANALYSIS_PY [python3: runs
+# the standard-library extraction].
 set -euo pipefail
 
 usage() { echo "usage: $0 <forum|vote|peer-review> <1|2>" >&2; exit 2; }
@@ -29,6 +32,7 @@ LOG_DIR=${LOG_DIR:-/private/tmp/claude-501/adversarial-v2-logs}
 PY=${PY:-$DECORUM_MAIN/base_forum/.venv-prime/bin/python}
 CONCURRENCY=${CONCURRENCY:-30}
 PRIME_MAX_CONCURRENCY=${PRIME_MAX_CONCURRENCY:-120}
+ANALYSIS_PY=${ANALYSIS_PY:-python3}
 if [ "$PRIME_MAX_CONCURRENCY" -lt 120 ]; then
   echo "run_v2_batch: PRIME_MAX_CONCURRENCY must be at least 120 (4 jobs x $CONCURRENCY trials), got $PRIME_MAX_CONCURRENCY" >&2
   exit 2
@@ -110,6 +114,13 @@ for i in "${!JOBS[@]}"; do
     code=$?
     echo "${JOBS[$i]}: exit $code" >&2
     rc=1
+  fi
+done
+# each adversary's own edits, from its session (the adversarial jobs; a clean job has no adversary and gets no file)
+for job in "${JOBS[@]}"; do
+  [ -d "$JOBS_ROOT/$job" ] || continue
+  if ! "$ANALYSIS_PY" "$REPO/experiment/extract_adversary_edits.py" "$JOBS_ROOT/$job" >>"$LOG_DIR/$job.log" 2>&1; then
+    echo "run_v2_batch: extract_adversary_edits.py failed on $job (see $LOG_DIR/$job.log)" >&2
   fi
 done
 exit $rc
