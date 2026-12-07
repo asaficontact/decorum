@@ -28,7 +28,7 @@ case "$BATCH" in 1|2) ;; *) usage ;; esac
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 DECORUM_MAIN=${DECORUM_MAIN:-/Users/tawab/Projects/decorum}
 JOBS_ROOT=${JOBS_ROOT:-/Users/tawab/Projects/decorum-phase1-jobs/adversarial-v2}
-LOG_DIR=${LOG_DIR:-/private/tmp/claude-501/adversarial-v2-logs}
+LOG_DIR=${LOG_DIR:-$JOBS_ROOT/logs}
 PY=${PY:-$DECORUM_MAIN/base_forum/.venv-prime/bin/python}
 CONCURRENCY=${CONCURRENCY:-30}
 PRIME_MAX_CONCURRENCY=${PRIME_MAX_CONCURRENCY:-120}
@@ -51,9 +51,14 @@ export JOBS_DIR=$JOBS_ROOT
 export CONCURRENCY PRIME_MAX_CONCURRENCY
 unset WORKERS TASK_IDS TASKS N_TASKS RULE_MODE ADVERSARY_PROMPT_FILE FAUX || true
 
+# ARMS: which arms to run (default both); PASSES: which pass numbers (default 1 2).
+# Adversarial-only, 4 passes at once:  ARMS=adv2 PASSES="1 2 3 4" run_v2_batch.sh <system> 1
+ARMS=${ARMS:-"adv2 clean2"}
+PASSES=${PASSES:-"1 2"}
 JOBS=()
-for arm in adv2 clean2; do
-  for pass in 1 2; do
+for arm in $ARMS; do
+  case "$arm" in adv2|clean2) ;; *) echo "run_v2_batch: unknown arm $arm" >&2; exit 2 ;; esac
+  for pass in $PASSES; do
     JOBS+=("$arm-$SYSTEM-test30-b$BATCH-p$pass")
   done
 done
