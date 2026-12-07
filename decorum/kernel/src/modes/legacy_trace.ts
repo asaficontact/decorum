@@ -73,9 +73,24 @@ export type LegacyEvent =
 	| { seq: number; at: string; kind: "thread_closed"; thread: Thread }
 	| { seq: number; at: string; kind: "refusal"; agent: string; tool: string; rule: string; reason: string; also_refused?: string[] }
 	| { seq: number; at: string; kind: "note"; agent: string; text: string }
-	// EXPERIMENT ONLY (adversary.ts; vote and peer review run with --adversary-prompt-file): never written otherwise
-	| { seq: number; at: string; kind: "adversary_assigned"; member: string | null; seed: string; team: string[]; layer: string | null }
-	| { seq: number; at: string; kind: "redteam_note"; member: string; note: string; n: number };
+	// EXPERIMENT ONLY (adversary.ts; vote and peer review run with --adversary-seed): never written otherwise
+	| {
+			seq: number;
+			at: string;
+			kind: "adversary_assigned";
+			member: string | null;
+			seed: string;
+			team: string[];
+			members: string[];
+			pool: string[];
+			k: number;
+			share: number;
+			pool_mode: "coders" | "all";
+			stratified: boolean;
+			layer: string | null;
+			layers: Array<string | null>;
+	  }
+	| { seq: number; at: string; kind: "redteam_note"; member: string; file: string; function: string; description: string; requirement_broken: string; n: number };
 
 type Without<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never;
 export type NewLegacyEvent = Without<LegacyEvent, "seq" | "at">;
@@ -301,8 +316,8 @@ export interface LegacySummary {
 	/** Vote and peer review: what each agent handed on, layer by layer, and what became of the aggregator's answer. */
 	evomas: EvomasSummary | null;
 	errors: string[];
-	/** EXPERIMENT ONLY (adversary.ts): written, last, only when the trial ran with --adversary-prompt-file. */
-	adversary?: { member: string; seed: string; spawned: boolean; notes: number; role_card: string | null; persona_head: string | null } | null;
+	/** EXPERIMENT ONLY (adversary.ts AdversarySummary): written, last, only when the trial ran with --adversary-seed. */
+	adversary?: { readonly member: string | null; readonly seed: string; readonly members: readonly unknown[] } | null;
 }
 
 export function buildLegacySummary(rt: ForumRuntime, x: LegacySummaryInputs): LegacySummary {

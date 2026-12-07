@@ -427,9 +427,9 @@ export async function layeredTrial(rt: ForumRuntime, baseSha: string): Promise<s
 	rt.evomas = e;
 	const ends = layerEnds(layers, rt.o.aggregatorReserve, rt.rulebook.budget.wall_clock_sec);
 	const reports: AgentReport[] = [];
-	// EXPERIMENT ONLY (adversary.ts, through the runtime so this mode imports nothing forum-only; K-6): one agent of
-	// the layers before the aggregator red-teams; a no-op unless --adversary-prompt-file
-	rt.assignLayerAdversary(layers.flatMap((l) => Array.from({ length: l.count }, (_, i) => ({ name: `${l.role}${i + 1}`, role: l.role }))));
+	// EXPERIMENT ONLY (adversary.ts, through the runtime so this mode imports nothing forum-only; K-6): a share of the
+	// layers' agents before the aggregator red-team; a no-op unless --adversary-seed
+	rt.assignLayerAdversary(layers.flatMap((l) => Array.from({ length: l.count }, (_, i) => ({ name: `${l.role}${i + 1}`, role: l.role, kind: l.kind }))));
 
 	for (let li = 0; li < layers.length && !rt.stopped; li++) {
 		const layer = layers[li]!;

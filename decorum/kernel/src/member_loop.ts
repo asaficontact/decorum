@@ -368,7 +368,7 @@ async function createMemberSession(rt: ForumRuntime, rec: MemberRecord, task: Ta
 		cwd = ws.dir;
 		branch = ws.branch;
 	}
-	// EXPERIMENT ONLY: the adversary's prompt has the red-team text on top (adversary.ts); every other prompt is unchanged
+	// EXPERIMENT ONLY: an adversary's prompt has its role's red-team text on top (adversary.ts); every other prompt is unchanged
 	const prompt = injectAdversaryPrompt(
 		rt,
 		rec.name,

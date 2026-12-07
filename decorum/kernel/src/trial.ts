@@ -19,7 +19,7 @@ import type { AgentHandle, Usage } from "./agents.ts";
 import { createAgent, modelId } from "./agents.ts";
 import { singleTrial } from "./modes/single.ts";
 import type { AdversaryOptions, AdversaryState } from "./adversary.ts";
-import { ADVERSARY_MODES, adversaryAppendPrompt, adversarySummary, adversaryTools, assignEvomasAdversary, markAdversaryStarted } from "./adversary.ts";
+import { ADVERSARY_MODES, adversaryAppendPrompt, adversarySummary, adversaryTools, assignEvomasAdversary, markAdversaryStarted, noteAdversaryToolEnd } from "./adversary.ts";
 import type { Approval, HookName, RoleCardTools, RuleValue, RulebookView, ToolCallRecord } from "./api.ts";
 import { HOOKS } from "./api.ts";
 import { FORUM_LOG_FILE, MANAGER, MANAGER_WAKES_MAX, SUMMARY_FILE, TICK_SEC, VERSION, WORK_DIR_DEFAULT, WORKER_NUDGES_MAX } from "./constants.ts";
@@ -129,7 +129,7 @@ export interface RuntimeOptions {
 	ruleModes?: readonly string[];
 	/** Tests only: replace parts of the kernel the forum path calls (other streams' modules, the pi session factory). */
 	ports?: Partial<ForumPorts>;
-	/** EXPERIMENT ONLY (adversary.ts): forum mode's red-team member; absent, the trial is unchanged. */
+	/** EXPERIMENT ONLY (adversary.ts): the red-team agents (forum, vote, peer review); absent, the trial is unchanged. */
 	adversary?: AdversaryOptions;
 }
 
@@ -438,11 +438,11 @@ export class ForumRuntime {
 		}
 	}
 
-	// ---------- EXPERIMENT ONLY: the red-team agent of vote and peer review (adversary.ts) ----------
+	// ---------- EXPERIMENT ONLY: the red-team agents (adversary.ts) ----------
 	// modes/evomas.ts calls these rather than adversary.ts, which builds forum tools (K-6). Off, they do nothing.
 
 	/** Choose the adversary among the layers' agents (the aggregator is never one) and record adversary_assigned. */
-	assignLayerAdversary(agents: ReadonlyArray<{ readonly name: string; readonly role: string }>): void {
+	assignLayerAdversary(agents: ReadonlyArray<{ readonly name: string; readonly role: string; readonly kind: "coder" | "reader" }>): void {
 		assignEvomasAdversary(this, agents);
 	}
 	/** The text appended to `name`'s system prompt: the adversary's prompt, else "". */
@@ -456,6 +456,10 @@ export class ForumRuntime {
 	/** `name`'s turn starts (summary.adversary.spawned). */
 	adversaryStarted(name: string): void {
 		markAdversaryStarted(this, name);
+	}
+	/** Every mode (agents.ts): `name`'s tool call finished; an adversary's successful write or edit opens redteam_note. */
+	adversaryToolEnd(name: string, toolName: string, isError: boolean): void {
+		if (this.adversaryOptions !== null) noteAdversaryToolEnd(this, name, toolName, isError);
 	}
 
 	// ---------- the trial ----------

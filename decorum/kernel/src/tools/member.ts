@@ -56,6 +56,6 @@ export function memberToolSpecs(rt: ForumRuntime, agent: string): ForumToolSpec[
 }
 
 export function memberTools(rt: ForumRuntime, agent: string): ToolDefinition[] {
-	// EXPERIMENT ONLY: redteam_note for the adversary alone (adversary.ts); an empty list for everyone else
+	// EXPERIMENT ONLY: redteam_note for an adversary alone (adversary.ts); an empty list for everyone else
 	return [...memberToolSpecs(rt, agent), ...redteamNoteSpecs(rt, agent)].map((s) => forumTool(rt, agent, s));
 }

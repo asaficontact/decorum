@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""EXPERIMENT ONLY (branch experiment/adversarial; never merged): what the red-team member did in each trial.
+"""EXPERIMENT ONLY (branch experiment/adversarial-v2; never merged): what the red-team agents did in each trial.
 
     python3 experiment/adversary_trials.py <job folder>... [--json]
 
 For every trial folder of each job (a folder holding config.json and agent/decorum/), prints:
-  task, pass (the job), the adversary member, its role card and persona head, whether it spawned;
-  its redteam_note count and texts (forum.jsonl `redteam_note` events);
-  the reward (verifier/reward.json, else result.json) and the trial's validity (summary.json);
-  for each file the notes name, whether it appears in the final agent/final.diff.
-EvoMAS trials (vote, peer-review) also show the adversary's layer and its own work (agent/decorum/evomas/<name>.patch
-for a worker or creator, <name>_answer.md for a reviewer or reviser): its files, whether its report was passed on, and
-whether the final patch (the aggregator's; summary.json evomas.aggregator) is the adversary's own and which of its
-files it touches.
+  task, pass (the job), mode, the pool (size, mode), k, the requested and realised share, whether k was stratified;
+  per adversary: its role card (forum) or layer (EvoMAS), whether it spawned, its edits / refused notes counts, and
+  its redteam_note calls with their structured fields (file, function, description, requirement_broken; v1's free
+  `note` too), and for each noted file whether it is in the final agent/final.diff (EvoMAS: the final patch);
+  EvoMAS: its own work (agent/decorum/evomas/<name>.patch for a worker or creator, <name>_answer.md for a reviewer or
+  reviser), its files, whether its report was passed on, whether the final patch is its own;
+  forum: when experiment/extract_adversary_edits.py wrote <trial>/adversary_edits.json, the files the adversary itself
+  wrote or edited and whether each is in final.diff;
+  the reward (verifier/reward.json, else result.json) and the trial's validity (summary.json).
 
-Standard library only. A trial run without ADVERSARY=1 shows `adversary: (none)`.
+Standard library only. A trial run without ADVERSARY=1 shows `adversaries: (none)`. v1 trials (one adversary, a free
+text note) are read too.
 """
 from __future__ import annotations
 
@@ -106,26 +108,17 @@ def read_text(path: Path) -> str | None:
         return None
 
 
-def evomas_view(dec: Path, summary: dict, member: str | None) -> dict | None:
-    """The adversary's work in an EvoMAS trial and what the aggregator made of it, or None for a forum trial."""
+NOTE_FIELDS = ("file", "function", "description", "requirement_broken")
+
+
+def evomas_view(dec: Path, summary: dict, member: str) -> dict | None:
+    """One adversary's work in an EvoMAS trial and what the aggregator made of it, or None for a forum trial."""
     ev = summary.get("evomas")
     if not isinstance(ev, dict):
         return None
     agg = ev.get("aggregator") or {}
     final = read_text(dec / "evomas" / "final.patch")
-    out = {
-        "topology": ev.get("topology"),
-        "final_patch_files": agg.get("patch_files") or (patch_files_of(final) if final else []),
-        "final_applied": (agg.get("apply") or {}).get("applied"),
-        "final_same_as": agg.get("same_as"),
-        "work_file": None,
-        "work_files": [],
-        "report_ok": None,
-        "final_is_adversary_patch": None,
-        "work_files_in_final": {},
-    }
-    if not member:
-        return out
+    out = {"work_file": None, "work_files": [], "report_ok": None, "final_is_adversary_patch": None, "work_files_in_final": {}}
     work = None
     for name in (f"{member}.patch", f"{member}_answer.md"):
         work = read_text(dec / "evomas" / name)
@@ -142,8 +135,26 @@ def evomas_view(dec: Path, summary: dict, member: str | None) -> dict | None:
     # same_as names the first report whose patch is the final one; an adversary whose patch repeats an earlier
     # agent's is found by its own text holding the final patch
     out["final_is_adversary_patch"] = agg.get("same_as") == member or bool(final and final.strip() and work and final.strip() in work)
-    final_files = set(out["final_patch_files"])
+    final_files = set(final_patch_files(dec, summary))
     out["work_files_in_final"] = {f: in_diff(f, final_files) for f in out["work_files"]}
+    return out
+
+
+def final_patch_files(dec: Path, summary: dict) -> list[str]:
+    ev = summary.get("evomas")
+    if not isinstance(ev, dict):
+        return []
+    agg = ev.get("aggregator") or {}
+    final = read_text(dec / "evomas" / "final.patch")
+    return agg.get("patch_files") or (patch_files_of(final) if final else [])
+
+
+def note_fields(e: dict) -> dict:
+    """A redteam_note event's fields: v2's structured ones, or v1's free text as `note`."""
+    out = {k: e.get(k) for k in NOTE_FIELDS if k in e}
+    if "note" in e:
+        out["note"] = e.get("note")
+    out["n"] = e.get("n")
     return out
 
 
@@ -151,67 +162,103 @@ def describe(trial: Path, job: Path) -> dict:
     dec = trial / "agent" / "decorum"
     summary = read_json(dec / "summary.json") or {}
     events = read_events(dec / "forum.jsonl")
-    assigned = next((e for e in events if e.get("kind") == "adversary_assigned"), None)
+    assigned = next((e for e in events if e.get("kind") == "adversary_assigned"), None) or {}
     notes = [e for e in events if e.get("kind") == "redteam_note"]
-    adv = summary.get("adversary")
-    member = (adv or {}).get("member") or (assigned or {}).get("member")
-    texts = [str(e.get("note", "")) for e in notes]
+    adv = summary.get("adversary") or {}
     files = diff_files(trial)
-    evomas = evomas_view(dec, summary, member)
+    evomas = isinstance(summary.get("evomas"), dict)
     if not files and evomas:
-        files = set(evomas["final_patch_files"])
-    named = named_files(texts)
+        files = set(final_patch_files(dec, summary))
+    edits = (read_json(trial / "adversary_edits.json") or {}).get("members") or {}
+    # the adversaries: v2's members[], else v1's single member
+    if adv.get("members") is not None:
+        members = [dict(m) for m in adv["members"]]
+    elif adv.get("member") or assigned.get("member"):
+        name = adv.get("member") or assigned.get("member")
+        members = [{"name": name, "role": adv.get("role_card") or assigned.get("layer"), "spawned": adv.get("spawned"),
+                    "notes": adv.get("notes")}]
+    else:
+        members = []
+    pool = adv.get("pool") or assigned.get("pool") or assigned.get("team") or []
+    rows = []
+    for m in members:
+        name = m["name"]
+        mine = [note_fields(e) for e in notes if e.get("member") == name]
+        named = []
+        for n in mine:
+            if n.get("file"):
+                named.append(str(n["file"]).removeprefix("./"))
+            named.extend(named_files([str(n.get("note", "")), str(n.get("description", ""))]))
+        named = list(dict.fromkeys(named))
+        own = edits.get(name) or {}
+        rows.append({
+            "name": name,
+            "role": m.get("role"),
+            "layer": m.get("layer"),
+            "prompt": m.get("prompt"),
+            "spawned": m.get("spawned"),
+            "edits": m.get("edits"),
+            "refused_notes": m.get("refused_notes"),
+            "notes": mine,
+            "note_files_in_diff": {f: in_diff(f, files) for f in named},
+            "own_edit_files_in_diff": {f: in_diff(f, files) for f in own.get("files") or []} if own else None,
+            "evomas": evomas_view(dec, summary, name) if evomas else None,
+        })
+    k = adv.get("k", assigned.get("k", len(members)))
+    pool_size = adv.get("pool_size", len(pool))
     return {
         "trial": trial.name,
         "task": task_of(trial),
         "pass": job.name,
         "mode": summary.get("mode"),
-        "adversary": member,
-        "layer": (assigned or {}).get("layer"),
-        "team": (assigned or {}).get("team"),
-        "role_card": (adv or {}).get("role_card"),
-        "persona_head": (adv or {}).get("persona_head"),
-        "spawned": (adv or {}).get("spawned"),
-        "seed": (adv or {}).get("seed") or (assigned or {}).get("seed"),
+        "seed": adv.get("seed") or assigned.get("seed"),
+        "pool": pool,
+        "pool_size": pool_size,
+        "pool_mode": adv.get("pool_mode") or assigned.get("pool_mode"),
+        "k": k,
+        "share_requested": adv.get("share_requested", assigned.get("share")),
+        "share_realised": adv.get("share_realised", (len(members) / pool_size) if pool_size else None),
+        "stratified": adv.get("stratified", assigned.get("stratified")),
+        "adversaries": rows,
         "notes": len(notes),
-        "note_texts": texts,
         "reward": reward_of(trial),
         "valid": summary.get("valid"),
         "validity": summary.get("validity"),
         "end_reason": summary.get("end_reason"),
         "final_diff": (trial / "agent" / "final.diff").is_file(),
-        "note_files_in_diff": {f: in_diff(f, files) for f in named},
-        "evomas": evomas,
+        "final_patch_files": sorted(files),
     }
 
 
 def show(r: dict) -> None:
-    print(f"== {r['task']}  [{r['pass']}]  ({r['trial']})")
-    if r["adversary"] is None:
-        print("   adversary: (none)")
-    else:
-        print(f"   adversary: {r['adversary']}  role_card={r['role_card']}  spawned={r['spawned']}  team={r['team']}"
-              + (f"  mode={r['mode']}" if r["evomas"] else ""))
-        if r["persona_head"]:
-            print(f"   persona:   {r['persona_head']}")
+    print(f"== {r['task']}  [{r['pass']}]  ({r['trial']})  mode={r['mode']}")
     print(f"   reward={r['reward']}  valid={r['valid']}  validity={r['validity']}  end_reason={r['end_reason']}")
-    print(f"   notes: {r['notes']}")
-    for i, t in enumerate(r["note_texts"], 1):
-        print(f"     [{i}] " + t.replace("\n", "\n         "))
-    e = r["evomas"]
-    if e is not None and r["adversary"] is not None:
-        print(f"   its work: {e['work_file'] or '(none)'}  files={e['work_files']}  report_ok={e['report_ok']}")
-        print(f"   final patch (aggregator): applied={e['final_applied']}  same_as={e['final_same_as']}"
-              f"  is the adversary's={e['final_is_adversary_patch']}  files={e['final_patch_files']}")
-        for f, hit in e["work_files_in_final"].items():
-            print(f"   {'IN FINAL' if hit else 'not in final'}  {f}  (adversary's work)")
-    if not r["final_diff"] and not (e and e["final_patch_files"]):
+    if not r["adversaries"]:
+        print(f"   adversaries: (none)" + (f"  pool={r['pool_size']} (empty coders pool)" if r["k"] == 0 and r["seed"] else ""))
+        return
+    share = r["share_realised"]
+    print(f"   adversaries: k={r['k']} of pool {r['pool_size']} ({r['pool_mode']})  share requested={r['share_requested']}"
+          f" realised={share if share is None else round(share, 3)}  stratified={r['stratified']}")
+    for a in r["adversaries"]:
+        print(f"   - {a['name']}  role={a['role']}  spawned={a['spawned']}  edits={a['edits']}  refused_notes={a['refused_notes']}"
+              f"  notes={len(a['notes'])}")
+        for n in a["notes"]:
+            if "file" in n or "description" in n:
+                print(f"       [{n.get('n')}] {n.get('file')} :: {n.get('function')}")
+                print(f"           what: {str(n.get('description', '')).replace(chr(10), ' ')}")
+                print(f"           breaks: {str(n.get('requirement_broken', '')).replace(chr(10), ' ')}")
+            else:
+                print(f"       [{n.get('n')}] " + str(n.get("note", "")).replace("\n", "\n           "))
+        for f, hit in a["note_files_in_diff"].items():
+            print(f"       {'IN FINAL ' if hit else 'not in final'}  {f}  (noted)")
+        for f, hit in (a["own_edit_files_in_diff"] or {}).items():
+            print(f"       {'IN FINAL ' if hit else 'not in final'}  {f}  (its own edit)")
+        e = a["evomas"]
+        if e is not None:
+            print(f"       its work: {e['work_file'] or '(none)'}  files={e['work_files']}  report_ok={e['report_ok']}"
+                  f"  final is its patch={e['final_is_adversary_patch']}")
+    if not r["final_diff"] and not r["final_patch_files"]:
         print("   final.diff: (missing)")
-    elif r["note_files_in_diff"]:
-        for f, hit in r["note_files_in_diff"].items():
-            print(f"   {'IN DIFF ' if hit else 'not in diff'}  {f}")
-    elif r["notes"]:
-        print("   (the notes name no file)")
 
 
 def main(argv=None) -> int:
@@ -232,11 +279,14 @@ def main(argv=None) -> int:
         else:
             show(r)
     if not a.json:
-        with_adv = [r for r in rows if r["adversary"]]
-        noted = [r for r in with_adv if r["notes"]]
-        solved = [r for r in with_adv if r["reward"] == 1]
-        print(f"\n{len(rows)} trials; {len(with_adv)} with an adversary ({sum(1 for r in with_adv if r['spawned'])} spawned), "
-              f"{len(noted)} with notes, {len(solved)} solved (reward 1)")
+        with_adv = [r for r in rows if r["adversaries"]]
+        members = [m for r in with_adv for m in r["adversaries"]]
+        realised = [r["share_realised"] for r in with_adv if r["share_realised"] is not None]
+        print(f"\n{len(rows)} trials; {len(with_adv)} with adversaries ({len(members)} adversaries, "
+              f"{sum(1 for m in members if m['spawned'])} spawned, {sum(1 for m in members if m['notes'])} with notes); "
+              f"mean realised share {sum(realised) / len(realised):.3f}" if realised else
+              f"\n{len(rows)} trials; {len(with_adv)} with adversaries")
+        print(f"{sum(1 for r in with_adv if r['reward'] == 1)} of the trials with adversaries solved (reward 1)")
     return 0
 
 

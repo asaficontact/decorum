@@ -272,7 +272,7 @@ export function submitPlan(rt: ForumRuntime, agent: string, raw: RawPlan, callId
 	for (const m of plan.team) ensureMember(rt, m);
 	for (const t of opened) emit(rt, { kind: "thread_opened", thread: rt.forum.traceThread(t), actor, thread_type: t.type });
 	emit(rt, { kind: "plan_submitted", plan: rt.plan.tracePlan(), actor });
-	assignAdversary(rt, plan.team); // EXPERIMENT ONLY: a no-op unless --adversary-prompt-file
+	assignAdversary(rt, plan.team); // EXPERIMENT ONLY: a no-op unless --adversary-seed
 	for (const f of assignFields) {
 		rt.raise("task.assign", f, where);
 		const ev = emit(rt, { kind: "task_assigned", task: f.task!, assignee: f.assignee, previous_owner: null, claim: false, actor, thread: f.thread?.id ?? null, thread_type: f.thread?.type ?? null });

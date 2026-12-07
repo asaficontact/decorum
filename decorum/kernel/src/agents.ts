@@ -103,7 +103,7 @@ export async function createAgent(rt: ForumRuntime, spec: {
 						if (isEvomas(runtime.o.mode) && spec.role !== "authority") {
 							if (checkLayerShare(runtime)) return { block: true, reason: `Stopped: ${runtime.layer?.stopped}`, terminate: true };
 							// a coding agent works only in its own copy: the shared checkout is where the other agents and the grader are
-							// (EXPERIMENT ONLY: redteam_note, a trace event, may name any path; the tool exists only with --adversary-prompt-file)
+							// (EXPERIMENT ONLY: redteam_note, a trace event, may name any path; the tool exists only with --adversary-seed)
 							if (spec.branch && event.toolName !== "redteam_note" && repoPathPattern(runtime.o.repo, spec.linked).test(JSON.stringify(event.input ?? {}))) {
 								const reason = `${runtime.o.repo} is the shared checkout, which coding agents may not use. Your own copy of the repository is ${spec.cwd}: read, change and test the code there.`;
 								runtime.legacy!.refusal(spec.name, event.toolName, "evomas.own_copy", reason);
@@ -176,6 +176,7 @@ export async function createAgent(rt: ForumRuntime, spec: {
 	session.subscribe((ev) => {
 		watch(ev);
 		if (ev.type === "tool_execution_end") {
+			rt.adversaryToolEnd?.(spec.name, ev.toolName, ev.isError); // EXPERIMENT ONLY: a no-op unless --adversary-seed
 			if (rt.o.mode === "forum") {
 				recordToolResult(rt, ev.toolCallId, ev.isError, ev.result);
 				finishToolWatch(rt, spec.name, ev.toolCallId, ev.isError, ev.result);

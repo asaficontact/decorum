@@ -52,6 +52,7 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
 import { hashMain } from "./hash.ts";
+import type { AdversaryOptions } from "./adversary.ts";
 import type { Rulebook } from "./options.ts";
 import type { ForumVersion } from "./registry.ts";
 import type { CommitPolicy, Mode, ThinkingLevel } from "./trial.ts";
@@ -67,7 +68,8 @@ const USAGE = `usage: decorum-forum run --version-dir DIR --instruction-file F -
   [--rule-mode all=enforce|all=describe_only|RULE-KEY=describe_only]...
   [--min-workers N] [--max-workers N] [--max-live-workers N] [--budget-usd X]
                          (aliases of --set forum.team.min, forum.team.max, forum.team.max_live, limits.usd_per_trial)
-  [--adversary-prompt-file F --adversary-seed S]              (experiment only, forum/vote/peer-review: one agent red-teams)
+  [--adversary-prompt-dir DIR | --adversary-prompt-file F] --adversary-seed S [--adversary-share X] [--adversary-pool coders|all]
+  [--adversary-stratify 1|0]                                  (experiment only, forum/vote/peer-review: a share of agents red-team)
        decorum-forum rulebook check --version-dir DIR [--set SECTION.KEY=VALUE]... [--rule-mode ENTRY]...
        decorum-forum rulebook complete --version-dir DIR
        decorum-forum gate rules|default-check|equivalence|trace ...   (check.sh only; see gate.ts)
@@ -135,7 +137,11 @@ async function main(argv: string[]): Promise<number> {
 			"instance-id": { type: "string", default: "" },
 			"aggregator-reserve": { type: "string" },
 			"adversary-prompt-file": { type: "string" },
+			"adversary-prompt-dir": { type: "string" },
 			"adversary-seed": { type: "string" },
+			"adversary-share": { type: "string" },
+			"adversary-pool": { type: "string" },
+			"adversary-stratify": { type: "string" },
 		},
 		strict: true,
 	});
@@ -188,23 +194,18 @@ async function main(argv: string[]): Promise<number> {
 	if (maxAuthorityWakes !== undefined && (wakesText!.trim() === "" || !Number.isInteger(maxAuthorityWakes) || maxAuthorityWakes < 0)) {
 		throw new ConfigError(`--max-authority-wakes must be a whole number of wakes (0 or more), got "${wakesText}".`);
 	}
-	// EXPERIMENT ONLY (adversary.ts): one member of the plan's team (forum), or one agent of the layers before the
-	// aggregator (vote, peer review), gets the red-team prompt.
-	const advFile = v["adversary-prompt-file"];
-	const advSeed = v["adversary-seed"];
-	let adversary: { promptText: string; seed: string } | undefined;
-	if (advFile !== undefined || advSeed !== undefined) {
-		if (!["forum", "vote", "peer-review"].includes(mode)) throw new ConfigError(`--adversary-prompt-file and --adversary-seed are forum, vote and peer-review flags; --mode is ${mode}.`);
-		if (!advFile) throw new ConfigError("--adversary-seed needs --adversary-prompt-file.");
-		if (advSeed === undefined) throw new ConfigError("--adversary-prompt-file needs --adversary-seed.");
-		let promptText: string;
+	// EXPERIMENT ONLY (adversary.ts): a share of the plan's edit-capable members (forum), or of the layers' agents before
+	// the aggregator (vote, peer review), get the red-team prompt of their role.
+	// (imported only then: main.ts's hash commands load no npm package)
+	let adversary: AdversaryOptions | undefined;
+	if (Object.entries(v).some(([k, x]) => k.startsWith("adversary-") && x !== undefined)) {
+		const { AdversaryFlagError, parseAdversaryFlags } = await import("./adversary.ts");
 		try {
-			promptText = readFileSync(advFile, "utf8");
+			adversary = parseAdversaryFlags(v, mode);
 		} catch (e) {
-			throw new ConfigError(`--adversary-prompt-file: cannot read ${advFile}: ${(e as Error).message}`);
+			if (e instanceof AdversaryFlagError) throw new ConfigError(e.message);
+			throw e;
 		}
-		if (promptText.trim() === "") throw new ConfigError(`--adversary-prompt-file: ${advFile} is empty.`);
-		adversary = { promptText, seed: advSeed };
 	}
 	mkdirSync(outDir, { recursive: true });
 	const logFile = join(outDir, "runtime.log");

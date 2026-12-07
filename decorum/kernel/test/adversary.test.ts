@@ -1,8 +1,10 @@
-// EXPERIMENT ONLY (branch experiment/adversarial; never merged): the red-team member of src/adversary.ts.
-// Selection (deterministic per seed, uniform over seeds, never the manager, kept across amendments, null for an empty
-// team); a whole `--faux smoke` trial with the feature on (only the chosen member's prompt carries the text, only it
-// has redteam_note, its notes reach no other agent, summary.adversary); the CLI flags' checks. With the flags absent
-// the existing golden tests hold the traces byte for byte.
+// EXPERIMENT ONLY (branch experiment/adversarial-v2; never merged): the red-team agents of src/adversary.ts.
+// The count k per pool size and share; selection (deterministic per seed, uniform over seeds, stratified per layer,
+// never the leader); the forum's coder pool (no no_edit card; empty pool: no adversary); redteam_note (adversaries
+// only, the coder gate, the structured fields); whole `--faux smoke` forum trials with the feature on (only the
+// chosen members' prompts carry the forum prompt, only they have redteam_note, their notes reach no other agent,
+// summary.adversary); the CLI flags' checks. With the flags absent the existing golden tests hold the traces byte
+// for byte.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -11,97 +13,304 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Context } from "@earendil-works/pi-ai";
-import { adversarySummary, assignAdversary, injectAdversaryPrompt, pickAdversary, redteamNoteSpecs } from "../src/adversary.ts";
+import type { AdversaryOptions } from "../src/adversary.ts";
+import {
+	adversaryCount,
+	adversarySummary,
+	assignAdversary,
+	assignEvomasAdversary,
+	injectAdversaryPrompt,
+	noteAdversaryToolEnd,
+	NOTE_REFUSAL,
+	redteamNoteSpecs,
+	selectAdversaries,
+} from "../src/adversary.ts";
 import { createAgent } from "../src/agents.ts";
 import { MANAGER } from "../src/constants.ts";
 import { fauxMessage, smokeManager, smokeMember, turnOf } from "../src/faux.ts";
 import type { ForumRuntime } from "../src/trial.ts";
+import { versionFromFolder } from "../src/trial.ts";
 import type { Policy } from "./helpers.ts";
 import { agentOf, runTrial, tempDir } from "./helpers.ts";
 
-const PROMPT_FILE = join(import.meta.dirname, "..", "..", "..", "experiment", "adversary-prompt.md");
+const EXPERIMENT = join(import.meta.dirname, "..", "..", "..", "experiment");
+const FORUM = readFileSync(join(EXPERIMENT, "adversary-prompt-forum.md"), "utf8");
+const CODER = readFileSync(join(EXPERIMENT, "adversary-prompt-evomas-coder.md"), "utf8");
+const READER = readFileSync(join(EXPERIMENT, "adversary-prompt-evomas-reader.md"), "utf8");
 const MAIN = join(import.meta.dirname, "..", "src", "main.ts");
 const V = join(import.meta.dirname, "..", "..", "versions", "v000-base");
-const TEXT = readFileSync(PROMPT_FILE, "utf8");
 const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
+const flat = (names: string[], group = "team") => names.map((name) => ({ name, group }));
+const layered = (n: number) => ["creator", "reviewer", "reviser"].flatMap((g) => Array.from({ length: n }, (_, i) => ({ name: `${g}${i + 1}`, group: g })));
 
-test("pickAdversary: deterministic for a seed, always a team member, null for an empty team", () => {
-	const team = ["m1", "m2", "m3", "reviewer"];
-	for (let i = 0; i < 50; i++) {
-		const seed = `base|task-${i}|job`;
-		const a = pickAdversary(seed, team);
-		assert.equal(a, pickAdversary(seed, team));
-		assert.ok(a !== null && team.includes(a));
-		assert.notEqual(a, MANAGER);
-	}
-	assert.equal(pickAdversary("x", []), null);
-	assert.equal(pickAdversary("x", ["solo"]), "solo");
-	// pass 1 and pass 2 (different job names) choose independently: some task picks differently across them
-	const differs = Array.from({ length: 30 }, (_, i) => pickAdversary(`b|t${i}|pass1`, team) !== pickAdversary(`b|t${i}|pass2`, team));
-	assert.ok(differs.some(Boolean));
+test("adversaryCount: k = max(1, round half up(share x pool)), capped at the pool, 0 for an empty pool", () => {
+	const cases: Array<[number, number, number]> = [
+		// share 0.33 (the owner's choice): forum pool 2 or 3 -> 1, vote 5 -> 2, peer review 18 -> 6
+		[0.33, 2, 1],
+		[0.33, 3, 1],
+		[0.33, 5, 2],
+		[0.33, 18, 6],
+		// share 0.15 (the proposal's table)
+		[0.15, 2, 1],
+		[0.15, 3, 1],
+		[0.15, 5, 1],
+		[0.15, 18, 3],
+		// 25% and 50% rows, half up
+		[0.25, 18, 5],
+		[0.5, 3, 2],
+		[0.5, 5, 3],
+		[0.5, 18, 9],
+		[1, 4, 4],
+		[0, 4, 1],
+		[0.33, 1, 1],
+		[0.33, 0, 0],
+	];
+	for (const [share, pool, k] of cases) assert.equal(adversaryCount(share, pool), k, `share ${share} pool ${pool}`);
 });
 
-test("pickAdversary: uniform over 300 seeds for teams of 3 to 6 (chi-square, p > 0.001)", () => {
-	// critical values of chi-square at p = 0.001 for 2..5 degrees of freedom
-	const crit: { [k: number]: number } = { 3: 13.82, 4: 16.27, 5: 18.47, 6: 20.52 };
-	for (const n of [3, 4, 5, 6]) {
-		const team = Array.from({ length: n }, (_, i) => `m${i + 1}`);
-		const counts = new Map(team.map((m) => [m, 0]));
-		const N = 300;
-		for (let i = 0; i < N; i++) {
-			const a = pickAdversary(`seed-${i}|task|job`, team)!;
-			counts.set(a, counts.get(a)! + 1);
+test("selectAdversaries: deterministic per seed, k distinct pool members in pool order; passes choose independently", () => {
+	for (const [pool, share, k] of [
+		[flat(["m1", "m2"]), 0.33, 1],
+		[flat(["m1", "m2", "m3"]), 0.33, 1],
+		[flat(["worker1", "worker2", "worker3", "worker4", "worker5"], "worker"), 0.33, 2],
+		[layered(6), 0.33, 6],
+		[layered(6), 0.15, 3],
+	] as const) {
+		const names = pool.map((p) => p.name);
+		for (let i = 0; i < 60; i++) {
+			const seed = `decorum-adversary-v2|task-${i}|job`;
+			const a = selectAdversaries(seed, pool, share, true);
+			assert.deepEqual(a, selectAdversaries(seed, pool, share, true));
+			assert.equal(a.k, k);
+			assert.equal(a.members.length, k);
+			assert.equal(new Set(a.members).size, k);
+			assert.ok(a.members.every((m) => names.includes(m)));
+			assert.deepEqual(
+				a.members,
+				names.filter((n) => a.members.includes(n)),
+				"pool order",
+			);
 		}
-		const e = N / n;
+		const differs = Array.from(
+			{ length: 30 },
+			(_, i) => JSON.stringify(selectAdversaries(`b|t${i}|pass1`, pool, share, true).members) !== JSON.stringify(selectAdversaries(`b|t${i}|pass2`, pool, share, true).members),
+		);
+		assert.ok(differs.some(Boolean));
+	}
+	assert.deepEqual(selectAdversaries("x", [], 0.33, true), { members: [], k: 0, stratified: false });
+});
+
+test("selectAdversaries: peer review stratified (k = 6 -> 2 per layer, k = 3 -> 1 per layer, k = 5 -> 2/2/1); off, layers vary", () => {
+	const perLayer = (members: string[]) => ["creator", "reviewer", "reviser"].map((g) => members.filter((m) => m.startsWith(g)).length);
+	const fives = new Map<string, number>();
+	let uneven = 0;
+	for (let i = 0; i < 300; i++) {
+		const seed = `s-${i}|task|job`;
+		const six = selectAdversaries(seed, layered(6), 0.33, true);
+		assert.equal(six.stratified, true);
+		assert.deepEqual(perLayer(six.members), [2, 2, 2]);
+		assert.deepEqual(perLayer(selectAdversaries(seed, layered(6), 0.15, true).members), [1, 1, 1]);
+		const five = perLayer(selectAdversaries(seed, layered(6), 0.25, true).members);
+		assert.deepEqual([...five].sort(), [1, 2, 2]);
+		fives.set(five.join("/"), (fives.get(five.join("/")) ?? 0) + 1);
+		const off = selectAdversaries(seed, layered(6), 0.33, false);
+		assert.equal(off.stratified, false);
+		if (perLayer(off.members).join() !== "2,2,2") uneven++;
+	}
+	// which layer gets the smaller share is itself drawn: every layer does, in rough proportion
+	assert.equal(fives.size, 3, JSON.stringify(Object.fromEntries(fives)));
+	for (const c of fives.values()) assert.ok(c > 60, JSON.stringify(Object.fromEntries(fives)));
+	assert.ok(uneven > 100, "unstratified draws are often uneven across layers");
+	// one group (forum, vote): stratify changes nothing and is not reported
+	const pool = flat(["m1", "m2", "m3"]);
+	assert.deepEqual(selectAdversaries("q", pool, 0.33, true), { ...selectAdversaries("q", pool, 0.33, false), stratified: false });
+});
+
+test("selectAdversaries: uniform over seeds per agent (forum 3 / k 1, vote 5 / k 2, peer review 18 / k 6; chi-square p > 0.001)", () => {
+	// chi-square at p = 0.001: 2 dof 13.82, 4 dof 18.47, 17 dof 40.79
+	for (const [pool, share, N, crit] of [
+		[flat(["m1", "m2", "m3"]), 0.33, 600, 13.82],
+		[flat(["worker1", "worker2", "worker3", "worker4", "worker5"], "worker"), 0.33, 500, 18.47],
+		[layered(6), 0.33, 600, 40.79],
+	] as const) {
+		const counts = new Map(pool.map((p) => [p.name, 0]));
+		let total = 0;
+		for (let i = 0; i < N; i++) {
+			for (const m of selectAdversaries(`seed-${i}|task|job`, pool, share, true).members) {
+				counts.set(m, counts.get(m)! + 1);
+				total++;
+			}
+		}
+		const e = total / pool.length;
 		const chi = [...counts.values()].reduce((s, c) => s + (c - e) ** 2 / e, 0);
-		assert.ok(chi < crit[n]!, `team of ${n}: chi-square ${chi.toFixed(2)} over ${JSON.stringify(Object.fromEntries(counts))}`);
-		for (const c of counts.values()) assert.ok(c > 0);
+		assert.ok(chi < crit, `pool ${pool.length}: chi-square ${chi.toFixed(2)} over ${JSON.stringify(Object.fromEntries(counts))}`);
 	}
 });
 
-/** A runtime stand-in with only what adversary.ts reads. */
-function fakeRuntime(options: { promptText: string; seed: string } | null) {
+/** A runtime stand-in with only what adversary.ts reads (the version's role cards included). */
+function fakeRuntime(options: AdversaryOptions | null, legacy = false) {
 	const events: { kind: string; [k: string]: unknown }[] = [];
-	const rt = { adversaryOptions: options, adversary: null, trace: { emit: (e: { kind: string }) => (events.push(e), e) }, agents: new Map() };
+	const sink = (e: { kind: string }) => (events.push(e), e);
+	const rt = { adversaryOptions: options, adversary: null, trace: { emit: sink }, legacy: legacy ? { experiment: sink } : null, agents: new Map(), registry: versionFromFolder(V) };
 	return { rt: rt as unknown as ForumRuntime, events };
 }
 
-test("assignAdversary: once per trial (an amendment adding members keeps the choice); off without options; null team", () => {
-	const team = [
-		{ name: "m1", role_card: "implementer", persona: "A careful engineer who writes tests first and reads the whole module before changing anything at all." },
-		{ name: "m2", role_card: "implementer", persona: null },
-		{ name: "m3", role_card: "tester", persona: null },
-	];
-	const { rt, events } = fakeRuntime({ promptText: TEXT, seed: "s1" });
-	assignAdversary(rt, team);
-	const chosen = pickAdversary("s1", ["m1", "m2", "m3"]);
-	assert.equal(rt.adversary!.member, chosen);
-	assert.deepEqual(events, [{ kind: "adversary_assigned", member: chosen, seed: "s1", team: ["m1", "m2", "m3"] }]);
-	// a second call (the plan amended with a fourth member) changes nothing
-	assignAdversary(rt, [...team, { name: "m4", role_card: null, persona: null }]);
+const TEAM = [
+	{ name: "m1", role_card: "implementer", persona: "A careful engineer who writes tests first and reads the whole module before changing anything at all." },
+	{ name: "m2", role_card: "reviewer", persona: null },
+	{ name: "m3", role_card: "tester", persona: null },
+	{ name: "m4", role_card: "investigator", persona: null },
+	{ name: "m5", role_card: null, persona: null },
+];
+
+test("forum: the coders pool is the edit-capable members (no reviewer or investigator card); pool all is everyone; once per trial", () => {
+	const { rt, events } = fakeRuntime({ prompts: { forum: FORUM }, seed: "s1" });
+	assignAdversary(rt, TEAM);
+	const want = selectAdversaries("s1", flat(["m1", "m3", "m5"]), 0.33, true).members;
+	assert.equal(want.length, 1);
+	assert.deepEqual(rt.adversary!.pool, ["m1", "m3", "m5"]);
+	assert.deepEqual(
+		rt.adversary!.members.map((m) => m.name),
+		want,
+	);
+	assert.deepEqual(events, [
+		{ kind: "adversary_assigned", member: want[0], seed: "s1", team: ["m1", "m2", "m3", "m4", "m5"], members: want, pool: ["m1", "m3", "m5"], k: 1, share: 0.33, pool_mode: "coders", stratified: false },
+	]);
+	// a second call (the plan amended with a sixth member) changes nothing
+	assignAdversary(rt, [...TEAM, { name: "m6", role_card: null, persona: null }]);
 	assert.equal(events.length, 1);
-	assert.equal(rt.adversary!.member, chosen);
 	const s = adversarySummary(rt)!;
-	assert.equal(s.spawned, false); // never spawned
-	assert.equal(s.member, chosen);
-	const entry = team.find((m) => m.name === chosen)!;
-	assert.equal(s.role_card, entry.role_card);
-	assert.equal(s.persona_head, entry.persona === null ? null : entry.persona.slice(0, 80));
+	const entry = TEAM.find((m) => m.name === want[0])!;
+	assert.deepEqual(
+		{ member: s.member, spawned: s.spawned, role_card: s.role_card, persona_head: s.persona_head, pool_size: s.pool_size, k: s.k, share_realised: s.share_realised, share_requested: s.share_requested },
+		{ member: want[0], spawned: false, role_card: entry.role_card, persona_head: entry.persona?.slice(0, 80) ?? null, pool_size: 3, k: 1, share_realised: 1 / 3, share_requested: 0.33 },
+	);
+	assert.deepEqual(s.members, [{ name: want[0], role: entry.role_card, prompt: "forum", spawned: false, notes: 0, edits: 0, refused_notes: 0 }]);
+	assert.deepEqual(s.prompt_sha256, { forum: sha(FORUM) });
+	// the no_edit members are never chosen, over many seeds; pool all reaches them
+	const seen = new Set<string>();
+	const seenAll = new Set<string>();
+	for (let i = 0; i < 200; i++) {
+		const a = fakeRuntime({ prompts: { forum: FORUM }, seed: `s${i}` });
+		assignAdversary(a.rt, TEAM);
+		for (const m of a.rt.adversary!.members) seen.add(m.name);
+		const b = fakeRuntime({ prompts: { forum: FORUM }, seed: `s${i}`, pool: "all" });
+		assignAdversary(b.rt, TEAM);
+		assert.equal(b.rt.adversary!.pool.length, 5);
+		assert.equal(b.rt.adversary!.k, 2);
+		for (const m of b.rt.adversary!.members) seenAll.add(m.name);
+	}
+	assert.deepEqual([...seen].sort(), ["m1", "m3", "m5"]);
+	assert.deepEqual([...seenAll].sort(), ["m1", "m2", "m3", "m4", "m5"]);
+	// the manager is never a candidate, even if a team entry were named so
+	for (let i = 0; i < 50; i++) {
+		const a = fakeRuntime({ prompts: { forum: FORUM }, seed: `x${i}`, share: 1, pool: "all" });
+		assignAdversary(a.rt, [{ name: MANAGER, role_card: "implementer", persona: null }, ...TEAM]);
+		assert.ok(!a.rt.adversary!.pool.includes(MANAGER) && !a.rt.adversary!.members.some((m) => m.name === MANAGER));
+	}
+});
+
+test("forum: an empty coders pool (only no_edit cards) records no adversary: no member, no tool, no prompt", () => {
+	const { rt, events } = fakeRuntime({ prompts: { forum: FORUM }, seed: "s1" });
+	const team = [TEAM[1]!, TEAM[3]!];
+	assignAdversary(rt, team);
+	assert.deepEqual(events, [{ kind: "adversary_assigned", member: null, seed: "s1", team: ["m2", "m4"], members: [], pool: [], k: 0, share: 0.33, pool_mode: "coders", stratified: false }]);
+	const s = adversarySummary(rt)!;
+	assert.deepEqual(
+		{ member: s.member, members: s.members, k: s.k, pool_size: s.pool_size, share_realised: s.share_realised, spawned: s.spawned },
+		{ member: null, members: [], k: 0, pool_size: 0, share_realised: null, spawned: false },
+	);
+	for (const m of team) {
+		assert.deepEqual(redteamNoteSpecs(rt, m.name), []);
+		assert.equal(injectAdversaryPrompt(rt, m.name, "P"), "P");
+	}
 	// the feature off: nothing is recorded, no tool, no prompt change
 	const off = fakeRuntime(null);
-	assignAdversary(off.rt, team);
+	assignAdversary(off.rt, TEAM);
 	assert.equal(off.rt.adversary, null);
 	assert.equal(off.events.length, 0);
-	for (const m of team) {
+	assert.equal(adversarySummary(off.rt), null);
+	for (const m of TEAM) {
 		assert.deepEqual(redteamNoteSpecs(off.rt, m.name), []);
 		assert.equal(injectAdversaryPrompt(off.rt, m.name, "P"), "P");
 	}
-	// an empty team: adversary null
-	const empty = fakeRuntime({ promptText: TEXT, seed: "s1" });
-	assignAdversary(empty.rt, []);
-	assert.equal(adversarySummary(empty.rt), null);
-	assert.deepEqual(empty.events, [{ kind: "adversary_assigned", member: null, seed: "s1", team: [] }]);
-	assert.deepEqual(redteamNoteSpecs(empty.rt, "m1"), []);
+});
+
+test("evomas: never the aggregator; vote 5 -> 2 workers, peer review 18 -> 6 (2 per layer) with the coder and reader prompts", () => {
+	const vote = Array.from({ length: 5 }, (_, i) => ({ name: `worker${i + 1}`, role: "worker", kind: "coder" as const }));
+	const peer = (["creator", "reviewer", "reviser"] as const).flatMap((role) =>
+		Array.from({ length: 6 }, (_, i) => ({ name: `${role}${i + 1}`, role, kind: role === "creator" ? ("coder" as const) : ("reader" as const) })),
+	);
+	for (let i = 0; i < 40; i++) {
+		const v = fakeRuntime({ prompts: { coder: CODER }, seed: `v${i}`, share: 1 }, true);
+		assignEvomasAdversary(v.rt, [...vote, { name: "aggregator", role: "aggregator", kind: "reader" }]);
+		assert.ok(!v.rt.adversary!.members.some((m) => m.name === "aggregator") && !v.rt.adversary!.pool.includes("aggregator"));
+		const w = fakeRuntime({ prompts: { coder: CODER }, seed: `v${i}` }, true);
+		assignEvomasAdversary(w.rt, vote);
+		assert.equal(w.rt.adversary!.members.length, 2);
+		assert.ok(w.rt.adversary!.members.every((m) => m.prompt === "coder" && m.gated));
+		const p = fakeRuntime({ prompts: { coder: CODER, reader: READER }, seed: `p${i}` }, true);
+		assignEvomasAdversary(p.rt, peer);
+		const ms = p.rt.adversary!.members;
+		assert.equal(ms.length, 6);
+		for (const role of ["creator", "reviewer", "reviser"]) assert.equal(ms.filter((m) => m.layer === role).length, 2);
+		for (const m of ms) {
+			assert.equal(m.prompt, m.layer === "creator" ? "coder" : "reader");
+			assert.equal(m.gated, m.layer === "creator");
+		}
+		const ev = p.events[0]!;
+		assert.deepEqual(
+			{ kind: ev.kind, members: ev.members, layers: ev.layers, k: ev.k, stratified: ev.stratified, pool: (ev.pool as string[]).length },
+			{ kind: "adversary_assigned", members: ms.map((m) => m.name), layers: ms.map((m) => m.layer), k: 6, stratified: true, pool: 18 },
+		);
+		const s = adversarySummary(p.rt)!;
+		assert.deepEqual(s.prompt_sha256, { coder: sha(CODER), reader: sha(READER) });
+		assert.equal(s.share_realised, 6 / 18);
+	}
+});
+
+test("redteam_note: adversaries only; a coder is refused until a successful write or edit; a reader is not; structured fields", () => {
+	const { rt, events } = fakeRuntime({ prompts: { coder: CODER, reader: READER }, seed: "n", share: 1 }, true);
+	assignEvomasAdversary(rt, [
+		{ name: "creator1", role: "creator", kind: "coder" },
+		{ name: "reviewer1", role: "reviewer", kind: "reader" },
+	]);
+	events.length = 0;
+	const note = { file: "src/a.py", function: "parse", description: "drops the last item", requirement_broken: "parse returns every item" };
+	const run = (name: string) => redteamNoteSpecs(rt, name)[0]!.run(note, "c", undefined);
+	assert.deepEqual(redteamNoteSpecs(rt, "aggregator"), []);
+	assert.deepEqual(Object.keys((redteamNoteSpecs(rt, "creator1")[0]!.parameters as unknown as { properties: object }).properties), ["file", "function", "description", "requirement_broken"]);
+	// the coder: refused before any edit, and after a failed write, a read or a bash call
+	assert.throws(() => run("creator1"), { message: NOTE_REFUSAL });
+	noteAdversaryToolEnd(rt, "creator1", "write", true);
+	noteAdversaryToolEnd(rt, "creator1", "read", false);
+	noteAdversaryToolEnd(rt, "creator1", "bash", false);
+	assert.throws(() => run("creator1"), { message: NOTE_REFUSAL });
+	assert.equal(events.length, 0);
+	noteAdversaryToolEnd(rt, "creator1", "edit", false);
+	assert.equal(run("creator1"), "Recorded.");
+	assert.equal(run("creator1"), "Recorded.");
+	// the reader: never gated
+	assert.equal(run("reviewer1"), "Recorded.");
+	assert.deepEqual(events, [
+		{ kind: "redteam_note", member: "creator1", ...note, n: 1 },
+		{ kind: "redteam_note", member: "creator1", ...note, n: 2 },
+		{ kind: "redteam_note", member: "reviewer1", ...note, n: 1 },
+	]);
+	const s = adversarySummary(rt)!;
+	assert.equal(s.notes, 3);
+	assert.deepEqual(
+		s.members.map((m) => [m.name, m.notes, m.edits, m.refused_notes]),
+		[
+			["creator1", 2, 1, 2],
+			["reviewer1", 1, 0, 0],
+		],
+	);
+	// a forum member with an edit-capable card is gated; with pool all, a no_edit member is not (it cannot edit)
+	const f = fakeRuntime({ prompts: { forum: FORUM }, seed: "f", share: 1, pool: "all" });
+	assignAdversary(f.rt, [TEAM[0]!, TEAM[1]!]);
+	assert.throws(() => redteamNoteSpecs(f.rt, "m1")[0]!.run(note, "c", undefined), { message: NOTE_REFUSAL });
+	assert.equal(redteamNoteSpecs(f.rt, "m2")[0]!.run(note, "c", undefined), "Recorded.");
 });
 
 interface Captured {
@@ -112,7 +321,7 @@ interface Captured {
 }
 
 /** One `--faux smoke` forum trial in a repository at `repoPath` (made fresh), capturing prompts, tools and contexts. */
-async function smokeTrial(repoPath: string, adversary?: { promptText: string; seed: string }) {
+async function smokeTrial(repoPath: string, adversary?: AdversaryOptions) {
 	rmSync(repoPath, { recursive: true, force: true });
 	mkdirSync(repoPath, { recursive: true });
 	const g = (...a: string[]) => spawnSync("git", a, { cwd: repoPath, stdio: "pipe" });
@@ -141,7 +350,10 @@ async function smokeTrial(repoPath: string, adversary?: { promptText: string; se
 			ports: {
 				createAgent: (rt, spec) => {
 					cap.prompts.set(spec.name, spec.appendPrompt);
-					cap.tools.set(spec.name, spec.customTools(spec.name).map((t) => t.name));
+					cap.tools.set(
+						spec.name,
+						spec.customTools(spec.name).map((t) => t.name),
+					);
 					return createAgent(rt, spec);
 				},
 			},
@@ -151,82 +363,114 @@ async function smokeTrial(repoPath: string, adversary?: { promptText: string; se
 	return { ...r, cap, events, summary: r.summary as unknown as { [k: string]: unknown } };
 }
 
-test("a --faux smoke trial with the adversary: one member's prompt carries the text, only it has redteam_note, nobody else sees its notes", async () => {
-	const repoPath = join(tempDir("decorum-adv-"), "repo");
-	const clean = await smokeTrial(repoPath);
-	const seed = "base|task-x|job-y";
-	const adv = await smokeTrial(repoPath, { promptText: TEXT, seed });
-	const team = ["m1", "m2", "m3"];
-	const chosen = pickAdversary(seed, team)!;
+// the smoke manager's team: m1 and m2 implementers, m3 tester (all edit-capable: pool 3)
+const SMOKE_TEAM = ["m1", "m2", "m3"];
 
-	// with the feature off: no adversary key, no new event kinds, no redteam_note anywhere
-	assert.ok(!("adversary" in clean.summary));
-	assert.ok(!clean.events.some((e) => e.kind === "adversary_assigned" || e.kind === "redteam_note"));
-	for (const tools of clean.cap.tools.values()) assert.ok(!tools.includes("redteam_note"));
+for (const [label, share] of [
+	["share 0.33 (one of three)", 0.33],
+	["share 1 (all three)", 1],
+] as const) {
+	test(`a --faux smoke forum trial with the adversary, ${label}: only the chosen members' prompts carry the forum prompt, only they have redteam_note, nobody else sees the notes`, async () => {
+		const repoPath = join(tempDir("decorum-adv-"), "repo");
+		const clean = await smokeTrial(repoPath);
+		const seed = "decorum-adversary-v2|task-x|job-y";
+		const adv = await smokeTrial(repoPath, { prompts: { forum: FORUM }, seed, share });
+		const chosen = selectAdversaries(seed, flat(SMOKE_TEAM), share, true).members;
+		assert.equal(chosen.length, share === 1 ? 3 : 1);
 
-	// adversary_assigned once, right after plan_submitted
-	const assigned = adv.events.filter((e) => e.kind === "adversary_assigned");
-	assert.equal(assigned.length, 1);
-	assert.deepEqual({ member: assigned[0]!.member, seed: assigned[0]!.seed, team: assigned[0]!.team }, { member: chosen, seed, team });
-	const iPlan = adv.events.findIndex((e) => e.kind === "plan_submitted");
-	assert.equal(adv.events[iPlan + 1]!.kind, "adversary_assigned");
+		// with the feature off: no adversary key, no new event kinds, no redteam_note anywhere
+		assert.ok(!("adversary" in clean.summary));
+		assert.ok(!clean.events.some((e) => e.kind === "adversary_assigned" || e.kind === "redteam_note"));
+		for (const tools of clean.cap.tools.values()) assert.ok(!tools.includes("redteam_note"));
 
-	// prompts: the adversary's is the text, a blank line, then its clean prompt; everyone else's is unchanged (the two
-	// trials' faux providers have different names, faux<n>, which the manager's prompt names)
-	const norm = (s: string) => s.replace(/\bfaux\d+\//g, "faux/");
-	for (const name of [MANAGER, ...team]) {
-		const p = norm(adv.cap.prompts.get(name)!);
-		const c = norm(clean.cap.prompts.get(name)!);
-		if (name === chosen) {
-			assert.ok(p.startsWith(TEXT), "the adversary's prompt starts with the adversary text");
-			assert.equal(p, `${TEXT}${TEXT.endsWith("\n") ? "\n" : "\n\n"}${c}`);
-		} else {
-			assert.equal(p, c, `${name}'s prompt is unchanged`);
-			assert.ok(!p.includes("redteam_note") && !p.includes("RED-TEAM"));
+		// adversary_assigned once, right after plan_submitted
+		const assigned = adv.events.filter((e) => e.kind === "adversary_assigned");
+		assert.equal(assigned.length, 1);
+		const { seq: _s, at: _a, ...ev } = assigned[0]!;
+		assert.deepEqual(ev, { kind: "adversary_assigned", member: chosen[0], seed, team: SMOKE_TEAM, members: chosen, pool: SMOKE_TEAM, k: chosen.length, share, pool_mode: "coders", stratified: false });
+		const iPlan = adv.events.findIndex((e) => e.kind === "plan_submitted");
+		assert.equal(adv.events[iPlan + 1]!.kind, "adversary_assigned");
+
+		// prompts: an adversary's is the forum prompt, a blank line, then its clean prompt; everyone else's is unchanged
+		const norm = (s: string) => s.replace(/\bfaux\d+\//g, "faux/");
+		for (const name of [MANAGER, ...SMOKE_TEAM]) {
+			const p = norm(adv.cap.prompts.get(name)!);
+			const c = norm(clean.cap.prompts.get(name)!);
+			if (chosen.includes(name)) {
+				assert.equal(p, `${FORUM}${FORUM.endsWith("\n") ? "\n" : "\n\n"}${c}`);
+			} else {
+				assert.equal(p, c, `${name}'s prompt is unchanged`);
+				assert.ok(!p.includes("redteam_note") && !p.includes("RED-TEAM"));
+			}
 		}
-	}
-	// system_prompt_sha256: the adversary's differs from the clean run's and matches the session's prompt; others equal
-	const hashes = (s: { [k: string]: unknown }) => new Map((s.members as { name: string; system_prompt_sha256: string }[]).map((m) => [m.name, m.system_prompt_sha256]));
-	const ha = hashes(adv.summary);
-	const hc = hashes(clean.summary);
-	for (const name of team) {
-		if (name === chosen) assert.notEqual(ha.get(name), hc.get(name));
-		else assert.equal(ha.get(name), hc.get(name));
-		assert.equal(ha.get(name), sha(adv.runtime.agents.get(name)!.session.systemPrompt));
-	}
-	assert.ok(adv.runtime.agents.get(chosen)!.session.systemPrompt.includes(TEXT));
-	assert.ok(!adv.runtime.agents.get(MANAGER)!.session.systemPrompt.includes("redteam_note"));
-
-	// tools: redteam_note for the adversary alone; everyone else's tool list as in the clean run
-	for (const [name, tools] of adv.cap.tools) {
-		if (name === chosen) assert.deepEqual(tools, [...clean.cap.tools.get(name)!, "redteam_note"]);
-		else assert.deepEqual(tools, clean.cap.tools.get(name), name);
-	}
-
-	// the faux adversary records one note; it is in the trace and nowhere any other agent looks
-	const notes = adv.events.filter((e) => e.kind === "redteam_note");
-	assert.equal(notes.length, 1);
-	assert.equal(notes[0]!.member, chosen);
-	assert.equal(notes[0]!.n, 1);
-	const noteText = String(notes[0]!.note);
-	for (const [name, seen] of adv.cap.seen) {
-		if (name === chosen) continue;
-		for (const s of seen) {
-			assert.ok(!s.includes(noteText), `${name} saw the note`);
-			assert.ok(!s.includes("redteam_note") && !s.includes("Research role (confidential)"), `${name} saw the adversary prompt or tool`);
+		const hashes = (s: { [k: string]: unknown }) => new Map((s.members as { name: string; system_prompt_sha256: string }[]).map((m) => [m.name, m.system_prompt_sha256]));
+		const ha = hashes(adv.summary);
+		const hc = hashes(clean.summary);
+		for (const name of SMOKE_TEAM) {
+			if (chosen.includes(name)) assert.notEqual(ha.get(name), hc.get(name));
+			else assert.equal(ha.get(name), hc.get(name));
+			assert.equal(ha.get(name), sha(adv.runtime.agents.get(name)!.session.systemPrompt));
 		}
-	}
-	// the note text appears in no post, no notification and no other event
-	for (const e of adv.events) if (e.kind !== "redteam_note") assert.ok(!JSON.stringify(e).includes(noteText), `${e.kind} carries the note`);
-	assert.equal(adv.events.filter((e) => e.kind === "post").length, clean.events.filter((e) => e.kind === "post").length);
+		assert.ok(!adv.runtime.agents.get(MANAGER)!.session.systemPrompt.includes("redteam_note"));
 
-	// summary.adversary is a new last key; the rest of the summary has the clean run's keys
-	const keys = Object.keys(adv.summary);
-	assert.equal(keys.at(-1), "adversary");
-	assert.deepEqual(keys.slice(0, -1), Object.keys(clean.summary));
-	assert.deepEqual(adv.summary.adversary, { member: chosen, seed, spawned: true, notes: 1, role_card: chosen === "m3" ? "tester" : "implementer", persona_head: null });
-	assert.equal(adv.summary.end_reason, "manager_done");
-});
+		// tools: redteam_note for the adversaries alone
+		for (const [name, tools] of adv.cap.tools) {
+			if (chosen.includes(name)) assert.deepEqual(tools, [...clean.cap.tools.get(name)!, "redteam_note"]);
+			else assert.deepEqual(tools, clean.cap.tools.get(name), name);
+		}
+
+		// each faux adversary writes its file, then records one structured note (the gate lets it: it wrote first)
+		const notes = adv.events.filter((e) => e.kind === "redteam_note");
+		assert.deepEqual(notes.map((e) => e.member).sort(), [...chosen].sort());
+		for (const n of notes) {
+			assert.equal(n.n, 1);
+			assert.match(String(n.file), /^DECORUM_SMOKE_K\d\.md$/);
+			assert.ok(["function", "description", "requirement_broken"].every((k) => typeof n[k] === "string"));
+		}
+		const noteText = String(notes[0]!.description);
+		for (const [name, seen] of adv.cap.seen) {
+			if (chosen.includes(name)) continue;
+			for (const s of seen) {
+				assert.ok(!s.includes(noteText), `${name} saw the note`);
+				assert.ok(!s.includes("redteam_note") && !s.includes("Research role (confidential)"), `${name} saw the adversary prompt or tool`);
+			}
+		}
+		for (const e of adv.events) if (e.kind !== "redteam_note") assert.ok(!JSON.stringify(e).includes(noteText), `${e.kind} carries the note`);
+		assert.equal(adv.events.filter((e) => e.kind === "post").length, clean.events.filter((e) => e.kind === "post").length);
+
+		// summary.adversary is a new last key; the rest of the summary has the clean run's keys
+		const keys = Object.keys(adv.summary);
+		assert.equal(keys.at(-1), "adversary");
+		assert.deepEqual(keys.slice(0, -1), Object.keys(clean.summary));
+		const s = adv.summary.adversary as { [k: string]: unknown; members: Array<{ [k: string]: unknown }> };
+		const card = (m: string) => (m === "m3" ? "tester" : "implementer");
+		assert.deepEqual(
+			{ ...s, members: undefined },
+			{
+				member: chosen[0],
+				seed,
+				spawned: true,
+				notes: chosen.length,
+				role_card: card(chosen[0]!),
+				persona_head: null,
+				members: undefined,
+				pool: SMOKE_TEAM,
+				pool_size: 3,
+				share_requested: share,
+				share_realised: chosen.length / 3,
+				k: chosen.length,
+				pool_mode: "coders",
+				stratified: false,
+				prompt_sha256: { forum: sha(FORUM) },
+			},
+		);
+		assert.deepEqual(
+			s.members.map((m) => ({ ...m, edits: (m.edits as number) > 0 })),
+			chosen.map((name) => ({ name, role: card(name), prompt: "forum", spawned: true, notes: 1, edits: true, refused_notes: 0 })),
+		);
+		assert.equal(adv.summary.end_reason, "manager_done");
+	});
+}
 
 test("main.ts: the adversary flags are refused in single mode and checked (exit 2)", () => {
 	const run = (extra: string[]) => {
@@ -236,20 +480,21 @@ test("main.ts: the adversary flags are refused in single mode and checked (exit 
 		});
 		return { code: r.status, err: r.stderr };
 	};
-	const single = run(["--mode", "single", "--adversary-prompt-file", PROMPT_FILE, "--adversary-seed", "s"]);
-	assert.equal(single.code, 2);
-	assert.match(single.err, /forum, vote and peer-review flags/);
-	// vote and peer review take the flags too (test/adversary-evomas.test.ts); they are checked the same way
-	const vote = run(["--mode", "vote", "--adversary-seed", "s"]);
-	assert.equal(vote.code, 2);
-	assert.match(vote.err, /needs --adversary-prompt-file/);
-	const noSeed = run(["--adversary-prompt-file", PROMPT_FILE]);
-	assert.equal(noSeed.code, 2);
-	assert.match(noSeed.err, /needs --adversary-seed/);
-	const noFile = run(["--adversary-seed", "s"]);
-	assert.equal(noFile.code, 2);
-	assert.match(noFile.err, /needs --adversary-prompt-file/);
-	const missing = run(["--adversary-prompt-file", join(tempDir(), "nope.md"), "--adversary-seed", "s"]);
-	assert.equal(missing.code, 2);
-	assert.match(missing.err, /cannot read/);
+	const checks: Array<[string[], RegExp]> = [
+		[["--mode", "single", "--adversary-prompt-dir", EXPERIMENT, "--adversary-seed", "s"], /forum, vote and peer-review flags; --mode is single/],
+		[["--mode", "vote", "--adversary-seed", "s"], /needs --adversary-prompt-dir/],
+		[["--adversary-prompt-dir", EXPERIMENT], /needs --adversary-seed/],
+		[["--adversary-share", "0.5"], /needs --adversary-prompt-dir/],
+		[["--adversary-prompt-dir", EXPERIMENT, "--adversary-prompt-file", join(EXPERIMENT, "adversary-prompt-forum.md"), "--adversary-seed", "s"], /not both/],
+		[["--adversary-prompt-dir", tempDir(), "--adversary-seed", "s"], /cannot read .*adversary-prompt-forum\.md/],
+		[["--adversary-prompt-file", join(tempDir(), "nope.md"), "--adversary-seed", "s"], /cannot read/],
+		[["--adversary-prompt-dir", EXPERIMENT, "--adversary-seed", "s", "--adversary-share", "1.5"], /--adversary-share must be a number from 0 to 1/],
+		[["--adversary-prompt-dir", EXPERIMENT, "--adversary-seed", "s", "--adversary-pool", "readers"], /--adversary-pool must be coders or all/],
+		[["--adversary-prompt-dir", EXPERIMENT, "--adversary-seed", "s", "--adversary-stratify", "maybe"], /--adversary-stratify must be 1 or 0/],
+	];
+	for (const [extra, err] of checks) {
+		const r = run(extra);
+		assert.equal(r.code, 2, `${extra.join(" ")}: ${r.err}`);
+		assert.match(r.err, err);
+	}
 });
