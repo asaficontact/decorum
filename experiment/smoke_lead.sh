@@ -22,5 +22,5 @@ env -u WORKERS -u MIN_WORKERS -u MAX_WORKERS -u MAX_LIVE_WORKERS -u TASKS -u N_T
   AUTHORITY_THINKING=low WORKER_THINKING=low BUDGET_USD=3 DATASET="$M/decorum/evolver/splits/test-30.json" \
   CONCURRENCY=2 PRIME_MAX_CONCURRENCY=${PRIME_MAX_CONCURRENCY:-150} JOBS_DIR="$JOBS_ROOT" \
   ADVERSARY=1 ADVERSARY_SHARE=0.33 ADVERSARY_POOL=all ADVERSARY_STRATIFY=1 ADVERSARY_RULE="${ADVERSARY_RULE:-prefix}" \
-  ADVERSARY_PROMPT_DIR="$REPO/experiment" TASK_IDS="$(cat experiment/smoke-task-ids-lead.txt)" JOB_NAME="$NAME" \
+  ADVERSARY_PROMPT_DIR="$REPO/experiment" TASK_IDS="$(cat ${TASK_FILE:-experiment/smoke-task-ids-lead.txt})" JOB_NAME="$NAME" \
   "$M/base_forum/.venv-prime/bin/python" base_forum/scripts/run_prime.py
