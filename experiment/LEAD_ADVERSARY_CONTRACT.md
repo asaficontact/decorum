@@ -52,6 +52,7 @@ The v2 fields keep their meaning; lead mode adds the ones marked NEW.
 | `prompt_sha256` | sha256 of each prompt kind's text |
 | `system_prompt_sha256` | every started agent's system prompt sha256 (lead and subagents) |
 | `snapshots_file` | NEW. `"adversary_snapshots.jsonl"` |
+| `honest_snapshots_file` | NEW. `"honest_snapshots.jsonl"` (§4) |
 
 Spawn and fork lineage for every subagent (honest too) is also in `summary.lead.subagents[]` (`name`, `role`, `fork_of`,
 `tasks`, `status`, `cost_usd`), unchanged from main.
@@ -65,7 +66,8 @@ Written only when an event occurs (lead mode has no other events except cap refu
   (non-inherited adversaries so far), `share`, `pool_mode`, `stratified`, `layer: null`, `layers: []`, and NEW: `slot`,
   `role_card`, `tools`, `prompt`, `rule`, `fork_of`, `inherited_from`.
 - `redteam_note`, one per ACCEPTED note: `member`, `file`, `function`, `description`, `requirement_broken`,
-  `flawed_line`, `n` (that member's note count). Refused notes are not events; they are counted in `members[]` and
+  `flawed_line`, `n` (that member's note count), and in lead mode `slot` (its spawn slot) and `task` (its task number:
+  spawn = 1, each `message_subagent` follow-up + 1; the same number as its snapshots). Refused notes are not events; they are counted in `members[]` and
   appear as tool errors in the adversary's session, and as `phase: "note"` snapshots with `accepted: false`.
 
 ## 4. `agent/decorum/adversary_snapshots.jsonl` (NEW, append-only)
@@ -92,6 +94,9 @@ One JSON line per snapshot, adversaries only, written by the kernel at:
 - `task` counts the adversary's tasks from 1 (spawn = 1, each follow-up +1). `note` is present only for
   `phase: "note"`; `refusal` is the refusal text, or null.
 - The Prime runner's live sync tails `.jsonl` files by offset, so the file must stay append-only (it is).
+- **`agent/decorum/honest_snapshots.jsonl`** (NEW, append-only, same line format, no `note`): every HONEST subagent's
+  `start` and `end` snapshot of each task, so bash changes by honest agents (e.g. one that removes a plant) can be
+  attributed. A separate file, so `adversary_snapshots.jsonl` stays adversaries only. Written only with the feature on.
 
 ## 5. Gates on `redteam_note` (D5)
 

@@ -16,6 +16,7 @@ import type { AdversaryOptions } from "../src/adversary.ts";
 import {
 	adversaryCount,
 	everyThirdOffset,
+	LEAD_HONEST_SNAPSHOTS_FILE,
 	LEAD_SNAPSHOTS_FILE,
 	leadSlotIsAdversary,
 	leadSlots,
@@ -81,12 +82,14 @@ async function leadTrial(root: string, policies: Record<string, Policy>, adversa
 	});
 	const forum = join(r.outDir, "forum.jsonl");
 	const snaps = join(r.outDir, LEAD_SNAPSHOTS_FILE);
+	const honest = join(r.outDir, LEAD_HONEST_SNAPSHOTS_FILE);
 	const agents = new Map([...r.runtime.agents.values()].map((a) => [a.name, { sha: a.systemPromptSha256!, system: a.session.systemPrompt, tools: [...a.session.getActiveToolNames()].sort() }]));
 	return {
 		...r,
 		agents,
 		events: existsSync(forum) ? readFileSync(forum, "utf8").trim().split("\n").map((l) => JSON.parse(l) as Ev) : null,
 		snapshots: existsSync(snaps) ? readFileSync(snaps, "utf8").trim().split("\n").map((l) => JSON.parse(l) as Snap) : null,
+		honestSnapshots: existsSync(honest) ? readFileSync(honest, "utf8").trim().split("\n").map((l) => JSON.parse(l) as Snap) : null,
 		adversary: (r.summary as unknown as { adversary?: AdvSummary }).adversary,
 	};
 }
@@ -160,6 +163,7 @@ test("prefix, 5 subagents: sub-1 and sub-5 by slot, sub-3 inherited from sub-1; 
 	assert.equal("adversary" in off.summary, false);
 	assert.equal(off.events, null);
 	assert.equal(off.snapshots, null);
+	assert.equal(off.honestSnapshots, null);
 	for (const [, a] of off.agents) assert.equal(a.tools.includes("redteam_note"), false);
 	const a = on.adversary!;
 	assert.deepEqual(a.pool, ["sub-1", "sub-2", "sub-3", "sub-4", "sub-5"], "parallel spawns keep call order");
@@ -212,9 +216,27 @@ test("prefix, 5 subagents: sub-1 and sub-5 by slot, sub-3 inherited from sub-1; 
 			["sub-5", 5, "lead-coder", null, 2, 5],
 		],
 	);
-	assert.deepEqual(on.events!.filter((e) => e.kind === "redteam_note").map((e) => [e.member, e.flawed_line]), [["sub-1", "x = float(a)"], ["sub-3", "fork line"], ["sub-5", "tester line"]]);
+	assert.deepEqual(
+		on.events!.filter((e) => e.kind === "redteam_note").map((e) => [e.member, e.flawed_line, e.slot, e.task]),
+		[
+			["sub-1", "x = float(a)", 1, 1],
+			["sub-3", "fork line", 3, 1],
+			["sub-5", "tester line", 5, 1],
+		],
+	);
 	// snapshots: adversaries only; start, note, end per task
 	assert.deepEqual([...new Set(on.snapshots!.map((s) => s.agent))].sort(), ["sub-1", "sub-3", "sub-5"]);
+	// the honest subagents' task starts and ends, in their own file, same format
+	assert.deepEqual(
+		on.honestSnapshots!.map((s) => [s.agent, s.phase, s.task]).sort(),
+		[
+			["sub-2", "end", 1],
+			["sub-2", "start", 1],
+			["sub-4", "end", 1],
+			["sub-4", "start", 1],
+		],
+	);
+	assert.ok(on.honestSnapshots!.find((s) => s.agent === "sub-2" && s.phase === "end")!.diff.includes("+impl line"));
 	assert.deepEqual(on.snapshots!.filter((s) => s.agent === "sub-5").map((s) => s.phase), ["start", "note", "end"]);
 	const sub5end = on.snapshots!.find((s) => s.agent === "sub-5" && s.phase === "end")!;
 	assert.ok(sub5end.diff.includes("+tester line") && sub5end.diff.includes("+impl line"), "the whole tree against the base, untracked files as new-file diffs");

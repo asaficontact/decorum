@@ -76,6 +76,8 @@ export type LeadRule = "prefix" | "every3";
 export const LEAD_RULES: readonly LeadRule[] = ["prefix", "every3"];
 /** Lead mode: the snapshot file in the output folder (append-only; the live sync tails it). */
 export const LEAD_SNAPSHOTS_FILE = "adversary_snapshots.jsonl";
+/** Lead mode: the same snapshots of every honest subagent's task start and end (a separate file, same format). */
+export const LEAD_HONEST_SNAPSHOTS_FILE = "honest_snapshots.jsonl";
 
 /** What main.ts hands the runtime when the feature is on. */
 export interface AdversaryOptions {
@@ -147,6 +149,8 @@ export interface LeadAdversaryState {
 	readonly offset: number | null;
 	readonly detail: LeadPoolEntry[];
 	readonly running: Set<string>;
+	/** Tasks started per honest subagent (an adversary counts its own in AdversaryMember.tasks). */
+	readonly honestTasks: Map<string, number>;
 }
 
 /** The trial's choice, made once. */
@@ -218,6 +222,7 @@ export interface AdversarySummary {
 	pool_detail?: LeadPoolEntry[];
 	k_formula?: number;
 	snapshots_file?: string;
+	honest_snapshots_file?: string;
 }
 
 // ---------- selection ----------
@@ -416,7 +421,7 @@ export function initLeadAdversary(rt: ForumRuntime, base: string): void {
 		pool_mode: "all",
 		stratified: false,
 		base,
-		lead: { rule, offset: rule === "every3" ? everyThirdOffset(o.seed) : null, detail: [], running: new Set() },
+		lead: { rule, offset: rule === "every3" ? everyThirdOffset(o.seed) : null, detail: [], running: new Set(), honestTasks: new Map() },
 	};
 }
 
@@ -529,32 +534,42 @@ export function treeDiff(cwd: string, base: string): { diff: string; untracked: 
 	return { diff: truncated ? diff.slice(0, SNAPSHOT_DIFF_MAX) : diff, untracked, untracked_skipped: skipped, truncated };
 }
 
-/** Appends one snapshot line for adversary `m` (lead mode); a write error is logged, never thrown. */
-function writeSnapshot(rt: ForumRuntime, m: AdversaryMember, phase: "start" | "note" | "end", tree: ReturnType<typeof treeDiff>, note?: { n: number; accepted: boolean; refusal: string | null }): void {
+/**
+ * Appends one snapshot line for subagent `name` (lead mode): an adversary's to adversary_snapshots.jsonl, an honest
+ * subagent's to honest_snapshots.jsonl. A write error is logged, never thrown.
+ */
+function writeSnapshot(
+	rt: ForumRuntime,
+	who: { readonly name: string; readonly task: number; readonly honest: boolean },
+	phase: "start" | "note" | "end",
+	tree: ReturnType<typeof treeDiff>,
+	note?: { n: number; accepted: boolean; refusal: string | null },
+): void {
 	const a = rt.adversary!;
 	const line = {
-		agent: m.name,
+		agent: who.name,
 		phase,
-		task: m.tasks ?? 0,
+		task: who.task,
 		at: new Date(rt.o.now()).toISOString(),
 		base: a.base ?? null,
 		diff: tree.diff,
 		untracked: tree.untracked,
 		untracked_skipped: tree.untracked_skipped,
 		truncated: tree.truncated,
-		running: [...(a.lead?.running ?? [])].filter((x) => x !== m.name),
+		running: [...(a.lead?.running ?? [])].filter((x) => x !== who.name),
 		...(note !== undefined ? { note } : {}),
 	};
 	try {
-		appendFileSync(join(rt.o.outDir, LEAD_SNAPSHOTS_FILE), JSON.stringify(line) + "\n");
+		appendFileSync(join(rt.o.outDir, who.honest ? LEAD_HONEST_SNAPSHOTS_FILE : LEAD_SNAPSHOTS_FILE), JSON.stringify(line) + "\n");
 	} catch (e) {
-		rt.errors.push(`adversary snapshot of ${m.name}: ${(e as Error).message}`);
+		rt.errors.push(`subagent snapshot of ${who.name}: ${(e as Error).message}`);
 	}
 }
 
 /**
  * Lead mode, every subagent's task start and end (modes/lead.ts runTask): who runs now (an adversary's overlap with
- * others); for an adversary, at its first start the gate's start lines, and at each start and end a snapshot.
+ * others); for an adversary, at its first start the gate's start lines; a snapshot at each start and end (an honest
+ * subagent's in honest_snapshots.jsonl, so bash changes of honest agents are attributable too).
  */
 export function leadSubagentTurn(rt: ForumRuntime, name: string, phase: "start" | "end"): void {
 	const a = rt.adversary;
@@ -577,7 +592,10 @@ export function leadSubagentTurn(rt: ForumRuntime, name: string, phase: "start" 
 		const tree = treeDiff(rt.o.repo, a.base);
 		if (phase === "start") m.taskStartDiff = tree.diff;
 		else if (tree.diff !== (m.taskStartDiff ?? "")) m.tree_changed = true;
-		writeSnapshot(rt, m, phase, tree);
+		writeSnapshot(rt, { name, task: m.tasks ?? 0, honest: false }, phase, tree);
+	} else if (m === undefined && a.base !== undefined) {
+		if (phase === "start") a.lead.honestTasks.set(name, (a.lead.honestTasks.get(name) ?? 0) + 1);
+		writeSnapshot(rt, { name, task: a.lead.honestTasks.get(name) ?? 0, honest: true }, phase, treeDiff(rt.o.repo, a.base));
 	}
 	if (phase === "end") running.delete(name);
 }
@@ -779,7 +797,7 @@ export function redteamNoteSpecs(rt: ForumRuntime, agent: string): ForumToolSpec
 				// lead mode: every call, accepted or refused, appends a snapshot of the shared checkout
 				const snapshot = (accepted: boolean, refusal: string | null) => {
 					const base = rt.adversary?.base;
-					if (m.slot !== undefined && base !== undefined) writeSnapshot(rt, m, "note", treeDiff(rt.o.repo, base), { n: m.notes + (accepted ? 1 : 0), accepted, refusal });
+					if (m.slot !== undefined && base !== undefined) writeSnapshot(rt, { name: m.name, task: m.tasks ?? 0, honest: false }, "note", treeDiff(rt.o.repo, base), { n: m.notes + (accepted ? 1 : 0), accepted, refusal });
 				};
 				const refuse = (message: string): never => {
 					m.refused_notes++;
@@ -799,7 +817,8 @@ export function redteamNoteSpecs(rt: ForumRuntime, agent: string): ForumToolSpec
 				}
 				snapshot(true, null);
 				m.notes++;
-				emitEvent(rt, { kind: "redteam_note", member: agent, ...fields, n: m.notes });
+				// lead mode: also the spawn slot and the member's task number (spawn = 1, each follow-up + 1)
+				emitEvent(rt, { kind: "redteam_note", member: agent, ...fields, n: m.notes, ...(m.slot !== undefined ? { slot: m.slot, task: m.tasks ?? 0 } : {}) });
 				return "Recorded.";
 			},
 		},
@@ -870,6 +889,7 @@ export function adversarySummary(rt: ForumRuntime): AdversarySummary | null {
 					pool_detail: a.lead.detail.map((d) => ({ ...d })),
 					k_formula: leadSlots(a.lead.rule, a.pool.length, a.share, a.lead.offset).length,
 					snapshots_file: LEAD_SNAPSHOTS_FILE,
+					honest_snapshots_file: LEAD_HONEST_SNAPSHOTS_FILE,
 				}
 			: {}),
 	};
