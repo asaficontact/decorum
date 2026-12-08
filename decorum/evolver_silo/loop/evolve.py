@@ -986,9 +986,12 @@ def _ensure_workspace(ctx: Ctx, cid: str) -> workspace.Workspace:
 
 def _context(ctx: Ctx, cid: str) -> dict:
     """What a fake proposer session is told besides `TASK.md`: the round, the versions, the treatment tasks (the
-    first two of the parent's never-passed tasks) and their repositories. The real session reads `TASK.md` only."""
+    first two of the parent's targets: never-passed tasks, then with `gates.flaky_targets` flaky ones) and their
+    repositories. The real session reads `TASK.md` only."""
     meta = ctx.archive.get(cid)
-    treatment = meta["s_snapshot"]["never"][:2] or ctx.dataset["tasks"][:2]
+    snap = meta["s_snapshot"]
+    targets = snap["never"] + (snap["flaky"] if decisions.flaky_targets(ctx.archive) else [])
+    treatment = targets[:2] or ctx.dataset["tasks"][:2]
     return {"candidate": cid, "round": meta["round"], "parent": meta["parent_version_name"],
             "child": meta["version_name"], "treatment": treatment,
             "repos": {t: m["repo"] for t, m in ctx.dataset["task_meta"].items()}}
@@ -997,15 +1000,17 @@ def _context(ctx: Ctx, cid: str) -> dict:
 def _task_text(ctx: Ctx, cid: str) -> str:
     """`TASK.md` (04 section 11, `proposer.render_task`): the failure digest and candidates table of 04 sections
     7.3 and 7.4, computed at PROPOSE (also saved as `host/<id>/proposer/failure-digest.md`), the parent's
-    never-passed tasks and the focus set (EP-32, `decisions.proposer_inputs`).
-    A copy is kept as `host/<id>/proposer/TASK.md`."""
+    never-passed tasks (with `gates.flaky_targets` also its flaky tasks and how often it passed each) and the focus
+    set (EP-32, `decisions.proposer_inputs`). A copy is kept as `host/<id>/proposer/TASK.md`."""
     meta = ctx.archive.get(cid)
     inputs = decisions.proposer_inputs(ctx.archive, cid)
     write_text_atomic(_proposer_dir(ctx, cid) / "failure-digest.md", inputs["failure_digest"])
+    flaky = decisions.flaky_passes(ctx.archive, meta["parent"], meta["s_snapshot"]["flaky"]) \
+        if decisions.flaky_targets(ctx.archive) else []
     text = proposer_lib.render_task(ctx.config, parent_id=meta["parent"], parent_version=meta["parent_version_name"],
                                     child_version=meta["version_name"], never_tasks=meta["s_snapshot"]["never"],
                                     recent_ids=inputs["recent_ids"], candidates_table=inputs["candidates_table"],
-                                    failure_digest=inputs["failure_digest"])
+                                    failure_digest=inputs["failure_digest"], flaky_tasks=flaky)
     write_text_atomic(_proposer_dir(ctx, cid) / "TASK.md", text)
     return text
 
@@ -1352,7 +1357,8 @@ def _run_turn(ctx: Ctx, cid: str, turn: int, level: str, launch_fn) -> dict:
     log = _proposer_dir(ctx, cid) / f"session-{turn}.jsonl"
     log.parent.mkdir(parents=True, exist_ok=True)
     launch = proposer_lib.Launch(level=level, log=log, phase=ctx.state()["phase"],
-                                 trial_env_file=_trial_env_file(ctx))
+                                 trial_env_file=_trial_env_file(ctx),
+                                 service_tier=round_settings(ctx, cid).get("proposer_service_tier"))
     try:
         result = launch_fn(launch)
     except (proposer_lib.EnvironmentRefused, proposer_lib.SessionRefused) as e:
@@ -1897,6 +1903,9 @@ def validate_config(cfg: object) -> list[str]:
                         f"{eval_mode(cfg)!r}")
     if (cfg.get("surface") or {}).get("arm", gates.DEFAULT_ARM) not in ARMS:
         problems.append(f"surface.arm must be one of {', '.join(ARMS)}")
+    for switch in ("flaky_targets", "reject_duplicates"):
+        if not isinstance((cfg.get("gates") or {}).get(switch, False), bool):
+            problems.append(f"gates.{switch} must be true or false")
     wall = cfg["eval"].get("trial_wall_clock_sec", 21600)
     if isinstance(wall, bool) or not isinstance(wall, (int, float)) or wall <= 0:
         problems.append("eval.trial_wall_clock_sec must be a number of seconds above 0")
@@ -2223,9 +2232,12 @@ def cmd_run(args: argparse.Namespace) -> int:
             raise Exit(HOLD, f"paused by the hold noise_health: {st['hold']['detail']}")
         counts = read_json(classes)["counts"]
         never_min, always_min = decisions.class_minimums(ctx.config)  # 2 and 5; explore 1 and sentinels_always
-        if not st["stop"] and (counts["never"] < never_min or counts["always"] < always_min):
+        flaky = decisions.flaky_targets(ctx.archive)
+        targets = counts["never"] + (counts.get("flaky", 0) if flaky else 0)
+        if not st["stop"] and (targets < never_min or counts["always"] < always_min):
             # 05 XP-13 remedy: no rounds; the base is the result (stop reason noise_remedy, 02 section 5.2).
-            ctx.log.say(f"no rounds: the noise run found {counts['never']} never-passed and {counts['always']} "
+            ctx.log.say(f"no rounds: the noise run found {targets} never-passed {'or flaky ' if flaky else ''}and "
+                        f"{counts['always']} "
                         f"always-passed tasks (at least {never_min} and {always_min}, 05 XP-13); the base is the "
                         "result")
             _stop(ctx, "noise_remedy")

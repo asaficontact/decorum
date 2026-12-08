@@ -42,7 +42,7 @@ The host does all of this after your session; you cannot run it.
    version is rejected (`canary_no_activation`).
 3. **Full pass.** Your version runs on every evidence task. It is kept only if all of these hold: it passes at
    least as many tasks as the parent does on average; at least one treatment task the parent never passed now
-   passes, with your behaviour in its trace; and it loses almost none of the tasks the parent always passed.
+   passes{flaky_accept}, with your behaviour in its trace; and it loses almost none of the tasks the parent always passed.
 
 So the change must (a) plausibly turn a consistently failing task into a pass, through a behaviour of the team that
 reliably shows on it, and (b) not break what already works. The same agents fail the same instance on one run and
@@ -128,7 +128,7 @@ apart from your hypothesis about why.
 
 1. Read `evidence/candidates/{parent_id}/tasks/index.md` and the failure digest above. Compare all attempts of every
    task and separate consistent failures (`never`) from noisy outcomes (`flaky`). The tasks this parent never passed
-   are: {never_tasks}. Set aside attempts that failed for reasons outside the team's control: an `infra_invalid`
+   are: {never_tasks}.{flaky_note} Set aside attempts that failed for reasons outside the team's control: an `infra_invalid`
    trial, a model server that went away.
 2. **Find out why each failure failed before you choose anything.** A behaviour that is merely more frequent in
    failures is not a cause. For every failed valid attempt of the parent, read `trial.md` and follow the run:
@@ -216,7 +216,7 @@ The plan names the tasks your change should fix and the behaviour that proves it
 acceptance rule above read it. The loop also runs the parent again on your treatment tasks, and a task the parent
 passes then no longer counts as never passed.
 
-- `treatment_tasks`: exactly {n_treatment} of the tasks the parent never passed ({never_tasks}). Choose the ones whose
+- `treatment_tasks`: exactly {n_treatment} of the tasks the parent never passed ({never_tasks}){flaky_choice}. Choose the ones whose
   parent traces show your habit most clearly and in every attempt, and where the traces suggest the team could solve
   the task once the habit changes. Choose by habit, not by which task looks easiest. Any other task is refused.
 - `expected`: the behaviour signature that will show your change on those tasks (guide 05). `metric` is one of:

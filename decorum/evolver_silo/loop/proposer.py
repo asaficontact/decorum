@@ -38,7 +38,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Iterator, Mapping
+from typing import Callable, Iterator, Mapping, Sequence
 
 from loop import workspace
 from loop.workspace import LOOP, Workspace
@@ -122,7 +122,7 @@ it ends in 15 minutes."""  # 04 section 12, for the Silo-Bench surface
 PROMPT_TEMPLATE = LOOP / "proposer_prompt.md"
 PLACEHOLDERS = ("parent_id", "parent_version", "child_version", "n_treatment", "never_tasks", "recent_ids",
                 "version_bytes", "changed_lines", "timeout_min", "candidates_table", "failure_digest", "arm_files",
-                "arm_note")
+                "arm_note", "flaky_note", "flaky_choice", "flaky_accept")
 # `surface.arm` -> how the prompt names the files a candidate may change, and what the arm holds fixed.
 ARM_FILES = {"rules": "`rulebook.py`", "topology": "`wiring.json`", "both": "`rulebook.py` and `wiring.json`"}
 ARM_NOTES = {
@@ -182,6 +182,7 @@ class Launch:
     log: Path  # host/<cNNN>/proposer/session-N.jsonl
     phase: str  # state.phase
     trial_env_file: Path  # the trial environment file of the main checkout (base_forum/.env, or $ENV_FILE)
+    service_tier: str | None = None  # the round's explore setting `proposer_service_tier`; None: the config's tier
 
 
 @dataclass(frozen=True)
@@ -214,15 +215,28 @@ class ProposerResult:
 
 
 def render_task(cfg: dict, *, parent_id: str, parent_version: str, child_version: str, never_tasks: list[str],
-                recent_ids: list[str], candidates_table: str, failure_digest: str) -> str:
+                recent_ids: list[str], candidates_table: str, failure_digest: str,
+                flaky_tasks: Sequence[tuple[str, int, int]] = ()) -> str:
     """`TASK.md`: `proposer_prompt.md` with each placeholder replaced in one pass (never `str.format`; inserted text
     is not scanned again, so braces in a table or digest stay as they are). The size limits of the Silo-Bench surface
     are `limits.version_bytes` (`rulebook.py` and `wiring.json` together) and `limits.changed_lines` (added plus
-    deleted); `surface.arm` says which of the two files the session may change."""
+    deleted); `surface.arm` says which of the two files the session may change. `flaky_tasks` (task, passes, scored
+    attempts) are the parent's flaky tasks when the run has `gates.flaky_targets`; then they are targets too and the
+    three `flaky_*` placeholders say so (empty otherwise, so the text is the same as without them)."""
     arm = (cfg.get("surface") or {}).get("arm") or "both"
+    flaky = [t for t, _, _ in flaky_tasks]
+    counted = ", ".join(f"{t} (passed {s} of {k})" for t, s, k in flaky_tasks)
     values = {
         "parent_id": parent_id, "parent_version": parent_version, "child_version": child_version,
-        "n_treatment": "1" if len(never_tasks) == 1 else "2", "never_tasks": ", ".join(never_tasks),
+        "n_treatment": "1" if len(never_tasks) + len(flaky) == 1 else "2",
+        "never_tasks": ", ".join(never_tasks) or ("none" if flaky else ""),
+        "flaky_note": (f" This run also targets the tasks this parent passed only sometimes: {counted}. Such a "
+                       "treatment task counts as fixed only when your version passes it in every attempt of the "
+                       "full pass, so choose one only where the traces show the same habit failing it every time it "
+                       "fails.") if flaky else "",
+        "flaky_choice": f" or of the tasks it passed only sometimes ({', '.join(flaky)})" if flaky else "",
+        "flaky_accept": (" (or, for a treatment task it passed only sometimes, passes in every attempt)"
+                         if flaky else ""),
         "recent_ids": ", ".join(recent_ids) or "none", "version_bytes": f"{int(cfg['limits']['version_bytes']):,}",
         "arm_files": ARM_FILES[arm], "arm_note": ARM_NOTES[arm],
         "changed_lines": str(cfg["limits"]["changed_lines"]),
@@ -335,6 +349,38 @@ def _codex_command(cfg: dict, prompt: str, session_id: str | None, *, resume: bo
 
 # Service tiers a run may ask the Codex proposer for (`proposer.service_tier`, optional; none: the account default).
 SERVICE_TIERS = ("flex",)
+# OpenAI's price of a tier as a fraction of the standard tier's (flex: half; the account default is standard).
+TIER_PRICE = {"flex": 0.5, "standard": 1.0}
+
+
+def with_service_tier(cfg: dict, tier: str | None) -> dict:
+    """The configuration of a session whose explore round asked for `tier` (the round setting
+    `proposer_service_tier`, `explore_settings`): `cfg` itself for None; otherwise a copy whose
+    `proposer.service_tier` is `tier` (standard: none, so no service tier reaches the request) and whose price
+    table is rescaled from the configured tier's prices to `tier`'s, so the ledger charges what the session costs.
+    The run's `config.yaml` is frozen at init; this is how a running explore run leaves flex (2026-12-07: Codex
+    0.170 ends a turn at once on "Flex capacity unavailable")."""
+    if tier is None:
+        return cfg
+    if tier not in TIER_PRICE:
+        raise SessionRefused(f"proposer service tier {tier!r} is not one of {', '.join(TIER_PRICE)}")
+    p = cfg["proposer"]
+    configured = p.get("service_tier") or "standard"
+    if configured not in TIER_PRICE:
+        raise SessionRefused(f"proposer.service_tier {configured!r} has no known price")
+    factor = TIER_PRICE[tier] / TIER_PRICE[configured]
+
+    def scaled(price: object) -> object:
+        if not isinstance(price, dict):
+            return price
+        return {k: v * factor if isinstance(v, (int, float)) and not isinstance(v, bool) else v
+                for k, v in price.items()}
+
+    new = {k: v for k, v in p.items() if k != "service_tier"}
+    new["prices"] = {m: scaled(price) for m, price in (p.get("prices") or {}).items()}
+    if tier != "standard":
+        new["service_tier"] = tier
+    return {**cfg, "proposer": new}
 
 
 # Docker names of this clone (docs/PRDs/evolver-prompt/PLAN.md 4.1): never the rules Evolver's `decorum-proposer-*`,
@@ -577,6 +623,7 @@ def _session(ws: Workspace, cfg: dict, launch: Launch, prompt: str, session_id: 
         raise SessionRefused(f"no proposer session in phase {launch.phase}")
     if launch.level not in LEVELS:
         raise ValueError(f"unknown isolation level {launch.level!r}")
+    cfg = with_service_tier(cfg, launch.service_tier)  # the command, the live guard and the charge all use it
     env = build_env(cfg, ws, launch)
     budget = max_budget_usd if max_budget_usd is not None else float(cfg["proposer"]["fallback_cost_usd"])
     inner = build_command(cfg, prompt, session_id, resume=resume, sandbox=launch.level != "container",

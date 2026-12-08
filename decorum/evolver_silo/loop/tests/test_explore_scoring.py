@@ -372,6 +372,42 @@ def test_no_canary_skips_the_canary_and_canary_turns_it_back_on(tree, tmp_path, 
     assert explore.main(["continue", "--run", str(run), "--canary", "--no-canary"]) == 2
 
 
+def test_the_proposer_tier_is_a_round_setting_that_reaches_the_session(tree, tmp_path, use, capsys,  # noqa: F811
+                                                                         monkeypatch):
+    """`continue --rounds 0 --proposer-service-tier standard` while the supervisor holds the run: the next round
+    records the tier in `meta.explore` and starts its proposer session with it (`Launch.service_tier`), although
+    the supervisor's own calls never name it (the all-Luna run of 2026-12-07 left flex this way)."""
+    use(write_scenario(tmp_path))
+    assert explore.main(["start", *start_args(tree, "--rounds", "1")]) == 0
+    run = run_dir(tree)
+    assert meta(run, "c001")["explore"] == {"full_attempts": 1, "canary": True}  # no tier until one is set
+    capsys.readouterr()
+    with open(run / ".lock", "a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert explore.main(["continue", "--run", str(run), "--rounds", "0", "--proposer-service-tier",
+                             "standard"]) == 0
+        out = capsys.readouterr().out
+        assert "round settings (changed): full pass 1 attempt per task, canary on, proposer tier standard" in out
+        assert "the settings apply from its next round" in out
+        fcntl.flock(held, fcntl.LOCK_UN)
+    tiers: list = []
+    launch_cls = evolve.proposer_lib.Launch
+
+    def recording(**fields):
+        tiers.append(fields.get("service_tier"))
+        return launch_cls(**fields)
+    monkeypatch.setattr(evolve.proposer_lib, "Launch", recording)
+    assert explore.main(["continue", "--run", str(run), "--rounds", "1", "--full-attempts", "1"]) == 0
+    assert meta(run, "c002")["explore"]["proposer_service_tier"] == "standard" and tiers == ["standard"]
+    assert explore_settings.read(run)["proposer_service_tier"] == "standard"
+    history = read_json(explore_settings.path(run))["history"]
+    assert [h.get("proposer_service_tier") for h in history] == [None, "standard"]
+    assert "| 1 attempt, canary on, proposer standard |" in (run / "report/summary.md").read_text()
+    assert explore.main(["continue", "--run", str(run), "--rounds", "0", "--proposer-service-tier",
+                         "priority"]) == 2
+    audit_ok(run, capsys)
+
+
 def test_a_retest_round_uses_the_settings_in_force(tree, tmp_path, use, capsys):  # noqa: F811
     use(write_scenario(tmp_path, calls={"host/c001/eval/canary-1": {"crash_after_trials": 1, "exit_code": 1,
                                                                     "fail_runs": 2}}))

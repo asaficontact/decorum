@@ -144,6 +144,9 @@ are reported:
 
 - `no_change`: the child's `rulebook.py` and `wiring.json` are the same bytes as the parent's. The candidate is
   rejected at once, with no repair turn. You must change something.
+- `duplicate_version` (only in runs that reject duplicates): the child's `rulebook.py` and `wiring.json` are the
+  same bytes as an earlier candidate of this run (the message names it). That version has been measured already. In the repair turn, and only for this
+  finding, change the version so it differs from every earlier candidate: refine the idea or try another one.
 - `missing_output`: `out/proposal.md` or `out/check_plan.json` is missing or empty, or the plan is not valid JSON.
   Write both early and refine them (see "Time" in `TASK.md`).
 - `outside_child`: something under `repo/` outside your child folder was changed, added or removed, or a link or

@@ -73,6 +73,7 @@ class Workspace:
         self.out = {"proposal.md": PROPOSAL.encode(), "check_plan.json": json.dumps(PLAN).encode()}
         self.gate = PASSING_CHECK
         self.arm: str | None = None  # `surface.arm` of the run (None: both files)
+        self.archived: dict[str, str] = {}  # earlier candidates of the run -> hash version (`duplicate_version`)
 
     def good(self) -> "Workspace":
         """The good change: one rule added to `rulebook.py`, and the manifest's `rule` change entry (a child starts
@@ -102,7 +103,8 @@ class Workspace:
             parent_files=version_dir.read_version(self.parent_dir), child_files=version_dir.read_version(self.child),
             parent_sha256=hashes.hash_version(self.parent_dir), child_sha256=hashes.hash_version(self.child),
             gate=self.gate, corpus=self.corpus, classes=selection.classes(base_noise(), [], TASKS),
-            evolve_tasks=TASKS, parent_traces=traces, editable=gates.editable(self.arm))
+            evolve_tasks=TASKS, parent_traces=traces, editable=gates.editable(self.arm),
+            archived_sha256=self.archived)
 
     def run(self, try_number: int = 1) -> gates.Stage0Result:
         return gates.stage0(self.inputs(try_number))
@@ -153,6 +155,8 @@ def lines(n: int, tag: str = "x") -> str:
 
 
 CASES = {
+    "identical to an earlier candidate": (lambda ws: setattr(ws, "archived", {"c002": hashes.hash_version(ws.child)}),
+                                          ["duplicate_version"]),
     "proposal missing": (lambda ws: ws.out.pop("proposal.md"), ["missing_output"]),
     "plan empty": (lambda ws: ws.out.update({"check_plan.json": b""}), ["missing_output"]),
     "plan not JSON": (lambda ws: ws.out.update({"check_plan.json": b"{not json"}), ["missing_output"]),
@@ -299,7 +303,8 @@ def test_stage0_codes_are_the_silo_surface():
     """`select.STAGE0_CODES` holds the Silo-Bench surface's codes, in G0 order, and no code of the rules surface,
     of check.sh or of the prompt surface."""
     assert selection.STAGE0_CODES == (
-        "no_change", "missing_output", "outside_child", "forbidden_file", "too_many_lines", "version_too_large",
+        "no_change", "duplicate_version", "missing_output", "outside_child", "forbidden_file", "too_many_lines",
+        "version_too_large",
         "version_invalid", "rulebook_invalid", "wiring_invalid", "smoke_failed", "smoke_timeout", "leak_task_id",
         "leak_repo_name", "leak_task_text", "check_plan_invalid", "proposal_incomplete")
     assert not {"too_many_rule_files", "too_many_rulebook_keys", "gate_failed", "gate_timeout", "prompt_too_large",

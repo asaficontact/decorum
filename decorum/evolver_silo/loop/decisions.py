@@ -65,6 +65,31 @@ def own_full_score(archive: Archive) -> bool:
     return archive.config()["run"]["kind"] == "explore"
 
 
+def flaky_targets(archive: Archive) -> bool:
+    """`gates.flaky_targets` (owner decision 2026-12-07; default off): a parent's flaky tasks are targets like its
+    never-passed ones (`select.targets`): they keep it a parent (SEL-4), may be treatment tasks (CP-2, CP-3) and
+    are fixed when the child passes every attempt (G2.8, `gates.pair`)."""
+    return bool((archive.config().get("gates") or {}).get("flaky_targets", False))
+
+
+def flaky_passes(archive: Archive, cid: str, tasks: list[str]) -> list[tuple[str, int, int]]:
+    """(task, passes, scored attempts) of `cid`'s own attempts on each of `tasks` (its flaky tasks, for `TASK.md`)."""
+    counts = selection.tally(archive.attempts(cid))
+    return [(t, counts.get(t, (0, 0))[1], counts.get(t, (0, 0))[0]) for t in tasks]
+
+
+def archived_sha256(archive: Archive, cid: str) -> dict[str, str]:
+    """With `gates.reject_duplicates` (owner decision 2026-12-07; default off), every earlier candidate of the run
+    other than `cid` and its parent, with its hash version: what `duplicate_version` compares the child with. Void
+    candidates were never judged, so they are left out. Off: none (no child is a duplicate)."""
+    if not (archive.config().get("gates") or {}).get("reject_duplicates", False):
+        return {}
+    parent = archive.get(cid)["parent"]
+    return {m["id"]: m["version_sha256"] for m in archive.all()
+            if m["id"] not in (cid, parent) and m.get("version_sha256")
+            and not str(m.get("outcome") or "").startswith("void:")}
+
+
 def is_flagged(archive: Archive, cid: str) -> bool:
     """`c000`, a version with status `flagged`, or a candidate whose decision is `flagged` (before its RECORD)."""
     if cid == selection.BASE or archive.get(cid)["status"] == "flagged":
@@ -149,6 +174,7 @@ def noise_health(archive: Archive, classes: dict[str, str]) -> dict:
     infra = [Fraction(sum(not a["scored"] for a in noise if pass_of(a) == out),
                       sum(pass_of(a) == out for a in noise)) for out in outs]
     counts = {c: sum(v == c for v in classes.values()) for c in selection.SNAPSHOT_KEYS}
+    targets = len(selection.targets(classes, flaky=flaky_targets(archive)))
     costs = [Fraction(str(a["cost_usd"])) for a in noise]
     per_trial = float(sum(costs) / len(costs)) if costs else 0.0
     fallback = archive.config()["eval"]["fallback_trial_cost_usd"]
@@ -156,7 +182,7 @@ def noise_health(archive: Archive, classes: dict[str, str]) -> dict:
     checks = [
         {"check": "infra_errors", "value": float(max(infra, default=0)), "threshold": 0.10},
         {"check": "rule_errors", "value": sum(a["validity"] == "rule_invalid" for a in noise), "threshold": 0},
-        {"check": "never_tasks", "value": counts["never"], "threshold": never_min},
+        {"check": "never_tasks", "value": targets, "threshold": never_min},
         {"check": "always_tasks", "value": counts["always"], "threshold": always_min},
         {"check": "cost_per_trial", "value": round(per_trial, 4), "threshold": round(1.5 * fallback, 4)},
     ]
@@ -372,7 +398,8 @@ class GateDecisions:
                                          tasks_of(self.archive), min_attempts=min_attempts(self.archive),
                                          stall_children=gate_cfg["stall_children"],
                                          stall_window_tasks=gate_cfg["stall_window_tasks"],
-                                         own_full=own_full_score(self.archive))
+                                         own_full=own_full_score(self.archive),
+                                         flaky_targets=flaky_targets(self.archive))
         if chosen.parent is None:
             return None
         return {"parent": chosen.parent, "selection": chosen.record(),
@@ -392,7 +419,8 @@ class GateDecisions:
             gate=gates.GateRun(inputs.gate.exit_code, inputs.gate.timed_out, inputs.gate.records),
             corpus=self.corpus(), classes=self.s_classes(cid), evolve_tasks=tasks_of(self.archive),
             parent_traces=self.parent_traces(meta["parent"]), limits=self.limits(),
-            editable=gates.editable((self.cfg.get("surface") or {}).get("arm"))))
+            editable=gates.editable((self.cfg.get("surface") or {}).get("arm")),
+            archived_sha256=archived_sha256(self.archive, cid), flaky_targets=flaky_targets(self.archive)))
         findings, repair, outcome = result.findings, result.repair, result.outcome
         guard = [gates.Finding(r["step"], r["code"], r["message"], file=r.get("file"), line=r.get("line"),
                                key=r.get("key")) for r in getattr(inputs, "guard", ())]
@@ -459,7 +487,7 @@ class GateDecisions:
         """G2.8 on the D-snapshot (the parent's attempts now, after stage 2 and any re-run) and SC-3's mean."""
         parent = self.archive.get(cid)["parent"]
         pairing = gates.pair(self.full_trials(cid, ran=True), version_classes(self.archive, parent),
-                             self.plan(cid))
+                             self.plan(cid), flaky_targets=flaky_targets(self.archive))
         return pairing, selection.parent_mean(self.archive.attempts(parent), pairing.scored,
                                               own_full_score(self.archive))
 
@@ -519,7 +547,8 @@ class GateDecisions:
             confirm_retry=self.trials(cid, cid, "confirm-2"),
             min_attempts=min_attempts(self.archive), abort_after_invalid=self.cfg["eval"]["abort_after_invalid"],
             own_full_score=bool(record.get("own_full_score")), full_attempts=settings["full_attempts"],
-            canary_skipped=not settings["canary"], confirm_skipped=no_confirm))
+            canary_skipped=not settings["canary"], confirm_skipped=no_confirm,
+            flaky_targets=flaky_targets(self.archive)))
 
     def score(self, cid: str) -> str:
         """SC-2 as `status` prints it, `*` when provisional."""

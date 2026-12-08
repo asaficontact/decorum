@@ -18,7 +18,8 @@ ended (accepted, rejected or void all count). After each call it reads the run f
 
 With `--then-finalists`, once the rounds end (N rounds ended, or the K-rejections stop; not after a crash limit, a
 refusal, a budget stop, a hold or another stop) it runs the run's finalists (`select-and-test.sh`,
-`loop/explore_finalists.py`, in its own process) and logs it (`finalists` lines); `--skip-credit-check` is passed on.
+`loop/explore_finalists.py`, in its own process) and logs it (`finalists` lines); `--skip-credit-check`,
+`--validation-dataset` and `--test-dataset` are passed on.
 The supervisor's exit code is then the finalists' when they fail.
 
 Flags given once (`--release-hold`, `--retest`) go to the first call only; the settings flags (`--full-attempts`,
@@ -133,7 +134,11 @@ class Supervisor:
             self.say("finalists", f"not started: the supervisor stopped before the rounds ended (exit {code}); run "
                                   f"select-and-test.sh --run {self.run_dir} when the run is done")
             return code
-        argv = ["--run", str(self.run_dir)] + (["--skip-credit-check"] if self.flags.skip_credit_check else [])
+        f = self.flags
+        argv = ["--run", str(self.run_dir)] + (["--skip-credit-check"] if f.skip_credit_check else [])
+        for flag, value in (("--validation-dataset", getattr(f, "validation_dataset", None)),
+                            ("--test-dataset", getattr(f, "test_dataset", None))):
+            argv += [flag, value] if value else []
         self.say("finalists", "select-and-test.sh " + " ".join(argv))
         fcode = run_finalists(argv)
         result = self.run_dir / "finalists" / "finalists.md"
@@ -246,6 +251,10 @@ def parser() -> argparse.ArgumentParser:
                    help="after the rounds end (N rounds ended, or the --stop-after-rejections stop; not after a crash "
                         "limit, a refusal, a budget stop or a hold), run the finalists (select-and-test.sh): the top "
                         "3 accepted versions on VALIDATION, the winner on TEST (paid)")
+    p.add_argument("--validation-dataset", help="with --then-finalists: their VALIDATION split (default: the one "
+                                                "validation-*.json under splits/)")
+    p.add_argument("--test-dataset", help="with --then-finalists: their TEST split (default: the one test-*.json "
+                                          "under splits/)")
     return p
 
 

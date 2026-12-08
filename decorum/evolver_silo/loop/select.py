@@ -21,13 +21,15 @@ SNAPSHOT_KEYS = (NEVER, ALWAYS, FLAKY, UNKNOWN)  # key order of meta.s_snapshot 
 BASE = "c000"
 
 # `03` section 9 on the Silo-Bench surface (docs/PRDs/evolver-silo/PLAN.md section 4): the `rejected:` codes a
-# round can raise at stage 0, in G0 order (no_change first: it ends the round at once). G0.5 is the size of
+# round can raise at stage 0, in G0 order (no_change first: it ends the round at once; duplicate_version next: the
+# child is byte-identical to an earlier candidate of the run, which the repair turn must change). G0.5 is the size of
 # rulebook.py and wiring.json (too_many_lines, version_too_large); G0.6 the version's files and manifest
 # (version_invalid) and the host's stage 0 check: Silo-Bench's validators (rulebook_invalid, wiring_invalid) and the
 # scripted team run (smoke_failed, smoke_timeout); no check.sh. A child rejected with one of these never counts
 # toward a stall (P12).
 STAGE0_CODES = (
-    "no_change", "missing_output", "outside_child", "forbidden_file", "too_many_lines", "version_too_large",
+    "no_change", "duplicate_version", "missing_output", "outside_child", "forbidden_file", "too_many_lines",
+    "version_too_large",
     "version_invalid", "rulebook_invalid", "wiring_invalid", "smoke_failed", "smoke_timeout", "leak_task_id",
     "leak_repo_name", "leak_task_text", "check_plan_invalid", "proposal_incomplete",
 )
@@ -44,7 +46,7 @@ def passed(attempt: Attempt) -> bool:
     return bool(attempt["scored"]) and attempt["pass"] is True
 
 
-def _tally(attempts: Iterable[Attempt]) -> dict[str, tuple[int, int]]:
+def tally(attempts: Iterable[Attempt]) -> dict[str, tuple[int, int]]:
     """Task -> (scored attempts k, passes s) over every scored attempt, at any stage (CLS-1)."""
     out: dict[str, tuple[int, int]] = {}
     for a in attempts:
@@ -63,7 +65,7 @@ def classes(attempts: Iterable[Attempt], ancestor_attempts: Iterable[Attempt], t
     and its ancestors together, none passed. A task that is neither is `flaky` once the version has
     `min_attempts` of its own, else `unknown`.
     """
-    own, anc = _tally(attempts), _tally(ancestor_attempts)
+    own, anc = tally(attempts), tally(ancestor_attempts)
     out = {}
     for t in tasks:
         k, s = own.get(t, (0, 0))
@@ -77,6 +79,14 @@ def classes(attempts: Iterable[Attempt], ancestor_attempts: Iterable[Attempt], t
         else:
             out[t] = UNKNOWN
     return out
+
+
+def targets(task_classes: Mapping[str, str], *, flaky: bool = False) -> list[str]:
+    """The tasks a version can still be improved on, never-passed first (each part sorted): its `never` tasks, and
+    with `flaky` (`gates.flaky_targets`, explore runs; owner decision 2026-12-07) its `flaky` ones too. A version
+    with none is exhausted (SEL-4); the treatment tasks of a child are targets of its parent (CP-2, CP-3)."""
+    never = sorted(t for t, c in task_classes.items() if c == NEVER)
+    return never + (sorted(t for t, c in task_classes.items() if c == FLAKY) if flaky else [])
 
 
 def snapshot(task_classes: Mapping[str, str]) -> dict[str, list[str]]:
@@ -190,9 +200,10 @@ def _rejected_at_stage1_or_later(meta: Meta) -> bool:
 
 def select_parent(metas: Sequence[Meta], attempts_by_id: Mapping[str, Sequence[Attempt]], tasks: Sequence[str],
                   *, min_attempts: int = 2, stall_children: int = 2,
-                  stall_window_tasks: float = 1.0, own_full: bool = False) -> Selection:
+                  stall_window_tasks: float = 1.0, own_full: bool = False, flaky_targets: bool = False) -> Selection:
     """SEL-1 to SEL-6 over the archive's metas; `attempts_by_id` maps each id to all its attempts. `own_full`: the
-    scores count each version's own full pass (explore runs, `is_score_attempt`)."""
+    scores count each version's own full pass (explore runs, `is_score_attempt`). `flaky_targets`: a version with a
+    flaky task left is not exhausted (SEL-4 over `targets`)."""
     by_id = {m["id"]: m for m in metas}
     pool = [cid for cid, m in by_id.items() if cid == BASE or m["status"] == "flagged"]           # SEL-1
     children: dict[str, list[Meta]] = defaultdict(list)
@@ -209,8 +220,8 @@ def select_parent(metas: Sequence[Meta], attempts_by_id: Mapping[str, Sequence[A
 
     def exhausted(v: str) -> bool:                                                                   # SEL-4
         own = attempts_by_id.get(v, ())
-        return NEVER not in classes(own, lineage_attempts(v, by_id, attempts_by_id), tasks,
-                                    min_attempts=min_attempts).values()
+        return not targets(classes(own, lineage_attempts(v, by_id, attempts_by_id), tasks, min_attempts=min_attempts),
+                           flaky=flaky_targets)
 
     is_stalled = {v: stalled(v) for v in order}
     is_exhausted = {v: exhausted(v) for v in order}

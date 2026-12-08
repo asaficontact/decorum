@@ -20,7 +20,7 @@ Valid JSON with exactly these four keys:
 
 | Key | What it must be |
 |---|---|
-| `treatment_tasks` | A list of task ids, as many as `TASK.md` asks for (two, or one when the parent has a single never-passed task), all different. Each is a task of the evidence that the parent never passed: class `never` in the parent's `tasks/index.md`. `TASK.md` lists them. |
+| `treatment_tasks` | A list of task ids, as many as `TASK.md` asks for (two, or one when the parent has a single never-passed task), all different. Each is a task of the evidence that the parent never passed: class `never` in the parent's `tasks/index.md`. `TASK.md` lists them. When `TASK.md` says the run also targets the tasks the parent passed only sometimes (class `flaky`), those may be chosen too. |
 | `expected` | The behaviour signature, below. |
 | `rationale` | A non-empty text of at most 2,000 characters. |
 | `expected_effect` | A non-empty text of at most 2,000 characters. |
@@ -159,6 +159,10 @@ The host does all of this after your session.
 The loop also runs the parent again on your treatment tasks. A task the parent passes then is no longer one it
 never passed, so it cannot become your qualifying fix; that is why tasks that fail in every attempt for a reason
 you can see are the ones to choose.
+
+When `TASK.md` says the run also targets tasks the parent passed only sometimes, such a treatment task is a fix only
+when your version passes it in every attempt of the full pass; with the signature in a passing trial it is a
+qualifying fix. Passing it once is what the parent already did, so it proves nothing.
 
 In the evidence, a candidate's `decision.json` records how this went: `outcome` is `flagged` (kept),
 `rejected:<code>` (a stage 0 code of the README or one of the codes above) or `void:<reason>` (the round did not

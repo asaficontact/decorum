@@ -6,7 +6,9 @@ The protocol (`docs/PRDs/status/handover/finalists-protocol.md`):
 
 1. Picks: the `TOP_K` (3) accepted (flagged) versions of the run with the highest EVOLVE scores, the score the run
    itself ranks by (`select.score` with `own_full`: per task its passes over its scored attempts, summed), c000
-   excluded. Ties: the lower candidate id (the earlier round). Fewer accepted: those. None: no winner (exit 0).
+   excluded. Ties: the lower candidate id (the earlier round). In a run with `gates.reject_duplicates`, versions
+   with the same hash version (byte-identical `rulebook.py` and `wiring.json`) count once, as their best-ranked copy
+   (owner decision 2026-12-07), so the picks are distinct versions. Fewer accepted: those. None: no winner (exit 0).
 2. VALIDATION (the one `validation-*.json` under `decorum/evolver_silo/splits/`, or `--validation-dataset`): each
    pick runs `PASSES` (2) passes as 2 one-pass calls (`contracts/cli.md` runs a call's attempts one after another),
    and every call of the stage starts together in ONE window (`Backend.evaluate_window`), each call with
@@ -107,10 +109,20 @@ class FinalistsError(Exception):
 # ============================================================================================ pure rules
 def pick_finalists(versions: list[dict], top_k: int = TOP_K) -> list[dict]:
     """Rule 1: the `top_k` accepted versions other than c000 with the highest EVOLVE score; ties: the lower candidate
-    id (the earlier round). `versions`: {id, round, score (Fraction), version_name}. Returns them in rank order."""
+    id (the earlier round). `versions`: {id, round, score (Fraction), version_name, version_sha256 (optional)}.
+    Copies with the same `version_sha256` count once, as the best-ranked one. Returns them in rank order."""
     ranked = sorted((v for v in versions if v["id"] != BASE),
                     key=lambda v: (-Fraction(v["score"]), selection.id_number(v["id"])))
-    return ranked[:top_k]
+    seen: set[str] = set()
+    distinct = []
+    for v in ranked:
+        sha = v.get("version_sha256")
+        if sha:
+            if sha in seen:
+                continue
+            seen.add(sha)
+        distinct.append(v)
+    return distinct[:top_k]
 
 
 def tally(results_list: list[dict | None]) -> dict:
@@ -222,13 +234,16 @@ class Step:
             raise FinalistsError(ENV, str(e)) from e
 
     def accepted(self) -> list[dict]:
-        """Every accepted (flagged) version but c000, with its EVOLVE score as the run ranks it."""
+        """Every accepted (flagged) version but c000, with its EVOLVE score as the run ranks it; with its hash version
+        only in a run with `gates.reject_duplicates` (rule 1: only those runs count identical versions once)."""
         view = explore.RunView(self.run_dir)
+        dedupe = (self.cfg.get("gates") or {}).get("reject_duplicates") is True
         out = []
         for meta in view.metas.values():
             if meta["status"] == "flagged" and meta["id"] != BASE:
                 out.append({"id": meta["id"], "round": meta["round"], "version_name": meta["version_name"],
-                            "score": view.score(meta["id"])})
+                            "score": view.score(meta["id"]),
+                            "version_sha256": meta.get("version_sha256") if dedupe else None})
         return out
 
     def fresh_picks(self) -> list[dict]:

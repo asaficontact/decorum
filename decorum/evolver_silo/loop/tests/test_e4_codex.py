@@ -4,6 +4,7 @@ Free: stand-in `codex` scripts; no network, no key, no Docker, no model."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import time
@@ -100,6 +101,24 @@ def test_codex_unknown_service_tier_is_refused():
     cfg["proposer"]["service_tier"] = "priority"
     with pytest.raises(proposer.SessionRefused):
         proposer.build_command(cfg, "p", None, resume=False, sandbox=False)
+
+
+def test_a_round_tier_replaces_the_config_tier_and_rescales_the_prices():
+    flex = codex_config()
+    flex["proposer"]["service_tier"] = "flex"
+    assert proposer.with_service_tier(flex, None) is flex
+    standard = proposer.with_service_tier(flex, "standard")
+    assert "service_tier" not in standard["proposer"] and flex["proposer"]["service_tier"] == "flex"
+    assert standard["proposer"]["prices"]["gpt-6.2-sol"] == {k: 2 * v for k, v in PRICE.items()}
+    assert flex["proposer"]["prices"]["gpt-6.2-sol"] == PRICE  # the run's config is never changed
+    argv = proposer.build_command(standard, "p", None, resume=False, sandbox=False)
+    assert not any(a.startswith("service_tier=") for a in argv)
+    halved = proposer.with_service_tier(codex_config(), "flex")  # a config with no tier is at standard prices
+    assert halved["proposer"]["service_tier"] == "flex"
+    assert halved["proposer"]["prices"]["gpt-6.2-sol"] == {k: v / 2 for k, v in PRICE.items()}
+    assert proposer.with_service_tier(flex, "flex")["proposer"]["prices"] == flex["proposer"]["prices"]
+    with pytest.raises(proposer.SessionRefused):
+        proposer.with_service_tier(flex, "priority")
 
 
 def test_codex_below_container_uses_its_own_sandbox_without_network():
@@ -236,6 +255,18 @@ def test_codex_session_and_repair_resume_the_id_codex_chose(ws, tmp_path, monkey
     assert all("CODEX_API_KEY" in c["env"] and "OPENAI_API_KEY" not in c["env"] for c in calls)
     assert second.session_id == SID and (ws.out / "check-result.json").read_text() == "[]\n"
     assert "a rule that parses" in (ws.child_dir / "rulebook.py").read_text()
+
+
+def test_a_session_of_a_standard_round_drops_flex_and_is_charged_the_standard_price(ws, tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", KEY)
+    use_cli(monkeypatch, "codex_record")
+    cfg = codex_config()
+    cfg["proposer"]["service_tier"] = "flex"  # PRICE is then the flex price
+    result = proposer.run(ws, cfg, dataclasses.replace(launch(tmp_path, 1), service_tier="standard"))
+    flex_usd = (60000 * 4 + 40000 * 0.2 + 2000 * 15) / 1e6
+    assert (result.cost_usd, result.cost_source) == (pytest.approx(2 * flex_usd), "tokens")
+    argv = json.loads((ws.out / "calls.jsonl").read_text().splitlines()[0])["argv"]
+    assert not any(a.startswith("service_tier=") for a in argv)
 
 
 def test_codex_timeout_kills_the_group_and_charges_at_least_the_fallback(ws, tmp_path, monkeypatch):

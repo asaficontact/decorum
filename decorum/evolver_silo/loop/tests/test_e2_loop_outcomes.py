@@ -86,6 +86,9 @@ CASES = {
 # run can raise them (collect.py makes a trial whose rule check raised `rule_invalid`), but no round on the fake
 # reaches them.
 RULES_ONLY = {"canary_rule_error", "full_rule_errors"}
+# `duplicate_version` needs an earlier candidate besides the parent and a run with `gates.reject_duplicates`, so no
+# single round of this file reaches it: a two-round run on the fake does (test_luna2_loop_fixes.py).
+TWO_ROUNDS = {"duplicate_version"}
 BUDGET_CAP = 360.0 + 2 * 20 * 1.0 + 60  # reserve for finalists and test, the noise run, then too little for full
 
 
@@ -97,7 +100,7 @@ def test_every_outcome_of_03_section_9_has_a_case():
     rejected, void = (re.findall(r"`([a-z_]+)`", part) for part in section.split("`void:` reasons"))
     later = rejected[rejected.index("canary_rule_error"):]  # stage 1 onwards
     assert RULES_ONLY <= set(later) and not set(later) & set(selection.STAGE0_CODES)
-    expected = {f"rejected:{c}" for c in (*selection.STAGE0_CODES, *later) if c not in RULES_ONLY} | \
+    expected = {f"rejected:{c}" for c in (*selection.STAGE0_CODES, *later) if c not in RULES_ONLY | TWO_ROUNDS} | \
         {f"void:{c}" for c in void} | {"flagged"}
     assert set(CASES) == expected and len(CASES) == 33  # every outcome string a round on the fake can end with
 

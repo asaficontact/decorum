@@ -14,9 +14,10 @@ does is the Evolver's own code; this module only builds the run and drives `evol
               `--retest cNNN` the first of the N rounds re-tests a void candidate's proposal (`evolve.py run
               --retest`): no proposer session, the rest of the round as usual.
 
-The round settings (`--full-attempts N`, `--no-canary`, `--canary`) live in `host/explore/settings.json`
-(`loop/explore_settings.py`): start sets them, continue changes them for the rounds started from then on. An explore
-run has no fresh pass: a flagged child is scored on its own full pass (`decisions.own_full_score`).
+The round settings (`--full-attempts N`, `--no-canary`, `--canary`, and continue's `--proposer-service-tier T`) live
+in `host/explore/settings.json` (`loop/explore_settings.py`): start sets them, continue changes them for the rounds
+started from then on. An explore run has no fresh pass: a flagged child is scored on its own full pass
+(`decisions.own_full_score`).
 
 Before the paid steps, the credit check (`loop/credits.py`): one tiny request per (provider, key) of the run's trial
 models and proposer model, once before a base pass run for real and again before every round (`evolve.before_each_round`);
@@ -94,10 +95,13 @@ OUTCOME_WORDS = {"flagged": "accepted (flagged)", "rejected": "rejected", "void"
 SELECTION_WHY = {
     "top": "the highest-scoring version among the base and the flagged versions (SEL-5)",
     "top_stalled": "the top version is stalled (its last judged children were rejected), so the best other "
-                   "version within the stall window that still has never-passed tasks (SEL-3, SEL-5)",
+                   "version within the stall window that still has target tasks (never-passed; with "
+                   "gates.flaky_targets also flaky) (SEL-3, SEL-5)",
     "all_stalled": "every candidate within the stall window is stalled, so the top version again (SEL-5)",
-    "top_exhausted": "the top version has no never-passed task left, so the best version that has one (SEL-4)",
-    "no_never_tasks": "no version has a never-passed task left: the run stops (SEL-6)",
+    "top_exhausted": "the top version has no target task left (never-passed; with gates.flaky_targets also flaky), so "
+                     "the best version that has one (SEL-4)",
+    "no_never_tasks": "no version has a target task left (never-passed; with gates.flaky_targets also flaky): the run "
+                      "stops (SEL-6)",
     "retest": "a re-test (`evolve-continue.sh --retest`): the parent of the void candidate whose proposal is measured "
               "again",
 }
@@ -802,7 +806,7 @@ def cmd_continue(args: argparse.Namespace) -> int:
             raise ExploreError(refusal)
     before = explore_settings.read(run_dir)
     settings = explore_settings.write(run_dir, reason="evolve-continue.sh", full_attempts=args.full_attempts,
-                                      canary=args.canary)
+                                      canary=args.canary, proposer_service_tier=args.proposer_service_tier)
     say_settings(run_dir, settings, settings != before)
     if lock_held(run_dir):
         if args.rounds == 0 and not (args.budget_usd is not None or args.release_hold or args.retest):
@@ -1181,7 +1185,8 @@ def summary_report(view: RunView) -> str:
             name = view.name(m["id"]) + (f", re-test of {m['retest_of']}'s proposal" if m.get("retest_of") else "")
             rs = explore_settings.of_meta(m)
             shown = f"{rs['full_attempts']} attempt{'s' if rs['full_attempts'] != 1 else ''}, canary " \
-                    f"{'on' if rs['canary'] else 'off'}"
+                    f"{'on' if rs['canary'] else 'off'}" + \
+                    (f", proposer {rs['proposer_service_tier']}" if rs.get("proposer_service_tier") else "")
             sent = m.get("sentinel")
             sentinel_cell = "-" if not sent else (sentinel_text(sent) if sent.get("monitor_only") else
                                                   f"trigger {sent.get('trigger')}")
@@ -1259,9 +1264,10 @@ CONTINUE_HELP = """\
 Resume an explore run: raise its cap if asked, finish a round left mid-way, run N more rounds, and rebuild the
 reports.
 
---full-attempts N, --no-canary, --canary: change the round settings for the rounds started from now on (a round in
-progress keeps the settings it started with); the values in force are printed. While another process runs the run,
-`--rounds 0` with these flags only changes the settings, and that process's next round uses them.
+--full-attempts N, --no-canary, --canary, --proposer-service-tier T: change the round settings for the rounds
+started from now on (a round in progress keeps the settings it started with); the values in force are printed.
+While another process runs the run, `--rounds 0` with these flags only changes the settings, and that process's next
+round uses them.
 
 --retest cNNN: the first of the N rounds re-tests the proposal of cNNN, a round that was voided (for example
 void:canary_infra when the trial account ran out of credits), so its change was never measured. The new candidate
@@ -1379,6 +1385,11 @@ def parser() -> argparse.ArgumentParser:
                         help=NO_CANARY_HELP + ", for the rounds started from now on")
     canary.add_argument("--canary", dest="canary", action="store_true", default=None,
                         help="run the canary again (after --no-canary), for the rounds started from now on")
+    c.add_argument("--proposer-service-tier", choices=explore_settings.PROPOSER_TIERS,
+                   help="the OpenAI service tier of the Codex proposer's sessions, for the rounds started from now "
+                   "on (default: the value in force; at first the config's proposer.service_tier). standard sends "
+                   "no tier; the session's prices are rescaled from the config's tier (flex is half the standard "
+                   "price)")
     c.add_argument("--skip-credit-check", action="store_true", help=CREDIT_HELP)
     c.set_defaults(func=cmd_continue)
     return top

@@ -150,7 +150,9 @@ class Stage0Inputs:
     the baseline commit, tracked and untracked, relative to `repo/`; None when that commit no longer exists.
     `classes` is the parent's S-snapshot (pooled, CLS-6); `parent_traces` maps each task to the parent's own
     traced attempts on it as (attempt label, trial folder) pairs (CP-7); `gate` is the host's stage 0 check (or
-    `NO_SMOKE`); `editable` is the arm's surface files (`editable(arm)`)."""
+    `NO_SMOKE`); `editable` is the arm's surface files (`editable(arm)`). `archived_sha256` maps every earlier
+    candidate of the run (other than the parent and the child) to its hash version (`duplicate_version`);
+    `flaky_targets` is `gates.flaky_targets` (CP-2, CP-3 over `select.targets`)."""
 
     try_number: int
     child_name: str
@@ -168,6 +170,8 @@ class Stage0Inputs:
     gate: GateRun = NO_SMOKE
     limits: Limits = Limits()
     editable: tuple[str, ...] = SURFACE
+    archived_sha256: Mapping[str, str] = field(default_factory=dict)
+    flaky_targets: bool = False
 
 
 @dataclass(frozen=True)
@@ -185,7 +189,7 @@ def stage0(inputs: Stage0Inputs) -> Stage0Result:
     if inputs.child_sha256 == inputs.parent_sha256:                                                  # G0.3
         f = Finding("G0.3", "no_change", f"hash version of the child equals the parent's ({inputs.child_sha256})")
         return Stage0Result([f], None, None, False, "rejected:no_change")
-    findings: list[Finding] = []
+    findings: list[Finding] = duplicate_findings(inputs.child_sha256, inputs.archived_sha256)          # G0.3
     plan, missing = _outputs(inputs.proposal, inputs.plan)                                           # G0.1
     findings += missing
     findings += outside_child(inputs.changed_paths, inputs.child_name)                               # G0.2
@@ -199,7 +203,8 @@ def stage0(inputs: Stage0Inputs) -> Stage0Result:
     if plan is not _MISSING:                                                                         # G0.8
         cp = validate_check_plan(plan, classes=inputs.classes, evolve_tasks=inputs.evolve_tasks,
                                  parent_files=inputs.parent_files, child_files=inputs.child_files,
-                                 parent_traces=inputs.parent_traces, editable=inputs.editable)
+                                 parent_traces=inputs.parent_traces, editable=inputs.editable,
+                                 flaky_targets=inputs.flaky_targets)
         findings += cp
         plan_form = None if cp else form(plan["expected"])
     if inputs.proposal:                                                                              # G0.9
@@ -208,6 +213,19 @@ def stage0(inputs: Stage0Inputs) -> Stage0Result:
     rejected = bool(findings) and inputs.try_number >= 2
     return Stage0Result(findings, size, plan_form, bool(findings) and not rejected,
                         f"rejected:{findings[0].code}" if rejected else None)
+
+
+def duplicate_findings(child_sha256: str, archived_sha256: Mapping[str, str]) -> list[Finding]:
+    """The child is byte-identical (hash version) to an earlier candidate of the run: re-testing it would buy the
+    same version again. A finding like any other (owner decision 2026-12-07): it earns the one repair turn, in which
+    the version must become different, and rejects on the second try. The host passes the earlier candidates only
+    in a run with `gates.reject_duplicates` (`decisions.archived_sha256`)."""
+    same = sorted(cid for cid, sha in archived_sha256.items() if sha == child_sha256)
+    if not same:
+        return []
+    return [Finding("G0.3", "duplicate_version",
+                    f"hash version of the child equals that of {', '.join(same)} ({child_sha256}), an earlier "
+                    "candidate of this run: change the version so it differs from every earlier candidate")]
 
 
 def check_result(gate_records: Sequence[Mapping], findings: Sequence[Finding]) -> list[dict]:
@@ -415,25 +433,28 @@ def _new_against_parent(expected: Mapping, tasks: Sequence[str],
 def validate_check_plan(plan: object, *, classes: Mapping[str, str], evolve_tasks: Sequence[str],
                         parent_files: Files, child_files: Files,
                         parent_traces: Mapping[str, Sequence[tuple[str, Trial]]],
-                        editable: Sequence[str] = SURFACE) -> list[Finding]:
-    """CP-1 to CP-7 (G0.8). `classes` is the parent's S-snapshot (pooled never, CLS-6)."""
+                        editable: Sequence[str] = SURFACE, flaky_targets: bool = False) -> list[Finding]:
+    """CP-1 to CP-7 (G0.8). `classes` is the parent's S-snapshot (pooled never, CLS-6). With `flaky_targets` the
+    treatment tasks may be the parent's flaky tasks too (`select.targets`)."""
     problem = _shape(plan)                                                                           # CP-1
     if problem:
         return [_cp("shape", problem)]
     out: list[Finding] = []
     tasks, expected = plan["treatment_tasks"], plan["expected"]
     distinct = list(dict.fromkeys(tasks))
-    want = min(2, sum(c == selection.NEVER for c in classes.values()))
+    allowed = set(selection.targets(classes, flaky=flaky_targets))
+    want = min(2, len(allowed))
     evolve = set(evolve_tasks)
     if len(tasks) != want:                                                                           # CP-2
         out.append(_cp("treatment_tasks", f"{len(tasks)} treatment tasks; the parent's never-passed tasks "
-                                          f"call for {want}"))
+                                          f"{'and flaky tasks ' if flaky_targets else ''}call for {want}"))
     if len(distinct) != len(tasks):
         out.append(_cp("treatment_tasks", "the treatment tasks are not distinct"))
     out += [_cp("treatment_tasks", f"{t!r} is not an EVOLVE task") for t in distinct if t not in evolve]
     out += [_cp("treatment_not_never", f"task {t} is {classes.get(t, selection.UNKNOWN)} for the parent, "  # CP-3
-                                       "not never-passed (pooled over the parent and its ancestors)")
-            for t in distinct if t in evolve and classes.get(t) != selection.NEVER]
+                                       "not never-passed (pooled over the parent and its ancestors)"
+                                       + (" nor flaky" if flaky_targets else ""))
+            for t in distinct if t in evolve and t not in allowed]
     if not any(f in editable for f in changed(parent_files, child_files)):                           # CP-4
         out.append(_cp("surface_not_changed", f"the candidate did not change {' or '.join(editable)}"))
     expected_problems = [_cp("expected", p) for p in behaviour.problems(expected)]                   # CP-5
@@ -640,7 +661,7 @@ class Pairing:
         return sum(self.rates.values(), Fraction(0)) if self.rates else Fraction(len(self.passed))
 
 
-def pair(full: Trials, parent_classes: Mapping[str, str], plan: Mapping) -> Pairing:
+def pair(full: Trials, parent_classes: Mapping[str, str], plan: Mapping, *, flaky_targets: bool = False) -> Pairing:
     """G2.8 against the parent's D-snapshot (pooled never, CLS-6).
 
     With one attempt per task (every main and setup run, and an explore run at `full_attempts` 1) this is G2.8 as
@@ -648,13 +669,22 @@ def pair(full: Trials, parent_classes: Mapping[str, str], plan: Mapping) -> Pair
     attempt is scored; its rate is passes over scored attempts (the total sums the rates, as the parent's mean does);
     passed (so a fix, when the parent never passed it) when any attempt passed; a qualifying fix when a passing
     attempt shows the plan's signature; lost (a parent-always task) when the child passed fewer than half of its
-    scored attempts; rule or infra invalid when any attempt is. Each reduces to G2.8 when N is 1."""
+    scored attempts; rule or infra invalid when any attempt is. Each reduces to G2.8 when N is 1.
+    With `flaky_targets` (`gates.flaky_targets`) a task the parent passed only sometimes (`flaky`) is a fix when the
+    child passed every one of at least 2 scored attempts on it: a flaky task made reliable, not one passed by luck."""
     groups = full.groups()
     scored = sorted(t for t, g in groups.items() if any(a["scored"] for a in g))
     rates = {t: Fraction(sum(map(selection.passed, groups[t])), sum(bool(a["scored"]) for a in groups[t]))
              for t in scored}
     passed = sorted(t for t, g in groups.items() if any(map(selection.passed, g)))
-    fixes = [t for t in passed if parent_classes.get(t) == selection.NEVER]
+    n_scored = {t: sum(bool(a["scored"]) for a in groups[t]) for t in scored}
+
+    def fixed(t: str) -> bool:
+        if parent_classes.get(t) == selection.NEVER:
+            return True
+        return (flaky_targets and parent_classes.get(t) == selection.FLAKY and rates.get(t) == 1
+                and n_scored.get(t, 0) >= 2)
+    fixes = [t for t in passed if fixed(t)]
     return Pairing(
         scored=scored, passed=passed,
         rule_invalid=sorted(t for t, g in groups.items() if any(a["validity"] == "rule_invalid" for a in g)),
@@ -769,7 +799,8 @@ class DecisionInputs:
     pass (G2.4's invalid-trial limit is `abort_after_invalid` x N, as the call's own limit is); `canary_skipped`:
     the round ran no canary (`--no-canary`), so G1 is not applied; `confirm_skipped`: the round ran no confirmation
     (an explore round started with `full_attempts` 2 or more, `evolve.round_shape`), so ACC-4 is not applied and the
-    decision judges the N attempts (ACC-1 to ACC-3 on them). The defaults are every main and setup run."""
+    decision judges the N attempts (ACC-1 to ACC-3 on them); `flaky_targets` is `gates.flaky_targets` (G2.8's fix of
+    a flaky task, `pair`). The defaults are every main and setup run."""
 
     id: str
     parent: str
@@ -791,6 +822,7 @@ class DecisionInputs:
     full_attempts: int = 1
     canary_skipped: bool = False
     confirm_skipped: bool = False
+    flaky_targets: bool = False
 
 
 def _num(x: Fraction | int) -> float | int:
@@ -848,7 +880,7 @@ def decide(inputs: DecisionInputs) -> dict:
     if inputs.parent_rerun_broken:
         return done("void:parent_rerun_infra", "parent_rerun", "The drift re-run of the parent was infra-broken.")
 
-    pairing = pair(full, parent_classes, plan)
+    pairing = pair(full, parent_classes, plan, flaky_targets=inputs.flaky_targets)
     mean = selection.parent_mean(inputs.parent_attempts, pairing.scored, own_full)
     doc["full"] = {"scored": pairing.scored, "passed": pairing.passed, "total": _num(pairing.total),
                    "parent_mean_on_scored": _num(mean), "rule_invalid": pairing.rule_invalid,
