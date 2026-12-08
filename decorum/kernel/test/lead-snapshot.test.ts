@@ -1,4 +1,4 @@
-// EXPERIMENT ONLY (branch experiment/adversarial-v2-lead): lead mode with the adversary feature off is byte-identical
+// ADVERSARIAL EXPERIMENT (experiment/README.md): lead mode with the adversary feature off is byte-identical
 // to origin/main's kernel 575132d1. test/golden/lead-smoke.snapshot.json was recorded there (test/golden/lead_snapshot.ts)
 // before any lead adversary code existed; this runs the same two faux lead trials on this kernel, flags absent.
 

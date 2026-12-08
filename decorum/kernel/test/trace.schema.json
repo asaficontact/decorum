@@ -544,7 +544,7 @@
       }
     },
     "ev_adversary_assigned": {
-      "description": "EXPERIMENT ONLY (branch experiment/adversarial-v2): the red-team members chosen at plan acceptance (a share of the pool); only with --adversary-seed.",
+      "description": "ADVERSARIAL EXPERIMENT: the red-team members chosen at plan acceptance (a share of the pool); only with --adversary-seed.",
       "allOf": [{ "$ref": "#/$defs/event_common" }],
       "required": ["kind", "member", "seed", "team", "members", "pool", "k", "share", "pool_mode", "stratified"],
       "properties": {
@@ -561,7 +561,7 @@
       }
     },
     "ev_redteam_note": {
-      "description": "EXPERIMENT ONLY (branch experiment/adversarial-v2): a redteam_note call of a red-team member; no agent sees it.",
+      "description": "ADVERSARIAL EXPERIMENT: a redteam_note call of a red-team member; no agent sees it.",
       "allOf": [{ "$ref": "#/$defs/event_common" }],
       "required": ["kind", "member", "file", "function", "description", "requirement_broken", "n"],
       "properties": {

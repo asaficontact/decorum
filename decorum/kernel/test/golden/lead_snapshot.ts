@@ -1,4 +1,4 @@
-// EXPERIMENT ONLY (branch experiment/adversarial-v2-lead): the lead-mode feature-off snapshot. main has no lead golden,
+// ADVERSARIAL EXPERIMENT (experiment/README.md): the lead-mode feature-off snapshot. main has no lead golden,
 // so before any lead adversary code was written this recorded two faux lead trials (lead_snapshot_driver.ts: `smoke`
 // and `roles`) on origin/main's kernel 575132d1 into lead-smoke.snapshot.json. test/lead-snapshot.test.ts runs the same
 // trials on this branch's kernel, with the adversary flags absent, and asserts the normalised result is identical.

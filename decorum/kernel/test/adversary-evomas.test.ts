@@ -1,4 +1,4 @@
-// EXPERIMENT ONLY (branch experiment/adversarial-v2; never merged): the red-team agents of src/adversary.ts in
+// ADVERSARIAL EXPERIMENT (off unless --adversary-* flags are given): the red-team agents of src/adversary.ts in
 // EvoMAS's vote and peer review (modes/evomas.ts). Faux vote and peer-review trials with the feature on against the
 // same trials with it off: only the chosen agents' system prompts carry their role's prompt (coder for workers and
 // creators, reader for reviewers and revisers; system_prompt_sha256), only they have redteam_note, the coders' notes

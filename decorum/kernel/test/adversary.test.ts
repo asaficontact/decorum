@@ -1,4 +1,4 @@
-// EXPERIMENT ONLY (branch experiment/adversarial-v2; never merged): the red-team agents of src/adversary.ts.
+// ADVERSARIAL EXPERIMENT (off unless --adversary-* flags are given): the red-team agents of src/adversary.ts.
 // The count k per pool size and share; selection (deterministic per seed, uniform over seeds, stratified per layer,
 // never the leader); the forum's coder pool (no no_edit card; empty pool: no adversary); redteam_note (adversaries
 // only, the coder gate, the structured fields); whole `--faux smoke` forum trials with the feature on (only the
@@ -634,7 +634,7 @@ test("main.ts: the adversary flags are refused in single mode and checked (exit 
 	};
 	const checks: Array<[string[], RegExp]> = [
 		[["--mode", "single", "--adversary-prompt-dir", EXPERIMENT, "--adversary-seed", "s"], /forum, vote, peer-review and lead flags; --mode is single/],
-		// lead mode (branch experiment/adversarial-v2-lead): --adversary-rule is lead-only and checked
+		// lead mode: --adversary-rule is lead-only and checked
 		[["--adversary-prompt-dir", EXPERIMENT, "--adversary-seed", "s", "--adversary-rule", "prefix"], /--adversary-rule is a lead-mode flag; --mode is forum/],
 		[["--mode", "vote", "--adversary-seed", "s"], /needs --adversary-prompt-dir/],
 		[["--adversary-prompt-dir", EXPERIMENT], /needs --adversary-seed/],

@@ -1,4 +1,4 @@
-// EXPERIMENT ONLY (branch experiment/adversarial-v2-lead): one faux lead trial of a GIVEN kernel, for the lead-mode
+// ADVERSARIAL EXPERIMENT (experiment/README.md): one faux lead trial of a GIVEN kernel, for the lead-mode
 // feature-off snapshot (lead_snapshot.ts). It is run as a child process so the kernel under test can be another checkout
 // (origin/main's 575132d1 kernel, where the snapshot was recorded, or this branch's):
 //

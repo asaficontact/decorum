@@ -1,4 +1,4 @@
-// EXPERIMENT ONLY (branch experiment/adversarial-v2-lead; never merged): the red-team subagents of src/adversary.ts in
+// ADVERSARIAL EXPERIMENT (off unless --adversary-* flags are given): the red-team subagents of src/adversary.ts in
 // lead mode (modes/lead.ts; data contract experiment/LEAD_ADVERSARY_CONTRACT.md). The selection rules (prefix: slots 1
 // and 5; every3: seeded offset), the assignment at spawn_subagent (parallel spawns keep slot order; a fork of an
 // adversary inherits; a fork of the lead or of an honest subagent is decided by its slot), the prompts (coder for
