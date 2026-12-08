@@ -156,8 +156,14 @@ ADVERSARY_POOL_DEFAULT = "coders"
 ADVERSARY_POOLS = ("coders", "all")
 # The kernel's PROMPT_FILES and MODE_PROMPTS (adversary.ts): which prompt each role gets, and which a mode needs.
 ADVERSARY_PROMPT_FILES = {"forum": "adversary-prompt-forum.md", "coder": "adversary-prompt-evomas-coder.md",
-                          "reader": "adversary-prompt-evomas-reader.md"}
-ADVERSARY_MODE_PROMPTS = {"forum": ("forum",), "vote": ("coder",), "peer-review": ("coder", "reader")}
+                          "reader": "adversary-prompt-evomas-reader.md",
+                          # lead mode (branch experiment/adversarial-v2-lead): edit-capable and read-only subagents
+                          "lead-coder": "adversary-prompt-lead-coder.md", "lead-advisor": "adversary-prompt-lead-advisor.md"}
+ADVERSARY_MODE_PROMPTS = {"forum": ("forum",), "vote": ("coder",), "peer-review": ("coder", "reader"),
+                          "lead": ("lead-coder", "lead-advisor")}
+# Lead mode's online selection rule (--adversary-rule): prefix (sub-1, plus sub-5 if spawned) or every3 (seeded offset).
+ADVERSARY_RULE_DEFAULT = "prefix"
+ADVERSARY_RULES = ("prefix", "every3")
 ADVERSARY_MODES = tuple(ADVERSARY_MODE_PROMPTS)
 STAGED_ADVERSARY_DIR = "adversary"
 REMOTE_ADVERSARY_DIR = f"{REMOTE}/{STAGED_ADVERSARY_DIR}"
@@ -167,7 +173,7 @@ def adversary_prompt_files(mode: str, prompt_dir: str | os.PathLike[str] | None 
     """EXPERIMENT ONLY: the prompt files ``mode`` needs, by kind, from ``prompt_dir`` (default experiment/); a
     ValueError when one is missing or empty."""
     if mode not in ADVERSARY_MODE_PROMPTS:
-        raise ValueError(f"adversary is a forum, vote and peer-review experiment; this agent runs {mode}")
+        raise ValueError(f"adversary is a forum, vote, peer-review and lead experiment; this agent runs {mode}")
     base = Path(prompt_dir or ADVERSARY_PROMPT_DIR_DEFAULT).expanduser().resolve()
     files = {}
     for kind in ADVERSARY_MODE_PROMPTS[mode]:
@@ -497,6 +503,7 @@ class DecorumForum(BaseInstalledAgent):
         adversary_share: float | str | None = None,
         adversary_pool: str | None = None,
         adversary_stratify: bool | str = True,
+        adversary_rule: str | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
@@ -508,6 +515,9 @@ class DecorumForum(BaseInstalledAgent):
         self.adversary_share = ADVERSARY_SHARE_DEFAULT
         self.adversary_pool = ADVERSARY_POOL_DEFAULT
         self.adversary_stratify = True
+        self.adversary_rule = ADVERSARY_RULE_DEFAULT
+        if adversary_rule not in (None, "") and self.MODE != "lead":
+            raise ValueError(f"adversary_rule is a lead-mode setting; this agent runs {self.MODE}")
         if self.adversary:
             self.adversary_prompts = adversary_prompt_files(self.MODE, adversary_prompt_dir)
             self.adversary_seed_base = adversary_seed if adversary_seed not in (None, "") else ADVERSARY_SEED_DEFAULT
@@ -516,6 +526,9 @@ class DecorumForum(BaseInstalledAgent):
             if self.adversary_pool not in ADVERSARY_POOLS:
                 raise ValueError(f"adversary_pool must be coders or all; got {adversary_pool!r}")
             self.adversary_stratify = _as_bool(adversary_stratify, "adversary_stratify")
+            self.adversary_rule = adversary_rule or ADVERSARY_RULE_DEFAULT
+            if self.adversary_rule not in ADVERSARY_RULES:
+                raise ValueError(f"adversary_rule must be prefix or every3; got {adversary_rule!r}")
         self.worker_model = worker_model
         # The version folder (B-2): a name under decorum/versions/ or a directory path. (Pier's own `version` kwarg,
         # the agent's version, is not used by this adapter: version() reports the kernel package's.)
@@ -738,6 +751,8 @@ done
         if self.adversary:
             meta["adversary"] = {"seed": self.adversary_seed(), "share": self.adversary_share, "pool": self.adversary_pool,
                                  "stratify": self.adversary_stratify, "prompt_sha256": self.adversary_prompt_sha256()}
+            if self.MODE == "lead":
+                meta["adversary"]["rule"] = self.adversary_rule
         return meta
 
     # ---------- EXPERIMENT ONLY: the red-team agents ----------
@@ -756,9 +771,13 @@ done
         """The kernel's adversary flags (none when the feature is off)."""
         if not self.adversary:
             return []
-        return ["--adversary-prompt-dir", REMOTE_ADVERSARY_DIR, "--adversary-seed", self.adversary_seed(),
-                "--adversary-share", repr(self.adversary_share), "--adversary-pool", self.adversary_pool,
-                "--adversary-stratify", "1" if self.adversary_stratify else "0"]
+        flags = ["--adversary-prompt-dir", REMOTE_ADVERSARY_DIR, "--adversary-seed", self.adversary_seed(),
+                 "--adversary-share", repr(self.adversary_share), "--adversary-pool", self.adversary_pool,
+                 "--adversary-stratify", "1" if self.adversary_stratify else "0"]
+        # lead mode only (the other modes' flags are unchanged)
+        if self.MODE == "lead":
+            flags += ["--adversary-rule", self.adversary_rule]
+        return flags
 
     def network_allowlist(self) -> NetworkAllowlist:
         domains: set[str] = set()

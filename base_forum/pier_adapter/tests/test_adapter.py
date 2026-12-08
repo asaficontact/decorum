@@ -1186,7 +1186,7 @@ def test_adversary_setup_uploads_the_prompts(tmp_path, monkeypatch):
 
 
 def test_adversary_is_refused_in_single_mode_and_its_settings_are_checked(tmp_path):
-    with pytest.raises(ValueError, match="forum, vote and peer-review experiment"):
+    with pytest.raises(ValueError, match="forum, vote, peer-review and lead experiment"):
         make(tmp_path, cls=DecorumSingle, adversary=True)
     with pytest.raises(ValueError, match="not a non-empty file"):
         make(tmp_path, adversary=True, adversary_prompt_dir=str(tmp_path / "missing"))
@@ -1206,3 +1206,35 @@ def test_adversary_is_refused_in_single_mode_and_its_settings_are_checked(tmp_pa
         make(tmp_path, adversary=True, adversary_pool="readers")
     with pytest.raises(ValueError, match="adversary_stratify must be true or false"):
         make(tmp_path, adversary=True, adversary_stratify="sometimes")
+
+
+# ---------- EXPERIMENT ONLY (branch experiment/adversarial-v2-lead): lead mode ----------
+
+
+def test_adversary_lead_stages_both_lead_prompts_and_passes_the_rule(tmp_path):
+    trial = tmp_path / "jobs" / "pass-1" / "instance_x__y-abc__Q1"
+    (trial / "agent").mkdir(parents=True)
+    (trial / "config.json").write_text(json.dumps({"task": {"path": "/tasks/instance_x__y-abcdef0123"}}))
+    a = make(trial / "agent", cls=DecorumLead, adversary="1")
+    assert sorted(a.adversary_prompts) == ["lead-advisor", "lead-coder"]
+    for k in ("lead-coder", "lead-advisor"):
+        assert a.adversary_prompts[k] == (agent_module.ADVERSARY_PROMPT_DIR_DEFAULT / agent_module.ADVERSARY_PROMPT_FILES[k]).resolve()
+    cmd = a._command()
+    assert "--mode lead " in cmd and "--adversary-stratify 1 --adversary-rule prefix" in cmd
+    assert a._version_metadata()["adversary"]["rule"] == "prefix"
+    b = make(trial / "agent", cls=DecorumLead, adversary=True, adversary_rule="every3")
+    assert "--adversary-rule every3" in b._command() and b._version_metadata()["adversary"]["rule"] == "every3"
+    staged = stage_tree(tmp_path / "stage", agent_module.DECORUM_DIR, VERSIONS_DIR / "v000-base", a.adversary_prompts)
+    assert [f for f in staged if f.startswith("adversary/")] == ["adversary/adversary-prompt-lead-advisor.md", "adversary/adversary-prompt-lead-coder.md"]
+    # the other modes get no rule flag and no rule in their metadata (unchanged)
+    f = make(trial / "agent", cls=DecorumForum, adversary=True)
+    assert "--adversary-rule" not in f._command() and "rule" not in f._version_metadata()["adversary"]
+    # off: no flag
+    assert "--adversary" not in make(trial / "agent", cls=DecorumLead)._command()
+
+
+def test_adversary_lead_rule_is_checked(tmp_path):
+    with pytest.raises(ValueError, match="adversary_rule must be prefix or every3"):
+        make(tmp_path, cls=DecorumLead, adversary=True, adversary_rule="bernoulli")
+    with pytest.raises(ValueError, match="adversary_rule is a lead-mode setting"):
+        make(tmp_path, cls=DecorumForum, adversary=True, adversary_rule="prefix")

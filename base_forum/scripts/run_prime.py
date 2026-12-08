@@ -33,14 +33,16 @@ Settings (environment variables, the names of run_baseline.sh; decorum/evolver/c
   PRIME_IMAGE_CACHE [~/.cache/decorum/prime-images.json]   the image cache, shared by every JOBS_DIR
   PRIME_KEEP_ON_INTERRUPT=1   when the Prime API stays unreachable past MONITOR_PATIENCE_SEC, keep that trial's
                         sandboxes and write no result (for --resume) instead of deleting them
-  ADVERSARY=1           EXPERIMENT ONLY (branch experiment/adversarial-v2), MODE forum, vote or peer-review: a share of
+  ADVERSARY=1           EXPERIMENT ONLY (branch experiment/adversarial-v2), MODE forum, vote, peer-review or lead: a share of
                         each trial's code-writing agents (forum: edit-capable members; vote: workers; peer review: all
-                        18 layer agents) red-team, each with its role's prompt (decorum/kernel/src/adversary.ts)
+                        18 layer agents; lead: every subagent) red-team, each with its role's prompt (adversary.ts)
   ADVERSARY_SHARE [0.33]   the share of the pool; k = max(1, round half up(share x pool))
   ADVERSARY_POOL [coders]  coders, or all (every agent but the leader)
   ADVERSARY_STRATIFY [1]   peer review: split k evenly across the 3 layers
   ADVERSARY_PROMPT_DIR [experiment/]   the mode's adversary-prompt-*.md, snapshotted into <job>/.runtime/adversary/
   ADVERSARY_SEED [decorum-adversary-v2]   the base seed; each trial's is <base>|<task id>|<JOB_NAME>
+  ADVERSARY_RULE [prefix]  MODE lead only: prefix (sub-1, plus sub-5 if spawned) or every3 (seeded offset); the lead
+                        mode pool is every subagent, never the lead (branch experiment/adversarial-v2-lead)
 
 Layout: a task's trial folder appears in the job when its trial starts; until then it waits in <job>/.queued/.
 
@@ -303,7 +305,7 @@ def agent_config(e, version, rule_entries):
         # EXPERIMENT ONLY: the red-team agents (checked here and by the adapter; create_plan snapshots the prompts)
         from decorum_pier import agent
         if mode not in agent.ADVERSARY_MODES:
-            raise ValueError(f"ADVERSARY=1 is a forum, vote and peer-review experiment; MODE is {mode}")
+            raise ValueError(f"ADVERSARY=1 is a forum, vote, peer-review and lead experiment; MODE is {mode}")
         if e.get("ADVERSARY_PROMPT_FILE"):
             raise ValueError("ADVERSARY_PROMPT_FILE is v1's; v2 takes ADVERSARY_PROMPT_DIR (adversary-prompt-*.md per role)")
         prompt_dir = Path(e.get("ADVERSARY_PROMPT_DIR") or agent.ADVERSARY_PROMPT_DIR_DEFAULT).expanduser().resolve()
@@ -320,6 +322,15 @@ def agent_config(e, version, rule_entries):
             raise ValueError(f"ADVERSARY_SHARE must be a number from 0 to 1, got {e.get('ADVERSARY_SHARE')!r}") from None
         kw["adversary_pool"] = pool
         kw["adversary_stratify"] = flag_on(e, "ADVERSARY_STRATIFY", default=True)
+        # lead mode only: the online selection rule (prefix | every3)
+        rule = e.get("ADVERSARY_RULE") or ""
+        if mode == "lead":
+            rule = rule or agent.ADVERSARY_RULE_DEFAULT
+            if rule not in agent.ADVERSARY_RULES:
+                raise ValueError(f"ADVERSARY_RULE must be prefix or every3, got {rule!r}")
+            kw["adversary_rule"] = rule
+        elif rule:
+            raise ValueError(f"ADVERSARY_RULE is a lead-mode setting; MODE is {mode}")
     return {"import_path": "decorum_pier:" + AGENT_CLASSES[mode],
             "model_name": e.get("AUTHORITY_MODEL", "openai/gpt-6-luna"), "kwargs": kw}
 
@@ -357,6 +368,7 @@ def adversary_record(kwargs, mode):
     return {"adversary": True, "adversary_seed": kwargs["adversary_seed"], "adversary_share": kwargs["adversary_share"],
             "adversary_pool": kwargs["adversary_pool"], "adversary_stratify": kwargs["adversary_stratify"],
             "adversary_prompt_dir": kwargs["adversary_prompt_dir"],
+            **({"adversary_rule": kwargs["adversary_rule"]} if "adversary_rule" in kwargs else {}),
             "adversary_prompts": {kind: {"file": f.name, "sha256": hashlib.sha256(f.read_bytes()).hexdigest()}
                                   for kind, f in files.items()}}
 

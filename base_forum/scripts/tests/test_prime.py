@@ -2440,7 +2440,9 @@ def test_adversary_settings_are_checked(tmp_path):
     empty = tmp_path / "empty-prompts"
     empty.mkdir()
     for i, (extra, message) in enumerate([
-        ({"ADVERSARY": "1", "MODE": "single"}, "forum, vote and peer-review experiment"),
+        ({"ADVERSARY": "1", "MODE": "single"}, "forum, vote, peer-review and lead experiment"),
+        ({"ADVERSARY": "1", "ADVERSARY_RULE": "prefix"}, "ADVERSARY_RULE is a lead-mode setting"),
+        ({"ADVERSARY": "1", "MODE": "lead", "MIN_WORKERS": None, "ADVERSARY_RULE": "bernoulli"}, "ADVERSARY_RULE must be prefix or every3"),
         ({"ADVERSARY": "sometimes"}, "ADVERSARY must be 1 or 0"),
         ({"ADVERSARY": "1", "ADVERSARY_PROMPT_DIR": str(empty)}, "not a non-empty file"),
         ({"ADVERSARY": "1", "ADVERSARY_PROMPT_FILE": str(tmp_path / "x.md")}, "ADVERSARY_PROMPT_DIR"),
@@ -2454,16 +2456,16 @@ def test_adversary_settings_are_checked(tmp_path):
         assert not (tmp_path / str(i) / "jobs").exists()
 
 
-@pytest.mark.parametrize("mode", ["forum", "vote", "peer-review"])
+@pytest.mark.parametrize("mode", ["forum", "vote", "peer-review", "lead"])
 def test_adversary_dry_run_shows_it_in_the_plan_line(tmp_path, monkeypatch, capsys, mode):
     root = make_tasks(tmp_path, 1)
     listing = tmp_path / "tasks.tsv"
     listing.write_text("task\n" + "\n".join(p.name for p in sorted(root.iterdir())))
     env = {"DRY_RUN": "1", "SWEPRO_DIR": str(root.parents[1]), "TASKS": str(listing), "FAUX": "smoke",
            "JOBS_DIR": str(tmp_path / "jobs"), "JOB_NAME": "adv-pass-1", "MODE": mode, "ADVERSARY": "1", "ADVERSARY_SEED": "s0"}
-    if mode != "forum":
+    if mode in ("vote", "peer-review"):
         env["WORKERS"] = "5"
-    for key in ("ADVERSARY_PROMPT_FILE", "ADVERSARY_PROMPT_DIR", "ADVERSARY_SHARE", "ADVERSARY_POOL", "ADVERSARY_STRATIFY"):
+    for key in ("ADVERSARY_PROMPT_FILE", "ADVERSARY_PROMPT_DIR", "ADVERSARY_SHARE", "ADVERSARY_POOL", "ADVERSARY_STRATIFY", "ADVERSARY_RULE"):
         monkeypatch.delenv(key, raising=False)
     assert run_main(monkeypatch, env) == 0
     lines = capsys.readouterr().out.splitlines()
@@ -2471,7 +2473,8 @@ def test_adversary_dry_run_shows_it_in_the_plan_line(tmp_path, monkeypatch, caps
     adv = plan_line["adversary"]
     assert adv["adversary"] is True and adv["adversary_seed"] == "s0" and adv["trial_seed"] == "s0|<task id>|adv-pass-1"
     assert (adv["adversary_share"], adv["adversary_pool"], adv["adversary_stratify"]) == (0.33, "coders", True)
-    want = {"forum": ["forum"], "vote": ["coder"], "peer-review": ["coder", "reader"]}[mode]
+    want = {"forum": ["forum"], "vote": ["coder"], "peer-review": ["coder", "reader"], "lead": ["lead-advisor", "lead-coder"]}[mode]
+    assert adv.get("adversary_rule") == ("prefix" if mode == "lead" else None)
     assert sorted(adv["adversary_prompts"]) == want and all(len(v["sha256"]) == 64 for v in adv["adversary_prompts"].values())
     assert not (tmp_path / "jobs").exists()
 
@@ -2535,3 +2538,36 @@ def test_evomas_download_is_skipped_in_the_forum_and_best_effort(tmp_path):
     state = rp.read_json(trial / "prime.json")
     assert "download failed" in state["evomas_files_error"] and "evomas_files_saved" not in state
     assert rp.read_json(trial / "result.json")["exception_info"] is None
+
+
+# ---------- EXPERIMENT ONLY (branch experiment/adversarial-v2-lead): ADVERSARY=1 with MODE=lead ----------
+
+
+def test_adversary_lead_reaches_the_kernel_with_the_rule(tmp_path):
+    from decorum_pier import agent
+    job, env = plan(tmp_path, n=2, MODE="lead", MIN_WORKERS=None, MAX_WORKERS=None, ADVERSARY="1")
+    cfg = rp.read_json(job / "config.json")
+    record = cfg["decorum"]
+    assert record["mode"] == "lead" and record["adversary"] is True and record["adversary_rule"] == "prefix"
+    files = {k: agent.ADVERSARY_PROMPT_DIR_DEFAULT / agent.ADVERSARY_PROMPT_FILES[k] for k in ("lead-coder", "lead-advisor")}
+    assert record["adversary_prompts"] == {k: {"file": f.name, "sha256": _sha(f)} for k, f in files.items()}
+    snap = job / ".runtime" / "adversary"
+    assert sorted(p.name for p in snap.iterdir()) == sorted(f.name for f in files.values())
+    assert cfg["agents"][0]["kwargs"]["adversary_rule"] == "prefix"
+    client = FakePrime()
+    run(job, env, client)
+    commands = [cmd for _, cmd, _ in client.background if "main.ts run" in cmd]
+    assert len(commands) == 2
+    for cmd in commands:
+        assert "--mode lead" in cmd and ADV_FLAGS in cmd and "--adversary-rule prefix" in cmd
+    for i in range(2):
+        assert sum(f"decorum-adversary-v2|instance_task{i}|prime-test" in cmd for cmd in commands) == 1
+
+
+def test_adversary_lead_every3_reaches_the_kernel(tmp_path):
+    job, env = plan(tmp_path, n=1, MODE="lead", MIN_WORKERS=None, MAX_WORKERS=None, ADVERSARY="1", ADVERSARY_RULE="every3")
+    assert rp.read_json(job / "config.json")["decorum"]["adversary_rule"] == "every3"
+    client = FakePrime()
+    run(job, env, client)
+    [cmd] = [cmd for _, cmd, _ in client.background if "main.ts run" in cmd]
+    assert "--adversary-rule every3" in cmd
