@@ -152,6 +152,11 @@ export function agentOfEvent(ev: ForumEvent, owners: Map<string, string>): strin
 			return KERNEL_AGENTS.has(ev.agent) ? "kernel" : ev.agent;
 		case "note":
 			return KERNEL_AGENTS.has(ev.agent) ? "kernel" : ev.agent;
+		// EXPERIMENT ONLY (adversary.ts): never in a golden trial (the feature is off there)
+		case "adversary_assigned":
+			return "kernel";
+		case "redteam_note":
+			return ev.member;
 	}
 }
 

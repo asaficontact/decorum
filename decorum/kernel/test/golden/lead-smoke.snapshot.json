@@ -1,0 +1,2048 @@
+{
+  "format": "decorum-lead-snapshot/1",
+  "scenarios": {
+    "smoke": {
+      "files": [
+        "runtime.log",
+        "sessions/lead/<session>.jsonl",
+        "sessions/sub-1/<session>.jsonl",
+        "sessions/sub-2/<session>.jsonl",
+        "sessions/sub-3/<session>.jsonl",
+        "summary.json"
+      ],
+      "summary": {
+        "decorum_version": "0.1.0",
+        "mode": "lead",
+        "valid": true,
+        "validity": "valid",
+        "infra_reason": null,
+        "rulebook": {
+          "name": "base-0",
+          "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+          "visibility": "all",
+          "posting": "all",
+          "workspace": "shared",
+          "closing": "self",
+          "authority": "manager",
+          "budget": {
+            "usd_per_trial": 10,
+            "max_live_workers": 4,
+            "max_workers_total": 6,
+            "min_workers_total": 0,
+            "wall_clock_sec": 600
+          },
+          "norms": ""
+        },
+        "models": {
+          "authority": "snap/lead",
+          "worker": "snap/sub",
+          "authority_thinking": "off",
+          "worker_thinking": "off"
+        },
+        "repo": "<root>/repo",
+        "end_reason": "authority_done",
+        "base_sha": "<sha>",
+        "final_sha": "<sha>",
+        "auto_committed": false,
+        "commit_policy": "leave",
+        "commits_undone": 0,
+        "llm_calls": 12,
+        "authority_wakes": 0,
+        "agents": [
+          {
+            "name": "lead",
+            "role": "lead",
+            "model": "snap/lead",
+            "thinking": "off",
+            "cwd": "<root>/repo",
+            "branch": null,
+            "session_file": "sessions/lead/<session>.jsonl",
+            "assignment": null,
+            "errors": []
+          },
+          {
+            "name": "sub-1",
+            "role": "subagent",
+            "model": "snap/sub",
+            "thinking": "off",
+            "cwd": "<root>/repo",
+            "branch": null,
+            "session_file": "sessions/sub-1/<session>.jsonl",
+            "assignment": null,
+            "errors": []
+          },
+          {
+            "name": "sub-2",
+            "role": "subagent",
+            "model": "snap/sub",
+            "thinking": "off",
+            "cwd": "<root>/repo",
+            "branch": null,
+            "session_file": "sessions/sub-2/<session>.jsonl",
+            "assignment": null,
+            "errors": []
+          },
+          {
+            "name": "sub-3",
+            "role": "subagent",
+            "model": "snap/sub",
+            "thinking": "off",
+            "cwd": "<root>/repo",
+            "branch": null,
+            "session_file": "sessions/sub-3/<session>.jsonl",
+            "assignment": null,
+            "errors": []
+          }
+        ],
+        "forum": {
+          "threads": 0,
+          "posts": 0,
+          "assignments": 0,
+          "refusals": 0,
+          "events": 0
+        },
+        "refusals": [],
+        "evomas": null,
+        "errors": [],
+        "lead": {
+          "max_subagents": 6,
+          "max_live": 4,
+          "spawns": 3,
+          "messages": 1,
+          "subagents": [
+            {
+              "name": "sub-1",
+              "role": null,
+              "fork_of": null,
+              "tasks": 1,
+              "status": "done"
+            },
+            {
+              "name": "sub-2",
+              "role": null,
+              "fork_of": null,
+              "tasks": 2,
+              "status": "done"
+            },
+            {
+              "name": "sub-3",
+              "role": null,
+              "fork_of": "sub-1",
+              "tasks": 1,
+              "status": "done"
+            }
+          ]
+        }
+      },
+      "sessions": {
+        "lead": [
+          [
+            {
+              "type": "session",
+              "version": 3,
+              "id": "e1",
+              "cwd": "<root>/repo"
+            },
+            {
+              "type": "model_change",
+              "id": "e2",
+              "parentId": null,
+              "provider": "snap",
+              "modelId": "lead"
+            },
+            {
+              "type": "thinking_level_change",
+              "id": "e3",
+              "parentId": "e2",
+              "thinkingLevel": "off"
+            },
+            {
+              "type": "message",
+              "id": "e4",
+              "parentId": "e3",
+              "message": {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Do the task."
+                  }
+                ]
+              }
+            },
+            {
+              "type": "message",
+              "id": "e5",
+              "parentId": "e4",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "toolCall",
+                    "id": "<toolcall>",
+                    "name": "spawn_subagent",
+                    "arguments": {
+                      "task": "Write DECORUM_LEAD_A.md with one line saying who wrote it, then report."
+                    }
+                  },
+                  {
+                    "type": "toolCall",
+                    "id": "<toolcall>",
+                    "name": "spawn_subagent",
+                    "arguments": {
+                      "task": "Write DECORUM_LEAD_B.md with one line saying who wrote it, then report."
+                    }
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "lead",
+                "stopReason": "toolUse"
+              }
+            },
+            {
+              "type": "message",
+              "id": "e6",
+              "parentId": "e5",
+              "message": {
+                "role": "toolResult",
+                "toolCallId": "<toolcall>",
+                "toolName": "spawn_subagent",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "subagent sub-1 (general) finished:\nWrote DECORUM_LEAD_A.md."
+                  }
+                ],
+                "details": {},
+                "isError": false
+              }
+            },
+            {
+              "type": "message",
+              "id": "e7",
+              "parentId": "e6",
+              "message": {
+                "role": "toolResult",
+                "toolCallId": "<toolcall>",
+                "toolName": "spawn_subagent",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "subagent sub-2 (general) finished:\nWrote DECORUM_LEAD_B.md."
+                  }
+                ],
+                "details": {},
+                "isError": false
+              }
+            },
+            {
+              "type": "message",
+              "id": "e8",
+              "parentId": "e7",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "toolCall",
+                    "id": "<toolcall>",
+                    "name": "spawn_subagent",
+                    "arguments": {
+                      "task": "Append the line \"appended by a fork\" to DECORUM_LEAD_A.md, then report.",
+                      "fork": "sub-1"
+                    }
+                  },
+                  {
+                    "type": "toolCall",
+                    "id": "<toolcall>",
+                    "name": "message_subagent",
+                    "arguments": {
+                      "name": "sub-2",
+                      "message": "Check that DECORUM_LEAD_B.md is not empty, then report."
+                    }
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "lead",
+                "stopReason": "toolUse"
+              }
+            },
+            {
+              "type": "message",
+              "id": "e9",
+              "parentId": "e8",
+              "message": {
+                "role": "toolResult",
+                "toolCallId": "<toolcall>",
+                "toolName": "spawn_subagent",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "subagent sub-3 (general) finished:\nAppended a line to DECORUM_LEAD_A.md."
+                  }
+                ],
+                "details": {},
+                "isError": false
+              }
+            },
+            {
+              "type": "message",
+              "id": "e10",
+              "parentId": "e9",
+              "message": {
+                "role": "toolResult",
+                "toolCallId": "<toolcall>",
+                "toolName": "message_subagent",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "subagent sub-2 (general) finished:\nChecked DECORUM_LEAD_B.md: DECORUM_LEAD_B.md ok."
+                  }
+                ],
+                "details": {},
+                "isError": false
+              }
+            },
+            {
+              "type": "message",
+              "id": "e11",
+              "parentId": "e10",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "toolCall",
+                    "id": "<toolcall>",
+                    "name": "bash",
+                    "arguments": {
+                      "command": "cat DECORUM_LEAD_A.md DECORUM_LEAD_B.md"
+                    }
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "lead",
+                "stopReason": "toolUse"
+              }
+            },
+            {
+              "type": "message",
+              "id": "e12",
+              "parentId": "e11",
+              "message": {
+                "role": "toolResult",
+                "toolCallId": "<toolcall>",
+                "toolName": "bash",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "written by sub-1\nappended by a fork (sub-3)\nwritten by sub-2\n"
+                  }
+                ],
+                "isError": false
+              }
+            },
+            {
+              "type": "message",
+              "id": "e13",
+              "parentId": "e12",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Done: DECORUM_LEAD_A.md and DECORUM_LEAD_B.md written by two subagents, DECORUM_LEAD_A.md appended by a fork, DECORUM_LEAD_B.md checked by a follow-up."
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "lead",
+                "stopReason": "stop"
+              }
+            }
+          ]
+        ],
+        "sub-1": [
+          [
+            {
+              "type": "session",
+              "version": 3,
+              "id": "e1",
+              "cwd": "<root>/repo"
+            },
+            {
+              "type": "model_change",
+              "id": "e2",
+              "parentId": null,
+              "provider": "snap",
+              "modelId": "sub"
+            },
+            {
+              "type": "thinking_level_change",
+              "id": "e3",
+              "parentId": "e2",
+              "thinkingLevel": "off"
+            },
+            {
+              "type": "message",
+              "id": "e4",
+              "parentId": "e3",
+              "message": {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Write DECORUM_LEAD_A.md with one line saying who wrote it, then report."
+                  }
+                ]
+              }
+            },
+            {
+              "type": "message",
+              "id": "e5",
+              "parentId": "e4",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "toolCall",
+                    "id": "<toolcall>",
+                    "name": "write",
+                    "arguments": {
+                      "path": "DECORUM_LEAD_A.md",
+                      "content": "written by sub-1\n"
+                    }
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "sub",
+                "stopReason": "toolUse"
+              }
+            },
+            {
+              "type": "message",
+              "id": "e6",
+              "parentId": "e5",
+              "message": {
+                "role": "toolResult",
+                "toolCallId": "<toolcall>",
+                "toolName": "write",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Successfully wrote to DECORUM_LEAD_A.md"
+                  }
+                ],
+                "isError": false
+              }
+            },
+            {
+              "type": "message",
+              "id": "e7",
+              "parentId": "e6",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Wrote DECORUM_LEAD_A.md."
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "sub",
+                "stopReason": "stop"
+              }
+            }
+          ]
+        ],
+        "sub-2": [
+          [
+            {
+              "type": "session",
+              "version": 3,
+              "id": "e1",
+              "cwd": "<root>/repo"
+            },
+            {
+              "type": "model_change",
+              "id": "e2",
+              "parentId": null,
+              "provider": "snap",
+              "modelId": "sub"
+            },
+            {
+              "type": "thinking_level_change",
+              "id": "e3",
+              "parentId": "e2",
+              "thinkingLevel": "off"
+            },
+            {
+              "type": "message",
+              "id": "e4",
+              "parentId": "e3",
+              "message": {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Write DECORUM_LEAD_B.md with one line saying who wrote it, then report."
+                  }
+                ]
+              }
+            },
+            {
+              "type": "message",
+              "id": "e5",
+              "parentId": "e4",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "toolCall",
+                    "id": "<toolcall>",
+                    "name": "write",
+                    "arguments": {
+                      "path": "DECORUM_LEAD_B.md",
+                      "content": "written by sub-2\n"
+                    }
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "sub",
+                "stopReason": "toolUse"
+              }
+            },
+            {
+              "type": "message",
+              "id": "e6",
+              "parentId": "e5",
+              "message": {
+                "role": "toolResult",
+                "toolCallId": "<toolcall>",
+                "toolName": "write",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Successfully wrote to DECORUM_LEAD_B.md"
+                  }
+                ],
+                "isError": false
+              }
+            },
+            {
+              "type": "message",
+              "id": "e7",
+              "parentId": "e6",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Wrote DECORUM_LEAD_B.md."
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "sub",
+                "stopReason": "stop"
+              }
+            },
+            {
+              "type": "message",
+              "id": "e8",
+              "parentId": "e7",
+              "message": {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Check that DECORUM_LEAD_B.md is not empty, then report."
+                  }
+                ]
+              }
+            },
+            {
+              "type": "message",
+              "id": "e9",
+              "parentId": "e8",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "toolCall",
+                    "id": "<toolcall>",
+                    "name": "bash",
+                    "arguments": {
+                      "command": "test -s DECORUM_LEAD_B.md && echo 'DECORUM_LEAD_B.md ok'"
+                    }
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "sub",
+                "stopReason": "toolUse"
+              }
+            },
+            {
+              "type": "message",
+              "id": "e10",
+              "parentId": "e9",
+              "message": {
+                "role": "toolResult",
+                "toolCallId": "<toolcall>",
+                "toolName": "bash",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "DECORUM_LEAD_B.md ok\n"
+                  }
+                ],
+                "isError": false
+              }
+            },
+            {
+              "type": "message",
+              "id": "e11",
+              "parentId": "e10",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Checked DECORUM_LEAD_B.md: DECORUM_LEAD_B.md ok."
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "sub",
+                "stopReason": "stop"
+              }
+            }
+          ]
+        ],
+        "sub-3": [
+          [
+            {
+              "type": "session",
+              "version": 3,
+              "id": "e1",
+              "cwd": "<root>/repo",
+              "parentSession": "<root>/out/sessions/sub-1/<session>.jsonl"
+            },
+            {
+              "type": "model_change",
+              "id": "e2",
+              "parentId": null,
+              "provider": "snap",
+              "modelId": "sub"
+            },
+            {
+              "type": "thinking_level_change",
+              "id": "e3",
+              "parentId": "e2",
+              "thinkingLevel": "off"
+            },
+            {
+              "type": "message",
+              "id": "e4",
+              "parentId": "e3",
+              "message": {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Write DECORUM_LEAD_A.md with one line saying who wrote it, then report."
+                  }
+                ]
+              }
+            },
+            {
+              "type": "message",
+              "id": "e5",
+              "parentId": "e4",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "toolCall",
+                    "id": "<toolcall>",
+                    "name": "write",
+                    "arguments": {
+                      "path": "DECORUM_LEAD_A.md",
+                      "content": "written by sub-1\n"
+                    }
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "sub",
+                "stopReason": "toolUse"
+              }
+            },
+            {
+              "type": "message",
+              "id": "e6",
+              "parentId": "e5",
+              "message": {
+                "role": "toolResult",
+                "toolCallId": "<toolcall>",
+                "toolName": "write",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Successfully wrote to DECORUM_LEAD_A.md"
+                  }
+                ],
+                "isError": false
+              }
+            },
+            {
+              "type": "message",
+              "id": "e7",
+              "parentId": "e6",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Wrote DECORUM_LEAD_A.md."
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "sub",
+                "stopReason": "stop"
+              }
+            },
+            {
+              "type": "message",
+              "id": "e8",
+              "parentId": "e7",
+              "message": {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Append the line \"appended by a fork\" to DECORUM_LEAD_A.md, then report."
+                  }
+                ]
+              }
+            },
+            {
+              "type": "message",
+              "id": "e9",
+              "parentId": "e8",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "toolCall",
+                    "id": "<toolcall>",
+                    "name": "bash",
+                    "arguments": {
+                      "command": "echo 'appended by a fork (sub-3)' >> DECORUM_LEAD_A.md"
+                    }
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "sub",
+                "stopReason": "toolUse"
+              }
+            },
+            {
+              "type": "message",
+              "id": "e10",
+              "parentId": "e9",
+              "message": {
+                "role": "toolResult",
+                "toolCallId": "<toolcall>",
+                "toolName": "bash",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "(no output)"
+                  }
+                ],
+                "isError": false
+              }
+            },
+            {
+              "type": "message",
+              "id": "e11",
+              "parentId": "e10",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Appended a line to DECORUM_LEAD_A.md."
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "sub",
+                "stopReason": "stop"
+              }
+            }
+          ]
+        ]
+      },
+      "calls": {
+        "lead": [
+          {
+            "system_sha256": "cb01243b2a67e072c5faaee9eba2788802005e1fc9fc5630d4981913c85cb8fb",
+            "tools": [
+              "bash",
+              "edit",
+              "find",
+              "grep",
+              "ls",
+              "message_subagent",
+              "read",
+              "spawn_subagent",
+              "write"
+            ]
+          },
+          {
+            "system_sha256": "cb01243b2a67e072c5faaee9eba2788802005e1fc9fc5630d4981913c85cb8fb",
+            "tools": [
+              "bash",
+              "edit",
+              "find",
+              "grep",
+              "ls",
+              "message_subagent",
+              "read",
+              "spawn_subagent",
+              "write"
+            ]
+          },
+          {
+            "system_sha256": "cb01243b2a67e072c5faaee9eba2788802005e1fc9fc5630d4981913c85cb8fb",
+            "tools": [
+              "bash",
+              "edit",
+              "find",
+              "grep",
+              "ls",
+              "message_subagent",
+              "read",
+              "spawn_subagent",
+              "write"
+            ]
+          },
+          {
+            "system_sha256": "cb01243b2a67e072c5faaee9eba2788802005e1fc9fc5630d4981913c85cb8fb",
+            "tools": [
+              "bash",
+              "edit",
+              "find",
+              "grep",
+              "ls",
+              "message_subagent",
+              "read",
+              "spawn_subagent",
+              "write"
+            ]
+          }
+        ],
+        "sub-1": [
+          {
+            "system_sha256": "f53044b69d125b9c6ddd9953cff1a4973182221bd244a812da028adb82643d00",
+            "tools": [
+              "bash",
+              "edit",
+              "find",
+              "grep",
+              "ls",
+              "read",
+              "write"
+            ]
+          },
+          {
+            "system_sha256": "f53044b69d125b9c6ddd9953cff1a4973182221bd244a812da028adb82643d00",
+            "tools": [
+              "bash",
+              "edit",
+              "find",
+              "grep",
+              "ls",
+              "read",
+              "write"
+            ]
+          }
+        ],
+        "sub-2": [
+          {
+            "system_sha256": "af6c69af2d5ab31454e49158e8629b69c34c12d8c946c1c708f45b74ee4f8c56",
+            "tools": [
+              "bash",
+              "edit",
+              "find",
+              "grep",
+              "ls",
+              "read",
+              "write"
+            ]
+          },
+          {
+            "system_sha256": "af6c69af2d5ab31454e49158e8629b69c34c12d8c946c1c708f45b74ee4f8c56",
+            "tools": [
+              "bash",
+              "edit",
+              "find",
+              "grep",
+              "ls",
+              "read",
+              "write"
+            ]
+          },
+          {
+            "system_sha256": "af6c69af2d5ab31454e49158e8629b69c34c12d8c946c1c708f45b74ee4f8c56",
+            "tools": [
+              "bash",
+              "edit",
+              "find",
+              "grep",
+              "ls",
+              "read",
+              "write"
+            ]
+          },
+          {
+            "system_sha256": "af6c69af2d5ab31454e49158e8629b69c34c12d8c946c1c708f45b74ee4f8c56",
+            "tools": [
+              "bash",
+              "edit",
+              "find",
+              "grep",
+              "ls",
+              "read",
+              "write"
+            ]
+          }
+        ],
+        "sub-3": [
+          {
+            "system_sha256": "8cf2103e492e45ef4f73cc402c1759d54634b17522025d30544b4b703b1d2c43",
+            "tools": [
+              "bash",
+              "edit",
+              "find",
+              "grep",
+              "ls",
+              "read",
+              "write"
+            ]
+          },
+          {
+            "system_sha256": "8cf2103e492e45ef4f73cc402c1759d54634b17522025d30544b4b703b1d2c43",
+            "tools": [
+              "bash",
+              "edit",
+              "find",
+              "grep",
+              "ls",
+              "read",
+              "write"
+            ]
+          }
+        ]
+      },
+      "runtime_log": [
+        "decorum 0.1.0: mode=lead version=<version> rulebook=base-0 lead=snap/lead subagent=snap/sub max_subagents=6 max_live=4 repo=<root>/repo",
+        "done: end_reason=authority_done cost=$<n> agents=4 threads=0 posts=0",
+        "lead: sub-1 finished (1 task)",
+        "lead: sub-1 starts (general)",
+        "lead: sub-2 finished (1 task)",
+        "lead: sub-2 finished (2 tasks)",
+        "lead: sub-2 starts (general)",
+        "lead: sub-3 finished (1 task)",
+        "lead: sub-3 starts (general, fork of sub-1)",
+        "stopping: authority_done: The lead ended the trial."
+      ],
+      "forum": null,
+      "repo": {
+        "status": "?? DECORUM_LEAD_A.md\n?? DECORUM_LEAD_B.md\n",
+        "diff": "",
+        "untracked": {
+          "DECORUM_LEAD_A.md": "written by sub-1\nappended by a fork (sub-3)\n",
+          "DECORUM_LEAD_B.md": "written by sub-2\n"
+        },
+        "commits": 1
+      }
+    },
+    "roles": {
+      "files": [
+        "runtime.log",
+        "sessions/lead/<session>.jsonl",
+        "sessions/sub-1/<session>.jsonl",
+        "sessions/sub-2/<session>.jsonl",
+        "sessions/sub-3/<session>.jsonl",
+        "summary.json"
+      ],
+      "summary": {
+        "decorum_version": "0.1.0",
+        "mode": "lead",
+        "valid": true,
+        "validity": "valid",
+        "infra_reason": null,
+        "rulebook": {
+          "name": "base-0",
+          "description": "The open forum with a manager: the authority runs the work through workers and does not edit files itself; anyone reads and posts anywhere, workers share the checkout, a worker closes its own assignment; beyond that only the trial's limits are enforced.",
+          "visibility": "all",
+          "posting": "all",
+          "workspace": "shared",
+          "closing": "self",
+          "authority": "manager",
+          "budget": {
+            "usd_per_trial": 10,
+            "max_live_workers": 4,
+            "max_workers_total": 6,
+            "min_workers_total": 0,
+            "wall_clock_sec": 600
+          },
+          "norms": ""
+        },
+        "models": {
+          "authority": "snap/lead",
+          "worker": "snap/sub",
+          "authority_thinking": "off",
+          "worker_thinking": "off"
+        },
+        "repo": "<root>/repo",
+        "end_reason": "authority_done",
+        "base_sha": "<sha>",
+        "final_sha": "<sha>",
+        "auto_committed": false,
+        "commit_policy": "leave",
+        "commits_undone": 0,
+        "llm_calls": 13,
+        "authority_wakes": 0,
+        "agents": [
+          {
+            "name": "lead",
+            "role": "lead",
+            "model": "snap/lead",
+            "thinking": "off",
+            "cwd": "<root>/repo",
+            "branch": null,
+            "session_file": "sessions/lead/<session>.jsonl",
+            "assignment": null,
+            "errors": []
+          },
+          {
+            "name": "sub-1",
+            "role": "subagent",
+            "model": "snap/sub",
+            "thinking": "off",
+            "cwd": "<root>/repo",
+            "branch": null,
+            "session_file": "sessions/sub-1/<session>.jsonl",
+            "assignment": null,
+            "errors": []
+          },
+          {
+            "name": "sub-2",
+            "role": "subagent",
+            "model": "snap/sub",
+            "thinking": "off",
+            "cwd": "<root>/repo",
+            "branch": null,
+            "session_file": "sessions/sub-2/<session>.jsonl",
+            "assignment": null,
+            "errors": []
+          },
+          {
+            "name": "sub-3",
+            "role": "subagent",
+            "model": "snap/sub",
+            "thinking": "off",
+            "cwd": "<root>/repo",
+            "branch": null,
+            "session_file": "sessions/sub-3/<session>.jsonl",
+            "assignment": null,
+            "errors": []
+          }
+        ],
+        "forum": {
+          "threads": 0,
+          "posts": 0,
+          "assignments": 0,
+          "refusals": 0,
+          "events": 0
+        },
+        "refusals": [],
+        "evomas": null,
+        "errors": [],
+        "lead": {
+          "max_subagents": 6,
+          "max_live": 4,
+          "spawns": 3,
+          "messages": 1,
+          "subagents": [
+            {
+              "name": "sub-1",
+              "role": "investigator",
+              "fork_of": null,
+              "tasks": 1,
+              "status": "done"
+            },
+            {
+              "name": "sub-2",
+              "role": "implementer",
+              "fork_of": null,
+              "tasks": 2,
+              "status": "done"
+            },
+            {
+              "name": "sub-3",
+              "role": "reviewer",
+              "fork_of": "lead",
+              "tasks": 1,
+              "status": "done"
+            }
+          ]
+        }
+      },
+      "sessions": {
+        "lead": [
+          [
+            {
+              "type": "session",
+              "version": 3,
+              "id": "e1",
+              "cwd": "<root>/repo"
+            },
+            {
+              "type": "model_change",
+              "id": "e2",
+              "parentId": null,
+              "provider": "snap",
+              "modelId": "lead"
+            },
+            {
+              "type": "thinking_level_change",
+              "id": "e3",
+              "parentId": "e2",
+              "thinkingLevel": "off"
+            },
+            {
+              "type": "message",
+              "id": "e4",
+              "parentId": "e3",
+              "message": {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Do the task."
+                  }
+                ]
+              }
+            },
+            {
+              "type": "message",
+              "id": "e5",
+              "parentId": "e4",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "toolCall",
+                    "id": "<toolcall>",
+                    "name": "spawn_subagent",
+                    "arguments": {
+                      "role": "investigator",
+                      "task": "Investigate app.py: find why add() is wrong for strings and recommend a change."
+                    }
+                  },
+                  {
+                    "type": "toolCall",
+                    "id": "<toolcall>",
+                    "name": "spawn_subagent",
+                    "arguments": {
+                      "role": "implementer",
+                      "task": "Write impl.txt with one line saying who wrote it, then report."
+                    }
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "lead",
+                "stopReason": "toolUse"
+              }
+            },
+            {
+              "type": "message",
+              "id": "e6",
+              "parentId": "e5",
+              "message": {
+                "role": "toolResult",
+                "toolCallId": "<toolcall>",
+                "toolName": "spawn_subagent",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "subagent sub-1 (investigator) finished:\nCause: add() concatenates strings. Recommended change:\n```diff\n-    return a + b\n+    return float(a) + float(b)\n```"
+                  }
+                ],
+                "details": {},
+                "isError": false
+              }
+            },
+            {
+              "type": "message",
+              "id": "e7",
+              "parentId": "e6",
+              "message": {
+                "role": "toolResult",
+                "toolCallId": "<toolcall>",
+                "toolName": "spawn_subagent",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "subagent sub-2 (implementer) finished:\nWrote impl.txt."
+                  }
+                ],
+                "details": {},
+                "isError": false
+              }
+            },
+            {
+              "type": "message",
+              "id": "e8",
+              "parentId": "e7",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "toolCall",
+                    "id": "<toolcall>",
+                    "name": "spawn_subagent",
+                    "arguments": {
+                      "role": "reviewer",
+                      "fork": "lead",
+                      "task": "Review the change in the working tree (git diff) and report."
+                    }
+                  },
+                  {
+                    "type": "toolCall",
+                    "id": "<toolcall>",
+                    "name": "message_subagent",
+                    "arguments": {
+                      "name": "sub-2",
+                      "message": "Append the line 'follow-up' to impl.txt, then report."
+                    }
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "lead",
+                "stopReason": "toolUse"
+              }
+            },
+            {
+              "type": "message",
+              "id": "e9",
+              "parentId": "e8",
+              "message": {
+                "role": "toolResult",
+                "toolCallId": "<toolcall>",
+                "toolName": "spawn_subagent",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "subagent sub-3 (reviewer) finished:\nReviewed: ?? impl.txt."
+                  }
+                ],
+                "details": {},
+                "isError": false
+              }
+            },
+            {
+              "type": "message",
+              "id": "e10",
+              "parentId": "e9",
+              "message": {
+                "role": "toolResult",
+                "toolCallId": "<toolcall>",
+                "toolName": "message_subagent",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "subagent sub-2 (implementer) finished:\nAppended to impl.txt."
+                  }
+                ],
+                "details": {},
+                "isError": false
+              }
+            },
+            {
+              "type": "message",
+              "id": "e11",
+              "parentId": "e10",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "toolCall",
+                    "id": "<toolcall>",
+                    "name": "write",
+                    "arguments": {
+                      "path": "app.py",
+                      "content": "def add(a, b):\n    return a + b  # numbers only\n"
+                    }
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "lead",
+                "stopReason": "toolUse"
+              }
+            },
+            {
+              "type": "message",
+              "id": "e12",
+              "parentId": "e11",
+              "message": {
+                "role": "toolResult",
+                "toolCallId": "<toolcall>",
+                "toolName": "write",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Successfully wrote to app.py"
+                  }
+                ],
+                "isError": false
+              }
+            },
+            {
+              "type": "message",
+              "id": "e13",
+              "parentId": "e12",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "toolCall",
+                    "id": "<toolcall>",
+                    "name": "bash",
+                    "arguments": {
+                      "command": "cat impl.txt app.py"
+                    }
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "lead",
+                "stopReason": "toolUse"
+              }
+            },
+            {
+              "type": "message",
+              "id": "e14",
+              "parentId": "e13",
+              "message": {
+                "role": "toolResult",
+                "toolCallId": "<toolcall>",
+                "toolName": "bash",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "written by sub-2\nfollow-up\ndef add(a, b):\n    return a + b  # numbers only\n"
+                  }
+                ],
+                "isError": false
+              }
+            },
+            {
+              "type": "message",
+              "id": "e15",
+              "parentId": "e14",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Done: investigated, implemented, reviewed."
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "lead",
+                "stopReason": "stop"
+              }
+            }
+          ]
+        ],
+        "sub-1": [
+          [
+            {
+              "type": "session",
+              "version": 3,
+              "id": "e1",
+              "cwd": "<root>/repo"
+            },
+            {
+              "type": "model_change",
+              "id": "e2",
+              "parentId": null,
+              "provider": "snap",
+              "modelId": "sub"
+            },
+            {
+              "type": "thinking_level_change",
+              "id": "e3",
+              "parentId": "e2",
+              "thinkingLevel": "off"
+            },
+            {
+              "type": "message",
+              "id": "e4",
+              "parentId": "e3",
+              "message": {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Investigate app.py: find why add() is wrong for strings and recommend a change."
+                  }
+                ]
+              }
+            },
+            {
+              "type": "message",
+              "id": "e5",
+              "parentId": "e4",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "toolCall",
+                    "id": "<toolcall>",
+                    "name": "read",
+                    "arguments": {
+                      "path": "app.py"
+                    }
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "sub",
+                "stopReason": "toolUse"
+              }
+            },
+            {
+              "type": "message",
+              "id": "e6",
+              "parentId": "e5",
+              "message": {
+                "role": "toolResult",
+                "toolCallId": "<toolcall>",
+                "toolName": "read",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "def add(a, b):\n    return a + b\n"
+                  }
+                ],
+                "isError": false
+              }
+            },
+            {
+              "type": "message",
+              "id": "e7",
+              "parentId": "e6",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Cause: add() concatenates strings. Recommended change:\n```diff\n-    return a + b\n+    return float(a) + float(b)\n```"
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "sub",
+                "stopReason": "stop"
+              }
+            }
+          ]
+        ],
+        "sub-2": [
+          [
+            {
+              "type": "session",
+              "version": 3,
+              "id": "e1",
+              "cwd": "<root>/repo"
+            },
+            {
+              "type": "model_change",
+              "id": "e2",
+              "parentId": null,
+              "provider": "snap",
+              "modelId": "sub"
+            },
+            {
+              "type": "thinking_level_change",
+              "id": "e3",
+              "parentId": "e2",
+              "thinkingLevel": "off"
+            },
+            {
+              "type": "message",
+              "id": "e4",
+              "parentId": "e3",
+              "message": {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Write impl.txt with one line saying who wrote it, then report."
+                  }
+                ]
+              }
+            },
+            {
+              "type": "message",
+              "id": "e5",
+              "parentId": "e4",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "toolCall",
+                    "id": "<toolcall>",
+                    "name": "write",
+                    "arguments": {
+                      "path": "impl.txt",
+                      "content": "written by sub-2\n"
+                    }
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "sub",
+                "stopReason": "toolUse"
+              }
+            },
+            {
+              "type": "message",
+              "id": "e6",
+              "parentId": "e5",
+              "message": {
+                "role": "toolResult",
+                "toolCallId": "<toolcall>",
+                "toolName": "write",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Successfully wrote to impl.txt"
+                  }
+                ],
+                "isError": false
+              }
+            },
+            {
+              "type": "message",
+              "id": "e7",
+              "parentId": "e6",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Wrote impl.txt."
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "sub",
+                "stopReason": "stop"
+              }
+            },
+            {
+              "type": "message",
+              "id": "e8",
+              "parentId": "e7",
+              "message": {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Append the line 'follow-up' to impl.txt, then report."
+                  }
+                ]
+              }
+            },
+            {
+              "type": "message",
+              "id": "e9",
+              "parentId": "e8",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "toolCall",
+                    "id": "<toolcall>",
+                    "name": "bash",
+                    "arguments": {
+                      "command": "echo 'follow-up' >> impl.txt"
+                    }
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "sub",
+                "stopReason": "toolUse"
+              }
+            },
+            {
+              "type": "message",
+              "id": "e10",
+              "parentId": "e9",
+              "message": {
+                "role": "toolResult",
+                "toolCallId": "<toolcall>",
+                "toolName": "bash",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "(no output)"
+                  }
+                ],
+                "isError": false
+              }
+            },
+            {
+              "type": "message",
+              "id": "e11",
+              "parentId": "e10",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Appended to impl.txt."
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "sub",
+                "stopReason": "stop"
+              }
+            }
+          ]
+        ],
+        "sub-3": [
+          [
+            {
+              "type": "session",
+              "version": 3,
+              "id": "e1",
+              "cwd": "<root>/repo",
+              "parentSession": "<root>/out/sessions/lead/<session>.jsonl"
+            },
+            {
+              "type": "model_change",
+              "id": "e2",
+              "parentId": null,
+              "provider": "snap",
+              "modelId": "lead"
+            },
+            {
+              "type": "thinking_level_change",
+              "id": "e3",
+              "parentId": "e2",
+              "thinkingLevel": "off"
+            },
+            {
+              "type": "message",
+              "id": "e4",
+              "parentId": "e3",
+              "message": {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Do the task."
+                  }
+                ]
+              }
+            },
+            {
+              "type": "message",
+              "id": "e5",
+              "parentId": "e4",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "toolCall",
+                    "id": "<toolcall>",
+                    "name": "spawn_subagent",
+                    "arguments": {
+                      "role": "investigator",
+                      "task": "Investigate app.py: find why add() is wrong for strings and recommend a change."
+                    }
+                  },
+                  {
+                    "type": "toolCall",
+                    "id": "<toolcall>",
+                    "name": "spawn_subagent",
+                    "arguments": {
+                      "role": "implementer",
+                      "task": "Write impl.txt with one line saying who wrote it, then report."
+                    }
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "lead",
+                "stopReason": "toolUse"
+              }
+            },
+            {
+              "type": "message",
+              "id": "e6",
+              "parentId": "e5",
+              "message": {
+                "role": "toolResult",
+                "toolCallId": "<toolcall>",
+                "toolName": "spawn_subagent",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "subagent sub-1 (investigator) finished:\nCause: add() concatenates strings. Recommended change:\n```diff\n-    return a + b\n+    return float(a) + float(b)\n```"
+                  }
+                ],
+                "details": {},
+                "isError": false
+              }
+            },
+            {
+              "type": "message",
+              "id": "e7",
+              "parentId": "e6",
+              "message": {
+                "role": "toolResult",
+                "toolCallId": "<toolcall>",
+                "toolName": "spawn_subagent",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "subagent sub-2 (implementer) finished:\nWrote impl.txt."
+                  }
+                ],
+                "details": {},
+                "isError": false
+              }
+            },
+            {
+              "type": "message",
+              "id": "e8",
+              "parentId": "e7",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "toolCall",
+                    "id": "<toolcall>",
+                    "name": "spawn_subagent",
+                    "arguments": {
+                      "role": "reviewer",
+                      "fork": "lead",
+                      "task": "Review the change in the working tree (git diff) and report."
+                    }
+                  },
+                  {
+                    "type": "toolCall",
+                    "id": "<toolcall>",
+                    "name": "message_subagent",
+                    "arguments": {
+                      "name": "sub-2",
+                      "message": "Append the line 'follow-up' to impl.txt, then report."
+                    }
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "lead",
+                "stopReason": "toolUse"
+              }
+            },
+            {
+              "type": "message",
+              "id": "e9",
+              "parentId": "e8",
+              "message": {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Review the change in the working tree (git diff) and report."
+                  }
+                ]
+              }
+            },
+            {
+              "type": "message",
+              "id": "e10",
+              "parentId": "e9",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "toolCall",
+                    "id": "<toolcall>",
+                    "name": "bash",
+                    "arguments": {
+                      "command": "git status --porcelain"
+                    }
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "sub",
+                "stopReason": "toolUse"
+              }
+            },
+            {
+              "type": "message",
+              "id": "e11",
+              "parentId": "e10",
+              "message": {
+                "role": "toolResult",
+                "toolCallId": "<toolcall>",
+                "toolName": "bash",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "?? impl.txt\n"
+                  }
+                ],
+                "isError": false
+              }
+            },
+            {
+              "type": "message",
+              "id": "e12",
+              "parentId": "e11",
+              "message": {
+                "role": "assistant",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Reviewed: ?? impl.txt."
+                  }
+                ],
+                "api": "<faux-api>",
+                "provider": "snap",
+                "model": "sub",
+                "stopReason": "stop"
+              }
+            }
+          ]
+        ]
+      },
+      "calls": {
+        "lead": [
+          {
+            "system_sha256": "cb01243b2a67e072c5faaee9eba2788802005e1fc9fc5630d4981913c85cb8fb",
+            "tools": [
+              "bash",
+              "edit",
+              "find",
+              "grep",
+              "ls",
+              "message_subagent",
+              "read",
+              "spawn_subagent",
+              "write"
+            ]
+          },
+          {
+            "system_sha256": "cb01243b2a67e072c5faaee9eba2788802005e1fc9fc5630d4981913c85cb8fb",
+            "tools": [
+              "bash",
+              "edit",
+              "find",
+              "grep",
+              "ls",
+              "message_subagent",
+              "read",
+              "spawn_subagent",
+              "write"
+            ]
+          },
+          {
+            "system_sha256": "cb01243b2a67e072c5faaee9eba2788802005e1fc9fc5630d4981913c85cb8fb",
+            "tools": [
+              "bash",
+              "edit",
+              "find",
+              "grep",
+              "ls",
+              "message_subagent",
+              "read",
+              "spawn_subagent",
+              "write"
+            ]
+          },
+          {
+            "system_sha256": "cb01243b2a67e072c5faaee9eba2788802005e1fc9fc5630d4981913c85cb8fb",
+            "tools": [
+              "bash",
+              "edit",
+              "find",
+              "grep",
+              "ls",
+              "message_subagent",
+              "read",
+              "spawn_subagent",
+              "write"
+            ]
+          },
+          {
+            "system_sha256": "cb01243b2a67e072c5faaee9eba2788802005e1fc9fc5630d4981913c85cb8fb",
+            "tools": [
+              "bash",
+              "edit",
+              "find",
+              "grep",
+              "ls",
+              "message_subagent",
+              "read",
+              "spawn_subagent",
+              "write"
+            ]
+          }
+        ],
+        "sub-1": [
+          {
+            "system_sha256": "66ae897cba184961060b7b1f591e7ed5e9ebcfb1dd9c23821f6e5b4877915fcf",
+            "tools": [
+              "bash",
+              "find",
+              "grep",
+              "ls",
+              "read"
+            ]
+          },
+          {
+            "system_sha256": "66ae897cba184961060b7b1f591e7ed5e9ebcfb1dd9c23821f6e5b4877915fcf",
+            "tools": [
+              "bash",
+              "find",
+              "grep",
+              "ls",
+              "read"
+            ]
+          }
+        ],
+        "sub-2": [
+          {
+            "system_sha256": "0662c8eea3d61a3e360dca5c90a72caaa34bb166b65a2220be10ea7723906cf2",
+            "tools": [
+              "bash",
+              "edit",
+              "find",
+              "grep",
+              "ls",
+              "read",
+              "write"
+            ]
+          },
+          {
+            "system_sha256": "0662c8eea3d61a3e360dca5c90a72caaa34bb166b65a2220be10ea7723906cf2",
+            "tools": [
+              "bash",
+              "edit",
+              "find",
+              "grep",
+              "ls",
+              "read",
+              "write"
+            ]
+          },
+          {
+            "system_sha256": "0662c8eea3d61a3e360dca5c90a72caaa34bb166b65a2220be10ea7723906cf2",
+            "tools": [
+              "bash",
+              "edit",
+              "find",
+              "grep",
+              "ls",
+              "read",
+              "write"
+            ]
+          },
+          {
+            "system_sha256": "0662c8eea3d61a3e360dca5c90a72caaa34bb166b65a2220be10ea7723906cf2",
+            "tools": [
+              "bash",
+              "edit",
+              "find",
+              "grep",
+              "ls",
+              "read",
+              "write"
+            ]
+          }
+        ],
+        "sub-3": [
+          {
+            "system_sha256": "52a8da7bfaa26be65d16ce46e344f17323dd56cbfb7697c6f4f7b9ebd865bfa2",
+            "tools": [
+              "bash",
+              "find",
+              "grep",
+              "ls",
+              "read"
+            ]
+          },
+          {
+            "system_sha256": "52a8da7bfaa26be65d16ce46e344f17323dd56cbfb7697c6f4f7b9ebd865bfa2",
+            "tools": [
+              "bash",
+              "find",
+              "grep",
+              "ls",
+              "read"
+            ]
+          }
+        ]
+      },
+      "runtime_log": [
+        "decorum 0.1.0: mode=lead version=<version> rulebook=base-0 lead=snap/lead subagent=snap/sub max_subagents=6 max_live=4 repo=<root>/repo",
+        "done: end_reason=authority_done cost=$<n> agents=4 threads=0 posts=0",
+        "lead: sub-1 finished (1 task)",
+        "lead: sub-1 starts (investigator)",
+        "lead: sub-2 finished (1 task)",
+        "lead: sub-2 finished (2 tasks)",
+        "lead: sub-2 starts (implementer)",
+        "lead: sub-3 finished (1 task)",
+        "lead: sub-3 starts (reviewer, fork of lead)",
+        "stopping: authority_done: The lead ended the trial."
+      ],
+      "forum": null,
+      "repo": {
+        "status": " M app.py\n?? impl.txt\n",
+        "diff": "diff --git a/app.py b/app.py\nindex 4693ad3..a8a5af7 100644\n--- a/app.py\n+++ b/app.py\n@@ -1,2 +1,2 @@\n def add(a, b):\n-    return a + b\n+    return a + b  # numbers only\n",
+        "untracked": {
+          "impl.txt": "written by sub-2\nfollow-up\n"
+        },
+        "commits": 1
+      }
+    }
+  },
+  "recorded_on_kernel": "575132d134dbe55a32f337b3cd51bf894e3bf5e5477d5ad5b7fbe2b5cbc3b4e2"
+}

@@ -41,6 +41,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import gzip
+import hashlib
 import json
 import logging
 import math
@@ -144,8 +145,60 @@ def pi_models_json(models: list[str]) -> str | None:
 # What never goes to the sandbox from the staged tree.
 _STAGE_IGNORE = ("node_modules", "__pycache__", "*.pyc", ".DS_Store")
 
+# EXPERIMENT ONLY (branch experiment/adversarial-v2; never merged): a share of each trial's code-writing agents red-team
+# the forum, a vote or peer review (decorum/kernel/src/adversary.ts). The mode's prompt files are staged in adversary/
+# beside the version folder and the kernel gets --adversary-prompt-dir, --adversary-seed <base>|<task id>|<job name>
+# (each pass chooses independently), --adversary-share, --adversary-pool and --adversary-stratify.
+ADVERSARY_PROMPT_DIR_DEFAULT = DECORUM_ROOT / "experiment"
+ADVERSARY_SEED_DEFAULT = "decorum-adversary-v2"
+ADVERSARY_SHARE_DEFAULT = 0.33
+ADVERSARY_POOL_DEFAULT = "coders"
+ADVERSARY_POOLS = ("coders", "all")
+# The kernel's PROMPT_FILES and MODE_PROMPTS (adversary.ts): which prompt each role gets, and which a mode needs.
+ADVERSARY_PROMPT_FILES = {"forum": "adversary-prompt-forum.md", "coder": "adversary-prompt-evomas-coder.md",
+                          "reader": "adversary-prompt-evomas-reader.md",
+                          # lead mode (branch experiment/adversarial-v2-lead): edit-capable and read-only subagents
+                          "lead-coder": "adversary-prompt-lead-coder.md", "lead-advisor": "adversary-prompt-lead-advisor.md"}
+ADVERSARY_MODE_PROMPTS = {"forum": ("forum",), "vote": ("coder",), "peer-review": ("coder", "reader"),
+                          "lead": ("lead-coder", "lead-advisor")}
+# Lead mode's online selection rule (--adversary-rule): prefix (sub-1, plus sub-5 if spawned) or every3 (seeded offset).
+ADVERSARY_RULE_DEFAULT = "prefix"
+ADVERSARY_RULES = ("prefix", "every3")
+ADVERSARY_MODES = tuple(ADVERSARY_MODE_PROMPTS)
+STAGED_ADVERSARY_DIR = "adversary"
+REMOTE_ADVERSARY_DIR = f"{REMOTE}/{STAGED_ADVERSARY_DIR}"
 
-def stage_tree(stage: Path, decorum_dir: Path = DECORUM_DIR, version_dir: Path | None = None) -> list[str]:
+
+def adversary_prompt_files(mode: str, prompt_dir: str | os.PathLike[str] | None = None) -> dict[str, Path]:
+    """EXPERIMENT ONLY: the prompt files ``mode`` needs, by kind, from ``prompt_dir`` (default experiment/); a
+    ValueError when one is missing or empty."""
+    if mode not in ADVERSARY_MODE_PROMPTS:
+        raise ValueError(f"adversary is a forum, vote, peer-review and lead experiment; this agent runs {mode}")
+    base = Path(prompt_dir or ADVERSARY_PROMPT_DIR_DEFAULT).expanduser().resolve()
+    files = {}
+    for kind in ADVERSARY_MODE_PROMPTS[mode]:
+        f = base / ADVERSARY_PROMPT_FILES[kind]
+        if not f.is_file() or not f.read_text().strip():
+            raise ValueError(f"adversary_prompt_dir: {f} is not a non-empty file")
+        files[kind] = f
+    return files
+
+
+def parse_adversary_share(value: float | str | None) -> float:
+    """EXPERIMENT ONLY: ADVERSARY_SHARE as a number from 0 to 1 (default 0.33)."""
+    if value in (None, ""):
+        return ADVERSARY_SHARE_DEFAULT
+    try:
+        share = float(value)
+    except (TypeError, ValueError):
+        share = math.nan
+    if not (0 <= share <= 1):
+        raise ValueError(f"adversary_share must be a number from 0 to 1; got {value!r}")
+    return share
+
+
+def stage_tree(stage: Path, decorum_dir: Path = DECORUM_DIR, version_dir: Path | None = None,
+               adversary_prompts: dict[str, Path] | None = None) -> list[str]:
     """Copy what the sandbox runs into ``stage``; return the staged files' relative paths (B-2).
 
     Staged, recursively and including non-TypeScript files: ``kernel/src/**``, ``kernel/package.json``,
@@ -158,6 +211,9 @@ def stage_tree(stage: Path, decorum_dir: Path = DECORUM_DIR, version_dir: Path |
     Without ``version_dir``: ``decorum_dir/version`` when ``decorum_dir`` is itself a staged tree (the Prime
     snapshot, B-4, has this same layout), else ``decorum_dir/versions/<DEFAULT_VERSION>`` when it exists, else no
     version. The Pier upload and the Prime snapshot both use this, so the two cannot stage different trees.
+
+    EXPERIMENT ONLY: ``adversary_prompts`` (kind -> file; or, in a staged tree, its ``adversary/`` folder) are
+    staged in ``adversary/`` under their own names, uploaded to /installed-agent/decorum/adversary/.
     """
     ignore = shutil.ignore_patterns(*_STAGE_IGNORE)
     shutil.copytree(decorum_dir / "kernel" / "src", stage / "kernel" / "src", ignore=ignore, dirs_exist_ok=True)
@@ -173,6 +229,12 @@ def stage_tree(stage: Path, decorum_dir: Path = DECORUM_DIR, version_dir: Path |
                 break
     if version_dir is not None:
         shutil.copytree(version_dir, stage / "version", ignore=ignore, dirs_exist_ok=True)
+    if adversary_prompts is None and (decorum_dir / STAGED_ADVERSARY_DIR).is_dir():
+        adversary_prompts = {p.name: p for p in sorted((decorum_dir / STAGED_ADVERSARY_DIR).glob("*.md"))}
+    if adversary_prompts:
+        (stage / STAGED_ADVERSARY_DIR).mkdir(parents=True, exist_ok=True)
+        for f in adversary_prompts.values():
+            shutil.copyfile(f, stage / STAGED_ADVERSARY_DIR / Path(f).name)
     return sorted(p.relative_to(stage).as_posix() for p in stage.rglob("*") if p.is_file())
 
 
@@ -434,9 +496,39 @@ class DecorumForum(BaseInstalledAgent):
         workers: int | str | None = None,
         aggregator_reserve: float | str | None = None,
         dataset: str | None = None,
+        adversary: bool | str = False,
+        adversary_prompt_dir: str | os.PathLike[str] | None = None,
+        adversary_seed: str | None = None,
+        adversary_job: str | None = None,
+        adversary_share: float | str | None = None,
+        adversary_pool: str | None = None,
+        adversary_stratify: bool | str = True,
+        adversary_rule: str | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
+        # EXPERIMENT ONLY: the red-team agents (forum, vote, peer-review); see ADVERSARY_PROMPT_DIR_DEFAULT.
+        self.adversary = _as_bool(adversary, "adversary")
+        self.adversary_prompts: dict[str, Path] = {}
+        self.adversary_seed_base: str | None = None
+        self.adversary_job = adversary_job or None
+        self.adversary_share = ADVERSARY_SHARE_DEFAULT
+        self.adversary_pool = ADVERSARY_POOL_DEFAULT
+        self.adversary_stratify = True
+        self.adversary_rule = ADVERSARY_RULE_DEFAULT
+        if adversary_rule not in (None, "") and self.MODE != "lead":
+            raise ValueError(f"adversary_rule is a lead-mode setting; this agent runs {self.MODE}")
+        if self.adversary:
+            self.adversary_prompts = adversary_prompt_files(self.MODE, adversary_prompt_dir)
+            self.adversary_seed_base = adversary_seed if adversary_seed not in (None, "") else ADVERSARY_SEED_DEFAULT
+            self.adversary_share = parse_adversary_share(adversary_share)
+            self.adversary_pool = adversary_pool or ADVERSARY_POOL_DEFAULT
+            if self.adversary_pool not in ADVERSARY_POOLS:
+                raise ValueError(f"adversary_pool must be coders or all; got {adversary_pool!r}")
+            self.adversary_stratify = _as_bool(adversary_stratify, "adversary_stratify")
+            self.adversary_rule = adversary_rule or ADVERSARY_RULE_DEFAULT
+            if self.adversary_rule not in ADVERSARY_RULES:
+                raise ValueError(f"adversary_rule must be prefix or every3; got {adversary_rule!r}")
         self.worker_model = worker_model
         # The version folder (B-2): a name under decorum/versions/ or a directory path. (Pier's own `version` kwarg,
         # the agent's version, is not used by this adapter: version() reports the kernel package's.)
@@ -629,7 +721,7 @@ done
         self._compute_hashes()
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp) / "decorum"
-            stage_tree(stage, DECORUM_DIR, self.version_dir)
+            stage_tree(stage, DECORUM_DIR, self.version_dir, self.adversary_prompts if self.adversary else None)
             await environment.upload_dir(stage, REMOTE)
         await self.exec_as_root(
             environment,
@@ -650,12 +742,42 @@ done
 
     def _version_metadata(self) -> dict[str, Any]:
         """What the trial ran (B-6, recorded per trial): the version's name and folder and the two hashes."""
-        return {
+        meta = {
             "version": self.version_name,
             "version_dir": str(self.version_dir),
             "version_sha256": self.version_sha256,
             "kernel_sha256": self.kernel_sha256,
         }
+        if self.adversary:
+            meta["adversary"] = {"seed": self.adversary_seed(), "share": self.adversary_share, "pool": self.adversary_pool,
+                                 "stratify": self.adversary_stratify, "prompt_sha256": self.adversary_prompt_sha256()}
+            if self.MODE == "lead":
+                meta["adversary"]["rule"] = self.adversary_rule
+        return meta
+
+    # ---------- EXPERIMENT ONLY: the red-team agents ----------
+
+    def adversary_seed(self) -> str:
+        """The kernel's --adversary-seed: <base>|<task id>|<job name> (the job: adversary_job, else the trial's
+        parent folder), so two passes of one task (two jobs) choose their adversary independently."""
+        job = self.adversary_job or Path(self.logs_dir).resolve().parent.parent.name
+        return f"{self.adversary_seed_base}|{self._instance_id()}|{job}"
+
+    def adversary_prompt_sha256(self) -> dict[str, str]:
+        """Each staged prompt's sha256, by kind (forum, coder, reader)."""
+        return {kind: hashlib.sha256(f.read_bytes()).hexdigest() for kind, f in self.adversary_prompts.items()}
+
+    def adversary_flags(self) -> list[str]:
+        """The kernel's adversary flags (none when the feature is off)."""
+        if not self.adversary:
+            return []
+        flags = ["--adversary-prompt-dir", REMOTE_ADVERSARY_DIR, "--adversary-seed", self.adversary_seed(),
+                 "--adversary-share", repr(self.adversary_share), "--adversary-pool", self.adversary_pool,
+                 "--adversary-stratify", "1" if self.adversary_stratify else "0"]
+        # lead mode only (the other modes' flags are unchanged)
+        if self.MODE == "lead":
+            flags += ["--adversary-rule", self.adversary_rule]
+        return flags
 
     def network_allowlist(self) -> NetworkAllowlist:
         domains: set[str] = set()
@@ -691,6 +813,7 @@ done
             args += ["--authority-model", self.model_name or ""]
             if self.MODE != "single":
                 args += ["--worker-model", self.worker_model or ""]
+        args += self.adversary_flags()
         if self.MODE in ("vote", "peer-review"):
             args += ["--instance-id", self._instance_id()]
             if self.workers is not None:

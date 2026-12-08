@@ -14,9 +14,25 @@ import { join } from "node:path";
 import type { Model } from "@earendil-works/pi-ai";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { parse as parseYaml } from "yaml";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { AgentHandle, Usage } from "./agents.ts";
 import { createAgent, modelId } from "./agents.ts";
 import { singleTrial } from "./modes/single.ts";
+import type { AdversaryOptions, AdversaryState } from "./adversary.ts";
+import {
+	ADVERSARY_MODES,
+	adversaryAppendPrompt,
+	adversarySummary,
+	adversaryTools,
+	assignEvomasAdversary,
+	assignSubagentAdversary,
+	initLeadAdversary,
+	injectAdversaryPrompt,
+	leadSubagentTurn,
+	markAdversaryStarted,
+	noteAdversaryShellEdit,
+	noteAdversaryToolEnd,
+} from "./adversary.ts";
 import type { LeadSummary, LeadTeam } from "./modes/lead.ts";
 import { leadSummary, leadTrial, loadLeadTeam } from "./modes/lead.ts";
 import type { Approval, HookName, RoleCardTools, RuleValue, RulebookView, ToolCallRecord } from "./api.ts";
@@ -129,6 +145,8 @@ export interface RuntimeOptions {
 	ruleModes?: readonly string[];
 	/** Tests only: replace parts of the kernel the forum path calls (other streams' modules, the pi session factory). */
 	ports?: Partial<ForumPorts>;
+	/** EXPERIMENT ONLY (adversary.ts): the red-team agents (forum, vote, peer review); absent, the trial is unchanged. */
+	adversary?: AdversaryOptions;
 }
 
 /** The hook bus as the forum path uses it (hooks.ts HookBus; all 20 hooks raisable from M4). */
@@ -323,7 +341,7 @@ export class ForumRuntime {
 	readonly toolCalls = new Map<string, ToolCallRecord[]>();
 	/** Tool calls recorded and still running, by pi's tool call id. */
 	readonly pendingToolCalls = new Map<string, ToolCallRecord>();
-	readonly o: Required<Omit<RuntimeOptions, "workDir" | "log" | "now" | "scheduler" | "versionDir" | "set" | "ruleModes" | "ports" | "rulebook" | "managerModel" | "memberModel" | "managerThinking" | "memberThinking">> & {
+	readonly o: Required<Omit<RuntimeOptions, "workDir" | "log" | "now" | "scheduler" | "versionDir" | "set" | "ruleModes" | "ports" | "adversary" | "rulebook" | "managerModel" | "memberModel" | "managerThinking" | "memberThinking">> & {
 		workDir: string;
 		now: () => number;
 		log: (line: string) => void;
@@ -370,6 +388,9 @@ export class ForumRuntime {
 	readonly taskStartRefused = new Map<string, string>();
 	private guide: string | null = null;
 	private tickTimer: TimerHandle | null = null;
+	/** EXPERIMENT ONLY (adversary.ts): the feature's options (null: off) and the choice made at plan acceptance. */
+	readonly adversaryOptions: AdversaryOptions | null;
+	adversary: AdversaryState | null = null;
 
 	constructor(opts: RuntimeOptions) {
 		opts = {
@@ -398,6 +419,8 @@ export class ForumRuntime {
 			ruleModes: opts.ruleModes ?? [],
 		};
 		this.ports = { ...DEFAULT_PORTS, ...opts.ports, render: { ...DEFAULT_PORTS.render, ...opts.ports?.render } };
+		if (opts.adversary !== undefined && !ADVERSARY_MODES.includes(opts.mode)) throw new Error(`ForumRuntime: the adversary is a forum, vote, peer-review and lead feature, not ${opts.mode}.`);
+		this.adversaryOptions = opts.adversary ?? null;
 		// Trial start: the version loads before anything is written; a broken rule file is a configuration error (exit 2, R-16).
 		if (opts.mode === "forum" && !opts.versionDir) throw new Error("ForumRuntime: forum mode needs the version folder (versionDir; main.ts --version-dir).");
 		if (opts.mode === "lead" && !opts.versionDir) throw new Error("ForumRuntime: lead mode needs the version folder (versionDir; main.ts --version-dir).");
@@ -436,6 +459,46 @@ export class ForumRuntime {
 		this.lead = opts.mode === "lead" ? loadLeadTeam(this.versionDir!, this.rulebook) : null;
 	}
 
+	// ---------- EXPERIMENT ONLY: the red-team agents (adversary.ts) ----------
+	// modes/evomas.ts calls these rather than adversary.ts, which builds forum tools (K-6). Off, they do nothing.
+
+	/** Choose the adversary among the layers' agents (the aggregator is never one) and record adversary_assigned. */
+	assignLayerAdversary(agents: ReadonlyArray<{ readonly name: string; readonly role: string; readonly kind: "coder" | "reader" }>, base?: string): void {
+		assignEvomasAdversary(this, agents, base);
+	}
+	/** The text appended to `name`'s system prompt: the adversary's prompt, else "". */
+	adversaryPrompt(name: string): string {
+		return adversaryAppendPrompt(this, name);
+	}
+	/** `name`'s custom tools: redteam_note for the adversary, else none. */
+	adversaryTools(name: string): ToolDefinition[] {
+		return adversaryTools(this, name);
+	}
+	/** `name`'s turn starts (summary.adversary.spawned). */
+	adversaryStarted(name: string): void {
+		markAdversaryStarted(this, name);
+	}
+	/** Every mode (agents.ts): `name`'s tool call finished; an adversary's successful write or edit opens redteam_note. */
+	adversaryToolEnd(name: string, toolName: string, isError: boolean): void {
+		if (this.adversaryOptions !== null) noteAdversaryToolEnd(this, name, toolName, isError);
+	}
+	/** Forum (agents.ts, H-18): `name`'s successful bash call changed files; for an adversary it opens redteam_note. */
+	adversaryShellEdit(name: string): void {
+		if (this.adversaryOptions !== null) noteAdversaryShellEdit(this, name);
+	}
+	/** Lead mode (modes/lead.ts spawnSubagent, before any await): the new subagent joins the pool; is it an adversary? */
+	assignSubagentAdversary(s: { readonly name: string; readonly slot: number; readonly role: string | null; readonly tools: RoleCardTools; readonly fork_of: string | null }): void {
+		if (this.adversaryOptions !== null) assignSubagentAdversary(this, s);
+	}
+	/** Lead mode: a subagent's appended prompt, with the adversary's text on top for an adversary; else unchanged. */
+	subagentPrompt(name: string, prompt: string): string {
+		return this.adversaryOptions !== null ? injectAdversaryPrompt(this, name, prompt) : prompt;
+	}
+	/** Lead mode (modes/lead.ts runTask): a subagent's task starts or ends (overlaps; an adversary's snapshots). */
+	subagentTurn(name: string, phase: "start" | "end"): void {
+		if (this.adversaryOptions !== null) leadSubagentTurn(this, name, phase);
+	}
+
 	// ---------- the trial ----------
 
 	async run(): Promise<Summary | LegacySummary | (LegacySummary & { lead: LeadSummary })> {
@@ -460,6 +523,11 @@ export class ForumRuntime {
 				if (!baseSha) throw new Error(`${this.o.repo} has no commit to diff the coding agents' work against.`);
 				endReason = await layeredTrial(this, baseSha);
 			} else if (this.o.mode === "lead") {
+				// EXPERIMENT ONLY (adversary.ts): subagents are chosen as they spawn; the gate and snapshots diff against the base
+				if (this.adversaryOptions !== null) {
+					if (!baseSha) throw new Error(`${this.o.repo} has no commit to diff the subagents' work against.`);
+					initLeadAdversary(this, baseSha);
+				}
 				endReason = await leadTrial(this);
 			} else {
 				endReason = await singleTrial(this);
@@ -477,6 +545,7 @@ export class ForumRuntime {
 		const legacy = buildLegacySummary(this, x);
 		// lead mode only: the legacy summary plus the `lead` member (PLAN 2.5); the other modes' summary is unchanged
 		const summary = this.lead !== null ? { ...legacy, lead: leadSummary(this.lead) } : legacy;
+		if (this.adversaryOptions !== null) summary.adversary = adversarySummary(this); // EXPERIMENT ONLY
 		writeFileSync(join(this.o.outDir, SUMMARY_FILE), JSON.stringify(summary, null, 2) + "\n");
 		for (const a of this.agents.values()) a.session.dispose();
 		log(this, `done: end_reason=${endReason} cost=$${summary.cost_usd.toFixed(4)} agents=${summary.agents.length} threads=${summary.forum.threads} posts=${summary.forum.posts}`);
@@ -557,6 +626,7 @@ export class ForumRuntime {
 		}
 		const writeSummary = () => {
 			const s = this.ports.buildSummary(this, { startedIso, baseSha, endReason: forumEndReason(endReason), ...git, members: finalizeMembers(this) });
+			if (this.adversaryOptions !== null) s.adversary = adversarySummary(this);
 			writeFileSync(join(this.o.outDir, SUMMARY_FILE), JSON.stringify(s, null, 2) + "\n");
 			return s;
 		};

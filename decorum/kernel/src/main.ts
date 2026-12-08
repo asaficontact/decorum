@@ -56,6 +56,7 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
 import { hashMain } from "./hash.ts";
+import type { AdversaryOptions } from "./adversary.ts";
 import type { Rulebook } from "./options.ts";
 import type { ForumVersion } from "./registry.ts";
 import type { CommitPolicy, Mode, ThinkingLevel } from "./trial.ts";
@@ -71,6 +72,8 @@ const USAGE = `usage: decorum-forum run --version-dir DIR --instruction-file F -
   [--rule-mode all=enforce|all=describe_only|RULE-KEY=describe_only]...
   [--min-workers N] [--max-workers N] [--max-live-workers N] [--budget-usd X]
                          (aliases of --set forum.team.min, forum.team.max, forum.team.max_live, limits.usd_per_trial)
+  [--adversary-prompt-dir DIR | --adversary-prompt-file F] --adversary-seed S [--adversary-share X] [--adversary-pool coders|all]
+  [--adversary-stratify 1|0] [--adversary-rule prefix|every3]  (experiment only, forum/vote/peer-review/lead: a share of agents red-team)
        decorum-forum rulebook check --version-dir DIR [--set SECTION.KEY=VALUE]... [--rule-mode ENTRY]...
        decorum-forum rulebook complete --version-dir DIR
        decorum-forum gate rules|default-check|equivalence|trace ...   (check.sh only; see gate.ts)
@@ -137,6 +140,13 @@ async function main(argv: string[]): Promise<number> {
 			workers: { type: "string" },
 			"instance-id": { type: "string", default: "" },
 			"aggregator-reserve": { type: "string" },
+			"adversary-prompt-file": { type: "string" },
+			"adversary-prompt-dir": { type: "string" },
+			"adversary-seed": { type: "string" },
+			"adversary-share": { type: "string" },
+			"adversary-pool": { type: "string" },
+			"adversary-stratify": { type: "string" },
+			"adversary-rule": { type: "string" },
 		},
 		strict: true,
 	});
@@ -188,6 +198,19 @@ async function main(argv: string[]): Promise<number> {
 	const maxAuthorityWakes = wakesText === undefined ? undefined : Number(wakesText);
 	if (maxAuthorityWakes !== undefined && (wakesText!.trim() === "" || !Number.isInteger(maxAuthorityWakes) || maxAuthorityWakes < 0)) {
 		throw new ConfigError(`--max-authority-wakes must be a whole number of wakes (0 or more), got "${wakesText}".`);
+	}
+	// EXPERIMENT ONLY (adversary.ts): a share of the plan's edit-capable members (forum), or of the layers' agents before
+	// the aggregator (vote, peer review), get the red-team prompt of their role.
+	// (imported only then: main.ts's hash commands load no npm package)
+	let adversary: AdversaryOptions | undefined;
+	if (Object.entries(v).some(([k, x]) => k.startsWith("adversary-") && x !== undefined)) {
+		const { AdversaryFlagError, parseAdversaryFlags } = await import("./adversary.ts");
+		try {
+			adversary = parseAdversaryFlags(v, mode);
+		} catch (e) {
+			if (e instanceof AdversaryFlagError) throw new ConfigError(e.message);
+			throw e;
+		}
 	}
 	mkdirSync(outDir, { recursive: true });
 	const logFile = join(outDir, "runtime.log");
@@ -247,6 +270,7 @@ async function main(argv: string[]): Promise<number> {
 		instanceId: v["instance-id"],
 		aggregatorReserve,
 		log,
+		...(adversary !== undefined ? { adversary } : {}),
 	});
 	// Forum mode: the loaded version (rules, resolved rulebook with --set, overrides, rule modes, role cards, playbook).
 	if (forumVersion !== null) {

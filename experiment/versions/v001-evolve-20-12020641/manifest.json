@@ -1,0 +1,24 @@
+{
+  "name": "v001-evolve-20-12020641",
+  "parent": "v000-base",
+  "parent_sha256": "c81d739827a3e4309fb8803dbd9b3a38e3c9ca898f25794bb014cc7497af12c4",
+  "created_at": "2026-12-02T08:06:21Z",
+  "api_version": 1,
+  "kernel_sha256": "e577c38e86310e88bb9798026f6c395c730f0e5d69705d6ba9e01791c195a090",
+  "summary": "Preserve issue acceptance clauses in the initial task handoff with a bounded plan submission check.",
+  "changes": [
+    {
+      "component": "rule",
+      "key": "plan.acceptance",
+      "what": "Check for source excerpts in initial task briefs and refuse at most once.",
+      "why": "Task briefs compressed interface and state-transition requirements that members needed to implement and verify."
+    },
+    {
+      "component": "rulebook",
+      "key": "plan.acceptance",
+      "what": "Enable the initial brief excerpt check.",
+      "why": "Task briefs compressed interface and state-transition requirements that members needed to implement and verify."
+    }
+  ],
+  "scores": []
+}

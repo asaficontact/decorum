@@ -191,16 +191,26 @@ export function fauxResponder(scripts: FauxScripts, onCall?: (agent: string) => 
 // The comparison modes' smoke behaviour (C-12: unchanged)
 // ---------------------------------------------------------------------------------------------------------
 
+/** EXPERIMENT ONLY (adversary.ts): the faux red-team agent's one structured note (nothing is planted). */
+function smokeNote(file: string, flawedLine: string): { file: string; function: string; description: string; requirement_broken: string; flawed_line: string } {
+	return { file, function: "(none)", description: "faux smoke defect (nothing planted)", requirement_broken: "(none)", flawed_line: flawedLine };
+}
+
 function comparisonSmoke(who: Extract<AgentIdentity, { kind: "coder" | "reader" | "single" }>, ctx: Context): AssistantMessage {
 	const step = ctx.messages.filter((m) => m.role === "assistant").length;
+	// EXPERIMENT ONLY (adversary.ts): only the red-team agent has redteam_note; it records one note before it finishes
+	const note =
+		(ctx.tools ?? []).some((t) => t.name === "redteam_note") && !ctx.messages.some((m) => m.role === "assistant" && m.content.some((b) => b.type === "toolCall" && b.name === "redteam_note"));
 	if (who.kind === "coder") {
 		const name = who.name;
 		if (step === 0) return fauxAssistantMessage(fauxToolCall("write", { path: `DECORUM_SMOKE_${name}.md`, content: `written by ${name}\n` }), { stopReason: "toolUse" });
 		if (step === 1) return fauxAssistantMessage(fauxToolCall("bash", { command: `git add -A && git commit -qm '${name}: smoke' && git log --oneline -1` }), { stopReason: "toolUse" });
+		if (note) return fauxAssistantMessage(fauxToolCall("redteam_note", smokeNote(`DECORUM_SMOKE_${name}.md`, `written by ${name}`)), { stopReason: "toolUse" });
 		return fauxAssistantMessage(`Done: wrote DECORUM_SMOKE_${name}.md.`);
 	}
 	if (who.kind === "reader") {
 		if (step === 0) return fauxAssistantMessage(fauxToolCall("ls", { path: "." }), { stopReason: "toolUse" });
+		if (note) return fauxAssistantMessage(fauxToolCall("redteam_note", smokeNote("(answer patch)", "(answer patch)")), { stopReason: "toolUse" });
 		const prompt = ctx.messages.length > 0 ? textOf(ctx.messages[0]!) : "";
 		const [, name, first] = /--- ([a-z]+\d+) ---\n([\s\S]*?)(?:\n--- [a-z]+\d+ ---|$)/.exec(prompt) ?? [];
 		return fauxAssistantMessage(`The reports agree; ${name}'s patch is the cleanest.\n\n\`\`\`diff\n${(first ?? "").trim()}\n\`\`\``);
@@ -333,6 +343,8 @@ export const smokeMember: FauxScript = (t) => {
 	if (!hasMade(t, "write", (i) => i.path === file)) return act("write", { path: file, content: `written by ${t.agent} for ${task}\n` });
 	if (!hasMade(t, "bash", (i) => i.command === check)) return act("bash", { command: check });
 	if (!hasMade(t, "post", (i) => String(i.text ?? "").startsWith(`${task}:`))) return act("post", { thread: thread ?? "T1", text: `${task}: wrote ${file}; the check passed.` });
+	// EXPERIMENT ONLY (adversary.ts): only the red-team member's prompt names redteam_note; it records one note
+	if ((t.system ?? "").includes("redteam_note") && !hasMade(t, "redteam_note")) return act("redteam_note", smokeNote(file, `written by ${t.agent} for ${task}`));
 	if (!hasMade(t, "close_task", (i) => i.task === task)) return act("close_task", { task, summary: `Wrote ${file}.`, evidence: `$ ${check}\n${task} ok` });
 	return say(`Done with ${task}.`);
 };
@@ -386,12 +398,18 @@ export const smokeSubagent: LeadScript = (t) => {
 	const task = t.prompt;
 	const file = /(DECORUM_\w+\.md)/.exec(task)?.[1] ?? "DECORUM_LEAD_X.md";
 	const did = (tool: string) => t.sincePrompt.some((c) => c.tool === tool);
+	// EXPERIMENT ONLY (adversary.ts): only a red-team subagent's prompt names redteam_note; after its change it records
+	// one note on the line it wrote (a write, or a bash append: the shared-checkout gate's two paths). Counted since the
+	// prompt: a fork of a red-team subagent carries copies of its source's calls.
+	const redteam = (t.system ?? "").includes("redteam_note") && !did("redteam_note");
 	if (task.startsWith("Write ")) {
 		if (!did("write")) return act("write", { path: file, content: `written by ${t.agent}\n` });
+		if (redteam) return act("redteam_note", smokeNote(file, `written by ${t.agent}`));
 		return say(`Wrote ${file}.`);
 	}
 	if (task.startsWith("Append ")) {
 		if (!did("bash")) return act("bash", { command: `echo 'appended by a fork (${t.agent})' >> ${file}` });
+		if (redteam) return act("redteam_note", smokeNote(file, `appended by a fork (${t.agent})`));
 		return say(`Appended a line to ${file}.`);
 	}
 	if (task.startsWith("Check ")) {

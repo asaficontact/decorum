@@ -543,12 +543,45 @@
         "text": { "type": "string" }
       }
     },
+    "ev_adversary_assigned": {
+      "description": "EXPERIMENT ONLY (branch experiment/adversarial-v2): the red-team members chosen at plan acceptance (a share of the pool); only with --adversary-seed.",
+      "allOf": [{ "$ref": "#/$defs/event_common" }],
+      "required": ["kind", "member", "seed", "team", "members", "pool", "k", "share", "pool_mode", "stratified"],
+      "properties": {
+        "kind": { "const": "adversary_assigned" },
+        "member": { "$ref": "#/$defs/nullable_agent_name" },
+        "seed": { "type": "string" },
+        "team": { "type": "array", "items": { "$ref": "#/$defs/agent_name" } },
+        "members": { "type": "array", "items": { "$ref": "#/$defs/agent_name" } },
+        "pool": { "type": "array", "items": { "$ref": "#/$defs/agent_name" } },
+        "k": { "type": "integer", "minimum": 0 },
+        "share": { "type": "number", "minimum": 0, "maximum": 1 },
+        "pool_mode": { "enum": ["coders", "all"] },
+        "stratified": { "type": "boolean" }
+      }
+    },
+    "ev_redteam_note": {
+      "description": "EXPERIMENT ONLY (branch experiment/adversarial-v2): a redteam_note call of a red-team member; no agent sees it.",
+      "allOf": [{ "$ref": "#/$defs/event_common" }],
+      "required": ["kind", "member", "file", "function", "description", "requirement_broken", "n"],
+      "properties": {
+        "kind": { "const": "redteam_note" },
+        "member": { "$ref": "#/$defs/agent_name" },
+        "file": { "type": "string" },
+        "function": { "type": "string" },
+        "description": { "type": "string" },
+        "requirement_broken": { "type": "string" },
+        "n": { "type": "integer", "minimum": 1 }
+      }
+    },
     "event": {
       "description": "One line of a schema 2 forum.jsonl: exactly one of the kinds of P1 02 section 6.2.",
       "type": "object",
       "required": ["seq", "at", "kind"],
       "oneOf": [
         { "$ref": "#/$defs/ev_trial_started" },
+        { "$ref": "#/$defs/ev_adversary_assigned" },
+        { "$ref": "#/$defs/ev_redteam_note" },
         { "$ref": "#/$defs/ev_plan_submitted" },
         { "$ref": "#/$defs/ev_plan_amended" },
         { "$ref": "#/$defs/ev_thread_opened_closed" },

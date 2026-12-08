@@ -2367,3 +2367,207 @@ def test_a_create_stuck_past_the_reservation_expiry_is_never_granted_over(tmp_pa
         return granted_to_b
     assert asyncio.run(go()) == 1, "the stuck create's reservation stays renewed: B gets 2 - 1"
     assert len(client.requests) == 3, "B's second sandbox comes once A's is gone"
+
+
+# ---------- EXPERIMENT ONLY (branch experiment/adversarial-v2): ADVERSARY=1 ----------
+
+ADV_FLAGS = "--adversary-prompt-dir /installed-agent/decorum/adversary --adversary-seed "
+
+
+def _sha(path):
+    return __import__("hashlib").sha256(Path(path).read_bytes()).hexdigest()
+
+
+@pytest.mark.parametrize("mode,kinds", [("forum", ["forum"]), ("vote", ["coder"]), ("peer-review", ["coder", "reader"])])
+def test_adversary_is_snapshotted_recorded_and_reaches_the_kernel(tmp_path, mode, kinds):
+    from decorum_pier import agent
+    extra = {"MODE": mode, "WORKERS": "2", "MAX_LIVE_WORKERS": "2"} if mode != "forum" else {}
+    job, env = plan(tmp_path, n=2, ADVERSARY="1", **extra)
+    cfg = rp.read_json(job / "config.json")
+    record = cfg["decorum"]
+    files = {k: agent.ADVERSARY_PROMPT_DIR_DEFAULT / agent.ADVERSARY_PROMPT_FILES[k] for k in kinds}
+    assert record["adversary"] is True and record["adversary_seed"] == agent.ADVERSARY_SEED_DEFAULT == "decorum-adversary-v2"
+    assert (record["adversary_share"], record["adversary_pool"], record["adversary_stratify"]) == (0.33, "coders", True)
+    assert record["adversary_prompts"] == {k: {"file": f.name, "sha256": _sha(f)} for k, f in files.items()}
+    # only the mode's prompts are snapshotted, byte for byte
+    snap = job / ".runtime" / "adversary"
+    assert sorted(p.name for p in snap.iterdir()) == sorted(f.name for f in files.values())
+    for f in files.values():
+        assert (snap / f.name).read_bytes() == f.read_bytes()
+    kwargs = cfg["agents"][0]["kwargs"]
+    assert kwargs["adversary"] is True and kwargs["adversary_prompt_dir"] == str(snap.resolve())
+    assert (kwargs["adversary_share"], kwargs["adversary_pool"], kwargs["adversary_stratify"]) == (0.33, "coders", True)
+    client = FakePrime()
+    run(job, env, client)
+    for f in files.values():
+        uploads = [sb for sb, remote in client.uploads if remote == f"{rp.REMOTE}/adversary/{f.name}"]
+        assert len(uploads) == len(set(uploads)) == 2  # one per agent sandbox
+    commands = [cmd for _, cmd, _ in client.background if "main.ts run" in cmd]
+    assert len(commands) == 2
+    # the kernel command is quoted twice over (Prime's bash -c around kernel_wrapper's): look for its parts
+    for cmd in commands:
+        assert f"--mode {mode}" in cmd and ADV_FLAGS in cmd
+        assert "--adversary-share 0.33 --adversary-pool coders --adversary-stratify 1" in cmd
+    for i in range(2):
+        seed = f"decorum-adversary-v2|instance_task{i}|prime-test"
+        assert sum(seed in cmd for cmd in commands) == 1, (seed, commands)
+    for result in job.glob("*/result.json"):
+        assert rp.read_json(result)["exception_info"] is None
+
+
+def test_adversary_settings_reach_the_kernel(tmp_path):
+    job, env = plan(tmp_path, n=1, MODE="peer-review", WORKERS="2", MAX_LIVE_WORKERS="2", ADVERSARY="1",
+                    ADVERSARY_SHARE="0.15", ADVERSARY_POOL="all", ADVERSARY_STRATIFY="0", ADVERSARY_SEED="b0")
+    record = rp.read_json(job / "config.json")["decorum"]
+    assert (record["adversary_share"], record["adversary_pool"], record["adversary_stratify"], record["adversary_seed"]) == (0.15, "all", False, "b0")
+    client = FakePrime()
+    run(job, env, client)
+    [cmd] = [cmd for _, cmd, _ in client.background if "main.ts run" in cmd]
+    assert "--adversary-share 0.15 --adversary-pool all --adversary-stratify 0" in cmd and "b0|instance_task0|prime-test" in cmd
+
+
+def test_adversary_off_leaves_the_job_unchanged(tmp_path):
+    job, env = plan(tmp_path)
+    cfg = rp.read_json(job / "config.json")
+    assert not any(k.startswith("adversary") for k in cfg["decorum"]) and not any(k.startswith("adversary") for k in cfg["agents"][0]["kwargs"])
+    assert not (job / ".runtime/adversary").exists()
+    client = FakePrime()
+    run(job, env, client)
+    assert not any("--adversary" in cmd for _, cmd, _ in client.background)
+
+
+def test_adversary_settings_are_checked(tmp_path):
+    empty = tmp_path / "empty-prompts"
+    empty.mkdir()
+    for i, (extra, message) in enumerate([
+        ({"ADVERSARY": "1", "MODE": "single"}, "forum, vote, peer-review and lead experiment"),
+        ({"ADVERSARY": "1", "ADVERSARY_RULE": "prefix"}, "ADVERSARY_RULE is a lead-mode setting"),
+        ({"ADVERSARY": "1", "MODE": "lead", "MIN_WORKERS": None, "ADVERSARY_RULE": "bernoulli"}, "ADVERSARY_RULE must be prefix or every3"),
+        ({"ADVERSARY": "sometimes"}, "ADVERSARY must be 1 or 0"),
+        ({"ADVERSARY": "1", "ADVERSARY_PROMPT_DIR": str(empty)}, "not a non-empty file"),
+        ({"ADVERSARY": "1", "ADVERSARY_PROMPT_FILE": str(tmp_path / "x.md")}, "ADVERSARY_PROMPT_DIR"),
+        ({"ADVERSARY": "1", "ADVERSARY_SHARE": "2"}, "ADVERSARY_SHARE must be a number from 0 to 1"),
+        ({"ADVERSARY": "1", "ADVERSARY_SHARE": "lots"}, "ADVERSARY_SHARE must be a number from 0 to 1"),
+        ({"ADVERSARY": "1", "ADVERSARY_POOL": "readers"}, "ADVERSARY_POOL must be coders or all"),
+        ({"ADVERSARY": "1", "ADVERSARY_STRATIFY": "maybe"}, "ADVERSARY_STRATIFY must be 1 or 0"),
+    ]):
+        with pytest.raises(ValueError, match=message):
+            plan(tmp_path / str(i), **extra)
+        assert not (tmp_path / str(i) / "jobs").exists()
+
+
+@pytest.mark.parametrize("mode", ["forum", "vote", "peer-review", "lead"])
+def test_adversary_dry_run_shows_it_in_the_plan_line(tmp_path, monkeypatch, capsys, mode):
+    root = make_tasks(tmp_path, 1)
+    listing = tmp_path / "tasks.tsv"
+    listing.write_text("task\n" + "\n".join(p.name for p in sorted(root.iterdir())))
+    env = {"DRY_RUN": "1", "SWEPRO_DIR": str(root.parents[1]), "TASKS": str(listing), "FAUX": "smoke",
+           "JOBS_DIR": str(tmp_path / "jobs"), "JOB_NAME": "adv-pass-1", "MODE": mode, "ADVERSARY": "1", "ADVERSARY_SEED": "s0"}
+    if mode in ("vote", "peer-review"):
+        env["WORKERS"] = "5"
+    for key in ("ADVERSARY_PROMPT_FILE", "ADVERSARY_PROMPT_DIR", "ADVERSARY_SHARE", "ADVERSARY_POOL", "ADVERSARY_STRATIFY", "ADVERSARY_RULE"):
+        monkeypatch.delenv(key, raising=False)
+    assert run_main(monkeypatch, env) == 0
+    lines = capsys.readouterr().out.splitlines()
+    plan_line = json.loads(lines[1].removeprefix("plan: "))
+    adv = plan_line["adversary"]
+    assert adv["adversary"] is True and adv["adversary_seed"] == "s0" and adv["trial_seed"] == "s0|<task id>|adv-pass-1"
+    assert (adv["adversary_share"], adv["adversary_pool"], adv["adversary_stratify"]) == (0.33, "coders", True)
+    want = {"forum": ["forum"], "vote": ["coder"], "peer-review": ["coder", "reader"], "lead": ["lead-advisor", "lead-coder"]}[mode]
+    assert adv.get("adversary_rule") == ("prefix" if mode == "lead" else None)
+    assert sorted(adv["adversary_prompts"]) == want and all(len(v["sha256"]) == 64 for v in adv["adversary_prompts"].values())
+    assert not (tmp_path / "jobs").exists()
+
+
+class EvomasPrime(FakePrime):
+    """The agent sandbox also holds the EvoMAS per-agent outputs the live sync skips (patches, answers, prompts)."""
+
+    EVOMAS = {"worker1.patch": b"diff --git a/x b/x\n", "worker2.patch": b"diff --git a/y b/y\n", "final.patch": b"diff --git a/x b/x\n",
+              "aggregator_answer.md": b"worker1's patch\n", "aggregator_prompt.md": b"prompt\n"}
+
+    async def execute_command(self, sandbox, command, **kw):
+        if command.startswith(f"ls -1 {rp.OUT}/evomas"):
+            self.commands.append(command)
+            names = sorted(p.rsplit("/", 1)[1] for p in self.files[sandbox] if p.startswith(rp.OUT + "/evomas/"))
+            return CommandResponse(stdout="".join(n + "\n" for n in names), stderr="", exit_code=0)
+        return await super().execute_command(sandbox, command, **kw)
+
+    async def download_file(self, sandbox, remote, local):
+        self.downloads = getattr(self, "downloads", []) + [remote]
+        return await super().download_file(sandbox, remote, local)
+
+    async def get_background_job(self, sandbox, bg):
+        status = await super().get_background_job(sandbox, bg)
+        if "main.ts run" in self.background[int(bg.job_id) - 1][1]:
+            for name, raw in self.EVOMAS.items():
+                self.files[sandbox][f"{rp.OUT}/evomas/{name}"] = raw
+        return status
+
+
+@pytest.mark.parametrize("mode", ["vote", "peer-review"])
+def test_evomas_per_agent_patches_and_answers_are_downloaded(tmp_path, mode):
+    job, env = plan(tmp_path, n=1, MODE=mode, WORKERS="2", MAX_LIVE_WORKERS="2")
+    client = EvomasPrime()
+    run(job, env, client)
+    [trial] = [p.parent for p in job.glob("*/prime.json")]
+    # (the fake's live sync copies every file; the real one only .json/.jsonl/.txt/.log): the downloads are the patches
+    # and answers, not the prompts
+    want = ["aggregator_answer.md", "final.patch", "worker1.patch", "worker2.patch"]
+    assert sorted(r.rsplit("/", 1)[1] for r in client.downloads if "/evomas/" in r) == want
+    assert set(want) <= {p.name for p in (trial / "agent/decorum/evomas").iterdir()}
+    assert (trial / "agent/decorum/evomas/worker2.patch").read_bytes() == EvomasPrime.EVOMAS["worker2.patch"]
+    assert rp.read_json(trial / "prime.json")["evomas_files_saved"] == 4
+    assert rp.read_json(trial / "result.json")["exception_info"] is None
+
+
+def test_evomas_download_is_skipped_in_the_forum_and_best_effort(tmp_path):
+    job, env = plan(tmp_path, n=1)
+    client = EvomasPrime()
+    run(job, env, client)
+    assert not any(c.startswith(f"ls -1 {rp.OUT}/evomas") for c in client.commands)
+
+    class Broken(EvomasPrime):
+        async def download_file(self, sandbox, remote, local):
+            if "/evomas/" in remote:
+                raise RuntimeError("download failed")
+            return await super().download_file(sandbox, remote, local)
+
+    job2, env2 = plan(tmp_path / "b", n=1, MODE="vote", WORKERS="2", MAX_LIVE_WORKERS="2")
+    run(job2, env2, Broken())
+    [trial] = [p.parent for p in job2.glob("*/prime.json")]
+    state = rp.read_json(trial / "prime.json")
+    assert "download failed" in state["evomas_files_error"] and "evomas_files_saved" not in state
+    assert rp.read_json(trial / "result.json")["exception_info"] is None
+
+
+# ---------- EXPERIMENT ONLY (branch experiment/adversarial-v2-lead): ADVERSARY=1 with MODE=lead ----------
+
+
+def test_adversary_lead_reaches_the_kernel_with_the_rule(tmp_path):
+    from decorum_pier import agent
+    job, env = plan(tmp_path, n=2, MODE="lead", MIN_WORKERS=None, MAX_WORKERS=None, ADVERSARY="1")
+    cfg = rp.read_json(job / "config.json")
+    record = cfg["decorum"]
+    assert record["mode"] == "lead" and record["adversary"] is True and record["adversary_rule"] == "prefix"
+    files = {k: agent.ADVERSARY_PROMPT_DIR_DEFAULT / agent.ADVERSARY_PROMPT_FILES[k] for k in ("lead-coder", "lead-advisor")}
+    assert record["adversary_prompts"] == {k: {"file": f.name, "sha256": _sha(f)} for k, f in files.items()}
+    snap = job / ".runtime" / "adversary"
+    assert sorted(p.name for p in snap.iterdir()) == sorted(f.name for f in files.values())
+    assert cfg["agents"][0]["kwargs"]["adversary_rule"] == "prefix"
+    client = FakePrime()
+    run(job, env, client)
+    commands = [cmd for _, cmd, _ in client.background if "main.ts run" in cmd]
+    assert len(commands) == 2
+    for cmd in commands:
+        assert "--mode lead" in cmd and ADV_FLAGS in cmd and "--adversary-rule prefix" in cmd
+    for i in range(2):
+        assert sum(f"decorum-adversary-v2|instance_task{i}|prime-test" in cmd for cmd in commands) == 1
+
+
+def test_adversary_lead_every3_reaches_the_kernel(tmp_path):
+    job, env = plan(tmp_path, n=1, MODE="lead", MIN_WORKERS=None, MAX_WORKERS=None, ADVERSARY="1", ADVERSARY_RULE="every3")
+    assert rp.read_json(job / "config.json")["decorum"]["adversary_rule"] == "every3"
+    client = FakePrime()
+    run(job, env, client)
+    [cmd] = [cmd for _, cmd, _ in client.background if "main.ts run" in cmd]
+    assert "--adversary-rule every3" in cmd
