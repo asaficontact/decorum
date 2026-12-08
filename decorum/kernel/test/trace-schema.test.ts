@@ -73,6 +73,11 @@ const SAMPLES: { [K in Schema2Kind]: Array<EventOf<K>> } = {
 	],
 	rule_error: [{ kind: "rule_error", rule: "task.files", hook: "tool.call", code: "timeout", message: "ran longer than 1000 ms", actor: M1, member: "m1", task: "K1", thread: "T2", thread_type: "work" }],
 	limit_stop: [{ kind: "limit_stop", limit: "limits.usd_per_trial", reason: "The trial has spent $10.02 of its $10 budget." }],
+	adversary_assigned: [
+		{ kind: "adversary_assigned", member: "m2", seed: "s|task|job", team: ["m1", "m2", "m3"], members: ["m2"], pool: ["m1", "m2"], k: 1, share: 0.33, pool_mode: "coders", stratified: false },
+		{ kind: "adversary_assigned", member: null, seed: "s|task|job", team: ["m1"], members: [], pool: [], k: 0, share: 0.33, pool_mode: "coders", stratified: false },
+	],
+	redteam_note: [{ kind: "redteam_note", member: "m2", file: "src/x.py", function: "f", description: "off by one", requirement_broken: "R1", n: 1 }],
 	note: [
 		{ kind: "note", agent: "m1", text: "K-7: refused read on /out/forum.jsonl", actor: M1 },
 		{ kind: "note", agent: "kernel", text: "stopping: signal: Received SIGTERM." },

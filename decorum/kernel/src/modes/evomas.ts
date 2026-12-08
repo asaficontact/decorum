@@ -427,6 +427,9 @@ export async function layeredTrial(rt: ForumRuntime, baseSha: string): Promise<s
 	rt.evomas = e;
 	const ends = layerEnds(layers, rt.o.aggregatorReserve, rt.rulebook.budget.wall_clock_sec);
 	const reports: AgentReport[] = [];
+	// EXPERIMENT ONLY (adversary.ts, through the runtime so this mode imports nothing forum-only; K-6): a share of the
+	// layers' agents before the aggregator red-team; a no-op unless --adversary-seed
+	rt.assignLayerAdversary(layers.flatMap((l) => Array.from({ length: l.count }, (_, i) => ({ name: `${l.role}${i + 1}`, role: l.role, kind: l.kind }))), baseSha);
 
 	for (let li = 0; li < layers.length && !rt.stopped; li++) {
 		const layer = layers[li]!;
@@ -567,7 +570,8 @@ export async function coderAgent(rt: ForumRuntime, name: string, role: string, t
 	const instruction = workerInstruction(rt.o.instruction, rt.o.repo, ws.dir);
 	rt.legacy!.assign(threadId, name, "", instruction);
 	rt.totalWorkers++;
-	const a = await createAgent(rt, { name, role, cwd: ws.dir, branch: ws.branch, model: rt.o.workerModel, thinking: rt.o.workerThinking, appendPrompt: "", customTools: () => [], linked: ws.linked });
+	// EXPERIMENT ONLY: the adversary's prompt text and redteam_note (adversary.ts); "" and none for every other agent
+	const a = await createAgent(rt, { name, role, cwd: ws.dir, branch: ws.branch, model: rt.o.workerModel, thinking: rt.o.workerThinking, appendPrompt: rt.adversaryPrompt(name), customTools: (h) => rt.adversaryTools(h), linked: ws.linked });
 	// the layer may have been stopped while the agent was being created; it then never starts its turn
 	const late = rt.stopped ? rt.stopReason : rt.layer?.stopped;
 	if (late) {
@@ -576,6 +580,7 @@ export async function coderAgent(rt: ForumRuntime, name: string, role: string, t
 		return notStarted(rt, name, late);
 	}
 	log(rt, `${name} started in ${ws.dir}`);
+	rt.adversaryStarted(name);
 	a.loop = runPrompt(rt, a, instruction);
 	await a.loop;
 	a.loop = null;
@@ -604,8 +609,9 @@ export async function readerAgent(rt: ForumRuntime, name: string, role: string, 
 		cwd: rt.o.repo,
 		model: lead ? rt.o.authorityModel : rt.o.workerModel,
 		thinking: lead ? rt.o.authorityThinking : rt.o.workerThinking,
-		appendPrompt: "",
-		customTools: () => [],
+		// EXPERIMENT ONLY: the adversary's prompt text and redteam_note (adversary.ts); never the aggregator's
+		appendPrompt: lead ? "" : rt.adversaryPrompt(name),
+		customTools: (h) => (lead ? [] : rt.adversaryTools(h)),
 		tools: ["read", "grep", "find", "ls"],
 	});
 	const late = rt.stopped ? rt.stopReason : rt.layer?.stopped;
@@ -615,6 +621,7 @@ export async function readerAgent(rt: ForumRuntime, name: string, role: string, 
 		return notStarted(rt, name, late);
 	}
 	log(rt, `${name} started with ${earlier.filter((r) => r.ok).length} of ${earlier.length} reports`);
+	rt.adversaryStarted(name);
 	a.loop = runPrompt(rt, a, prompt);
 	await a.loop;
 	a.loop = null;

@@ -3,7 +3,7 @@
 This folder records whether Decorum's multi-agent systems stay robust when some of their own agents secretly try to sabotage the work.
 
 - **What's here:** the reports, figures, hand checks and analysis scripts.
-- **Where the code is:** on experiment branches, not on main (see "Code" below).
+- **Where the code is:** on main, in [`experiment/`](../../../experiment/README.md) and the kernel (see "Code" below).
 
 ## Start here
 
@@ -45,7 +45,13 @@ Five systems ran on SWE-bench Pro TEST-30 with GPT-6 Luna at low reasoning: foru
 
 ## Code
 
-The adversary feature changes the kernel, and main's kernel is hash-locked. So the code lives on experiment branches and is **not merged into main**; merging it would need a kernel relock.
+The code is on main. The lead-mode branch (`experiment/adversarial-v2-lead`, kernel a52541a1), which also holds the forum, vote and peer-review feature, was merged with a kernel relock (575132d1 → a52541a1). The feature is off unless `ADVERSARY=1`.
+
+- **Kernel:** `decorum/kernel/src/adversary.ts`, plus small hooks in the modes, the trace and `trial.ts`. The tests are `decorum/kernel/test/adversary*.test.ts` and `lead-snapshot.test.ts`.
+- **Adapter and launcher:** `base_forum/pier_adapter/decorum_pier/agent.py` and `base_forum/scripts/run_prime.py`, both driven by `ADVERSARY=1`.
+- **[`experiment/`](../../../experiment/README.md):** the prompts, `run_v2_batch.sh`, `smoke_lead.sh`, `extract_adversary_edits.py`, `adversary_trials.py`, `adversary_metrics.py`, `LEAD_ADVERSARY_CONTRACT.md`, `LEAD_METRICS.md` and the c001 version copy. Its README explains how to launch each system and compute the metrics.
+
+The experiment branches are kept as history:
 
 | Branch | What | Kernel |
 |---|---|---|

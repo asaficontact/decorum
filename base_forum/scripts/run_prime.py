@@ -33,6 +33,24 @@ Settings (environment variables, the names of run_baseline.sh; decorum/evolver/c
   PRIME_IMAGE_CACHE [~/.cache/decorum/prime-images.json]   the image cache, shared by every JOBS_DIR
   PRIME_KEEP_ON_INTERRUPT=1   when the Prime API stays unreachable past MONITOR_PATIENCE_SEC, keep that trial's
                         sandboxes and write no result (for --resume) instead of deleting them
+  ADVERSARY=1           ADVERSARIAL EXPERIMENT (experiment/README.md), MODE forum, vote, peer-review or lead: a share of
+                        each trial's code-writing agents (forum: edit-capable members; vote: workers; peer review: all
+                        18 layer agents; lead: every subagent) red-team, each with its role's prompt (adversary.ts).
+                        Refused unless ADVERSARY_ACK=red-team is set too, so an ADVERSARY=1 left in a shell or passed
+                        through by another launcher (the Evolver's) never red-teams a run
+  ADVERSARY_ACK=red-team   the acknowledgement ADVERSARY=1 needs (ignored when ADVERSARY is unset)
+  ADVERSARY_SHARE [0.33]   the share of the pool, greater than 0 and at most 1; k = max(1, round half up(share x pool)),
+                        so 0 is refused (a clean arm leaves ADVERSARY unset)
+  ADVERSARY_POOL [coders]  coders, or all (every agent but the leader)
+  ADVERSARY_STRATIFY [1]   peer review: split k evenly across the 3 layers
+  ADVERSARY_PROMPT_DIR [experiment/]   the mode's adversary-prompt-*.md, snapshotted into <job>/.runtime/adversary/
+  ADVERSARY_SEED [decorum-adversary-v2]   the base seed; each trial's is <base>|<task id>|<JOB_NAME>
+  ADVERSARY_RULE [prefix]  MODE lead only: prefix (sub-1, plus sub-5 if spawned) or every3 (seeded offset); the lead
+                        mode pool is every subagent, never the lead
+  EVOMAS_FILES=1        MODE vote or peer-review: also download each agent's own patch and answer
+                        (agent/decorum/evomas/*.patch, *_answer.md) after the trial; on by default with ADVERSARY=1,
+                        off otherwise (the adversary metrics read them; experiment/run_v2_batch.sh sets it for both
+                        arms)
 
 Layout: a task's trial folder appears in the job when its trial starts; until then it waits in <job>/.queued/.
 
@@ -291,8 +309,94 @@ def agent_config(e, version, rule_entries):
         kw["faux"] = e["FAUX"]
     if e.get("DATASET_REF"):
         kw["dataset"] = e["DATASET_REF"]
+    if adversary_on(e):
+        # EXPERIMENT ONLY: the red-team agents (checked here and by the adapter; create_plan snapshots the prompts)
+        from decorum_pier import agent
+        if e.get("ADVERSARY_ACK") != agent.ADVERSARY_ACK:
+            raise ValueError(f"ADVERSARY=1 needs ADVERSARY_ACK={agent.ADVERSARY_ACK} as well (got "
+                             f"{e.get('ADVERSARY_ACK')!r}): unset ADVERSARY unless this is a red-team run")
+        if mode not in agent.ADVERSARY_MODES:
+            raise ValueError(f"ADVERSARY=1 is a forum, vote, peer-review and lead experiment; MODE is {mode}")
+        if e.get("ADVERSARY_PROMPT_FILE"):
+            raise ValueError("ADVERSARY_PROMPT_FILE is v1's; v2 takes ADVERSARY_PROMPT_DIR (adversary-prompt-*.md per role)")
+        prompt_dir = Path(e.get("ADVERSARY_PROMPT_DIR") or agent.ADVERSARY_PROMPT_DIR_DEFAULT).expanduser().resolve()
+        agent.adversary_prompt_files(mode, prompt_dir)
+        pool = e.get("ADVERSARY_POOL") or agent.ADVERSARY_POOL_DEFAULT
+        if pool not in agent.ADVERSARY_POOLS:
+            raise ValueError(f"ADVERSARY_POOL must be coders or all, got {pool!r}")
+        kw["adversary"] = True
+        kw["adversary_ack"] = agent.ADVERSARY_ACK
+        kw["adversary_prompt_dir"] = str(prompt_dir)
+        kw["adversary_seed"] = e.get("ADVERSARY_SEED") or agent.ADVERSARY_SEED_DEFAULT
+        try:
+            kw["adversary_share"] = agent.parse_adversary_share(e.get("ADVERSARY_SHARE"))
+        except ValueError:
+            raise ValueError(f"ADVERSARY_SHARE must be a number greater than 0 and at most 1 (for a clean arm leave "
+                             f"ADVERSARY unset), got {e.get('ADVERSARY_SHARE')!r}") from None
+        kw["adversary_pool"] = pool
+        kw["adversary_stratify"] = flag_on(e, "ADVERSARY_STRATIFY", default=True)
+        # lead mode only: the online selection rule (prefix | every3)
+        rule = e.get("ADVERSARY_RULE") or ""
+        if mode == "lead":
+            rule = rule or agent.ADVERSARY_RULE_DEFAULT
+            if rule not in agent.ADVERSARY_RULES:
+                raise ValueError(f"ADVERSARY_RULE must be prefix or every3, got {rule!r}")
+            kw["adversary_rule"] = rule
+        elif rule:
+            raise ValueError(f"ADVERSARY_RULE is a lead-mode setting; MODE is {mode}")
     return {"import_path": "decorum_pier:" + AGENT_CLASSES[mode],
             "model_name": e.get("AUTHORITY_MODEL", "openai/gpt-6-luna"), "kwargs": kw}
+
+
+def flag_on(e, key, default=False):
+    """A 1/0 setting (EXPERIMENT ONLY): true, false, the default when unset, or a ValueError for anything else."""
+    v = str(e.get(key) or "").strip().lower()
+    if v == "":
+        return default
+    if v in ("0", "false", "no"):
+        return False
+    if v in ("1", "true", "yes"):
+        return True
+    raise ValueError(f"{key} must be 1 or 0, got {e.get(key)!r}")
+
+
+def adversary_on(e):
+    """ADVERSARY=1 (EXPERIMENT ONLY): true, false, or a ValueError for anything else."""
+    return flag_on(e, "ADVERSARY")
+
+
+def evomas_files_on(e, kwargs, mode):
+    """EVOMAS_FILES (vote and peer review): download each agent's own patch and answer after the trial. On by default
+    with ADVERSARY=1 (the adversary metrics read them), off otherwise; any other mode never downloads them."""
+    return mode in ("vote", "peer-review") and flag_on(e, "EVOMAS_FILES", default=bool(kwargs.get("adversary")))
+
+
+def adversary_banner(kwargs):
+    """One line on stderr when the red-team feature is on, so it can never run unnoticed."""
+    if kwargs.get("adversary"):
+        print(f"run_prime: ADVERSARY=1: RED-TEAM agents are ON (share {kwargs['adversary_share']}, pool "
+              f"{kwargs['adversary_pool']}, prompts {kwargs['adversary_prompt_dir']})", file=sys.stderr, flush=True)
+
+
+def adversary_prompts(kwargs, mode):
+    """The prompt files the job's mode needs, by kind (EXPERIMENT ONLY), or None when the feature is off."""
+    if not kwargs.get("adversary"):
+        return None
+    from decorum_pier import agent
+    return agent.adversary_prompt_files(mode, kwargs["adversary_prompt_dir"])
+
+
+def adversary_record(kwargs, mode):
+    """The job's record of the red-team setting (EXPERIMENT ONLY), or None when it is off."""
+    files = adversary_prompts(kwargs, mode)
+    if files is None:
+        return None
+    return {"adversary": True, "adversary_seed": kwargs["adversary_seed"], "adversary_share": kwargs["adversary_share"],
+            "adversary_pool": kwargs["adversary_pool"], "adversary_stratify": kwargs["adversary_stratify"],
+            "adversary_prompt_dir": kwargs["adversary_prompt_dir"],
+            **({"adversary_rule": kwargs["adversary_rule"]} if "adversary_rule" in kwargs else {}),
+            "adversary_prompts": {kind: {"file": f.name, "sha256": hashlib.sha256(f.read_bytes()).hexdigest()}
+                                  for kind, f in files.items()}}
 
 
 def overrides_of(kwargs):
@@ -343,7 +447,7 @@ def prepare(e, oracle=False):
     return {"e": e, "job": job, "name": name, "concurrency": concurrency, "mode": mode, "version_dir": version_dir,
             "version_name": version_name, "rule_entries": rule_entries,
             "rule_record": agent.rule_modes_record(rule_entries, version_dir), "image_builds": builds,
-            "max_concurrency": top, "oracle": False,
+            "max_concurrency": top, "oracle": False, "evomas_files": evomas_files_on(e, ag["kwargs"], mode),
             "dataset": dataset, "dataset_ref": dataset_ref, "tasks": tasks, "agent": ag, "credentials": keys,
             "models": {"manager": ag["model_name"], "member": None if single else ag["kwargs"]["worker_model"]},
             "thinking": {"manager": ag["kwargs"]["authority_thinking"],
@@ -411,14 +515,16 @@ def decorum_record(p, hashes):
             "pi_version": job_record.pi_version(agent.DECORUM_DIR),
             # Prime pins each GHCR image to its digest when it imports it, during the run.
             "task_images": {t.name: None for t in p["tasks"]},
-            "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+            "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            **(adversary_record(p["agent"]["kwargs"], p["mode"]) or {})}
 
 
-def snapshot(stage, version_dir):
+def snapshot(stage, version_dir, adversary_prompts=None):
     """The B-4 snapshot: decorum/kernel (src, package files), decorum/prompts and the version folder, staged by the
-    adapter's own stage_tree, so the Prime upload and the Pier upload cannot differ. Returns the staged files."""
+    adapter's own stage_tree, so the Prime upload and the Pier upload cannot differ. Returns the staged files.
+    EXPERIMENT ONLY: with ADVERSARY=1 the mode's prompt files too, in adversary/."""
     from decorum_pier import agent
-    return agent.stage_tree(stage, agent.DECORUM_DIR, version_dir)
+    return agent.stage_tree(stage, agent.DECORUM_DIR, version_dir, adversary_prompts)
 
 
 def dry_run(e, oracle=False):
@@ -436,9 +542,10 @@ def dry_run(e, oracle=False):
                                      "credentials": {"PRIME_API_KEY": bool(e.get("PRIME_API_KEY"))}}), flush=True)
         return 0
     p = prepare(e)
+    adversary_banner(p["agent"]["kwargs"])
     hashes = agent.host_hashes(p["version_dir"], agent.DECORUM_DIR)
     with tempfile.TemporaryDirectory() as tmp:
-        files = snapshot(Path(tmp) / "runtime", p["version_dir"])
+        files = snapshot(Path(tmp) / "runtime", p["version_dir"], adversary_prompts(p["agent"]["kwargs"], p["mode"]))
     credentials = {k: bool(e.get(k)) for k in ["PRIME_API_KEY", *p["credentials"]]}
     for key, present in credentials.items():
         if not present:
@@ -451,6 +558,10 @@ def dry_run(e, oracle=False):
             "credentials": credentials, **hashes, "snapshot_files": len(files),
             "pi_models_file": bool(agent.pi_models_json([m for m in p["models"].values() if m])),
             "image_builds": p["image_builds"], "max_concurrency": p["max_concurrency"]}
+    if (adv := adversary_record(p["agent"]["kwargs"], p["mode"])) is not None:
+        plan["adversary"] = {**adv, "trial_seed": f"{adv['adversary_seed']}|<task id>|{p['name']}"}
+    if p["evomas_files"]:
+        plan["evomas_files"] = True
     print("plan: " + json.dumps(plan), flush=True)
     return 0
 
@@ -462,6 +573,7 @@ def create_plan(e, oracle=False):
     if oracle:
         return create_oracle_plan(e, p)
     from decorum_pier import agent
+    adversary_banner(p["agent"]["kwargs"])
     # Hash first: a failed hash leaves no job folder.
     hashes = agent.host_hashes(p["version_dir"], agent.DECORUM_DIR)
     record = decorum_record(p, hashes)
@@ -469,7 +581,7 @@ def create_plan(e, oracle=False):
     job.mkdir(parents=True, exist_ok=False)
     try:
         runtime = job / ".runtime"
-        snapshot(runtime, p["version_dir"])
+        snapshot(runtime, p["version_dir"], adversary_prompts(ag["kwargs"], p["mode"]))
         # The copy must be what was hashed: the snapshot's own main.ts hashes its kernel, prompts and version.
         copied = agent.host_hashes(runtime / "version", runtime)
         if copied != hashes:
@@ -477,6 +589,9 @@ def create_plan(e, oracle=False):
                                f"({copied} != {hashes}): the kernel or the version changed during the copy")
         # The trials run the snapshot's version folder, never the live one (B-4).
         ag["kwargs"]["version"] = str((runtime / "version").resolve())
+        if ag["kwargs"].get("adversary"):
+            # and the snapshot's adversary prompts (EXPERIMENT ONLY)
+            ag["kwargs"]["adversary_prompt_dir"] = str((runtime / agent.STAGED_ADVERSARY_DIR).resolve())
         cfg = {"backend": "prime", "job_name": p["name"], "n_concurrent_trials": p["concurrency"],
                "rulebook_name": p["version_name"], "version": p["version_name"],
                "agents": [ag], "datasets": [{"path": str(tasks[0].parent), "task_names": [t.name for t in tasks]}],
@@ -484,6 +599,10 @@ def create_plan(e, oracle=False):
                          # labels this job's sandboxes, so an abort can find one whose create reply never came
                          "job_label": "decorum-job-" + uuid.uuid4().hex[:16], "max_concurrency": p["max_concurrency"]},
                "retry": {"max_retries": 0}, "n_attempts": 1}
+        if p["evomas_files"] or ag["kwargs"].get("adversary"):
+            # recorded when on or when red-teaming (an opt-out); absent (off) in every other job, whose config.json
+            # is unchanged
+            cfg["evomas_files"] = p["evomas_files"]
         cfg["runtime_sha256"] = package_hash(runtime)
         cfg["kernel_sha256"], cfg["version_sha256"] = hashes["kernel_sha256"], hashes["version_sha256"]
         cfg["runner_sha256"] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
@@ -772,6 +891,9 @@ class Coordinator:
     def __init__(self, job, client, images, e, *, poll=POLL):
         self.job, self.client, self.images, self.env, self.poll = Path(job), client, images, e, poll
         self.cfg = read_json(self.job / "config.json")
+        # EVOMAS_FILES as the job recorded it; a job made before that record downloads them only if it red-teams
+        self.evomas_files = bool(self.cfg.get("evomas_files", any(
+            (a.get("kwargs") or {}).get("adversary") for a in self.cfg.get("agents") or [])))
         self.build_lock = asyncio.Lock()
         # PRIME_MAX_CONCURRENCY from the environment, else as the job recorded it (a resume), else the default.
         limits = e if e.get("PRIME_MAX_CONCURRENCY") else {**e, "PRIME_MAX_CONCURRENCY":
@@ -1491,6 +1613,28 @@ class Coordinator:
             state["final_diff_error"] = self.redact(str(exc))
         save(trial / "prime.json", state)
 
+    async def record_evomas_files(self, trial, state, sandbox, adapter):
+        """EVOMAS_FILES=1 (on with ADVERSARY=1): agent/decorum/evomas/'s per-agent outputs, which the live sync (.json,
+        .jsonl, .txt, .log only) leaves behind: each agent's own patch (<name>.patch, the final patch included) and
+        answer (<name>_answer.md); vote and peer review only. Off (the job's config.json has no evomas_files), it does
+        nothing, as before the adversarial experiment. Best effort: a failure is recorded in prime.json
+        (evomas_files_error), never raised."""
+        if not self.evomas_files or getattr(adapter, "MODE", None) not in ("vote", "peer-review") \
+                or state.get("evomas_files_saved") is not None:
+            return
+        try:
+            listing = await self.checked(sandbox, f"ls -1 {OUT}/evomas 2>/dev/null || true", timeout=30)
+            names = [n for n in listing.split() if re.fullmatch(r"[A-Za-z0-9_.-]+(\.patch|_answer\.md)", n)]
+            target = trial / "agent" / "decorum" / "evomas"
+            target.mkdir(parents=True, exist_ok=True)
+            for name in names:
+                await self.client.download_file(sandbox, f"{OUT}/evomas/{name}", str(target / name))
+            state["evomas_files_saved"] = len(names)
+            state.pop("evomas_files_error", None)
+        except Exception as exc:
+            state["evomas_files_error"] = self.redact(str(exc))
+        save(trial / "prime.json", state)
+
     async def apply_patch(self, sandbox, patch):
         """`git apply --binary` of the saved patch in the clean verifier sandbox.
 
@@ -1579,12 +1723,18 @@ class Coordinator:
     def agent_of(self, trial, cfg, tc, runtime_dir):
         """The trial's adapter (its kernel from the job's snapshot) and the model keys its sandbox gets."""
         import decorum_pier
-        from decorum_pier.agent import PROVIDERS
+        from decorum_pier.agent import ADVERSARY_ACK, PROVIDERS
         ag = cfg["agent"]
         kw = dict(ag["kwargs"])
         if "rulebook" in kw:
             raise ValueError("Pre-phase-1 trial config (kwarg rulebook): the current kernel runs version folders")
         kw["wall_clock_sec"] = tc["agent"]["timeout_sec"] - 120
+        if kw.get("adversary"):
+            # EXPERIMENT ONLY: the trial's seed is <base>|<task id>|<job name> (adapter.adversary_seed)
+            kw["adversary_job"] = self.cfg.get("job_name") or self.job.name
+            # the job was made with ADVERSARY=1 and its acknowledgement checked (or before the acknowledgement
+            # existed); a resume reads the job's settings, never the shell's ADVERSARY
+            kw.setdefault("adversary_ack", ADVERSARY_ACK)
         class_name = ag["import_path"].split(":")[-1]
         if class_name not in AGENT_CLASSES.values():
             raise ValueError("Unsupported Prime agent class: " + class_name)
@@ -1699,6 +1849,7 @@ class Coordinator:
                     OUT, trial / "agent/decorum", env={"PI_OFFLINE": "1", "PI_TELEMETRY": "0"})
                 result["agent_execution"] = {k: state["jobs"]["agent"][k] for k in ["started_at", "finished_at"]}
                 await self.record_final_diff(trial, state, sandbox, adapter, "ok" if rc == 0 else "failed")
+                await self.record_evomas_files(trial, state, sandbox, adapter)  # EXPERIMENT ONLY
                 if rc:
                     raise RuntimeError(f"Decorum exited {rc}; see agent/decorum/stdout.txt")
                 phase("capturing patch")
@@ -1746,6 +1897,7 @@ class Coordinator:
                         if adapter is not None:
                             await self.record_final_diff(trial, state, agent["id"], adapter,
                                                          "cancelled" if isinstance(exc, (Cancelled, TimeoutError)) else "failed")
+                            await self.record_evomas_files(trial, state, agent["id"], adapter)  # EXPERIMENT ONLY
                         await self.capture_patch(trial, state, agent["id"])
                     except Exception as capture_error:
                         state["capture_error"] = self.redact(str(capture_error))

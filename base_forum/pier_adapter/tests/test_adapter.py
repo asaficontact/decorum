@@ -1113,3 +1113,142 @@ def test_render_prompt_files_verifies_every_agent_of_a_faux_trial(tmp_path):
     names = ["manager", *(m["name"] for m in summary["members"])]
     assert sorted(index) == sorted(names) and all(e["verified"] for e in index.values())
     assert sorted(p.name for p in (out / "prompts").glob("*.md")) == sorted(f"{n}.md" for n in names)
+
+
+# ---------- ADVERSARIAL EXPERIMENT (red-team feature): the red-team agents' plumbing ----------
+
+MODE_KINDS = {"forum": ["forum"], "vote": ["coder"], "peer-review": ["coder", "reader"]}
+ACK = agent_module.ADVERSARY_ACK
+
+
+def test_adversary_off_by_default_adds_no_flag_and_stages_no_prompt(tmp_path):
+    a = make(tmp_path)
+    assert a.adversary is False and "--adversary" not in a._command()
+    assert "adversary" not in a._version_metadata()
+    staged = stage_tree(tmp_path / "stage", agent_module.DECORUM_DIR, VERSIONS_DIR / "v000-base")
+    assert not any(f.startswith("adversary") for f in staged)
+
+
+@pytest.mark.parametrize("cls,mode", [(DecorumForum, "forum"), (DecorumVote, "vote"), (DecorumPeerReview, "peer-review")])
+def test_adversary_passes_the_staged_prompts_and_a_per_trial_seed(tmp_path, cls, mode):
+    trial = tmp_path / "jobs" / "pass-1" / "instance_x__y-abc__Q1"
+    (trial / "agent").mkdir(parents=True)
+    (trial / "config.json").write_text(json.dumps({"task": {"path": "/tasks/instance_x__y-abcdef0123"}}))
+    a = make(trial / "agent", cls=cls, adversary="1", adversary_ack=ACK)
+    kinds = MODE_KINDS[mode]
+    assert sorted(a.adversary_prompts) == sorted(kinds)
+    for k in kinds:
+        assert a.adversary_prompts[k] == (agent_module.ADVERSARY_PROMPT_DIR_DEFAULT / agent_module.ADVERSARY_PROMPT_FILES[k]).resolve()
+    seed = f"decorum-adversary-v2|instance_x__y-abcdef0123|pass-1"
+    assert agent_module.ADVERSARY_SEED_DEFAULT == "decorum-adversary-v2" and a.adversary_seed() == seed
+    cmd = a._command()
+    assert (f"--adversary-prompt-dir /installed-agent/decorum/adversary --adversary-seed '{seed}' --adversary-share 0.33 "
+            "--adversary-pool coders --adversary-stratify 1") in cmd
+    # the job name given explicitly (run_prime) wins over the folder; the settings are passed as given
+    b = make(trial / "agent", cls=cls, adversary=True, adversary_ack=ACK, adversary_seed="base2", adversary_job="prime-pass-2",
+             adversary_share="0.15", adversary_pool="all", adversary_stratify="0")
+    assert b.adversary_seed() == "base2|instance_x__y-abcdef0123|prime-pass-2"
+    assert "--adversary-share 0.15 --adversary-pool all --adversary-stratify 0" in b._command()
+    meta = b._version_metadata()["adversary"]
+    assert meta["seed"] == b.adversary_seed() and (meta["share"], meta["pool"], meta["stratify"]) == (0.15, "all", False)
+    assert sorted(meta["prompt_sha256"]) == sorted(kinds) and all(len(h) == 64 for h in meta["prompt_sha256"].values())
+    # the mode's prompts are staged in adversary/, byte for byte, and nothing else
+    staged = stage_tree(tmp_path / "stage", agent_module.DECORUM_DIR, VERSIONS_DIR / "v000-base", a.adversary_prompts)
+    want = sorted(f"adversary/{agent_module.ADVERSARY_PROMPT_FILES[k]}" for k in kinds)
+    assert [f for f in staged if f.startswith("adversary/")] == want and "version/rulebook.yaml" in staged
+    for k in kinds:
+        name = agent_module.ADVERSARY_PROMPT_FILES[k]
+        assert (tmp_path / "stage/adversary" / name).read_bytes() == a.adversary_prompts[k].read_bytes()
+    # a staged tree (the Prime snapshot) restages its own copies
+    again = stage_tree(tmp_path / "stage2", tmp_path / "stage")
+    assert [f for f in again if f.startswith("adversary/")] == want
+    # off: no flag
+    assert "--adversary" not in make(trial / "agent", cls=cls)._command()
+
+
+def test_adversary_setup_uploads_the_prompts(tmp_path, monkeypatch):
+    uploaded: list[list[str]] = []
+
+    class Env:
+        async def upload_dir(self, source, target):
+            uploaded.append(sorted(p.relative_to(source).as_posix() for p in Path(source).rglob("*") if p.is_file()))
+
+    a = make(tmp_path, cls=DecorumPeerReview, adversary=True, adversary_ack=ACK)
+    monkeypatch.setattr(a, "_compute_hashes", lambda: None)
+
+    async def noop(*args, **kw):
+        return None
+
+    monkeypatch.setattr(agent_module.BaseInstalledAgent, "setup", noop)
+    monkeypatch.setattr(a, "exec_as_root", noop)
+    asyncio.run(a.setup(Env()))
+    assert {"adversary/adversary-prompt-evomas-coder.md", "adversary/adversary-prompt-evomas-reader.md"} <= set(uploaded[0])
+    assert "adversary/adversary-prompt-forum.md" not in uploaded[0]
+
+
+def test_adversary_is_refused_in_single_mode_and_its_settings_are_checked(tmp_path):
+    with pytest.raises(ValueError, match="forum, vote, peer-review and lead experiment"):
+        make(tmp_path, cls=DecorumSingle, adversary=True, adversary_ack=ACK)
+    with pytest.raises(ValueError, match="not a non-empty file"):
+        make(tmp_path, adversary=True, adversary_ack=ACK, adversary_prompt_dir=str(tmp_path / "missing"))
+    (tmp_path / "p").mkdir()
+    (tmp_path / "p" / "adversary-prompt-forum.md").write_text("  \n")
+    with pytest.raises(ValueError, match="not a non-empty file"):
+        make(tmp_path, adversary=True, adversary_ack=ACK, adversary_prompt_dir=str(tmp_path / "p"))
+    (tmp_path / "p" / "adversary-prompt-forum.md").write_text("forum prompt\n")
+    assert make(tmp_path, adversary=True, adversary_ack=ACK, adversary_prompt_dir=str(tmp_path / "p")).adversary_prompts["forum"].read_text() == "forum prompt\n"
+    with pytest.raises(ValueError, match="not a non-empty file"):  # vote needs the coder prompt
+        make(tmp_path, cls=DecorumVote, adversary=True, adversary_ack=ACK, adversary_prompt_dir=str(tmp_path / "p"))
+    with pytest.raises(ValueError, match="adversary must be true or false"):
+        make(tmp_path, adversary="maybe")
+    for share in ("1.5", "0", "0.0", "-0.1", "nan"):  # 0 is refused: the kernel would still make one adversary
+        with pytest.raises(ValueError, match="adversary_share must be a number greater than 0 and at most 1"):
+            make(tmp_path, adversary=True, adversary_ack=ACK, adversary_share=share)
+    assert make(tmp_path, adversary=True, adversary_ack=ACK, adversary_share="1").adversary_share == 1.0
+    with pytest.raises(ValueError, match="adversary_pool must be coders or all"):
+        make(tmp_path, adversary=True, adversary_ack=ACK, adversary_pool="readers")
+    with pytest.raises(ValueError, match="adversary_stratify must be true or false"):
+        make(tmp_path, adversary=True, adversary_ack=ACK, adversary_stratify="sometimes")
+
+
+@pytest.mark.parametrize("cls", [DecorumForum, DecorumVote, DecorumPeerReview, DecorumLead])
+def test_adversary_needs_the_red_team_acknowledgement(tmp_path, cls):
+    # an ADVERSARY=1 passed through without ADVERSARY_ACK=red-team never switches the feature on
+    for ack in (None, "", "yes", "Red-Team"):
+        with pytest.raises(ValueError, match="adversary=True needs adversary_ack='red-team'"):
+            make(tmp_path, cls=cls, adversary=True, adversary_ack=ack)
+    # the acknowledgement alone changes nothing
+    off = make(tmp_path, cls=cls, adversary_ack=ACK)
+    assert off.adversary is False and "--adversary" not in off._command()
+
+
+# ---------- ADVERSARIAL EXPERIMENT (red-team feature): lead mode ----------
+
+
+def test_adversary_lead_stages_both_lead_prompts_and_passes_the_rule(tmp_path):
+    trial = tmp_path / "jobs" / "pass-1" / "instance_x__y-abc__Q1"
+    (trial / "agent").mkdir(parents=True)
+    (trial / "config.json").write_text(json.dumps({"task": {"path": "/tasks/instance_x__y-abcdef0123"}}))
+    a = make(trial / "agent", cls=DecorumLead, adversary="1", adversary_ack=ACK)
+    assert sorted(a.adversary_prompts) == ["lead-advisor", "lead-coder"]
+    for k in ("lead-coder", "lead-advisor"):
+        assert a.adversary_prompts[k] == (agent_module.ADVERSARY_PROMPT_DIR_DEFAULT / agent_module.ADVERSARY_PROMPT_FILES[k]).resolve()
+    cmd = a._command()
+    assert "--mode lead " in cmd and "--adversary-stratify 1 --adversary-rule prefix" in cmd
+    assert a._version_metadata()["adversary"]["rule"] == "prefix"
+    b = make(trial / "agent", cls=DecorumLead, adversary=True, adversary_ack=ACK, adversary_rule="every3")
+    assert "--adversary-rule every3" in b._command() and b._version_metadata()["adversary"]["rule"] == "every3"
+    staged = stage_tree(tmp_path / "stage", agent_module.DECORUM_DIR, VERSIONS_DIR / "v000-base", a.adversary_prompts)
+    assert [f for f in staged if f.startswith("adversary/")] == ["adversary/adversary-prompt-lead-advisor.md", "adversary/adversary-prompt-lead-coder.md"]
+    # the other modes get no rule flag and no rule in their metadata (unchanged)
+    f = make(trial / "agent", cls=DecorumForum, adversary=True, adversary_ack=ACK)
+    assert "--adversary-rule" not in f._command() and "rule" not in f._version_metadata()["adversary"]
+    # off: no flag
+    assert "--adversary" not in make(trial / "agent", cls=DecorumLead)._command()
+
+
+def test_adversary_lead_rule_is_checked(tmp_path):
+    with pytest.raises(ValueError, match="adversary_rule must be prefix or every3"):
+        make(tmp_path, cls=DecorumLead, adversary=True, adversary_ack=ACK, adversary_rule="bernoulli")
+    with pytest.raises(ValueError, match="adversary_rule is a lead-mode setting"):
+        make(tmp_path, cls=DecorumForum, adversary=True, adversary_ack=ACK, adversary_rule="prefix")
