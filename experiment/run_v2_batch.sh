@@ -43,7 +43,18 @@ fi
 NODE_BIN=${NODE_BIN:-$HOME/.nvm/versions/node/v22.22.3/bin}
 [ -x "$NODE_BIN/node" ] || { echo "run_v2_batch: Node 22 not found at $NODE_BIN (set NODE_BIN)" >&2; exit 2; }
 export PATH="$NODE_BIN:$PATH"
-export VERSION=v000-base
+# VERSION: the version folder (default the base-1 rules v000-base). JOB_LABEL: the name used in job names (default the
+# system). They go together: a non-default version needs its own label, and a label other than the system needs a
+# version, so a base-1 run can never be named after another version (or the reverse).
+export VERSION=${VERSION:-v000-base}
+JOB_LABEL=${JOB_LABEL:-$SYSTEM}
+if [ "$VERSION" != v000-base ] && [ "$JOB_LABEL" = "$SYSTEM" ]; then
+  echo "run_v2_batch: VERSION=$VERSION needs its own JOB_LABEL" >&2; exit 2
+fi
+if [ "$VERSION" = v000-base ] && [ "$JOB_LABEL" != "$SYSTEM" ]; then
+  echo "run_v2_batch: JOB_LABEL=$JOB_LABEL needs a VERSION other than v000-base" >&2; exit 2
+fi
+case "$JOB_LABEL" in *[!a-z0-9-]*|"") echo "run_v2_batch: JOB_LABEL must be lowercase letters, digits and dashes" >&2; exit 2 ;; esac
 export MODE=$SYSTEM
 export AUTHORITY_MODEL=openai/gpt-6-luna WORKER_MODEL=openai/gpt-6-luna
 export AUTHORITY_THINKING=low WORKER_THINKING=low
@@ -63,7 +74,7 @@ JOBS=()
 for arm in $ARMS; do
   case "$arm" in adv2|clean2) ;; *) echo "run_v2_batch: unknown arm $arm" >&2; exit 2 ;; esac
   for pass in $PASSES; do
-    JOBS+=("$arm-$SYSTEM-test30-b$BATCH-p$pass")
+    JOBS+=("$arm-$JOB_LABEL-test30-b$BATCH-p$pass")
   done
 done
 
@@ -90,7 +101,7 @@ run_job() {
   fi
 }
 
-echo "run_v2_batch: system=$SYSTEM batch=$BATCH repo=$REPO jobs_dir=$JOBS_ROOT concurrency=$CONCURRENCY/job max=$PRIME_MAX_CONCURRENCY"
+echo "run_v2_batch: system=$SYSTEM label=$JOB_LABEL version=$VERSION batch=$BATCH repo=$REPO jobs_dir=$JOBS_ROOT concurrency=$CONCURRENCY/job max=$PRIME_MAX_CONCURRENCY"
 if [ -n "${DRY_RUN:-}" ]; then
   export DRY_RUN=1
   rc=0
