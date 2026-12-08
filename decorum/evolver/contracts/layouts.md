@@ -76,6 +76,9 @@ the Evolver's own records map each id to a version name. A name matching neither
   members' system prompts. Both MUST exist (either may be empty).
 - `playbook/examples/`: any files; not loaded into prompts in phase 1. May be absent or empty (git keeps no
   empty folder; an empty folder adds nothing to the hash, section 4.2).
+- `playbook/lead.md` (added 2026-12-02, optional): the evolvable part of the lead agent's system prompt in
+  `--mode lead` (cli.md 5); read verbatim in lead mode only and ignored by every other mode. A version that holds
+  it is evolved by `decorum/evolver_prompt/`, never by the rules Evolver.
 - Nothing else. Frozen in phase 1 (E-2): the gate compares `playbook/` with the parent's.
 
 ### 1.5 `team/` (V-5)
@@ -957,7 +960,7 @@ and stays open (readers ignore members they do not know). Fixture: `fixtures/job
         "version_dir": { "type": "string", "pattern": "^/" },
         "version_sha256": { "$ref": "#/$defs/sha256" },
         "kernel_sha256": { "$ref": "#/$defs/sha256" },
-        "mode": { "enum": ["forum", "single", "vote", "peer-review"] },
+        "mode": { "enum": ["forum", "single", "vote", "peer-review", "lead"] },
         "rule_mode": { "enum": ["enforce", "describe_only", "per_rule"] },
         "rule_modes": {
           "type": "object",

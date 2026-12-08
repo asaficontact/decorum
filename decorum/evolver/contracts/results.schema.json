@@ -58,7 +58,7 @@
         { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/task_id" } }
       ]
     },
-    "mode": { "enum": ["forum", "single", "vote", "peer-review"] },
+    "mode": { "enum": ["forum", "single", "vote", "peer-review", "lead"] },
     "rule_mode": {
       "enum": ["enforce", "describe_only", "per_rule"],
       "description": "enforce: no rule in describe_only. describe_only: --rule-mode all=describe_only. per_rule: one or more <rule-key>=describe_only entries."
@@ -112,7 +112,7 @@
       "then": { "properties": { "rule_modes": { "minProperties": 1 } } }
     },
     {
-      "if": { "properties": { "mode": { "enum": ["single", "vote", "peer-review"] } }, "required": ["mode"] },
+      "if": { "properties": { "mode": { "enum": ["single", "vote", "peer-review", "lead"] } }, "required": ["mode"] },
       "then": {
         "properties": {
           "rule_mode": { "const": "enforce" },

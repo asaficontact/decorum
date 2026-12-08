@@ -79,6 +79,8 @@ export async function createAgent(rt: ForumRuntime, spec: {
 	tools?: readonly string[];
 	/** A worktree's entries linked from the checkout (node_modules, .venv): paths into them are not the shared checkout. */
 	linked?: string[];
+	/** The pi session's manager; default a new session in sessions/<name>. Lead mode passes a fork (SessionManager.forkFrom). */
+	sessionManager?: SessionManager;
 }): Promise<AgentHandle> {
 	const agentDir = join(rt.o.workDir, PI_AGENT_DIR);
 	const runtime = rt;
@@ -143,7 +145,7 @@ export async function createAgent(rt: ForumRuntime, spec: {
 		resourceLoader: loader,
 		tools: [...(spec.tools ?? AGENT_TOOLS_DEFAULT), ...customTools.map((t) => t.name)],
 		customTools,
-		sessionManager: SessionManager.create(spec.cwd, join(rt.o.outDir, SESSIONS_DIR, spec.name)),
+		sessionManager: spec.sessionManager ?? SessionManager.create(spec.cwd, join(rt.o.outDir, SESSIONS_DIR, spec.name)),
 		settingsManager: SettingsManager.inMemory({ compaction: { enabled: true }, retry: { enabled: true, maxRetries: MODEL_RETRIES_MAX } }),
 	});
 	const handle: AgentHandle = {

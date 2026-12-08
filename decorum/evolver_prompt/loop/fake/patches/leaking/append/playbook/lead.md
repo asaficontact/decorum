@@ -1,0 +1,1 @@
+- On __TREATMENT_1__ (__REPO_1__) run the tester before anything else.

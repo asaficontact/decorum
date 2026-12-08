@@ -14,7 +14,7 @@
 // --min-workers, --max-workers, --max-live-workers and --budget-usd are its aliases for forum.team.min,
 // forum.team.max, forum.team.max_live and limits.usd_per_trial. `--rule-mode` (K-7a; repeatable): `all=enforce`
 // (default), `all=describe_only`, `<rule-key>=describe_only`, or the bare `enforce` / `describe_only`; an unknown
-// rule key or `all=silent` (P2) exits 2. Single, vote and peer review load no rule: only `all=enforce`.
+// rule key or `all=silent` (P2) exits 2. Single, vote, peer review and lead load no rule: only `all=enforce`.
 //
 // `--version-dir` (B-1, W3.1) names the version folder the trial runs: its rules/ (forum mode) and the values of its
 // rulebook.yaml (every mode). The folder is checked at trial start (manifest.ts loadVersion, Q-M3-1): exactly the five
@@ -25,6 +25,10 @@
 // In vote and peer-review mode (EvoMAS's systems, evomas.ts) --workers N is the agents in each layer, on --worker-model,
 // and the aggregator, on --authority-model
 // at --authority-thinking, writes the final patch from theirs.
+//
+// In lead mode (modes/lead.ts) one agent, `lead`, on --manager-model at --manager-thinking, delegates to subagents on
+// --member-model at --member-thinking with spawn_subagent and message_subagent; the version folder gives the role
+// cards and playbook/lead.md. Like single, vote and peer review it loads no rule (only `all=enforce`).
 //
 //   node src/main.ts rulebook check --version-dir ../versions/v000-base [--set ...]... [--rule-mode ...]...
 //   node src/main.ts rulebook complete --version-dir ../versions/v000-base
@@ -58,7 +62,7 @@ import type { ForumVersion } from "./registry.ts";
 import type { CommitPolicy, Mode, ThinkingLevel } from "./trial.ts";
 
 const THINKING = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-const USAGE = `usage: decorum-forum run --version-dir DIR --instruction-file F --repo DIR --out DIR [--mode forum|single|vote|peer-review]
+const USAGE = `usage: decorum-forum run --version-dir DIR --instruction-file F --repo DIR --out DIR [--mode forum|single|vote|peer-review|lead]
   --manager-model provider/id [--member-model provider/id]     (aliases: --authority-model, --worker-model)
   [--workers N] [--instance-id ID] [--aggregator-reserve F]   (vote, peer-review: N agents per layer, the task's id,
                                                                the read-only layers' share 0-0.9)
@@ -165,7 +169,7 @@ async function main(argv: string[]): Promise<number> {
 	const outDir = resolve(need("out"));
 	const versionDir = resolve(need("version-dir"));
 	const mode = v.mode as Mode;
-	if (!["forum", "single", "vote", "peer-review"].includes(mode)) throw new ConfigError(`--mode must be forum, single, vote or peer-review, got "${mode}".`);
+	if (!["forum", "single", "vote", "peer-review", "lead"].includes(mode)) throw new ConfigError(`--mode must be forum, single, vote, peer-review or lead, got "${mode}".`);
 	const agentsPerLayer = v.workers === undefined ? undefined : Number(v.workers);
 	if (agentsPerLayer !== undefined && (!Number.isInteger(agentsPerLayer) || agentsPerLayer < 1 || agentsPerLayer > 20)) {
 		throw new ConfigError(`--workers must be a whole number from 1 to 20, got "${v.workers}".`);
@@ -234,10 +238,11 @@ async function main(argv: string[]): Promise<number> {
 		if (v.faux !== "smoke" && v.faux !== "deadlock") throw new ConfigError(`--faux knows smoke and deadlock, not "${v.faux}".`);
 		if (v.faux === "deadlock" && mode !== "forum") throw new ConfigError(`--faux deadlock is a forum-mode script.`);
 		registerFaux(modelRuntime, v.faux);
-		// Forum mode: the scripted manager and members (faux.ts, marker identification); the comparison modes keep
-		// the authority and worker scripts their pinned goldens were recorded with.
-		authoritySpec = mode === "forum" ? "faux/manager" : "faux/authority";
-		workerSpec = mode === "forum" ? "faux/member" : "faux/worker";
+		// Forum and lead mode: the scripted manager and members, or lead and subagents (faux.ts, marker identification);
+		// the comparison modes keep the authority and worker scripts their pinned goldens were recorded with.
+		const marked = mode === "forum" || mode === "lead";
+		authoritySpec = marked ? "faux/manager" : "faux/authority";
+		workerSpec = marked ? "faux/member" : "faux/worker";
 	}
 	if (!authoritySpec) throw new ConfigError(`--manager-model (or --authority-model) is required.\n${USAGE}`);
 	if (mode !== "single" && !workerSpec) throw new ConfigError(`--member-model (or --worker-model) is required in ${mode} mode.`);

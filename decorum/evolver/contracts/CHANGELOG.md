@@ -33,6 +33,21 @@ Entry format:
 
 ## Entries
 
+## 2026-12-02 — Lead mode for the prompt Evolver (relock #3)
+- What: `--mode lead` added to `cli.md` (evaluate.sh flag table, rule-mode and comparison-mode notes), the job-config schema of `layouts.md` 9.3,
+  `results.schema.json` (mode enum; classed as a comparison mode: rule mode `enforce`, never `rule_invalid`),
+  `manifest.schema.json` (scores mode enum; change component `prompt`, key = the file such as `playbook/lead.md`),
+  `layouts.md` 1.4 (`playbook/lead.md`: read in lead mode only). The kernel gains `modes/lead.ts`: a lead agent with
+  the full coding tools that delegates to subagents (fresh by default, or a fork of an existing session; follow-ups
+  to a subagent), with a hard maximum of `team.max` subagents and `team.max_live` at once; no rules, legacy trace,
+  summary member `lead`. Existing modes unchanged (pinned goldens identical).
+- Why: the owner's prompt-evolution arm (`decorum/evolver_prompt/`, a clone of the rules Evolver that evolves only
+  `playbook/lead.md`), to compare evolving a lead's prompt with evolving the forum's rules on the same tasks, models
+  and limits. Plan: `docs/PRDs/evolver-prompt/PLAN.md`.
+- Who is affected: both teams. Additive only: no rules-Evolver call, fixture or schema field changes meaning. The
+  kernel hash changes, so this is relock #3 (owner-approved 2026-12-02, before any noise run).
+- Approved by: the project owner (relock and contract change, 2026-12-02).
+
 ## 2026-12-01 — M4: trial fixtures regenerated from the real kernel, every hook raised, root base equivalence (W4.1, W4.13, E-6a)
 - What:
   1. `fixtures/trial-decisions/`, `fixtures/trial-rule-error/` and `fixtures/trial-failed/` regenerated from the

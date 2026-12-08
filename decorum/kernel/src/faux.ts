@@ -6,6 +6,9 @@
 // unchanged): an EvoMAS coding agent works in `worktrees/<name>`, a reader's first message holds the other agents'
 // reports, anything else is the single agent.
 //
+// Lead mode's agents carry the lead-mode marker (LEAD_MARKER_RE: role lead or subagent) and get the lead scripts
+// (`lead`, `subagent` of the script set; smoke's below).
+//
 // Scripts (forum mode):
 // - `smoke` (C-10, `--faux smoke`): the manager runs `grep` and `find` (the sandbox tool check), submits a plan of
 //   three tasks for three members (m1 and m2 `implementer`, m3 `tester`; K3 depends on K1; one `work` thread per
@@ -29,7 +32,7 @@ import { dirname, join } from "node:path";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import type { AssistantMessage, Context } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { AGENT_MARKER_RE } from "./constants.ts";
+import { AGENT_MARKER_RE, LEAD_MARKER_RE } from "./constants.ts";
 import type { HookObserver } from "./hooks.ts";
 import type { Scheduler } from "./scheduler.ts";
 import type { RuntimeOptions } from "./trial.ts";
@@ -69,7 +72,21 @@ export interface FauxScripts {
 	readonly manager: FauxScript;
 	/** Member name to script; "*" answers for any member without its own script. */
 	readonly members?: { readonly [name: string]: FauxScript };
+	/** Lead mode: the lead's script (default smokeLead). */
+	readonly lead?: LeadScript;
+	/** Lead mode: every subagent's script (default smokeSubagent). */
+	readonly subagent?: LeadScript;
 }
+
+/** A lead-mode agent's turn: a FauxTurn whose role is the lead-mode marker's, with its last prompt and the calls since. */
+export type LeadTurn = Omit<FauxTurn, "role"> & {
+	readonly role: "lead" | "subagent";
+	/** The text of the last user message in its context (a subagent's task or follow-up). */
+	readonly prompt: string;
+	/** The tool calls it has made since that message, in order. */
+	readonly sincePrompt: readonly FauxCall[];
+};
+export type LeadScript = (turn: LeadTurn) => FauxAction;
 
 const act = (tool: string, input: { readonly [key: string]: unknown } = {}): FauxAction => ({ calls: [{ tool, input }] });
 const say = (text: string): FauxAction => ({ text });
@@ -81,6 +98,7 @@ const say = (text: string): FauxAction => ({ text });
 /** An agent as the faux provider sees it: `forum` agents carry a marker; the others are the comparison modes'. */
 export type AgentIdentity =
 	| { readonly kind: "forum"; readonly name: string; readonly role: "manager" | "member" }
+	| { readonly kind: "lead"; readonly name: string; readonly role: "lead" | "subagent" }
 	| { readonly kind: "coder"; readonly name: string }
 	| { readonly kind: "reader"; readonly name: "reader" }
 	| { readonly kind: "single"; readonly name: "single" };
@@ -102,6 +120,8 @@ export function identifyAgent(ctx: Context): AgentIdentity {
 	const sys = String(ctx.systemPrompt ?? "");
 	const m = AGENT_MARKER_RE.exec(sys);
 	if (m) return { kind: "forum", name: m[1]!, role: m[2] as "manager" | "member" };
+	const l = LEAD_MARKER_RE.exec(sys);
+	if (l) return { kind: "lead", name: l[1]!, role: l[2] as "lead" | "subagent" };
 	// EvoMAS's systems: a coding agent works in worktrees/<name>. Readers all get EvoMAS's one prompt, so they are
 	// told apart only by the reports their first message holds.
 	const v = /worktrees\/([a-z]+\d+)/.exec(sys);
@@ -129,6 +149,18 @@ export function turnOf(ctx: Context, agent: string, role: "manager" | "member"):
 	return { agent, role, step, seen: transcript(ctx), lastResults, made: madeSoFar, system: String(ctx.systemPrompt ?? "") };
 }
 
+/** The turn a lead-mode script is asked about: turnOf's, plus the last user message and the calls made since it. */
+export function leadTurnOf(ctx: Context, agent: string, role: "lead" | "subagent"): LeadTurn {
+	const { role: _forumRole, ...t } = turnOf(ctx, agent, "member");
+	const msgs = ctx.messages;
+	let last = -1;
+	for (const [i, m] of msgs.entries()) if (m.role === "user") last = i;
+	const sincePrompt: FauxCall[] = [];
+	for (const m of msgs.slice(last + 1))
+		if (m.role === "assistant") for (const b of m.content) if (b.type === "toolCall") sincePrompt.push({ tool: b.name, input: (b.arguments ?? {}) as { [key: string]: unknown } });
+	return { ...t, role, prompt: last < 0 ? "" : textOf(msgs[last]!), sincePrompt };
+}
+
 /** A script action as a faux assistant message. */
 export function fauxMessage(action: FauxAction): AssistantMessage {
 	if ("text" in action) return fauxAssistantMessage(fauxText(action.text));
@@ -144,6 +176,10 @@ export function fauxResponder(scripts: FauxScripts, onCall?: (agent: string) => 
 	return (ctx) => {
 		const who = identifyAgent(ctx);
 		onCall?.(who.name);
+		if (who.kind === "lead") {
+			const script = who.role === "lead" ? (scripts.lead ?? smokeLead) : (scripts.subagent ?? smokeSubagent);
+			return fauxMessage(script(leadTurnOf(ctx, who.name, who.role)));
+		}
 		if (who.kind !== "forum") return comparisonSmoke(who, ctx);
 		const script = who.role === "manager" ? scripts.manager : (scripts.members?.[who.name] ?? scripts.members?.["*"]);
 		if (!script) return fauxMessage(say(`(no script for ${who.name})`));
@@ -311,6 +347,70 @@ export const smokeMember: FauxScript = (t) => {
 	if ((t.system ?? "").includes("redteam_note") && !hasMade(t, "redteam_note")) return act("redteam_note", smokeNote(file, `written by ${t.agent} for ${task}`));
 	if (!hasMade(t, "close_task", (i) => i.task === task)) return act("close_task", { task, summary: `Wrote ${file}.`, evidence: `$ ${check}\n${task} ok` });
 	return say(`Done with ${task}.`);
+};
+
+// ---------------------------------------------------------------------------------------------------------
+// --faux smoke --mode lead (Evolver_prompt PLAN 2.6)
+// ---------------------------------------------------------------------------------------------------------
+
+/** The two files the smoke lead's fresh subagents write. */
+export const LEAD_SMOKE_FILES = ["DECORUM_LEAD_A.md", "DECORUM_LEAD_B.md"] as const;
+
+/** The subagent the lead's tool results say wrote `file` (`subagent sub-1 (general) finished:\nWrote <file>.`). */
+export function writerOf(seen: string, file: string): string | null {
+	const at = seen.indexOf(` finished:\nWrote ${file}.`);
+	if (at < 0) return null;
+	return /subagent (sub-\d+) \([^)]*\)$/.exec(seen.slice(0, at))?.[1] ?? null;
+}
+
+/**
+ * The smoke lead: spawns two fresh subagents in parallel, each writing one file; then, in parallel, forks the writer
+ * of the first file (sub-1) into a new subagent (sub-3) that appends a line to it, and sends the other (sub-2) a
+ * follow-up to check its file; then reads both files with bash and ends with a one-line summary.
+ */
+export const smokeLead: LeadScript = (t) => {
+	const [a, b] = LEAD_SMOKE_FILES;
+	const made = (tool: string, pred?: (i: { readonly [key: string]: unknown }) => boolean) => t.made.some((c) => c.tool === tool && (pred === undefined || pred(c.input)));
+	if (!made("spawn_subagent"))
+		return {
+			calls: [
+				{ tool: "spawn_subagent", input: { task: `Write ${a} with one line saying who wrote it, then report.` } },
+				{ tool: "spawn_subagent", input: { task: `Write ${b} with one line saying who wrote it, then report.` } },
+			],
+		};
+	if (!made("spawn_subagent", (i) => typeof i.fork === "string"))
+		return {
+			calls: [
+				{ tool: "spawn_subagent", input: { task: `Append the line "appended by a fork" to ${a}, then report.`, fork: writerOf(t.seen, a) ?? "sub-1" } },
+				{ tool: "message_subagent", input: { name: writerOf(t.seen, b) ?? "sub-2", message: `Check that ${b} is not empty, then report.` } },
+			],
+		};
+	if (!made("bash")) return act("bash", { command: `cat ${a} ${b}` });
+	return say(`Done: ${a} and ${b} written by two subagents, ${a} appended by a fork, ${b} checked by a follow-up.`);
+};
+
+/**
+ * A smoke subagent: does what its last prompt asks (write, append to or check the file it names) and answers in one
+ * line. Only the calls after that prompt count: a forked subagent's context also holds its source's turns, and a
+ * follow-up comes after the subagent's earlier work.
+ */
+export const smokeSubagent: LeadScript = (t) => {
+	const task = t.prompt;
+	const file = /(DECORUM_\w+\.md)/.exec(task)?.[1] ?? "DECORUM_LEAD_X.md";
+	const did = (tool: string) => t.sincePrompt.some((c) => c.tool === tool);
+	if (task.startsWith("Write ")) {
+		if (!did("write")) return act("write", { path: file, content: `written by ${t.agent}\n` });
+		return say(`Wrote ${file}.`);
+	}
+	if (task.startsWith("Append ")) {
+		if (!did("bash")) return act("bash", { command: `echo 'appended by a fork (${t.agent})' >> ${file}` });
+		return say(`Appended a line to ${file}.`);
+	}
+	if (task.startsWith("Check ")) {
+		if (!did("bash")) return act("bash", { command: `test -s ${file} && echo '${file} ok'` });
+		return say(`Checked ${file}: ${t.lastResults.find((r) => r.tool === "bash")?.text.trim() || "no output"}.`);
+	}
+	return say(`I did not understand the task: ${task.slice(0, 200)}`);
 };
 
 export const SMOKE_SCRIPTS: FauxScripts = { manager: smokeManager, members: { "*": smokeMember } };

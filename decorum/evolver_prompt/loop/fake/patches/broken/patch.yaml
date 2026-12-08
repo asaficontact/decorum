@@ -1,0 +1,3 @@
+# The good patch plus a line with template syntax, which the stage 0 prompt check refuses: playbook/lead.md
+# is read verbatim, never rendered (PLAN.md 2.4; 4.2 gates.py).
+base: good

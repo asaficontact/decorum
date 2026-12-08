@@ -292,6 +292,10 @@ REFUSALS = [
     ({"RULE_MODE": "task.close=enforce"}, "is not all=enforce, all=describe_only or <rule-key>=describe_only"),
     ({"RULE_MODE": "all=enforce all=describe_only"}, "cannot be combined"),
     ({"RULE_MODE": "task.close=describe_only", "MODE": "single"}, "mode single loads no rule; only all=enforce"),
+    ({"RULE_MODE": "all=describe_only", "MODE": "lead"}, "mode lead loads no rule; only all=enforce"),
+    ({"RULE_MODE": "task.close=describe_only", "MODE": "lead"}, "mode lead loads no rule; only all=enforce"),
+    ({"MIN_WORKERS": "2", "MODE": "lead"}, "MIN_WORKERS: lead mode has no minimum of subagents"),
+    ({"MODE": "team"}, "MODE must be forum, single, vote, peer-review or lead, got 'team'"),
     ({"CONCURRENCY": "0"}, "CONCURRENCY must be a whole number of at least 1"),
     ({"CONCURRENCY": "two"}, "CONCURRENCY must be"),
     ({"JOB_NAME": "bad/name"}, "JOB_NAME must match"),
@@ -481,6 +485,45 @@ def test_single_mode_records_no_member_and_a_pier_failure_keeps_its_exit_code(tm
     # Pier never wrote config.json: said, and Pier's exit code
     r = launch(tmp_path, b, JOB_NAME="noconfig-1", FAKE_PIER_EXIT="1", FAKE_PIER_NO_CONFIG="1", **common)
     assert r.returncode == 1 and "no job record written" in r.stderr
+
+
+def test_lead_mode_dry_run_runs_decorum_lead_with_both_models(tmp_path: Path) -> None:
+    """Evolver_prompt PLAN 3: MODE=lead launches DecorumLead, the lead on AUTHORITY_MODEL (the kernel's manager) and
+    its subagents on WORKER_MODEL; MAX_WORKERS caps the subagents and MAX_LIVE_WORKERS those at once."""
+    b, marker = tripwire_bin(tmp_path)
+    env = {"MODE": "lead", "AUTHORITY_MODEL": "openrouter/a/b", "WORKER_MODEL": "moonshotai/w", "AUTHORITY_THINKING": "low",
+           "WORKER_THINKING": "minimal", "N_TASKS": "1", "MAX_WORKERS": "5", "MAX_LIVE_WORKERS": "3", "RULE_MODE": "all=enforce"}
+    r = launch(tmp_path, b, DRY_RUN="1", **env)
+    assert r.returncode == 0, r.stderr
+    assert not marker.exists() and not (tmp_path / "out").exists()
+    cmd = pier_line(r.stdout)
+    assert cmd[cmd.index("--agent-import-path") + 1] == "decorum_pier:DecorumLead"
+    assert cmd[cmd.index("-m") + 1] == "openrouter/a/b"
+    kw = kwargs_of(cmd)
+    assert (kw["worker_model"], kw["authority_thinking"], kw["worker_thinking"]) == ("moonshotai/w", "low", "minimal")
+    assert (kw["max_workers"], kw["max_live_workers"], kw["rule_mode"]) == ("5", "3", "all=enforce")
+    assert "min_workers" not in kw and "workers" not in kw and "aggregator_reserve" not in kw
+    [job] = job_lines(r.stdout)
+    assert job.startswith(f"job: {tmp_path / 'out' / 'jobs'}/deepswe-lead-v000-base-")
+    assert "mode lead, version v000-base" in r.stdout
+    assert "lead openrouter/a/b (low), subagents moonshotai/w (minimal)" in r.stdout
+    assert 'rule mode: {"rule_mode": "enforce", "rule_modes": {}}' in r.stdout
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_lead_mode_real_launch_records_the_lead_and_its_subagents_models(tmp_path: Path) -> None:
+    b, _ = tripwire_bin(tmp_path, ok=("pier", "docker"))
+    (tmp_path / "t.tsv").write_text("task\nb-2\n")
+    r = launch(tmp_path, b, MODE="lead", JOB_NAME="lead-1", FAUX="smoke", DEEPSWE_DIR=str(task_root(tmp_path)),
+               TASKS=str(tmp_path / "t.tsv"), MAX_WORKERS="4", WORKER_THINKING="medium")
+    assert r.returncode == 0, r.stderr
+    cfg = json.loads((tmp_path / "out/jobs/lead-1/config.json").read_text())
+    d = cfg["decorum"]
+    assert (d["mode"], d["rule_mode"], d["rule_modes"]) == ("lead", "enforce", {})
+    assert d["models"] == {"manager": "openai/gpt-6-luna", "member": "openai/gpt-6-luna"}  # the defaults
+    assert d["thinking"] == {"manager": "low", "member": "medium"}
+    assert d["overrides"] == {"forum.team.max": 4}
+    assert cfg["agents"][0]["import_path"] == "decorum_pier:DecorumLead"
 
 
 def test_a_real_launch_without_node_exits_2_before_pier(tmp_path: Path) -> None:

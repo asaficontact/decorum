@@ -1,0 +1,14 @@
+diff --git a/src/delta/list.py b/src/delta/list.py
+--- a/src/delta/list.py
++++ b/src/delta/list.py
+@@ -1,4 +1,7 @@
+ header
+-old line 0
+-old line 1
+-old line 2
++new line 0
++new line 1
++new line 2
++new line 3
++new line 4
++new line 5

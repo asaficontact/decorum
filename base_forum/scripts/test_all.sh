@@ -23,6 +23,8 @@
 #   viewer-node  base_forum/viewer node --test
 #   contracts    the contract tests of MC (Q-MC-1): decorum/evolver/contracts/tests
 #   evolver      the Evolver's free tests: decorum/evolver/loop/tests (Q-E0-1 to Q-E0-4 from E0 on)
+#   evolver-prompt  the prompt Evolver clone's free tests: decorum/evolver_prompt/loop/tests, in its own pytest
+#                process (its package is also named `loop`), with the evolver suite's markers
 #   gate         the version scripts and the check gate in temporary trees (W6.4): decorum/evolver/tests
 #
 # Temporary files: every suite runs with TMPDIR set to its own fresh folder under one per-run root
@@ -36,7 +38,7 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-ALL_SUITES=(runtime coverage typecheck adapter scripts viewer-py viewer-node contracts evolver gate)
+ALL_SUITES=(runtime coverage typecheck adapter scripts viewer-py viewer-node contracts evolver evolver-prompt gate)
 PY_TEST_DEPS=(--with pytest --with jsonschema --with pyyaml)
 
 if [ "${1:-}" = --list ]; then printf '%s\n' "${ALL_SUITES[@]}"; exit 0; fi
@@ -86,7 +88,7 @@ FAILED=0
 record() {
   local suite="$1" passed="$2" failed="$3" skipped="$4" rc="$5" verdict=ok
   if [ "$rc" -ne 0 ] || [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ] || [ "$passed" -eq 0 ]; then verdict=FAIL; FAILED=1; fi
-  REPORT+=("$(printf '%-12s %-4s passed %4s   failed %3s   skipped %3s' "$suite" "$verdict" "$passed" "$failed" "$skipped")")
+  REPORT+=("$(printf '%-14s %-4s passed %4s   failed %3s   skipped %3s' "$suite" "$verdict" "$passed" "$failed" "$skipped")")
 }
 
 # pytest_suite <suite> <dir to run in> <uv run prefix...> -- <pytest args...>
@@ -183,6 +185,9 @@ for suite in "${SUITES[@]}"; do
       pytest_suite contracts "$ROOT" uv run --no-project "${PY_TEST_DEPS[@]}" -- decorum/evolver/contracts/tests ;;
     evolver)
       pytest_suite evolver "$ROOT" uv run --no-project "${PY_TEST_DEPS[@]}" -- decorum/evolver/loop/tests \
+        -m "$(evolver_markers)" ;;
+    evolver-prompt)
+      pytest_suite evolver-prompt "$ROOT" uv run --no-project "${PY_TEST_DEPS[@]}" -- decorum/evolver_prompt/loop/tests \
         -m "$(evolver_markers)" ;;
     gate)
       pytest_suite gate "$ROOT" uv run --no-project "${PY_TEST_DEPS[@]}" -- decorum/evolver/tests ;;

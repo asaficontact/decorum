@@ -1,0 +1,10 @@
+{
+  "treatment_tasks": __TREATMENT_JSON__,
+  "expected": {
+    "metric": "spawns",
+    "role": "reviewer",
+    "min_count": 1
+  },
+  "rationale": "In every parent trace on both tasks the lead finished without anyone reading the diff against the issue, and the task failed.",
+  "expected_effect": "The lead spawns a reviewer before finishing, so a change that misses part of the issue is caught."
+}

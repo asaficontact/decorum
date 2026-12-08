@@ -1,0 +1,8 @@
+# The good patch plus a 430-line checklist: playbook/lead.md over the prompt_bytes limit (6000) and more
+# than 400 changed lines (04 section 13; PLAN.md 4.2 gates.py).
+base: good
+changes:
+  - component: prompt
+    key: playbook/lead.md
+    what: "Appended the tester section and a 430-line checklist of habits."
+    why: "The lead finished without anyone running the tests that cover the change."

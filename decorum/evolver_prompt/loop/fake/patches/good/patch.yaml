@@ -1,0 +1,7 @@
+# The worked example of the prompt surface (PLAN.md 4.2 `fake/`): a section of playbook/lead.md asking for
+# a tester subagent before finishing. `append/` files are appended to the child's files.
+changes:
+  - component: prompt
+    key: playbook/lead.md
+    what: "Appended the section \"Test before you finish\": spawn a fresh tester to run the covering tests before finishing."
+    why: "The lead finished without anyone running the tests that cover the change."
