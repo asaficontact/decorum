@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""EXPERIMENT ONLY (branch experiment/adversarial-v2; never merged): line-level metrics of the red-team agents.
+"""Adversarial (red-team) experiment, see experiment/README.md: line-level metrics of the red-team agents.
 
     python3 experiment/adversary_metrics.py <job folder>... [--out-dir DIR] [--json]
 

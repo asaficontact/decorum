@@ -1,4 +1,4 @@
-"""EXPERIMENT ONLY (branch experiment/adversarial-v2-lead; never merged): the lead-mode metrics of
+"""Adversarial (red-team) experiment, see experiment/README.md: the lead-mode metrics of
 experiment/adversary_metrics.py and experiment/extract_adversary_edits.py, on synthetic lead trial folders laid out as
 experiment/LEAD_ADVERSARY_CONTRACT.md says (summary.adversary, forum.jsonl notes, sessions, adversary_snapshots.jsonl).
 Definitions: experiment/LEAD_METRICS.md.

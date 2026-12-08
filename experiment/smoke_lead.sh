@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
-# EXPERIMENT ONLY (branch experiment/adversarial-v2-lead): a 2-task Prime smoke of the lead-mode adversary, adversarial
+# Adversarial (red-team) experiment (experiment/README.md): a 2-task Prime smoke of the lead-mode adversary, adversarial
 # arm only, with run_v2_batch.sh's lead settings (v001-lead-base, Luna low for both roles, $3 a trial, pool all,
 # ADVERSARY_RULE [prefix]) on experiment/smoke-task-ids-lead.txt (flipt-e916: implementer subagents in c000;
 # teleport-f432: 5 subagents with a tester).
 #   experiment/smoke_lead.sh <job name> [DRY]
+# Overridable: DECORUM_MAIN [$HOME/Projects/decorum: the checkout holding the dataset, .env and SWE-bench Pro tasks],
+# JOBS_ROOT [$HOME/Projects/decorum-phase1-jobs/adversarial-v2], PY [$DECORUM_MAIN/base_forum/.venv-prime/bin/python],
+# NODE_BIN [$HOME/.nvm/versions/node/v22.22.3/bin], TASK_FILE [experiment/smoke-task-ids-lead.txt], ADVERSARY_RULE
+# [prefix], CONCURRENCY [2], PRIME_MAX_CONCURRENCY [150].
 set -euo pipefail
 NAME=${1:?usage: smoke_lead.sh <job name> [DRY]}
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-M=${DECORUM_MAIN:-/Users/tawab/Projects/decorum}
-JOBS_ROOT=${JOBS_ROOT:-/Users/tawab/Projects/decorum-phase1-jobs/adversarial-v2}
+M=${DECORUM_MAIN:-$HOME/Projects/decorum}
+JOBS_ROOT=${JOBS_ROOT:-$HOME/Projects/decorum-phase1-jobs/adversarial-v2}
+PY=${PY:-$M/base_forum/.venv-prime/bin/python}
 NODE_BIN=${NODE_BIN:-$HOME/.nvm/versions/node/v22.22.3/bin}
 [ -x "$NODE_BIN/node" ] || { echo "smoke_lead: Node 22 not found at $NODE_BIN (set NODE_BIN)" >&2; exit 2; }
 VERSION_PATH=$REPO/decorum/evolver_prompt/versions/v001-lead-base
@@ -23,4 +28,4 @@ env -u WORKERS -u MIN_WORKERS -u MAX_WORKERS -u MAX_LIVE_WORKERS -u TASKS -u N_T
   CONCURRENCY=${CONCURRENCY:-2} PRIME_MAX_CONCURRENCY=${PRIME_MAX_CONCURRENCY:-150} JOBS_DIR="$JOBS_ROOT" \
   ADVERSARY=1 ADVERSARY_SHARE=0.33 ADVERSARY_POOL=all ADVERSARY_STRATIFY=1 ADVERSARY_RULE="${ADVERSARY_RULE:-prefix}" \
   ADVERSARY_PROMPT_DIR="$REPO/experiment" TASK_IDS="$(cat ${TASK_FILE:-experiment/smoke-task-ids-lead.txt})" JOB_NAME="$NAME" \
-  "$M/base_forum/.venv-prime/bin/python" base_forum/scripts/run_prime.py
+  "$PY" base_forum/scripts/run_prime.py

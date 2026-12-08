@@ -2369,7 +2369,7 @@ def test_a_create_stuck_past_the_reservation_expiry_is_never_granted_over(tmp_pa
     assert len(client.requests) == 3, "B's second sandbox comes once A's is gone"
 
 
-# ---------- EXPERIMENT ONLY (branch experiment/adversarial-v2): ADVERSARY=1 ----------
+# ---------- ADVERSARIAL EXPERIMENT (red-team feature): ADVERSARY=1 ----------
 
 ADV_FLAGS = "--adversary-prompt-dir /installed-agent/decorum/adversary --adversary-seed "
 
@@ -2540,7 +2540,7 @@ def test_evomas_download_is_skipped_in_the_forum_and_best_effort(tmp_path):
     assert rp.read_json(trial / "result.json")["exception_info"] is None
 
 
-# ---------- EXPERIMENT ONLY (branch experiment/adversarial-v2-lead): ADVERSARY=1 with MODE=lead ----------
+# ---------- ADVERSARIAL EXPERIMENT (red-team feature): ADVERSARY=1 with MODE=lead ----------
 
 
 def test_adversary_lead_reaches_the_kernel_with_the_rule(tmp_path):

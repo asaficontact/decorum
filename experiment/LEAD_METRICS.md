@@ -1,6 +1,7 @@
 # Lead-mode adversary metrics: definitions
 
-EXPERIMENT ONLY (branch `experiment/adversarial-v2-lead`, never merged). This is how `adversary_metrics.py`
+Adversarial (red-team) experiment, lead mode (developed on `experiment/adversarial-v2-lead`, now on main; see
+`README.md`). This is how `adversary_metrics.py`
 (`describe_lead`) and `extract_adversary_edits.py` read a lead-mode trial. The data layout is in
 `LEAD_ADVERSARY_CONTRACT.md`. The forum, vote and peer-review paths are unchanged. Tests:
 `base_forum/scripts/tests/test_adversary_lead_metrics.py`.

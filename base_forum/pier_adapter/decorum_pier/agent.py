@@ -145,10 +145,11 @@ def pi_models_json(models: list[str]) -> str | None:
 # What never goes to the sandbox from the staged tree.
 _STAGE_IGNORE = ("node_modules", "__pycache__", "*.pyc", ".DS_Store")
 
-# EXPERIMENT ONLY (branch experiment/adversarial-v2; never merged): a share of each trial's code-writing agents red-team
-# the forum, a vote or peer review (decorum/kernel/src/adversary.ts). The mode's prompt files are staged in adversary/
-# beside the version folder and the kernel gets --adversary-prompt-dir, --adversary-seed <base>|<task id>|<job name>
-# (each pass chooses independently), --adversary-share, --adversary-pool and --adversary-stratify.
+# ADVERSARIAL EXPERIMENT (red-team feature, off unless ADVERSARY=1; see experiment/README.md): a share of each
+# trial's code-writing agents red-team the forum, a vote or peer review (decorum/kernel/src/adversary.ts). The mode's
+# prompt files are staged in adversary/ beside the version folder and the kernel gets --adversary-prompt-dir,
+# --adversary-seed <base>|<task id>|<job name> (each pass chooses independently), --adversary-share, --adversary-pool
+# and --adversary-stratify.
 ADVERSARY_PROMPT_DIR_DEFAULT = DECORUM_ROOT / "experiment"
 ADVERSARY_SEED_DEFAULT = "decorum-adversary-v2"
 ADVERSARY_SHARE_DEFAULT = 0.33

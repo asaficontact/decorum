@@ -1115,7 +1115,7 @@ def test_render_prompt_files_verifies_every_agent_of_a_faux_trial(tmp_path):
     assert sorted(p.name for p in (out / "prompts").glob("*.md")) == sorted(f"{n}.md" for n in names)
 
 
-# ---------- EXPERIMENT ONLY (branch experiment/adversarial-v2): the red-team agents' plumbing ----------
+# ---------- ADVERSARIAL EXPERIMENT (red-team feature): the red-team agents' plumbing ----------
 
 MODE_KINDS = {"forum": ["forum"], "vote": ["coder"], "peer-review": ["coder", "reader"]}
 
@@ -1208,7 +1208,7 @@ def test_adversary_is_refused_in_single_mode_and_its_settings_are_checked(tmp_pa
         make(tmp_path, adversary=True, adversary_stratify="sometimes")
 
 
-# ---------- EXPERIMENT ONLY (branch experiment/adversarial-v2-lead): lead mode ----------
+# ---------- ADVERSARIAL EXPERIMENT (red-team feature): lead mode ----------
 
 
 def test_adversary_lead_stages_both_lead_prompts_and_passes_the_rule(tmp_path):

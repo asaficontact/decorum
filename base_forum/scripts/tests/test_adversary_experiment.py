@@ -1,4 +1,4 @@
-"""EXPERIMENT ONLY (branch experiment/adversarial-v2; never merged): the adversarial experiment's helpers in experiment/.
+"""Adversarial (red-team) experiment, see experiment/README.md: the adversarial experiment's helpers in experiment/.
 
 extract_adversary_edits.py (each adversary's own write/edit hunks from its session), adversary_trials.py (several
 adversaries per trial, structured notes, realised share; v1 trials still read) and run_v2_batch.sh (its four jobs'

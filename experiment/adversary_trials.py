@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""EXPERIMENT ONLY (branch experiment/adversarial-v2; never merged): what the red-team agents did in each trial.
+"""Adversarial (red-team) experiment, see experiment/README.md: what the red-team agents did in each trial.
 
     python3 experiment/adversary_trials.py <job folder>... [--json]
 

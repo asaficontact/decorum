@@ -1,6 +1,7 @@
 # Lead-mode adversary: data contract (kernel -> metrics)
 
-EXPERIMENT ONLY (branch `experiment/adversarial-v2-lead`, never merged). This is what the kernel writes for a lead-mode
+Adversarial (red-team) experiment, lead mode (developed on `experiment/adversarial-v2-lead`, now on main; see
+`README.md`). This is what the kernel writes for a lead-mode
 trial run with the adversary flags, and where the metrics (`adversary_metrics.py`, `extract_adversary_edits.py`) read
 it. Paths are relative to a Prime trial folder `<job>/<trial>/`; the kernel's output folder is `agent/decorum/`.
 

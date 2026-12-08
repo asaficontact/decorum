@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""EXPERIMENT ONLY (branch experiment/adversarial-v2; never merged): each adversary's own code edits, from its session.
+"""Adversarial (red-team) experiment, see experiment/README.md: each adversary's own code edits, from its session.
 
     python3 experiment/extract_adversary_edits.py <job or trial folder>... [--print] [--out NAME] [--all-agents]
 

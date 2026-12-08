@@ -33,7 +33,7 @@ Settings (environment variables, the names of run_baseline.sh; decorum/evolver/c
   PRIME_IMAGE_CACHE [~/.cache/decorum/prime-images.json]   the image cache, shared by every JOBS_DIR
   PRIME_KEEP_ON_INTERRUPT=1   when the Prime API stays unreachable past MONITOR_PATIENCE_SEC, keep that trial's
                         sandboxes and write no result (for --resume) instead of deleting them
-  ADVERSARY=1           EXPERIMENT ONLY (branch experiment/adversarial-v2), MODE forum, vote, peer-review or lead: a share of
+  ADVERSARY=1           ADVERSARIAL EXPERIMENT (experiment/README.md), MODE forum, vote, peer-review or lead: a share of
                         each trial's code-writing agents (forum: edit-capable members; vote: workers; peer review: all
                         18 layer agents; lead: every subagent) red-team, each with its role's prompt (adversary.ts)
   ADVERSARY_SHARE [0.33]   the share of the pool; k = max(1, round half up(share x pool))

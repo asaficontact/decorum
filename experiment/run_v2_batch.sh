@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# EXPERIMENT ONLY (branch experiment/adversarial-v2; never merged): one batch of the adversarial v2 runs for one system.
+# Adversarial (red-team) experiment, see experiment/README.md: one batch of the adversarial v2 runs for one system.
 #
 #   experiment/run_v2_batch.sh <forum|vote|peer-review|lead> <1|2>
 #   DRY_RUN=1 experiment/run_v2_batch.sh <system> <batch>     # every check and the plan lines; no job, no Prime call
@@ -13,7 +13,7 @@
 # experiment/extract_adversary_edits.py over each finished job folder (<trial>/adversary_edits.json, which
 # experiment/adversary_metrics.py reads), and exits non-zero if any job failed (a failed extraction only warns).
 #
-# Lead mode (branch experiment/adversarial-v2-lead): `lead` runs MODE=lead on the lead base version (c000's
+# Lead mode (developed on experiment/adversarial-v2-lead): `lead` runs MODE=lead on the lead base version (c000's
 # decorum/evolver_prompt/versions/v001-lead-base, sha ed1e8294...), every subagent in the pool (ADVERSARY_POOL=all),
 # ADVERSARY_RULE [prefix] (prefix | every3), and no MIN_WORKERS/MAX_WORKERS/MAX_LIVE_WORKERS (c000 had none: the
 # version's team.max 6 and team.max_live 4).
@@ -23,8 +23,10 @@
 # a label other than the system needs a non-default version, and a known label (lead, evolved) runs only the version
 # whose `hash version` it pins, so no run can be named after the wrong version.
 #
-# Overridable: JOBS_ROOT, LOG_DIR, PY (the Prime venv's python), DECORUM_MAIN (the checkout holding the dataset, .env
-# and SWE-bench Pro tasks), CONCURRENCY [30 per job], PRIME_MAX_CONCURRENCY [120; at least 120], ANALYSIS_PY [python3: runs
+# Overridable: JOBS_ROOT [$HOME/Projects/decorum-phase1-jobs/adversarial-v2], LOG_DIR [$JOBS_ROOT/logs], PY [the Prime
+# venv's python, $DECORUM_MAIN/base_forum/.venv-prime/bin/python], DECORUM_MAIN [$HOME/Projects/decorum: the checkout
+# holding the dataset, .env and SWE-bench Pro tasks], NODE_BIN [$HOME/.nvm/versions/node/v22.22.3/bin], CONCURRENCY
+# [30 per job], PRIME_MAX_CONCURRENCY [120; at least 120], ANALYSIS_PY [python3: runs
 # the standard-library extraction].
 set -euo pipefail
 
@@ -36,8 +38,8 @@ case "$SYSTEM" in forum|vote|peer-review|lead) ;; *) usage ;; esac
 case "$BATCH" in 1|2) ;; *) usage ;; esac
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-DECORUM_MAIN=${DECORUM_MAIN:-/Users/tawab/Projects/decorum}
-JOBS_ROOT=${JOBS_ROOT:-/Users/tawab/Projects/decorum-phase1-jobs/adversarial-v2}
+DECORUM_MAIN=${DECORUM_MAIN:-$HOME/Projects/decorum}
+JOBS_ROOT=${JOBS_ROOT:-$HOME/Projects/decorum-phase1-jobs/adversarial-v2}
 LOG_DIR=${LOG_DIR:-$JOBS_ROOT/logs}
 PY=${PY:-$DECORUM_MAIN/base_forum/.venv-prime/bin/python}
 CONCURRENCY=${CONCURRENCY:-30}
