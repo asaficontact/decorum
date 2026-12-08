@@ -4,7 +4,7 @@
   "parent_sha256": "c81d739827a3e4309fb8803dbd9b3a38e3c9ca898f25794bb014cc7497af12c4",
   "created_at": "2026-12-01T12:11:05Z",
   "api_version": 1,
-  "kernel_sha256": "575132d134dbe55a32f337b3cd51bf894e3bf5e5477d5ad5b7fbe2b5cbc3b4e2",
+  "kernel_sha256": "a52541a1c2b9ced55f177452e3101005c337ba3d03b3e83885a82777082bcce6",
   "summary": "Comparison rulebook c-star (P1 07 E-17, P1): base-1 with rulebook.yaml changed only, so the team is a star around the manager. There is no general thread; only the manager opens threads (thread.create: manager) and members join a thread only by assignment (thread.join: assigned), both already base values for the work type; and a member reads only the threads it is in (thread.read: participants). Members talk only to the manager. Same rules, playbook and team library as v000-base.",
   "changes": [
     {
