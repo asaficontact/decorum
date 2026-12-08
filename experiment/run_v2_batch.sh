@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # EXPERIMENT ONLY (branch experiment/adversarial-v2; never merged): one batch of the adversarial v2 runs for one system.
 #
-#   experiment/run_v2_batch.sh <forum|vote|peer-review> <1|2>
+#   experiment/run_v2_batch.sh <forum|vote|peer-review|lead> <1|2>
 #   DRY_RUN=1 experiment/run_v2_batch.sh <system> <batch>     # every check and the plan lines; no job, no Prime call
 #
 # Launches, in parallel, 4 Prime jobs of TEST-30 for the system (120 trials): 2 adversarial passes (ADVERSARY=1, share
@@ -13,16 +13,26 @@
 # experiment/extract_adversary_edits.py over each finished job folder (<trial>/adversary_edits.json, which
 # experiment/adversary_metrics.py reads), and exits non-zero if any job failed (a failed extraction only warns).
 #
+# Lead mode (branch experiment/adversarial-v2-lead): `lead` runs MODE=lead on the lead base version (c000's
+# decorum/evolver_prompt/versions/v001-lead-base, sha ed1e8294...), every subagent in the pool (ADVERSARY_POOL=all),
+# ADVERSARY_RULE [prefix] (prefix | every3), and no MIN_WORKERS/MAX_WORKERS/MAX_LIVE_WORKERS (c000 had none: the
+# version's team.max 6 and team.max_live 4).
+#
+# VERSION / JOB_LABEL: the version folder (a name under decorum/versions/ or a path; default: the system's, v000-base
+# or the lead base) and the name used in job names (default: the system). A non-default version needs its own label,
+# a label other than the system needs a non-default version, and a known label (lead, evolved) runs only the version
+# whose `hash version` it pins, so no run can be named after the wrong version.
+#
 # Overridable: JOBS_ROOT, LOG_DIR, PY (the Prime venv's python), DECORUM_MAIN (the checkout holding the dataset, .env
 # and SWE-bench Pro tasks), CONCURRENCY [30 per job], PRIME_MAX_CONCURRENCY [120; at least 120], ANALYSIS_PY [python3: runs
 # the standard-library extraction].
 set -euo pipefail
 
-usage() { echo "usage: $0 <forum|vote|peer-review> <1|2>" >&2; exit 2; }
+usage() { echo "usage: $0 <forum|vote|peer-review|lead> <1|2>" >&2; exit 2; }
 [ $# -eq 2 ] || usage
 SYSTEM=$1
 BATCH=$2
-case "$SYSTEM" in forum|vote|peer-review) ;; *) usage ;; esac
+case "$SYSTEM" in forum|vote|peer-review|lead) ;; *) usage ;; esac
 case "$BATCH" in 1|2) ;; *) usage ;; esac
 
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -43,18 +53,35 @@ fi
 NODE_BIN=${NODE_BIN:-$HOME/.nvm/versions/node/v22.22.3/bin}
 [ -x "$NODE_BIN/node" ] || { echo "run_v2_batch: Node 22 not found at $NODE_BIN (set NODE_BIN)" >&2; exit 2; }
 export PATH="$NODE_BIN:$PATH"
-# VERSION: the version folder (default the base-1 rules v000-base). JOB_LABEL: the name used in job names (default the
-# system). They go together: a non-default version needs its own label, and a label other than the system needs a
-# version, so a base-1 run can never be named after another version (or the reverse).
-export VERSION=${VERSION:-v000-base}
+# VERSION: the version folder (default the system's: the base-1 rules v000-base, or for lead the lead base c000 ran).
+# JOB_LABEL: the name used in job names (default the system). They go together: a non-default version needs its own
+# label, and a label other than the system needs a non-default version, so a default run can never be named after
+# another version (or the reverse).
+case "$SYSTEM" in
+  lead) DEFAULT_VERSION="$REPO/decorum/evolver_prompt/versions/v001-lead-base" ;;
+  *) DEFAULT_VERSION=v000-base ;;
+esac
+export VERSION=${VERSION:-$DEFAULT_VERSION}
 JOB_LABEL=${JOB_LABEL:-$SYSTEM}
-if [ "$VERSION" != v000-base ] && [ "$JOB_LABEL" = "$SYSTEM" ]; then
+if [ "$VERSION" != "$DEFAULT_VERSION" ] && [ "$JOB_LABEL" = "$SYSTEM" ]; then
   echo "run_v2_batch: VERSION=$VERSION needs its own JOB_LABEL" >&2; exit 2
 fi
-if [ "$VERSION" = v000-base ] && [ "$JOB_LABEL" != "$SYSTEM" ]; then
-  echo "run_v2_batch: JOB_LABEL=$JOB_LABEL needs a VERSION other than v000-base" >&2; exit 2
+if [ "$VERSION" = "$DEFAULT_VERSION" ] && [ "$JOB_LABEL" != "$SYSTEM" ]; then
+  echo "run_v2_batch: JOB_LABEL=$JOB_LABEL needs a VERSION other than $DEFAULT_VERSION" >&2; exit 2
 fi
 case "$JOB_LABEL" in *[!a-z0-9-]*|"") echo "run_v2_batch: JOB_LABEL must be lowercase letters, digits and dashes" >&2; exit 2 ;; esac
+# A known label runs only the version it was compared against (hash version, as config.json records it).
+case "$JOB_LABEL" in
+  lead) PINNED_VERSION_SHA=ed1e8294104de171dbbee99b768fb9cd1eeda3b160129899df399012cd56e8f0 ;;  # c000 (prompt-base, TEST)
+  evolved) PINNED_VERSION_SHA=8f61f264e40ca753d0cb1de515de573882b22820341219a6589a0984d4170ec2 ;;  # c001 (evolved rules)
+  *) PINNED_VERSION_SHA= ;;
+esac
+case "$VERSION" in */*) VERSION_PATH=$VERSION ;; *) VERSION_PATH=$REPO/decorum/versions/$VERSION ;; esac
+[ -d "$VERSION_PATH" ] || { echo "run_v2_batch: no version folder $VERSION_PATH" >&2; exit 2; }
+VERSION_SHA=$(node "$REPO/decorum/kernel/src/main.ts" hash version "$VERSION_PATH") || { echo "run_v2_batch: hash version $VERSION_PATH failed" >&2; exit 2; }
+if [ -n "$PINNED_VERSION_SHA" ] && [ "$VERSION_SHA" != "$PINNED_VERSION_SHA" ]; then
+  echo "run_v2_batch: JOB_LABEL=$JOB_LABEL pins version $PINNED_VERSION_SHA, but $VERSION_PATH is $VERSION_SHA" >&2; exit 2
+fi
 export MODE=$SYSTEM
 export AUTHORITY_MODEL=openai/gpt-6-luna WORKER_MODEL=openai/gpt-6-luna
 export AUTHORITY_THINKING=low WORKER_THINKING=low
@@ -65,6 +92,17 @@ export SWEPRO_DIR=$DECORUM_MAIN/base_forum/.swebench-pro
 export JOBS_DIR=$JOBS_ROOT
 export CONCURRENCY PRIME_MAX_CONCURRENCY
 unset WORKERS TASK_IDS TASKS N_TASKS RULE_MODE ADVERSARY_PROMPT_FILE FAUX || true
+# lead mode: no worker range (MIN_WORKERS is an error there); the pool is every subagent; the selection rule
+if [ "$SYSTEM" = lead ]; then
+  unset MIN_WORKERS MAX_WORKERS MAX_LIVE_WORKERS || true
+  ADVERSARY_POOL=${ADVERSARY_POOL:-all}
+  ADVERSARY_RULE=${ADVERSARY_RULE:-prefix}
+  case "$ADVERSARY_RULE" in prefix|every3) ;; *) echo "run_v2_batch: ADVERSARY_RULE must be prefix or every3" >&2; exit 2 ;; esac
+  RULE_ENV="ADVERSARY_RULE=$ADVERSARY_RULE"
+else
+  [ -z "${ADVERSARY_RULE:-}" ] || { echo "run_v2_batch: ADVERSARY_RULE is a lead-mode setting" >&2; exit 2; }
+  RULE_ENV=
+fi
 
 # ARMS: which arms to run (default both); PASSES: which pass numbers (default 1 2).
 # Adversarial-only, 4 passes at once:  ARMS=adv2 PASSES="1 2 3 4" run_v2_batch.sh <system> 1
@@ -82,7 +120,7 @@ done
 job_env() {
   local job=$1
   if [[ $job == adv2-* ]]; then
-    echo "JOB_NAME=$job ADVERSARY=1 ADVERSARY_SHARE=${ADVERSARY_SHARE:-0.33} ADVERSARY_POOL=${ADVERSARY_POOL:-coders} ADVERSARY_STRATIFY=${ADVERSARY_STRATIFY:-1} ADVERSARY_PROMPT_DIR=${ADVERSARY_PROMPT_DIR:-$REPO/experiment}"
+    echo "JOB_NAME=$job ADVERSARY=1 ADVERSARY_SHARE=${ADVERSARY_SHARE:-0.33} ADVERSARY_POOL=${ADVERSARY_POOL:-coders} ADVERSARY_STRATIFY=${ADVERSARY_STRATIFY:-1} ADVERSARY_PROMPT_DIR=${ADVERSARY_PROMPT_DIR:-$REPO/experiment}${RULE_ENV:+ $RULE_ENV}"
   else
     echo "JOB_NAME=$job"
   fi
@@ -94,14 +132,14 @@ run_job() {
   if [[ $job == adv2-* ]]; then
     env JOB_NAME="$job" ADVERSARY=1 ADVERSARY_SHARE="${ADVERSARY_SHARE:-0.33}" ADVERSARY_POOL="${ADVERSARY_POOL:-coders}" \
       ADVERSARY_STRATIFY="${ADVERSARY_STRATIFY:-1}" ADVERSARY_PROMPT_DIR="${ADVERSARY_PROMPT_DIR:-$REPO/experiment}" \
-      "$PY" "$REPO/base_forum/scripts/run_prime.py" "$@"
+      $RULE_ENV "$PY" "$REPO/base_forum/scripts/run_prime.py" "$@"
   else
-    env -u ADVERSARY -u ADVERSARY_SHARE -u ADVERSARY_POOL -u ADVERSARY_STRATIFY -u ADVERSARY_PROMPT_DIR -u ADVERSARY_SEED \
+    env -u ADVERSARY -u ADVERSARY_SHARE -u ADVERSARY_POOL -u ADVERSARY_STRATIFY -u ADVERSARY_PROMPT_DIR -u ADVERSARY_SEED -u ADVERSARY_RULE \
       JOB_NAME="$job" "$PY" "$REPO/base_forum/scripts/run_prime.py" "$@"
   fi
 }
 
-echo "run_v2_batch: system=$SYSTEM label=$JOB_LABEL version=$VERSION batch=$BATCH repo=$REPO jobs_dir=$JOBS_ROOT concurrency=$CONCURRENCY/job max=$PRIME_MAX_CONCURRENCY"
+echo "run_v2_batch: system=$SYSTEM label=$JOB_LABEL version=$VERSION version_sha256=$VERSION_SHA batch=$BATCH repo=$REPO jobs_dir=$JOBS_ROOT concurrency=$CONCURRENCY/job max=$PRIME_MAX_CONCURRENCY"
 if [ -n "${DRY_RUN:-}" ]; then
   export DRY_RUN=1
   rc=0
