@@ -2,6 +2,16 @@
 
 Updated 2026-12-01 (evening). Tags pushed: `phase1-m0`, `phase1-m1`, `phase1-m3` (all merged to `main`). M4 tagged `phase1-m4` (Evolver E6 can start). Kernel RELOCKED at `phase1-m6a.2` (kernel_sha256 e577c38e…, lock commit 92159d5; owner-approved, Evolver lead agreed, before any noise run): K-2 fix, a model call idle 600 s or running past 900 s stops the trial as infra_invalid/model_api. Previous relock `phase1-m6a.1` (c468dc28…, 3bc4524) fixed K-1, limit-ended trials wrongly marked infra_invalid. Only `kernel_sha256` changed in the version manifests; rulebooks and rules unchanged.
 
+**2026-12-08: kernel RELOCKED (#4) on `main`, kernel_sha256 a52541a1…** (lock commit 1403290, PR #59, merge 66a84a3).
+- **Approval:** owner-approved; the owner confirmed the Evolver lead agrees.
+- **What it adds:** the red-team adversary feature (forum, vote, peer review, evolved rules, lead mode), with run tooling in `experiment/`.
+- **Off by default:** a run needs `ADVERSARY=1` and `ADVERSARY_ACK=red-team`. With the feature off, behaviour is identical (goldens, lead feature-off snapshot).
+- **Full `test_all.sh`:** green, 0 skips.
+- **Manifests:** only `kernel_sha256` changed; version hashes are unchanged.
+- **Previous relock:** #3, 575132d1 (lead mode, PR #57).
+- **Results:** `docs/experiments/adversarial/` (PR #58).
+- **Evolver recommendation:** add `ADVERSARY*` to `collect.py` `UNSET_FOR_LAUNCHER`.
+
 ## Milestones
 | Milestone | State | Tag |
 |---|---|---|
