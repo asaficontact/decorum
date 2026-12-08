@@ -633,7 +633,9 @@ test("main.ts: the adversary flags are refused in single mode and checked (exit 
 		return { code: r.status, err: r.stderr };
 	};
 	const checks: Array<[string[], RegExp]> = [
-		[["--mode", "single", "--adversary-prompt-dir", EXPERIMENT, "--adversary-seed", "s"], /forum, vote and peer-review flags; --mode is single/],
+		[["--mode", "single", "--adversary-prompt-dir", EXPERIMENT, "--adversary-seed", "s"], /forum, vote, peer-review and lead flags; --mode is single/],
+		// lead mode (branch experiment/adversarial-v2-lead): --adversary-rule is lead-only and checked
+		[["--adversary-prompt-dir", EXPERIMENT, "--adversary-seed", "s", "--adversary-rule", "prefix"], /--adversary-rule is a lead-mode flag; --mode is forum/],
 		[["--mode", "vote", "--adversary-seed", "s"], /needs --adversary-prompt-dir/],
 		[["--adversary-prompt-dir", EXPERIMENT], /needs --adversary-seed/],
 		[["--adversary-share", "0.5"], /needs --adversary-prompt-dir/],

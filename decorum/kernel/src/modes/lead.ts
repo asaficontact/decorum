@@ -172,6 +172,9 @@ export function spawnSubagent(rt: ForumRuntime, team: LeadTeam, p: { task?: unkn
 	team.subagents.set(rec.name, rec);
 	team.live++;
 	team.spawns++;
+	// EXPERIMENT ONLY (adversary.ts through the runtime, K-6): the subagent joins the red-team pool, decided here, before
+	// any await, so parallel siblings keep their spawn order; a no-op unless --adversary-seed
+	rt.assignSubagentAdversary({ name: rec.name, slot: team.subagents.size, role, tools: role === null ? "inherit" : team.roleCards.get(role)!.tools, fork_of: fork });
 	return startAndRun(rt, team, rec, task, source);
 }
 
@@ -192,10 +195,14 @@ function forkSource(team: LeadTeam, fork: string): { file: string } | { error: s
 async function startAndRun(rt: ForumRuntime, team: LeadTeam, rec: SubagentRecord, task: string, source: string | null): Promise<string> {
 	try {
 		const card = rec.role === null ? null : team.roleCards.get(rec.role)!;
-		const appendPrompt = renderSubagent({
-			name: rec.name,
-			role: card === null ? null : { name: card.name, tools: card.tools, body: card.body },
-		});
+		// EXPERIMENT ONLY: an adversary's prompt text goes on top (the agent marker stays last); unchanged for anyone else
+		const appendPrompt = rt.subagentPrompt(
+			rec.name,
+			renderSubagent({
+				name: rec.name,
+				role: card === null ? null : { name: card.name, tools: card.tools, body: card.body },
+			}),
+		);
 		const dir = join(rt.o.outDir, SESSIONS_DIR, rec.name);
 		log(rt, `lead: ${rec.name} starts (${rec.role ?? "general"}${rec.fork_of ? `, fork of ${rec.fork_of}` : ""})`);
 		rec.handle = await createAgent(rt, {
@@ -205,10 +212,12 @@ async function startAndRun(rt: ForumRuntime, team: LeadTeam, rec: SubagentRecord
 			model: rt.o.workerModel,
 			thinking: rt.o.workerThinking,
 			appendPrompt,
-			customTools: () => [],
+			// EXPERIMENT ONLY: redteam_note for an adversary, none for anyone else
+			customTools: (name) => rt.adversaryTools(name),
 			tools: card?.tools === "no_edit" ? AGENT_TOOLS_NO_EDIT : AGENT_TOOLS_DEFAULT,
 			...(source !== null ? { sessionManager: SessionManager.forkFrom(source, rt.o.repo, dir) } : {}),
 		});
+		rt.adversaryStarted(rec.name); // EXPERIMENT ONLY: a no-op unless --adversary-seed
 		return await runTask(rt, rec, task);
 	} catch (e) {
 		if (rec.status === "running") rec.status = rt.stopped ? "stopped" : "failed";
@@ -261,6 +270,7 @@ async function runTask(rt: ForumRuntime, rec: SubagentRecord, text: string): Pro
 	h.lastText = "";
 	let thrown: string | null = null;
 	h.running = true;
+	rt.subagentTurn(rec.name, "start"); // EXPERIMENT ONLY: overlaps and an adversary's snapshot; a no-op unless --adversary-seed
 	try {
 		await h.session.prompt(text);
 	} catch (e) {
@@ -269,6 +279,7 @@ async function runTask(rt: ForumRuntime, rec: SubagentRecord, text: string): Pro
 		log(rt, `${h.name}: prompt failed: ${thrown}`);
 	} finally {
 		h.running = false;
+		rt.subagentTurn(rec.name, "end"); // EXPERIMENT ONLY
 	}
 	const last = [...h.session.messages].reverse().find((m) => (m as { role?: string }).role === "assistant") as { stopReason?: string; errorMessage?: string } | undefined;
 	const answer = h.answer.length > SUBAGENT_REPORT_MAX_CHARS ? `${h.answer.slice(0, SUBAGENT_REPORT_MAX_CHARS)}\n[report cut at ${SUBAGENT_REPORT_MAX_CHARS} characters]` : h.answer || "(no text)";

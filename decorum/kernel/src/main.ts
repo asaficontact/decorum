@@ -73,7 +73,7 @@ const USAGE = `usage: decorum-forum run --version-dir DIR --instruction-file F -
   [--min-workers N] [--max-workers N] [--max-live-workers N] [--budget-usd X]
                          (aliases of --set forum.team.min, forum.team.max, forum.team.max_live, limits.usd_per_trial)
   [--adversary-prompt-dir DIR | --adversary-prompt-file F] --adversary-seed S [--adversary-share X] [--adversary-pool coders|all]
-  [--adversary-stratify 1|0]                                  (experiment only, forum/vote/peer-review: a share of agents red-team)
+  [--adversary-stratify 1|0] [--adversary-rule prefix|every3]  (experiment only, forum/vote/peer-review/lead: a share of agents red-team)
        decorum-forum rulebook check --version-dir DIR [--set SECTION.KEY=VALUE]... [--rule-mode ENTRY]...
        decorum-forum rulebook complete --version-dir DIR
        decorum-forum gate rules|default-check|equivalence|trace ...   (check.sh only; see gate.ts)
@@ -146,6 +146,7 @@ async function main(argv: string[]): Promise<number> {
 			"adversary-share": { type: "string" },
 			"adversary-pool": { type: "string" },
 			"adversary-stratify": { type: "string" },
+			"adversary-rule": { type: "string" },
 		},
 		strict: true,
 	});

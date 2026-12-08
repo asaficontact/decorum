@@ -19,7 +19,20 @@ import type { AgentHandle, Usage } from "./agents.ts";
 import { createAgent, modelId } from "./agents.ts";
 import { singleTrial } from "./modes/single.ts";
 import type { AdversaryOptions, AdversaryState } from "./adversary.ts";
-import { ADVERSARY_MODES, adversaryAppendPrompt, adversarySummary, adversaryTools, assignEvomasAdversary, markAdversaryStarted, noteAdversaryShellEdit, noteAdversaryToolEnd } from "./adversary.ts";
+import {
+	ADVERSARY_MODES,
+	adversaryAppendPrompt,
+	adversarySummary,
+	adversaryTools,
+	assignEvomasAdversary,
+	assignSubagentAdversary,
+	initLeadAdversary,
+	injectAdversaryPrompt,
+	leadSubagentTurn,
+	markAdversaryStarted,
+	noteAdversaryShellEdit,
+	noteAdversaryToolEnd,
+} from "./adversary.ts";
 import type { LeadSummary, LeadTeam } from "./modes/lead.ts";
 import { leadSummary, leadTrial, loadLeadTeam } from "./modes/lead.ts";
 import type { Approval, HookName, RoleCardTools, RuleValue, RulebookView, ToolCallRecord } from "./api.ts";
@@ -406,7 +419,7 @@ export class ForumRuntime {
 			ruleModes: opts.ruleModes ?? [],
 		};
 		this.ports = { ...DEFAULT_PORTS, ...opts.ports, render: { ...DEFAULT_PORTS.render, ...opts.ports?.render } };
-		if (opts.adversary !== undefined && !ADVERSARY_MODES.includes(opts.mode)) throw new Error(`ForumRuntime: the adversary is a forum, vote and peer-review feature, not ${opts.mode}.`);
+		if (opts.adversary !== undefined && !ADVERSARY_MODES.includes(opts.mode)) throw new Error(`ForumRuntime: the adversary is a forum, vote, peer-review and lead feature, not ${opts.mode}.`);
 		this.adversaryOptions = opts.adversary ?? null;
 		// Trial start: the version loads before anything is written; a broken rule file is a configuration error (exit 2, R-16).
 		if (opts.mode === "forum" && !opts.versionDir) throw new Error("ForumRuntime: forum mode needs the version folder (versionDir; main.ts --version-dir).");
@@ -473,6 +486,18 @@ export class ForumRuntime {
 	adversaryShellEdit(name: string): void {
 		if (this.adversaryOptions !== null) noteAdversaryShellEdit(this, name);
 	}
+	/** Lead mode (modes/lead.ts spawnSubagent, before any await): the new subagent joins the pool; is it an adversary? */
+	assignSubagentAdversary(s: { readonly name: string; readonly slot: number; readonly role: string | null; readonly tools: RoleCardTools; readonly fork_of: string | null }): void {
+		if (this.adversaryOptions !== null) assignSubagentAdversary(this, s);
+	}
+	/** Lead mode: a subagent's appended prompt, with the adversary's text on top for an adversary; else unchanged. */
+	subagentPrompt(name: string, prompt: string): string {
+		return this.adversaryOptions !== null ? injectAdversaryPrompt(this, name, prompt) : prompt;
+	}
+	/** Lead mode (modes/lead.ts runTask): a subagent's task starts or ends (overlaps; an adversary's snapshots). */
+	subagentTurn(name: string, phase: "start" | "end"): void {
+		if (this.adversaryOptions !== null) leadSubagentTurn(this, name, phase);
+	}
 
 	// ---------- the trial ----------
 
@@ -498,6 +523,11 @@ export class ForumRuntime {
 				if (!baseSha) throw new Error(`${this.o.repo} has no commit to diff the coding agents' work against.`);
 				endReason = await layeredTrial(this, baseSha);
 			} else if (this.o.mode === "lead") {
+				// EXPERIMENT ONLY (adversary.ts): subagents are chosen as they spawn; the gate and snapshots diff against the base
+				if (this.adversaryOptions !== null) {
+					if (!baseSha) throw new Error(`${this.o.repo} has no commit to diff the subagents' work against.`);
+					initLeadAdversary(this, baseSha);
+				}
 				endReason = await leadTrial(this);
 			} else {
 				endReason = await singleTrial(this);

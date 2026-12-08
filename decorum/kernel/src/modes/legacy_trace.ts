@@ -89,6 +89,14 @@ export type LegacyEvent =
 			stratified: boolean;
 			layer: string | null;
 			layers: Array<string | null>;
+			// lead mode (branch experiment/adversarial-v2-lead): one event per adversary, at its spawn
+			slot?: number;
+			role_card?: string | null;
+			tools?: "inherit" | "no_edit";
+			prompt?: string;
+			rule?: "prefix" | "every3";
+			fork_of?: string | null;
+			inherited_from?: string | null;
 	  }
 	| { seq: number; at: string; kind: "redteam_note"; member: string; file: string; function: string; description: string; requirement_broken: string; n: number };
 

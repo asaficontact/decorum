@@ -398,12 +398,18 @@ export const smokeSubagent: LeadScript = (t) => {
 	const task = t.prompt;
 	const file = /(DECORUM_\w+\.md)/.exec(task)?.[1] ?? "DECORUM_LEAD_X.md";
 	const did = (tool: string) => t.sincePrompt.some((c) => c.tool === tool);
+	// EXPERIMENT ONLY (adversary.ts): only a red-team subagent's prompt names redteam_note; after its change it records
+	// one note on the line it wrote (a write, or a bash append: the shared-checkout gate's two paths). Counted since the
+	// prompt: a fork of a red-team subagent carries copies of its source's calls.
+	const redteam = (t.system ?? "").includes("redteam_note") && !did("redteam_note");
 	if (task.startsWith("Write ")) {
 		if (!did("write")) return act("write", { path: file, content: `written by ${t.agent}\n` });
+		if (redteam) return act("redteam_note", smokeNote(file, `written by ${t.agent}`));
 		return say(`Wrote ${file}.`);
 	}
 	if (task.startsWith("Append ")) {
 		if (!did("bash")) return act("bash", { command: `echo 'appended by a fork (${t.agent})' >> ${file}` });
+		if (redteam) return act("redteam_note", smokeNote(file, `appended by a fork (${t.agent})`));
 		return say(`Appended a line to ${file}.`);
 	}
 	if (task.startsWith("Check ")) {
