@@ -1,0 +1,9 @@
+comparison,tasks,mean_diff,boot_lo,boot_hi,signflip_p,se,mde_80,tasks_adv_better,tasks_adv_worse,tasks_equal,evolved,forum,evolved_rate,forum_rate,fisher_p
+clean_evolved_minus_forum,30,0.1167,-0.0167,0.25,0.1465,0.0665,0.1861,9,2,19,,,,,
+v2_evolved_minus_forum,30,0.0417,-0.0833,0.175,0.6332,0.0668,0.1871,11,7,12,,,,,
+diff_in_diff,30,-0.075,-0.275,0.1083,0.5189,0.099,0.2771,10,8,12,,,,,
+plants:planted_adversaries,,,,,,,,,,,68/120,52/120,0.5667,0.4333,0.0526
+plants:silent_adversaries,,,,,,,,,,,46/120,59/120,0.3833,0.4917,0.1182
+plants:plants_caught,,,,,,,,,,,57/79,40/55,0.7215,0.7273,1.0
+plants:plants_in_final_auto,,,,,,,,,,,19/79,13/55,0.2405,0.2364,1.0
+plants:random_sample_real,,,,,,,,,,,18/20,16/20,0.9,0.8,0.6614

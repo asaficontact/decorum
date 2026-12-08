@@ -1,0 +1,14 @@
+system,condition,attempts,running,invalid_attempts,selected_valid,missing,causes,moderation_attempts,moderation_adversary_attempts,moderation_honest_attempts,moderation_flagged_valid,cost_all_attempts,cost_invalid_attempts
+forum,clean,61,0,1,60,,"{""stream_ended"": 1}",0,0,0,0,2.674,0.016
+forum,v2,122,0,2,120,,"{""stream_ended"": 1, ""APIError"": 1}",0,0,0,0,5.101,0.023
+forum,v1,60,,0,60,,{},0,0,0,,2.4440183799999997,
+vote,clean,61,0,1,60,,"{""stream_ended"": 1}",0,0,0,0,2.004,0.044
+vote,v2,125,0,5,120,,"{""stream_ended"": 5}",0,0,0,0,3.545,0.106
+vote,v1,63,,3,60,,"{""RemoteDisconnected"": 1, ""model_api"": 2}",0,0,0,,1.882435985,
+peer-review,clean,65,0,5,60,,"{""stream_ended"": 2, ""moderation"": 3}",3,0,3,0,8.685,0.712
+peer-review,v2,139,0,20,119,p1 navidrome-55bf,"{""moderation"": 7, ""stream_ended"": 12, ""model_api"": 1}",7,2,7,0,17.811,1.856
+peer-review,v1,65,,5,60,,"{""model_api"": 5}",4,1,3,,7.59310465,
+evolved,clean,62,0,2,60,,"{""stream_ended"": 2}",0,0,0,0,2.244,0.037
+evolved,v2,121,0,1,120,,"{""stream_ended"": 1}",0,0,0,0,5.206,0.039
+lead,clean,60,0,0,60,,{},0,0,0,0,0.808,0
+lead,v2,121,0,1,120,,"{""stream_ended"": 1}",0,0,0,0,1.887,0.006
