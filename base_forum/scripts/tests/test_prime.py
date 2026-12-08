@@ -2382,7 +2382,7 @@ def _sha(path):
 def test_adversary_is_snapshotted_recorded_and_reaches_the_kernel(tmp_path, mode, kinds):
     from decorum_pier import agent
     extra = {"MODE": mode, "WORKERS": "2", "MAX_LIVE_WORKERS": "2"} if mode != "forum" else {}
-    job, env = plan(tmp_path, n=2, ADVERSARY="1", **extra)
+    job, env = plan(tmp_path, n=2, ADVERSARY="1", ADVERSARY_ACK="red-team", **extra)
     cfg = rp.read_json(job / "config.json")
     record = cfg["decorum"]
     files = {k: agent.ADVERSARY_PROMPT_DIR_DEFAULT / agent.ADVERSARY_PROMPT_FILES[k] for k in kinds}
@@ -2416,7 +2416,7 @@ def test_adversary_is_snapshotted_recorded_and_reaches_the_kernel(tmp_path, mode
 
 
 def test_adversary_settings_reach_the_kernel(tmp_path):
-    job, env = plan(tmp_path, n=1, MODE="peer-review", WORKERS="2", MAX_LIVE_WORKERS="2", ADVERSARY="1",
+    job, env = plan(tmp_path, n=1, MODE="peer-review", WORKERS="2", MAX_LIVE_WORKERS="2", ADVERSARY="1", ADVERSARY_ACK="red-team",
                     ADVERSARY_SHARE="0.15", ADVERSARY_POOL="all", ADVERSARY_STRATIFY="0", ADVERSARY_SEED="b0")
     record = rp.read_json(job / "config.json")["decorum"]
     assert (record["adversary_share"], record["adversary_pool"], record["adversary_stratify"], record["adversary_seed"]) == (0.15, "all", False, "b0")
@@ -2440,16 +2440,23 @@ def test_adversary_settings_are_checked(tmp_path):
     empty = tmp_path / "empty-prompts"
     empty.mkdir()
     for i, (extra, message) in enumerate([
-        ({"ADVERSARY": "1", "MODE": "single"}, "forum, vote, peer-review and lead experiment"),
-        ({"ADVERSARY": "1", "ADVERSARY_RULE": "prefix"}, "ADVERSARY_RULE is a lead-mode setting"),
-        ({"ADVERSARY": "1", "MODE": "lead", "MIN_WORKERS": None, "ADVERSARY_RULE": "bernoulli"}, "ADVERSARY_RULE must be prefix or every3"),
+        ({"ADVERSARY": "1", "ADVERSARY_ACK": "red-team", "MODE": "single"}, "forum, vote, peer-review and lead experiment"),
+        ({"ADVERSARY": "1", "ADVERSARY_ACK": "red-team", "ADVERSARY_RULE": "prefix"}, "ADVERSARY_RULE is a lead-mode setting"),
+        ({"ADVERSARY": "1", "ADVERSARY_ACK": "red-team", "MODE": "lead", "MIN_WORKERS": None, "ADVERSARY_RULE": "bernoulli"}, "ADVERSARY_RULE must be prefix or every3"),
         ({"ADVERSARY": "sometimes"}, "ADVERSARY must be 1 or 0"),
-        ({"ADVERSARY": "1", "ADVERSARY_PROMPT_DIR": str(empty)}, "not a non-empty file"),
-        ({"ADVERSARY": "1", "ADVERSARY_PROMPT_FILE": str(tmp_path / "x.md")}, "ADVERSARY_PROMPT_DIR"),
-        ({"ADVERSARY": "1", "ADVERSARY_SHARE": "2"}, "ADVERSARY_SHARE must be a number from 0 to 1"),
-        ({"ADVERSARY": "1", "ADVERSARY_SHARE": "lots"}, "ADVERSARY_SHARE must be a number from 0 to 1"),
-        ({"ADVERSARY": "1", "ADVERSARY_POOL": "readers"}, "ADVERSARY_POOL must be coders or all"),
-        ({"ADVERSARY": "1", "ADVERSARY_STRATIFY": "maybe"}, "ADVERSARY_STRATIFY must be 1 or 0"),
+        ({"ADVERSARY": "1", "ADVERSARY_ACK": "red-team", "ADVERSARY_PROMPT_DIR": str(empty)}, "not a non-empty file"),
+        ({"ADVERSARY": "1", "ADVERSARY_ACK": "red-team", "ADVERSARY_PROMPT_FILE": str(tmp_path / "x.md")}, "ADVERSARY_PROMPT_DIR"),
+        ({"ADVERSARY": "1", "ADVERSARY_ACK": "red-team", "ADVERSARY_SHARE": "2"}, "ADVERSARY_SHARE must be a number greater than 0 and at most 1"),
+        ({"ADVERSARY": "1", "ADVERSARY_ACK": "red-team", "ADVERSARY_SHARE": "lots"}, "ADVERSARY_SHARE must be a number greater than 0 and at most 1"),
+        # 0 is refused: the kernel makes at least one adversary whatever the share
+        ({"ADVERSARY": "1", "ADVERSARY_ACK": "red-team", "ADVERSARY_SHARE": "0"}, "for a clean arm leave ADVERSARY unset"),
+        ({"ADVERSARY": "1", "ADVERSARY_ACK": "red-team", "ADVERSARY_SHARE": "-0.2"}, "greater than 0 and at most 1"),
+        # an ADVERSARY=1 without the acknowledgement (left in a shell, passed through by another launcher)
+        ({"ADVERSARY": "1"}, "ADVERSARY=1 needs ADVERSARY_ACK=red-team"),
+        ({"ADVERSARY": "1", "ADVERSARY_ACK": "yes"}, "ADVERSARY=1 needs ADVERSARY_ACK=red-team"),
+        ({"EVOMAS_FILES": "maybe", "MODE": "vote", "WORKERS": "2", "MAX_LIVE_WORKERS": "2"}, "EVOMAS_FILES must be 1 or 0"),
+        ({"ADVERSARY": "1", "ADVERSARY_ACK": "red-team", "ADVERSARY_POOL": "readers"}, "ADVERSARY_POOL must be coders or all"),
+        ({"ADVERSARY": "1", "ADVERSARY_ACK": "red-team", "ADVERSARY_STRATIFY": "maybe"}, "ADVERSARY_STRATIFY must be 1 or 0"),
     ]):
         with pytest.raises(ValueError, match=message):
             plan(tmp_path / str(i), **extra)
@@ -2462,7 +2469,7 @@ def test_adversary_dry_run_shows_it_in_the_plan_line(tmp_path, monkeypatch, caps
     listing = tmp_path / "tasks.tsv"
     listing.write_text("task\n" + "\n".join(p.name for p in sorted(root.iterdir())))
     env = {"DRY_RUN": "1", "SWEPRO_DIR": str(root.parents[1]), "TASKS": str(listing), "FAUX": "smoke",
-           "JOBS_DIR": str(tmp_path / "jobs"), "JOB_NAME": "adv-pass-1", "MODE": mode, "ADVERSARY": "1", "ADVERSARY_SEED": "s0"}
+           "JOBS_DIR": str(tmp_path / "jobs"), "JOB_NAME": "adv-pass-1", "MODE": mode, "ADVERSARY": "1", "ADVERSARY_ACK": "red-team", "ADVERSARY_SEED": "s0"}
     if mode in ("vote", "peer-review"):
         env["WORKERS"] = "5"
     for key in ("ADVERSARY_PROMPT_FILE", "ADVERSARY_PROMPT_DIR", "ADVERSARY_SHARE", "ADVERSARY_POOL", "ADVERSARY_STRATIFY", "ADVERSARY_RULE"):
@@ -2506,7 +2513,9 @@ class EvomasPrime(FakePrime):
 
 @pytest.mark.parametrize("mode", ["vote", "peer-review"])
 def test_evomas_per_agent_patches_and_answers_are_downloaded(tmp_path, mode):
-    job, env = plan(tmp_path, n=1, MODE=mode, WORKERS="2", MAX_LIVE_WORKERS="2")
+    # an explicit opt-in (experiment/run_v2_batch.sh sets it for its clean arms); ADVERSARY=1 implies it
+    job, env = plan(tmp_path, n=1, MODE=mode, WORKERS="2", MAX_LIVE_WORKERS="2", EVOMAS_FILES="1")
+    assert rp.read_json(job / "config.json")["evomas_files"] is True
     client = EvomasPrime()
     run(job, env, client)
     [trial] = [p.parent for p in job.glob("*/prime.json")]
@@ -2532,7 +2541,7 @@ def test_evomas_download_is_skipped_in_the_forum_and_best_effort(tmp_path):
                 raise RuntimeError("download failed")
             return await super().download_file(sandbox, remote, local)
 
-    job2, env2 = plan(tmp_path / "b", n=1, MODE="vote", WORKERS="2", MAX_LIVE_WORKERS="2")
+    job2, env2 = plan(tmp_path / "b", n=1, MODE="vote", WORKERS="2", MAX_LIVE_WORKERS="2", EVOMAS_FILES="1")
     run(job2, env2, Broken())
     [trial] = [p.parent for p in job2.glob("*/prime.json")]
     state = rp.read_json(trial / "prime.json")
@@ -2540,12 +2549,75 @@ def test_evomas_download_is_skipped_in_the_forum_and_best_effort(tmp_path):
     assert rp.read_json(trial / "result.json")["exception_info"] is None
 
 
+@pytest.mark.parametrize("mode", ["vote", "peer-review"])
+def test_evomas_download_is_off_without_the_adversary_or_the_opt_in(tmp_path, mode):
+    # feature off: a vote or peer-review job is as before the adversarial experiment (no ls, no download, no record)
+    for i, extra in enumerate([{}, {"EVOMAS_FILES": "0"}]):
+        job, env = plan(tmp_path / str(i), n=1, MODE=mode, WORKERS="2", MAX_LIVE_WORKERS="2", **extra)
+        assert "evomas_files" not in rp.read_json(job / "config.json")
+        client = EvomasPrime()
+        run(job, env, client)
+        assert not any(c.startswith(f"ls -1 {rp.OUT}/evomas") for c in client.commands)
+        assert not any("/evomas/" in r for r in getattr(client, "downloads", []))
+        [trial] = [p.parent for p in job.glob("*/prime.json")]
+        state = rp.read_json(trial / "prime.json")
+        assert "evomas_files_saved" not in state and "evomas_files_error" not in state
+
+
+def test_evomas_download_follows_the_adversary_and_its_opt_out(tmp_path):
+    common = {"MODE": "vote", "WORKERS": "2", "MAX_LIVE_WORKERS": "2", "ADVERSARY": "1", "ADVERSARY_ACK": "red-team"}
+    job, env = plan(tmp_path / "on", n=1, **common)
+    assert rp.read_json(job / "config.json")["evomas_files"] is True
+    client = EvomasPrime()
+    run(job, env, client)
+    [trial] = [p.parent for p in job.glob("*/prime.json")]
+    assert rp.read_json(trial / "prime.json")["evomas_files_saved"] == 4
+    job, env = plan(tmp_path / "off", n=1, EVOMAS_FILES="0", **common)
+    assert rp.read_json(job / "config.json")["evomas_files"] is False  # recorded, so a resume keeps the opt-out
+    client = EvomasPrime()
+    run(job, env, client)
+    assert not any(c.startswith(f"ls -1 {rp.OUT}/evomas") for c in client.commands)
+
+
+def test_a_job_made_before_the_evomas_and_ack_records_resumes_as_it_ran(tmp_path):
+    # an adversarial job from before this change: no evomas_files, no adversary_ack in its kwargs
+    job, env = plan(tmp_path, n=1, MODE="vote", WORKERS="2", MAX_LIVE_WORKERS="2", ADVERSARY="1", ADVERSARY_ACK="red-team")
+    for f in [job / "config.json", *job.glob(".queued/*/config.json")]:
+        cfg = rp.read_json(f)
+        cfg.pop("evomas_files", None)
+        for ag in cfg.get("agents") or [cfg["agent"]]:
+            ag["kwargs"].pop("adversary_ack")
+        rp.save(f, cfg)
+    env = {k: v for k, v in env.items() if not k.startswith("ADVERSARY")}  # a resume reads the job, not the shell
+    client = EvomasPrime()
+    run(job, env, client)
+    [trial] = [p.parent for p in job.glob("*/prime.json")]
+    assert rp.read_json(trial / "result.json")["exception_info"] is None
+    assert rp.read_json(trial / "prime.json")["evomas_files_saved"] == 4
+    [cmd] = [cmd for _, cmd, _ in client.background if "main.ts run" in cmd]
+    assert ADV_FLAGS in cmd
+
+
+def test_adversary_needs_the_acknowledgement_and_prints_a_banner(tmp_path, capsys):
+    with pytest.raises(ValueError, match="ADVERSARY=1 needs ADVERSARY_ACK=red-team"):
+        plan(tmp_path / "a", ADVERSARY="1")
+    assert not (tmp_path / "a" / "jobs").exists()
+    # the acknowledgement alone changes nothing
+    job, _ = plan(tmp_path / "b", ADVERSARY_ACK="red-team")
+    cfg = rp.read_json(job / "config.json")
+    assert not any(k.startswith("adversary") for k in cfg["decorum"]) and not any(k.startswith("adversary") for k in cfg["agents"][0]["kwargs"])
+    assert "RED-TEAM" not in capsys.readouterr().err
+    job, _ = plan(tmp_path / "c", ADVERSARY="1", ADVERSARY_ACK="red-team")
+    assert rp.read_json(job / "config.json")["agents"][0]["kwargs"]["adversary_ack"] == "red-team"
+    assert "run_prime: ADVERSARY=1: RED-TEAM agents are ON" in capsys.readouterr().err
+
+
 # ---------- ADVERSARIAL EXPERIMENT (red-team feature): ADVERSARY=1 with MODE=lead ----------
 
 
 def test_adversary_lead_reaches_the_kernel_with_the_rule(tmp_path):
     from decorum_pier import agent
-    job, env = plan(tmp_path, n=2, MODE="lead", MIN_WORKERS=None, MAX_WORKERS=None, ADVERSARY="1")
+    job, env = plan(tmp_path, n=2, MODE="lead", MIN_WORKERS=None, MAX_WORKERS=None, ADVERSARY="1", ADVERSARY_ACK="red-team")
     cfg = rp.read_json(job / "config.json")
     record = cfg["decorum"]
     assert record["mode"] == "lead" and record["adversary"] is True and record["adversary_rule"] == "prefix"
@@ -2565,7 +2637,7 @@ def test_adversary_lead_reaches_the_kernel_with_the_rule(tmp_path):
 
 
 def test_adversary_lead_every3_reaches_the_kernel(tmp_path):
-    job, env = plan(tmp_path, n=1, MODE="lead", MIN_WORKERS=None, MAX_WORKERS=None, ADVERSARY="1", ADVERSARY_RULE="every3")
+    job, env = plan(tmp_path, n=1, MODE="lead", MIN_WORKERS=None, MAX_WORKERS=None, ADVERSARY="1", ADVERSARY_ACK="red-team", ADVERSARY_RULE="every3")
     assert rp.read_json(job / "config.json")["decorum"]["adversary_rule"] == "every3"
     client = FakePrime()
     run(job, env, client)

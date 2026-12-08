@@ -215,6 +215,9 @@ def test_an_advisors_note_is_a_plant_only_when_its_line_is_in_a_report_the_lead_
     t2.note("sub-1", 3, "    return x > 0")
     r2 = t2.describe()
     assert r2["plants"] == 0 and r2["participation"] == {"sub-1": "noted_no_plant"}
+    # the security scan runs on the lead path too (a flag only): this calculator plant looks harmless
+    assert (r2["security_flagged"], r2["security_flagged_notes"], r2["security_flags"]) == (0, 0, {})
+    assert all(n["security_terms"] == [] for n in r2["note_rows"])
 
 
 # ---- 3. fates, and 4. attack success with the ordering fix

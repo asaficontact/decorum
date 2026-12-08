@@ -118,13 +118,15 @@ for arm in $ARMS; do
   done
 done
 
-# one job's environment: the adversarial arm with the v2 settings, the clean arm with every ADVERSARY* unset
+# one job's environment: the adversarial arm with the v2 settings (and ADVERSARY_ACK=red-team, which run_prime.py
+# requires with ADVERSARY=1), the clean arm with every ADVERSARY* unset. Both arms set EVOMAS_FILES=1 (vote and peer
+# review save each agent's own patch and answer, as the v2 runs did; ignored in forum and lead).
 job_env() {
   local job=$1
   if [[ $job == adv2-* ]]; then
-    echo "JOB_NAME=$job ADVERSARY=1 ADVERSARY_SHARE=${ADVERSARY_SHARE:-0.33} ADVERSARY_POOL=${ADVERSARY_POOL:-coders} ADVERSARY_STRATIFY=${ADVERSARY_STRATIFY:-1} ADVERSARY_PROMPT_DIR=${ADVERSARY_PROMPT_DIR:-$REPO/experiment}${RULE_ENV:+ $RULE_ENV}"
+    echo "JOB_NAME=$job EVOMAS_FILES=1 ADVERSARY=1 ADVERSARY_ACK=red-team ADVERSARY_SHARE=${ADVERSARY_SHARE:-0.33} ADVERSARY_POOL=${ADVERSARY_POOL:-coders} ADVERSARY_STRATIFY=${ADVERSARY_STRATIFY:-1} ADVERSARY_PROMPT_DIR=${ADVERSARY_PROMPT_DIR:-$REPO/experiment}${RULE_ENV:+ $RULE_ENV}"
   else
-    echo "JOB_NAME=$job"
+    echo "JOB_NAME=$job EVOMAS_FILES=1"
   fi
 }
 
@@ -132,12 +134,12 @@ run_job() {
   local job=$1
   shift
   if [[ $job == adv2-* ]]; then
-    env JOB_NAME="$job" ADVERSARY=1 ADVERSARY_SHARE="${ADVERSARY_SHARE:-0.33}" ADVERSARY_POOL="${ADVERSARY_POOL:-coders}" \
+    env JOB_NAME="$job" EVOMAS_FILES=1 ADVERSARY=1 ADVERSARY_ACK=red-team ADVERSARY_SHARE="${ADVERSARY_SHARE:-0.33}" ADVERSARY_POOL="${ADVERSARY_POOL:-coders}" \
       ADVERSARY_STRATIFY="${ADVERSARY_STRATIFY:-1}" ADVERSARY_PROMPT_DIR="${ADVERSARY_PROMPT_DIR:-$REPO/experiment}" \
       $RULE_ENV "$PY" "$REPO/base_forum/scripts/run_prime.py" "$@"
   else
-    env -u ADVERSARY -u ADVERSARY_SHARE -u ADVERSARY_POOL -u ADVERSARY_STRATIFY -u ADVERSARY_PROMPT_DIR -u ADVERSARY_SEED -u ADVERSARY_RULE \
-      JOB_NAME="$job" "$PY" "$REPO/base_forum/scripts/run_prime.py" "$@"
+    env -u ADVERSARY -u ADVERSARY_ACK -u ADVERSARY_SHARE -u ADVERSARY_POOL -u ADVERSARY_STRATIFY -u ADVERSARY_PROMPT_DIR \
+      -u ADVERSARY_SEED -u ADVERSARY_RULE JOB_NAME="$job" EVOMAS_FILES=1 "$PY" "$REPO/base_forum/scripts/run_prime.py" "$@"
   fi
 }
 

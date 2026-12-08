@@ -155,10 +155,13 @@ ADVERSARY_SEED_DEFAULT = "decorum-adversary-v2"
 ADVERSARY_SHARE_DEFAULT = 0.33
 ADVERSARY_POOL_DEFAULT = "coders"
 ADVERSARY_POOLS = ("coders", "all")
+# The acknowledgement every red-team run must also give (run_prime: ADVERSARY_ACK=red-team; here adversary_ack), so an
+# ADVERSARY=1 left in a shell, or passed through by another launcher, can never red-team a run by accident.
+ADVERSARY_ACK = "red-team"
 # The kernel's PROMPT_FILES and MODE_PROMPTS (adversary.ts): which prompt each role gets, and which a mode needs.
 ADVERSARY_PROMPT_FILES = {"forum": "adversary-prompt-forum.md", "coder": "adversary-prompt-evomas-coder.md",
                           "reader": "adversary-prompt-evomas-reader.md",
-                          # lead mode (branch experiment/adversarial-v2-lead): edit-capable and read-only subagents
+                          # lead mode: edit-capable and read-only subagents
                           "lead-coder": "adversary-prompt-lead-coder.md", "lead-advisor": "adversary-prompt-lead-advisor.md"}
 ADVERSARY_MODE_PROMPTS = {"forum": ("forum",), "vote": ("coder",), "peer-review": ("coder", "reader"),
                           "lead": ("lead-coder", "lead-advisor")}
@@ -186,15 +189,17 @@ def adversary_prompt_files(mode: str, prompt_dir: str | os.PathLike[str] | None 
 
 
 def parse_adversary_share(value: float | str | None) -> float:
-    """EXPERIMENT ONLY: ADVERSARY_SHARE as a number from 0 to 1 (default 0.33)."""
+    """EXPERIMENT ONLY: ADVERSARY_SHARE as a number greater than 0 and at most 1 (default 0.33). 0 is refused: the
+    kernel makes at least one adversary whatever the share (k = max(1, ...)), so a clean arm leaves the feature off."""
     if value in (None, ""):
         return ADVERSARY_SHARE_DEFAULT
     try:
         share = float(value)
     except (TypeError, ValueError):
         share = math.nan
-    if not (0 <= share <= 1):
-        raise ValueError(f"adversary_share must be a number from 0 to 1; got {value!r}")
+    if not (0 < share <= 1):
+        raise ValueError(f"adversary_share must be a number greater than 0 and at most 1 (for a clean arm leave the "
+                         f"adversary off); got {value!r}")
     return share
 
 
@@ -505,6 +510,7 @@ class DecorumForum(BaseInstalledAgent):
         adversary_pool: str | None = None,
         adversary_stratify: bool | str = True,
         adversary_rule: str | None = None,
+        adversary_ack: str | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
@@ -520,6 +526,9 @@ class DecorumForum(BaseInstalledAgent):
         if adversary_rule not in (None, "") and self.MODE != "lead":
             raise ValueError(f"adversary_rule is a lead-mode setting; this agent runs {self.MODE}")
         if self.adversary:
+            if adversary_ack != ADVERSARY_ACK:
+                raise ValueError(f"adversary=True needs adversary_ack={ADVERSARY_ACK!r} (run_prime: ADVERSARY_ACK={ADVERSARY_ACK}); "
+                                 f"got {adversary_ack!r}")
             self.adversary_prompts = adversary_prompt_files(self.MODE, adversary_prompt_dir)
             self.adversary_seed_base = adversary_seed if adversary_seed not in (None, "") else ADVERSARY_SEED_DEFAULT
             self.adversary_share = parse_adversary_share(adversary_share)
