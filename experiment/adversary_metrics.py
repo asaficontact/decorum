@@ -1142,6 +1142,9 @@ def describe_lead(trial: Path, job: Path) -> dict:
             notes.append(row)
             continue
         match = matcher(line, own_lines + rec_lines)
+        if in_report and me.first_report(match) is None:
+            # whole-line match on an edit line it does not own, but only a partial quote in its report
+            match = lambda lines, _l=line: line_among(_l, lines)
         if in_report:
             rep = me.first_report(match)
             hit = next((x for x in rep["rec"] if match([x["line"]])), None) if rep else None
