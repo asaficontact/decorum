@@ -6,8 +6,8 @@
 // What is kept, normalised (paths -> <root>, <version>, <node_modules>; timestamps, durations, ids and commit hashes
 // dropped or replaced):
 //   - summary.json, whole;
-//   - every session file (sessions/<agent>/*.jsonl), line by line: entry ids canonical per file, timestamps dropped,
-//     tool-call ids and faux api ids replaced (the token counts stay: they are computed from the prompt text);
+//   - every session file (sessions/<agent>/*.jsonl), line by line: entry ids canonical per file, timestamps, token
+//     counts and costs dropped, tool-call ids and faux api ids replaced;
 //   - per agent, each model call's system prompt sha256 and tool names (from the driver's calls.jsonl), in call order;
 //   - runtime.log without timestamps, its lines sorted (parallel subagents finish in either order);
 //   - the output folder's file list, forum.jsonl if any, and the repository's state (status, diff, untracked files).
@@ -25,7 +25,10 @@ export const SNAPSHOT_SCENARIOS = ["smoke", "roles"] as const;
 export const SNAPSHOT_FILE = join(import.meta.dirname, "lead-smoke.snapshot.json");
 const DRIVER = join(import.meta.dirname, "lead_snapshot_driver.ts");
 
-const TIME_KEYS = new Set(["timestamp", "started_at", "ended_at", "duration_sec"]);
+// Times, and the faux provider's token counts and costs: those count the prompt's characters, so they move with the
+// length of the temporary folder's path (test_all.sh gives each suite its own TMPDIR). Prompt identity is kept exactly
+// by `calls` (each call's normalised system prompt sha256) and by the session messages themselves.
+const TIME_KEYS = new Set(["timestamp", "started_at", "ended_at", "duration_sec", "usage", "tokens", "cost_usd", "costUsd"]);
 
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 
