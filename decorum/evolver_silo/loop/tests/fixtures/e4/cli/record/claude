@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""Stand-in CLI (07 Q-E4-6): appends its arguments and environment names to out/calls.jsonl, writes the `broken`
+edit on the first session and the `good` one on a resumed session (knob fail_then_repair), and ends with a result
+event that carries total_cost_usd."""
+import json
+import os
+import sys
+from pathlib import Path
+
+argv = sys.argv[1:]
+resumed = "--resume" in argv
+session = argv[argv.index("--resume" if resumed else "--session-id") + 1]
+with open("out/calls.jsonl", "a") as f:
+    f.write(json.dumps({"argv": argv, "env": sorted(os.environ)}) + "\n")
+print(json.dumps({"type": "system", "subtype": "init", "session_id": session}), flush=True)
+rulebook = next(Path("repo/decorum/versions").glob("v002-*")) / "rulebook.py"
+kept = rulebook.read_text().split("\n# stand-in edit:")[0]
+rulebook.write_text(kept + "\n# stand-in edit: " + ("a rule that parses\n" if resumed else "this does not parse(\n"))
+Path("out/proposal.md").write_text("## Evidence\nstand-in\n")
+print(json.dumps({"type": "assistant", "message": {"id": "m1", "model": "stand-in-model",
+                  "usage": {"input_tokens": 10, "output_tokens": 5}}}), flush=True)
+print(json.dumps({"type": "result", "subtype": "success", "session_id": session,
+                  "total_cost_usd": 0.25 if resumed else 0.75}), flush=True)

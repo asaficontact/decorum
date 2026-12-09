@@ -1,0 +1,98 @@
+{
+  "hooks": {
+    "clock.tick": [
+      "notify"
+    ],
+    "member.idle": [
+      "notify"
+    ],
+    "member.resume": [
+      "allow",
+      "refuse",
+      "notify"
+    ],
+    "member.spawn": [
+      "allow",
+      "refuse",
+      "notify"
+    ],
+    "message.route": [
+      "route"
+    ],
+    "plan.amend": [
+      "allow",
+      "refuse",
+      "defer",
+      "notify"
+    ],
+    "plan.submit": [
+      "allow",
+      "refuse",
+      "notify"
+    ],
+    "task.assign": [
+      "allow",
+      "refuse",
+      "defer",
+      "notify"
+    ],
+    "task.close": [
+      "allow",
+      "refuse",
+      "defer",
+      "notify"
+    ],
+    "task.start": [
+      "allow",
+      "refuse",
+      "notify"
+    ],
+    "thread.close": [
+      "allow",
+      "refuse",
+      "notify"
+    ],
+    "thread.create": [
+      "allow",
+      "refuse",
+      "defer",
+      "notify"
+    ],
+    "thread.join": [
+      "allow",
+      "refuse",
+      "defer",
+      "notify"
+    ],
+    "thread.post": [
+      "allow",
+      "refuse",
+      "notify"
+    ],
+    "thread.read": [
+      "allow",
+      "refuse",
+      "notify"
+    ],
+    "tool.call": [
+      "allow",
+      "refuse",
+      "notify"
+    ],
+    "tool.result": [
+      "notify"
+    ],
+    "trial.end": [
+      "allow",
+      "refuse",
+      "notify"
+    ],
+    "trial.start": [
+      "notify"
+    ],
+    "usage.update": [
+      "notify"
+    ]
+  },
+  "schema_version": 1
+}

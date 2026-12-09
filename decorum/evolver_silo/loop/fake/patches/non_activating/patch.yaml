@@ -1,0 +1,7 @@
+# A rule on posting. Its plan expects blocks by read_before_post, which the fake trials never show unless a
+# scenario injects them (the scenarios' default activation is blocks by hear_before_finalize): the canary finds none.
+changes:
+  - component: rule
+    key: "rulebook.py:read_before_post"
+    what: "Added the rule read_before_post: an agent with unread messages may not post (blocks an agent at most 2 times)."
+    why: "Agents kept posting their own part while the others' messages waited unread."

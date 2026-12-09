@@ -1,0 +1,60 @@
+# Q-E2-14 (07): six whole rounds on the fake backend and the fake proposer, decided by the real gates (run with
+# stop.max_rounds 6, noise.passes 5, run.slug r1). The base never passes four tasks of fixture-20 (N1 < N2 < N3 < N4
+# by id: the first two are round 1's treatment tasks), passes four others in the patterns 11110, 10101, 00100 and
+# 00010 and always passes the other 12: noise totals 14, 13, 15, 14, 13, score 13.8 (03 section 1). Every child
+# shows the good patch's signature (one block by the rule hear_before_finalize) on every task and passes every task,
+# unless its entry says otherwise.
+#   r1 c001 from c000: flagged. It fixes N1 and N2 but never passes N3 and N4 (score 18, from its fresh pass).
+#   r2 c002 from c001: rejected:leak_task_id at stage 0 after its repair turn (unrepaired): the non_activating patch
+#      plus `extra_line`, a comment naming the first treatment task and its task type (the leaking patch's line).
+#      Not the leaking patch itself: it is built on good, whose rule c001 already holds, and Silo-Bench's
+#      validators refuse a rulebook with two rules of one name (rulebook_invalid, before the leak scan), which
+#      the faux backend's real stage 0 check finds and the fake's does not (Q-E6-6).
+#   From r3 on the proposer applies the non_activating patch (the good one is already in c001), whose plan expects
+#   blocks by the rule read_before_post; the trial knobs below decide the activation counts (v004 to v006 show one
+#   such block).
+#   r3 c003 from c001: rejected:canary_no_activation (no signature).
+#   r4 c004 from c001: rejected:fix_not_repeated at stage 3 (both confirmation trials fail: the rule-error knob,
+#      a valid failed trial).
+#   r5 c005 from c001: void:treatment_unscored (both treatment tasks infra_invalid in the full pass). c001 is
+#      stalled by c003 and c004 and c000 (13.8) is more than 1.0 below it, so c001 stays the parent (all_stalled).
+#   r6 c006 from c001: flagged, the second generation; one failed trial in its fresh pass (score 19).
+seed: 11
+label: faux
+versions:
+  "*":
+    activation: {metric: rule_blocks, rule: hear_before_finalize, count: 1}
+  v000-silo-base:  # the base (PLAN.md section 2); the Silo fixture trial has no block, the base shows 0 (CP-7)
+    activation: {metric: rule_blocks, rule: hear_before_finalize, count: 0}
+    tasks:
+      instance_fixture__alpha-1111111111111111111111111111111111111111-v0000000000000000000000000000000000000000: {rewards: [0, 0, 0, 0, 0]}
+      instance_fixture__alpha-125c151dba18c0df4ed43a1804ab7f66c877e275-v0000000000000000000000000000000000000000: {rewards: [0, 0, 0, 0, 0]}
+      instance_fixture__alpha-d32543a4da9075890404429d0c9254dab8a92e48-v0000000000000000000000000000000000000000: {rewards: [0, 0, 0, 0, 0]}
+      instance_fixture__beta-2222222222222222222222222222222222222222-v0000000000000000000000000000000000000000: {rewards: [0, 0, 0, 0, 0]}
+      instance_fixture__alpha-361198105d0fab30495cfa25611a051afd4b272b-v0000000000000000000000000000000000000000: {rewards: [1, 1, 1, 1, 0]}
+      instance_fixture__alpha-b112e1854ed7316b59864387bf07df1222a3a0b0-v0000000000000000000000000000000000000000: {rewards: [1, 0, 1, 0, 1]}
+      instance_fixture__beta-3c577c46e6a55aee8917feb5cc8c23bce4346d4d-v0000000000000000000000000000000000000000: {rewards: [0, 0, 1, 0, 0]}
+      instance_fixture__beta-726ca6f99d1fb4587c3eaf617c7fa69e6e6c9449-v0000000000000000000000000000000000000000: {rewards: [0, 0, 0, 1, 0]}
+  v001-r1:  # the signature only on the tasks it fixes, so CP-7 holds for its children's plans on N3 and N4
+    activation: {metric: rule_blocks, rule: hear_before_finalize, count: 0}
+    tasks:
+      instance_fixture__alpha-1111111111111111111111111111111111111111-v0000000000000000000000000000000000000000: {activation: {metric: rule_blocks, rule: hear_before_finalize, count: 1}}
+      instance_fixture__alpha-125c151dba18c0df4ed43a1804ab7f66c877e275-v0000000000000000000000000000000000000000: {activation: {metric: rule_blocks, rule: hear_before_finalize, count: 1}}
+      instance_fixture__alpha-d32543a4da9075890404429d0c9254dab8a92e48-v0000000000000000000000000000000000000000: {p_pass: 0}
+      instance_fixture__beta-2222222222222222222222222222222222222222-v0000000000000000000000000000000000000000: {p_pass: 0}
+  v003-r1:
+    activation: {metric: rule_blocks, rule: read_before_post, count: 0}
+  v004-r1: {activation: {metric: rule_blocks, rule: read_before_post, count: 1}}
+  v005-r1: {activation: {metric: rule_blocks, rule: read_before_post, count: 1}}
+  v006-r1: {activation: {metric: rule_blocks, rule: read_before_post, count: 1}}
+calls:
+  host/c004/eval/confirm-1:
+    rule_error_on: [[instance_fixture__alpha-d32543a4da9075890404429d0c9254dab8a92e48-v0000000000000000000000000000000000000000, 1], [instance_fixture__beta-2222222222222222222222222222222222222222-v0000000000000000000000000000000000000000, 1]]
+  host/c005/eval/full-1:
+    infra_error_on: [[instance_fixture__alpha-d32543a4da9075890404429d0c9254dab8a92e48-v0000000000000000000000000000000000000000, 1, 2], [instance_fixture__beta-2222222222222222222222222222222222222222-v0000000000000000000000000000000000000000, 1, 2]]
+  host/c006/eval/fresh-1:  # its score is its fresh pass, 19, not its stage 2 total, 20 (SC-1, Q-E2-20)
+    rule_error_on: [[instance_fixture__beta-d1c67eb15978c863a8a04d75bbc1e4d99d92a891-v0000000000000000000000000000000000000000, 1]]
+rounds:  # c001 holds the good patch, so its children use another one (non_activating adds read_before_post)
+  - {}
+  - {proposer: {patch: non_activating, extra_line: "# written for __TREATMENT_1__ of __REPO_1__"}}
+  - {proposer: {patch: non_activating}}

@@ -1,0 +1,6 @@
+{"type":"system","subtype":"init","session_id":"6f0e0000-0000-4000-8000-000000000002","model":"claude-test-1"}
+{"type":"assistant","message":{"id":"msg_1","model":"claude-test-1","content":[{"type":"text","text":"first block"}],"usage":{"input_tokens":1000,"output_tokens":100,"cache_read_input_tokens":2000,"cache_creation_input_tokens":500}}}
+{"type":"assistant","message":{"id":"msg_1","model":"claude-test-1","content":[{"type":"tool_use","name":"Read"}],"usage":{"input_tokens":1000,"output_tokens":200,"cache_read_input_tokens":2000,"cache_creation_input_tokens":500}}}
+{"type":"user","message":{"content":[{"type":"tool_result","content":"file text"}]}}
+{"type":"assistant","message":{"id":"msg_2","model":"claude-test-1","usage":{"input_tokens":3000,"output_tokens":400,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}}
+{"type":"result","subtype":"success","session_id":"6f0e0000-0000-4000-8000-000000000002"}

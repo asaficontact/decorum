@@ -1,0 +1,20 @@
+{
+  "task_name": "I-01_s0",
+  "trial_name": "I-01_s0__fixture",
+  "started_at": "2026-12-06T12:00:00Z",
+  "finished_at": "2026-12-06T12:03:00Z",
+  "config": {
+    "task": {
+      "path": "/faux/tasks/I-01_s0"
+    }
+  },
+  "agent_result": {
+    "cost_usd": 0.0
+  },
+  "verifier_result": {
+    "rewards": {
+      "reward": 1
+    }
+  },
+  "exception_info": null
+}

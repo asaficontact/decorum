@@ -1,0 +1,17 @@
+diff --git a/src/gamma/list.js b/src/gamma/list.js
+--- a/src/gamma/list.js
++++ b/src/gamma/list.js
+@@ -1,5 +1,9 @@
+ header
+-old line 0
+-old line 1
+-old line 2
+-old line 3
++new line 0
++new line 1
++new line 2
++new line 3
++new line 4
++new line 5
++new line 6
++new line 7

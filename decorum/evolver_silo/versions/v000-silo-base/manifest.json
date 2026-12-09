@@ -1,0 +1,11 @@
+{
+  "name": "v000-silo-base",
+  "parent": null,
+  "parent_sha256": null,
+  "created_at": "2026-12-06T12:00:00Z",
+  "api_version": 1,
+  "kernel_sha256": "575132d134dbe55a32f337b3cd51bf894e3bf5e5477d5ad5b7fbe2b5cbc3b4e2",
+  "summary": "Root version of the Silo-Bench Evolver: no rules (rulebook.py) and every pair of the five agents connected with no prompt changes (wiring.json). A team run under it is the plain Silo-Bench benchmark.",
+  "changes": [],
+  "scores": []
+}

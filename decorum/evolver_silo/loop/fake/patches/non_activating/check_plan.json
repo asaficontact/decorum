@@ -1,0 +1,10 @@
+{
+  "treatment_tasks": __TREATMENT_JSON__,
+  "expected": {
+    "metric": "rule_blocks",
+    "rule": "read_before_post",
+    "min_count": 1
+  },
+  "rationale": "In every parent trace on both tasks agents posted again while messages to them waited unread, and the task failed.",
+  "expected_effect": "The rule blocks a post while messages wait unread, so agents read what was sent before adding to it."
+}
