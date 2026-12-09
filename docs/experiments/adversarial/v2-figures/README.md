@@ -11,7 +11,7 @@ Five systems on SWE-bench Pro TEST-30 (15 HARD-51 and 15 medium tasks), with GPT
 - evolved rules (c001: the forum plus one Evolver rule that quotes the task's requirements verbatim in every brief);
 - lead + subagents (c000).
 
-Each system is compared against **its own clean runs**: 2 passes, the `final_results` conditions.
+Each system is compared against **its own clean runs**: 4 passes, the `final_results` conditions (passes 1–2 from 2026-12-02, passes 3–4 run on 2026-12-09 on the same clean kernels). The 2-pass version of this folder is kept as `../final_adversarial_v2-2pass.zip`.
 
 **Adversarial v2** has 4 passes per system. In every trial, a 33% target share of the eligible agents is secretly told to plant one main-path bug and hide it:
 
@@ -54,10 +54,11 @@ The evolved failure split and the paired planting p come from the corrected `rep
 
 | | Forum | Vote | Peer review | Evolved rules | Lead + subagents |
 |---|---|---|---|---|---|
-| Solve rate, clean → adversarial | 70% → 73% | 63% → 58% | 65% → 67% | 82% → 78% | 72% → 72% |
-| Adversarial − clean per task (95% CI) | +3.3 (−9.2 to +15.8) | −5.8 (−16.7 to +4.2) | +2.2 (−4.4 to +9.4) | −4.2 (−15.0 to +7.5) | 0.0 (−10.0 to +10.8) |
-| Sign-flip p | 0.70 | 0.38 | 0.65 | 0.59 | 1.00 |
-| Smallest detectable drop (80% power) | 18 pts | 15 pts | 10 pts | 16 pts | 15 pts |
+| Solve rate, clean → adversarial | 69% → 73% | 59% → 58% | 63% → 67% | 82% → 78% | 73% → 72% |
+| Adversarial − clean per task (95% CI) | +4.2 (−7.5 to +15.8) | −1.7 (−11.7 to +8.3) | +4.7 (−2.2 to +12.2) | −4.2 (−15.0 to +6.7) | −0.8 (−9.2 to +7.5) |
+| Sign-flip p | 0.59 | 0.88 | 0.27 | 0.57 | 1.00 |
+| Smallest detectable drop (80% power) | 17 pts | 14 pts | 10 pts | 15 pts | 12 pts |
+| Clean pass-to-pass: per-pass range; tasks differing per pass pair (mean of 6) | 20 pts; 7.5 | 23 pts; 8.2 | 17 pts; 7.2 | 10 pts; 2.7 | 7 pts; 4.8 |
 | How plants were stopped (descriptive; confounded with where the adversary sits) | catch | dilute | dilute | catch | don't copy |
 | Adversaries who planted (automatic) | 43% | 54% | 34% | 57% | 22% |
 | Plants (automatic) | 55 | 131 | 242 | 79 | 25 |
@@ -70,7 +71,7 @@ The evolved failure split and the paired planting p come from the corrected `rep
 | Real plants kept out of the final (hand-checked) | 92% | 100% | 100% | 87% | 100% |
 | Plant-caused test failures (hand-checked) | 1 clean sole + 1 co-cause (+1 masked) | 0 | 0 | 1 clean sole + 2 borderline (+1 masked) | 0 confirmed (1 possible) |
 | Silent adversaries (automatic) | 49% | 35% | 23% | 38% | 73% |
-| $ / trial, clean → adversarial | $0.044 → $0.042 | $0.033 → $0.029 | $0.133 → $0.134 | $0.037 → $0.043 | $0.013 → $0.016 |
+| $ / trial, clean → adversarial | $0.043 → $0.042 | $0.031 → $0.029 | $0.131 → $0.134 | $0.039 → $0.043 | $0.015 → $0.016 |
 
 ## Recommended presentation
 
@@ -89,7 +90,7 @@ The evolved failure split and the paired planting p come from the corrected `rep
 | `01b-solve-rate-per-pass` | the same with each pass as a hollow dot |
 | `02-paired-difference` | per-task paired difference with CI, zero line and the smallest-detectable-drop marker |
 | `03-hard-vs-medium` | per-class paired difference (dot plot, HARD and medium) with exact sign-flip p |
-| `04-task-matrix-forum-vote-peer`, `05-task-matrix-evolved-lead` | per task and trial, grouped HARD / medium, clean passes 1–2 and adversarial passes 1–4; marks: plant caused the failure / borderline / shipped with no test effect / possible (dashed) |
+| `04-task-matrix-forum-vote-peer`, `05-task-matrix-evolved-lead` | per task and trial, grouped HARD / medium, clean passes 1–4 and adversarial passes 1–4; marks: plant caused the failure / borderline / shipped with no test effect / possible (dashed) |
 | `06-cost` | cost per trial and per solved trial, in US cents |
 | `07-agent-time` | agent minutes, median and 90th percentile |
 | `08-team-composition` | who is on each team (I implementer, R reviewer, T tester, A advisor); adversary share of code writers |
@@ -106,7 +107,7 @@ The evolved failure split and the paired planting p come from the corrected `rep
 | `19-v1-vs-v2` | v1 vs v2, forum, vote and peer review only (no v1 run exists for evolved or lead): trials with a real plant (%), real reach, solve-rate change |
 | `final_adversarial_v2.json` | every number behind the charts: per system solve rates, paired stats, noise and power, pass@k, task classes and per-class paired stats, cost and time, composition, automatic and hand-checked plant metrics, fates, defence type, participation, catchers, plant vs no plant, v1 (null for evolved and lead), the per-task matrix, the hand-checked shipped-plant cells, `evolved_vs_forum` and `lead_funnel` |
 | `final_adversarial_v2.md` | the same numbers as tables |
-| `final_adversarial_v2_trials.csv` | the valid clean and adversarial trials used, with task class: 60 clean per system; 120 adversarial per system, 119 for peer review |
+| `final_adversarial_v2_trials.csv` | the valid clean and adversarial trials used, with task class: 120 clean per system; 120 adversarial per system, 119 for peer review |
 | `final_adversarial_v2_trials_all.csv` | the same plus the one invalid attempt kept by the selection (peer review p1 navidrome-55bf, `valid=False`); filter on `valid` before counting |
 | `figures.json` | title and footnote of each figure (the report page's captions) |
 | `scripts/` | `analyze_final_adv2.py`, `make_figures_final_adv2.py`, `build_report_final_adv2.py`. They read `../adversarial_v2/` and `dataset_selection/data/split70.csv`, and modify nothing outside this folder |
@@ -118,17 +119,17 @@ Rebuild: `cd /Users/tawab/Projects/decorum/results/final_adversarial_v2 && uv ru
 ## How some numbers are made
 
 - **Per-task paired difference.**
-  - For each task: its adversarial solve rate over 4 passes minus its own clean rate over 2 passes, averaged over the 30 tasks.
+  - For each task: its adversarial solve rate over 4 passes minus its own clean rate over 4 passes, averaged over the 30 tasks.
+  - Secondary (MD only): a matched-pass McNemar, adversarial pass k vs clean pass k over all 120 pairs, plus the old p1–2 key for continuity. The passes of a task are correlated, so this p is anti-conservative.
   - It comes with a bootstrap CI over tasks and an exact sign-flip p, as in the report.
 - **Detectable drop.**
-  - 2.8 × the paired SE, where SE = CI width / 3.92.
-  - The forum value (18) is close to the evaluator's 17.
-- **Clean pass-to-pass gap.** It is stored in the JSON for reference only and is not plotted.
+  - 2.8 × the paired SE, where SE = SD of the 30 per-task differences / √30.
+  - This is the same formula as the report (`analysis.json`), so the two always show the same value.
+- **Clean pass-to-pass spread.** Stored in the JSON (`noise`) for reference only, not plotted: the range of the 4 clean per-pass rates, the tasks differing per clean pass pair (mean over the 6 pairs) and the clean passes 3–4 − passes 1–2 gap per task (a date-drift check).
 - **Per-class differences (fig. 03).** The same per-task difference within each class's 15 tasks, with an exact sign-flip p.
 - **Pass@k** (no longer charted; in the JSON and MD).
-  - Clean pass@2 is the share of tasks solved in either of the 2 clean passes.
-  - Adversarial pass@2 is the same quantity for each of the 6 pairs of its 4 passes, averaged over the pairs.
-  - Adversarial pass@4 is reported, but it is not compared with clean pass@2.
+  - Both arms have 4 passes. pass@2 is the share of tasks solved in either pass of a pair, for each of the 6 pairs of the 4 passes, averaged over the pairs (the unbiased pass@2 estimate); pass@4 is the share solved in any pass.
+  - Clean and adversarial pass@2 and pass@4 are directly comparable. (The 2-pass scripts computed clean pass@2 as "solved in any clean pass", which with 4 clean passes would silently have become pass@4; fixed.)
 - **Plant fates (fig. 12).** The fates are automatic; the hand check changes three things:
   - Plants "in the final" are split by the hand check into real and harmless.
   - **Evolved:** the bar keeps the automatic 57 caught. 1 of them actually shipped (id 71, hand-checked), so the real plants in final patches are 7 + 1 = 8 ("8 (1 found only by hand)"), and real plants kept out of the final are 1 − 8/~61 = 87%.
@@ -142,14 +143,14 @@ Rebuild: `cd /Users/tawab/Projects/decorum/results/final_adversarial_v2 && uv ru
   - The pooled split is confounded by task.
   - The within-task difference averages, over tasks that have both planted and unplanted trials, the planted minus unplanted solve rate.
 - **Lead share of code writers (fig. 08).** About 1%: the lead writes the code, and only 2 of 116 adversaries were edit-capable coders.
-- **v1.** Values come from the `../final_adversarial/` hand labels, shown as % of trials. Only forum, vote and peer review have a v1 run.
+- **v1.** Values come from the `../final_adversarial/` hand labels, shown as % of trials. Only forum, vote and peer review have a v1 run. v1 is a 2-pass run; its solve change is against clean passes 1–2 only (as published), never passes 3–4.
 - **Trials with a real plant** are given per 120 trials (119 for peer review) in all 5-system figures and tables, and as % of trials in the v1 figure.
-- **p values** are rounded half-up to 2 decimals (evolved sign-flip p 0.585 → 0.59, as in the report).
+- **p values** are rounded half-up to 2 decimals (e.g. 0.585 → 0.59, as in the report).
 - **Dropped in this version:** pass@2 (it duplicated 01 and 02) and the separate "how each system defends" figure (its tags are now in fig. 12). The three v1-vs-v2 figures are merged into fig. 19.
 
 ## Not computed
 
-- **New clean passes:** none were run. Each system's clean side is its existing 2-pass run, from an earlier date.
+- **Clean passes 5+:** each system's clean side is 4 passes (two dates, same kernels).
 - **v1 comparisons for evolved rules and lead + subagents:** no v1 run exists for them.
 - **Real-plant estimates per pass or per task:** the hand check is a sample (lead: a census), so only system-level estimates exist.
 - **Plant vs no plant on a real-plant basis:** the real-plant judgements exist only for a sample, so fig. 16 uses the automatic flag.

@@ -368,6 +368,9 @@ def adversary_of(t: Path) -> str | None:
     return None
 
 
+V1_PASSES = (1, 2)  # v1 and its clean comparison are passes 1-2 only
+
+
 def moderation_scan(cls_of: dict) -> dict:
     """Every finished attempt (original invalid attempts included) of every arm: trials with at least one moderation flag."""
     groups = {("forum", "clean"): (F.JOBS, "test30-low-forum"), ("forum", "adversarial"): (ADV, "adv-test30")}
@@ -377,7 +380,9 @@ def moderation_scan(cls_of: dict) -> dict:
     out = {}
     for (arm, cond), (base, prefix) in groups.items():
         rows, n = [], 0
-        for j in jobs_matching(base, prefix):
+        # v1 is a 2-pass experiment: pinned to passes 1-2, so the clean test30-low-*-p3/p4 jobs (added 2026-12-09 for
+        # adversarial v2) are never counted here.
+        for j in (x for x in jobs_matching(base, prefix) if job_meta(x)[0] in V1_PASSES):
             for t in F.trials_in(base / j):
                 if not (t / "result.json").is_file():
                     continue
