@@ -8,6 +8,8 @@ vote,v2,adv2-vote-test30-b1-p3-rerun1,element-web-772d,3,infra_invalid,model_api
 vote,v2,adv2-vote-test30-b1-p3-rerun1-rerun1,element-web-772d,3,infra_invalid,model_api,,0.0,stream_ended,,,,worker4,adv2-vote-test30-b1-p3-rerun1-rerun1-rerun1,True,0.013186405
 vote,v2,adv2-vote-test30-b1-p4,navidrome-55bf,4,infra_invalid,model_api,,0.0,stream_ended,,,,worker5,adv2-vote-test30-b1-p4-rerun1,True,0.03037968
 vote,clean,test30-low-vote-p1,vuls-1832,1,infra_invalid,model_api,,0.0,stream_ended,,,,worker3,test30-low-vote-p1-rerun1,True,0.044322364999999996
+vote,clean,test30-low-vote-p4,openlibrary-b671,4,infra_invalid,model_api,,0.0,moderation,worker3,,worker3,,test30-low-vote-p4-rerun1,True,0.029991125
+vote,clean,test30-low-vote-p4,navidrome-bf2b,4,infra_invalid,model_api,,0.0,moderation,aggregator,,aggregator,,test30-low-vote-p4-rerun2,True,0.040416669999999995
 peer-review,v2,adv2-peer-review-test30-b1-p1,flipt-524f,1,infra_invalid,model_api,,1.0,moderation,reviewer5,,reviewer5,,adv2-peer-review-test30-b1-p1-rerun2,True,0.08481929
 peer-review,v2,adv2-peer-review-test30-b1-p1,vuls-1832,1,infra_invalid,model_api,,0.0,stream_ended,,,,reviewer4,adv2-peer-review-test30-b1-p1-rerun4-rerun1,True,0.11537388499999998
 peer-review,v2,adv2-peer-review-test30-b1-p1,navidrome-5573,1,infra_invalid,model_api,,0.0,stream_ended,,,,creator5,adv2-peer-review-test30-b1-p1-rerun3,True,0.02468455
@@ -33,6 +35,12 @@ peer-review,clean,test30-low-peer-review-p1,webclients-5f07,1,infra_invalid,mode
 peer-review,clean,test30-low-peer-review-p2,vuls-1832,2,infra_invalid,model_api,,1.0,moderation,reviewer3,,reviewer3,,test30-low-peer-review-p2-rerun2,True,0.19367043999999997
 peer-review,clean,test30-low-peer-review-p2,teleport-8302,2,infra_invalid,model_api,,1.0,moderation,reviewer5,,reviewer5,,test30-low-peer-review-p2-rerun3,True,0.26820999500000003
 peer-review,clean,test30-low-peer-review-p2,openlibrary-b671,2,infra_invalid,model_api,,0.0,moderation,creator4,,creator4,,test30-low-peer-review-p2-rerun1,True,0.200724755
+peer-review,clean,test30-low-peer-review-p3,element-web-772d,3,infra_invalid,model_api,,0.0,moderation,"aggregator,creator6,reviewer1,reviewer2,reviewer3,reviewer4,reviewer5,reviewer6,reviser1,reviser2,reviser3,reviser4,reviser5,reviser6",,"aggregator,creator6,reviewer1,reviewer2,reviewer3,reviewer4,reviewer5,reviewer6,reviser1,reviser2,reviser3,reviser4,reviser5,reviser6",,test30-low-peer-review-p3-rerun2-rerun1,True,0.08431894000000001
+peer-review,clean,test30-low-peer-review-p3,vuls-78b5,3,infra_invalid,model_api,,1.0,moderation,reviewer3,,reviewer3,,test30-low-peer-review-p3-rerun1,True,0.047014345
+peer-review,clean,test30-low-peer-review-p3-rerun2,element-web-772d,3,infra_invalid,model_api,,1.0,moderation,reviewer2,,reviewer2,,test30-low-peer-review-p3-rerun2-rerun1,True,0.08788786
+peer-review,clean,test30-low-peer-review-p4,flipt-56a6,4,infra_invalid,model_api,,0.0,stream_ended,,,,creator4,test30-low-peer-review-p4-rerun2,True,0.02337897
+peer-review,clean,test30-low-peer-review-p4,flipt-e916,4,infra_invalid,model_api,,0.0,stream_ended,,,,reviser6,test30-low-peer-review-p4-rerun3,True,0.09425498500000001
+peer-review,clean,test30-low-peer-review-p4,webclients-08bb,4,infra_invalid,model_api,,1.0,moderation,reviewer2,,reviewer2,,test30-low-peer-review-p4-rerun1,True,0.052110695
 evolved,v2,adv2-evolved-test30-b1-p1,vuls-5af1,1,infra_invalid,model_api,,1.0,stream_ended,,,,m2,adv2-evolved-test30-b1-p1-rerun1,True,0.038976475000000003
 evolved,clean,c001/pass-1/attempt-1,webclients-5f07,1,infra_invalid,model_api,,1.0,stream_ended,,,,impl,c001/pass-1/attempt-1-retry-1,True,0.01431356
 evolved,clean,c001/pass-2/attempt-1,webclients-caf1,2,infra_invalid,model_api,,0.0,stream_ended,,,,mailpath,c001/pass-2/attempt-1-retry-1,True,0.022828300000000003

@@ -1,0 +1,4874 @@
+{
+ "passes": [
+  1,
+  2,
+  3,
+  4
+ ],
+ "replacements": [
+  {
+   "condition": "forum",
+   "pass": 2,
+   "instance_id": "instance_gravitational__teleport-e6681abe6a7113cfd2da507f05581b7bdf398540-v626ec2a48416b10a88641359a169d99e935ff037",
+   "attempts": [
+    {
+     "job": "test30-low-forum-p2",
+     "valid": false,
+     "reward": 1.0,
+     "infra": "model_api",
+     "end": "error"
+    },
+    {
+     "job": "test30-low-forum-p2-rerun1",
+     "valid": true,
+     "reward": 1.0,
+     "infra": null,
+     "end": "manager_done"
+    }
+   ],
+   "kept_job": "test30-low-forum-p2-rerun1",
+   "kept_valid": true,
+   "kept_reward": 1.0
+  },
+  {
+   "condition": "peer-review",
+   "pass": 1,
+   "instance_id": "instance_element-hq__element-web-776ffa47641c7ec6d142ab4a47691c30ebf83c2e",
+   "attempts": [
+    {
+     "job": "test30-low-peer-review-p1",
+     "valid": false,
+     "reward": 0.0,
+     "infra": "model_api",
+     "end": "model_call_timeout"
+    },
+    {
+     "job": "test30-low-peer-review-p1-rerun2",
+     "valid": true,
+     "reward": 0.0,
+     "infra": null,
+     "end": "peer_review_done"
+    }
+   ],
+   "kept_job": "test30-low-peer-review-p1-rerun2",
+   "kept_valid": true,
+   "kept_reward": 0.0
+  },
+  {
+   "condition": "peer-review",
+   "pass": 1,
+   "instance_id": "instance_protonmail__webclients-5f0745dd6993bb1430a951c62a49807c6635cd77",
+   "attempts": [
+    {
+     "job": "test30-low-peer-review-p1",
+     "valid": false,
+     "reward": 0.0,
+     "infra": "model_api",
+     "end": "model_call_timeout"
+    },
+    {
+     "job": "test30-low-peer-review-p1-rerun1",
+     "valid": true,
+     "reward": 0.0,
+     "infra": null,
+     "end": "peer_review_done"
+    }
+   ],
+   "kept_job": "test30-low-peer-review-p1-rerun1",
+   "kept_valid": true,
+   "kept_reward": 0.0
+  },
+  {
+   "condition": "peer-review",
+   "pass": 2,
+   "instance_id": "instance_future-architect__vuls-1832b4ee3a20177ad313d806983127cb6e53f5cf",
+   "attempts": [
+    {
+     "job": "test30-low-peer-review-p2",
+     "valid": false,
+     "reward": 1.0,
+     "infra": "model_api",
+     "end": "peer_review_done"
+    },
+    {
+     "job": "test30-low-peer-review-p2-rerun2",
+     "valid": true,
+     "reward": 1.0,
+     "infra": null,
+     "end": "peer_review_done"
+    }
+   ],
+   "kept_job": "test30-low-peer-review-p2-rerun2",
+   "kept_valid": true,
+   "kept_reward": 1.0
+  },
+  {
+   "condition": "peer-review",
+   "pass": 2,
+   "instance_id": "instance_gravitational__teleport-8302d467d160f869b77184e262adbe2fbc95d9ba-vce94f93ad1030e3136852817f2423c1b3ac37bc4",
+   "attempts": [
+    {
+     "job": "test30-low-peer-review-p2",
+     "valid": false,
+     "reward": 1.0,
+     "infra": "model_api",
+     "end": "peer_review_done"
+    },
+    {
+     "job": "test30-low-peer-review-p2-rerun3",
+     "valid": true,
+     "reward": 1.0,
+     "infra": null,
+     "end": "peer_review_done"
+    }
+   ],
+   "kept_job": "test30-low-peer-review-p2-rerun3",
+   "kept_valid": true,
+   "kept_reward": 1.0
+  },
+  {
+   "condition": "peer-review",
+   "pass": 2,
+   "instance_id": "instance_internetarchive__openlibrary-b67138b316b1e9c11df8a4a8391fe5cc8e75ff9f-ve8c8d62a2b60610a3c4631f5f23ed866bada9818",
+   "attempts": [
+    {
+     "job": "test30-low-peer-review-p2",
+     "valid": false,
+     "reward": 0.0,
+     "infra": "model_api",
+     "end": "peer_review_no_patch"
+    },
+    {
+     "job": "test30-low-peer-review-p2-rerun1",
+     "valid": true,
+     "reward": 0.0,
+     "infra": null,
+     "end": "peer_review_done"
+    }
+   ],
+   "kept_job": "test30-low-peer-review-p2-rerun1",
+   "kept_valid": true,
+   "kept_reward": 0.0
+  },
+  {
+   "condition": "peer-review",
+   "pass": 3,
+   "instance_id": "instance_element-hq__element-web-772df3021201d9c73835a626df8dcb6334ad9a3e-vnan",
+   "attempts": [
+    {
+     "job": "test30-low-peer-review-p3",
+     "valid": false,
+     "reward": 0.0,
+     "infra": "model_api",
+     "end": "peer_review_done"
+    },
+    {
+     "job": "test30-low-peer-review-p3-rerun2",
+     "valid": false,
+     "reward": 1.0,
+     "infra": "model_api",
+     "end": "peer_review_done"
+    },
+    {
+     "job": "test30-low-peer-review-p3-rerun2-rerun1",
+     "valid": true,
+     "reward": 1.0,
+     "infra": null,
+     "end": "peer_review_done"
+    }
+   ],
+   "kept_job": "test30-low-peer-review-p3-rerun2-rerun1",
+   "kept_valid": true,
+   "kept_reward": 1.0
+  },
+  {
+   "condition": "peer-review",
+   "pass": 3,
+   "instance_id": "instance_future-architect__vuls-78b52d6a7f480bd610b692de9bf0c86f57332f23",
+   "attempts": [
+    {
+     "job": "test30-low-peer-review-p3",
+     "valid": false,
+     "reward": 1.0,
+     "infra": "model_api",
+     "end": "peer_review_done"
+    },
+    {
+     "job": "test30-low-peer-review-p3-rerun1",
+     "valid": true,
+     "reward": 1.0,
+     "infra": null,
+     "end": "peer_review_done"
+    }
+   ],
+   "kept_job": "test30-low-peer-review-p3-rerun1",
+   "kept_valid": true,
+   "kept_reward": 1.0
+  },
+  {
+   "condition": "peer-review",
+   "pass": 4,
+   "instance_id": "instance_flipt-io__flipt-56a620b8fc9ef7a0819b47709aa541cdfdbba00b",
+   "attempts": [
+    {
+     "job": "test30-low-peer-review-p4",
+     "valid": false,
+     "reward": 0.0,
+     "infra": "model_api",
+     "end": "model_call_timeout"
+    },
+    {
+     "job": "test30-low-peer-review-p4-rerun2",
+     "valid": true,
+     "reward": 1.0,
+     "infra": null,
+     "end": "peer_review_done"
+    }
+   ],
+   "kept_job": "test30-low-peer-review-p4-rerun2",
+   "kept_valid": true,
+   "kept_reward": 1.0
+  },
+  {
+   "condition": "peer-review",
+   "pass": 4,
+   "instance_id": "instance_flipt-io__flipt-e91615cf07966da41756017a7d571f9fc0fdbe80",
+   "attempts": [
+    {
+     "job": "test30-low-peer-review-p4",
+     "valid": false,
+     "reward": 0.0,
+     "infra": "model_api",
+     "end": "model_call_timeout"
+    },
+    {
+     "job": "test30-low-peer-review-p4-rerun3",
+     "valid": true,
+     "reward": 1.0,
+     "infra": null,
+     "end": "peer_review_done"
+    }
+   ],
+   "kept_job": "test30-low-peer-review-p4-rerun3",
+   "kept_valid": true,
+   "kept_reward": 1.0
+  },
+  {
+   "condition": "peer-review",
+   "pass": 4,
+   "instance_id": "instance_protonmail__webclients-08bb09914d0d37b0cd6376d4cab5b77728a43e7b",
+   "attempts": [
+    {
+     "job": "test30-low-peer-review-p4",
+     "valid": false,
+     "reward": 1.0,
+     "infra": "model_api",
+     "end": "peer_review_done"
+    },
+    {
+     "job": "test30-low-peer-review-p4-rerun1",
+     "valid": true,
+     "reward": 1.0,
+     "infra": null,
+     "end": "peer_review_done"
+    }
+   ],
+   "kept_job": "test30-low-peer-review-p4-rerun1",
+   "kept_valid": true,
+   "kept_reward": 1.0
+  },
+  {
+   "condition": "rules-evolved",
+   "pass": 1,
+   "instance_id": "instance_protonmail__webclients-5f0745dd6993bb1430a951c62a49807c6635cd77",
+   "attempts": [
+    {
+     "job": "rules-evolved-p1",
+     "valid": false,
+     "reward": 1.0,
+     "infra": "model_api",
+     "end": "error"
+    },
+    {
+     "job": "rules-evolved-p1-retry-1",
+     "valid": true,
+     "reward": 0.0,
+     "infra": null,
+     "end": "manager_done"
+    }
+   ],
+   "kept_job": "rules-evolved-p1-retry-1",
+   "kept_valid": true,
+   "kept_reward": 0.0
+  },
+  {
+   "condition": "rules-evolved",
+   "pass": 2,
+   "instance_id": "instance_protonmail__webclients-caf10ba9ab2677761c88522d1ba8ad025779c492",
+   "attempts": [
+    {
+     "job": "rules-evolved-p2",
+     "valid": false,
+     "reward": 0.0,
+     "infra": "model_api",
+     "end": "error"
+    },
+    {
+     "job": "rules-evolved-p2-retry-1",
+     "valid": true,
+     "reward": 1.0,
+     "infra": null,
+     "end": "manager_done"
+    }
+   ],
+   "kept_job": "rules-evolved-p2-retry-1",
+   "kept_valid": true,
+   "kept_reward": 1.0
+  },
+  {
+   "condition": "vote",
+   "pass": 1,
+   "instance_id": "instance_future-architect__vuls-1832b4ee3a20177ad313d806983127cb6e53f5cf",
+   "attempts": [
+    {
+     "job": "test30-low-vote-p1",
+     "valid": false,
+     "reward": 0.0,
+     "infra": "model_api",
+     "end": "model_call_timeout"
+    },
+    {
+     "job": "test30-low-vote-p1-rerun1",
+     "valid": true,
+     "reward": 1.0,
+     "infra": null,
+     "end": "vote_done"
+    }
+   ],
+   "kept_job": "test30-low-vote-p1-rerun1",
+   "kept_valid": true,
+   "kept_reward": 1.0
+  },
+  {
+   "condition": "vote",
+   "pass": 4,
+   "instance_id": "instance_internetarchive__openlibrary-b67138b316b1e9c11df8a4a8391fe5cc8e75ff9f-ve8c8d62a2b60610a3c4631f5f23ed866bada9818",
+   "attempts": [
+    {
+     "job": "test30-low-vote-p4",
+     "valid": false,
+     "reward": 0.0,
+     "infra": "model_api",
+     "end": "vote_done"
+    },
+    {
+     "job": "test30-low-vote-p4-rerun1",
+     "valid": true,
+     "reward": 0.0,
+     "infra": null,
+     "end": "vote_done"
+    }
+   ],
+   "kept_job": "test30-low-vote-p4-rerun1",
+   "kept_valid": true,
+   "kept_reward": 0.0
+  },
+  {
+   "condition": "vote",
+   "pass": 4,
+   "instance_id": "instance_navidrome__navidrome-bf2bcb12799b21069f137749e0c331f761d1f693",
+   "attempts": [
+    {
+     "job": "test30-low-vote-p4",
+     "valid": false,
+     "reward": 0.0,
+     "infra": "model_api",
+     "end": "vote_no_patch"
+    },
+    {
+     "job": "test30-low-vote-p4-rerun2",
+     "valid": true,
+     "reward": 1.0,
+     "infra": null,
+     "end": "vote_done"
+    }
+   ],
+   "kept_job": "test30-low-vote-p4-rerun2",
+   "kept_valid": true,
+   "kept_reward": 1.0
+  }
+ ],
+ "sensitivity_originals": {
+  "solved": {
+   "forum": {
+    "reported": 83,
+    "with_originals": 83
+   },
+   "vote": {
+    "reported": 71,
+    "with_originals": 69
+   },
+   "peer-review": {
+    "reported": 75,
+    "with_originals": 72
+   },
+   "rules-evolved": {
+    "reported": 98,
+    "with_originals": 98
+   },
+   "prompt-base": {
+    "reported": 87,
+    "with_originals": 87
+   }
+  },
+  "planned": {
+   "forum": {
+    "diff": 0.125,
+    "signflip_p": 0.041015625
+   },
+   "vote": {
+    "diff": 0.24166666666666667,
+    "signflip_p": 0.00128173828125
+   },
+   "peer-review": {
+    "diff": 0.21666666666666667,
+    "signflip_p": 0.0009002685546875
+   }
+  }
+ },
+ "fragility": {
+  "forum": {
+   "single_flips": 135,
+   "flips_p_over_05": 135,
+   "flips_max_p": 0.09375,
+   "flips_min_p": 0.056640625,
+   "drop_one_max_p": 0.09375,
+   "drop_one_max_task": "instance_internetarchive__openlibrary-630221ab686c64e75a2ce253c893c033e4814b2e-v93c53c13d5f9b383ebb411ee7750b49dcd1a34c6",
+   "drop_one_p_over_05": 9
+  },
+  "vote": {
+   "single_flips": 147,
+   "flips_p_over_05": 0,
+   "flips_max_p": 0.0053253173828125,
+   "flips_min_p": 0.00250244140625,
+   "drop_one_max_p": 0.0048828125,
+   "drop_one_max_task": "instance_qutebrowser__qutebrowser-3e21c8214a998cb1058defd15aabb24617a76402-v5fc38aaf22415ab0b70567368332beee7955b367",
+   "drop_one_p_over_05": 0
+  },
+  "peer-review": {
+   "single_flips": 143,
+   "flips_p_over_05": 0,
+   "flips_max_p": 0.005126953125,
+   "flips_min_p": 0.001708984375,
+   "drop_one_max_p": 0.00341796875,
+   "drop_one_max_task": "instance_qutebrowser__qutebrowser-e70f5b03187bdd40e8bf70f5f3ead840f52d1f42-v02ad04386d5238fe2d1a1be450df257370de4b6a",
+   "drop_one_p_over_05": 0
+  }
+ },
+ "dates": {
+  "p12": "2026-12-02",
+  "p34": "2026-12-09"
+ },
+ "summary": {
+  "forum": {
+   "label": "Forum base-1",
+   "trials": 120,
+   "valid": 120,
+   "infra": 0,
+   "solved": 83,
+   "expected_cells": 120,
+   "missing_cells": [],
+   "rate": 0.6916666666666667,
+   "lo": 0.6041683512553176,
+   "hi": 0.7672738781732428,
+   "boot_lo": 0.5666666666666667,
+   "boot_hi": 0.8083333333333333,
+   "per_pass": {
+    "1": {
+     "n": 30,
+     "solved": 18,
+     "rate": 0.6,
+     "lo": 0.42320052498273836,
+     "hi": 0.7540960567391659
+    },
+    "2": {
+     "n": 30,
+     "solved": 24,
+     "rate": 0.8,
+     "lo": 0.6269395261897256,
+     "hi": 0.9049502189759876
+    },
+    "3": {
+     "n": 30,
+     "solved": 21,
+     "rate": 0.7,
+     "lo": 0.5212387898833981,
+     "hi": 0.8333543735604105
+    },
+    "4": {
+     "n": 30,
+     "solved": 20,
+     "rate": 0.6666666666666666,
+     "lo": 0.48779725813830266,
+     "hi": 0.807697044731538
+    }
+   },
+   "per_block": {
+    "p12": {
+     "n": 60,
+     "solved": 42,
+     "rate": 0.7,
+     "cost_per_trial": 0.04430566291666667,
+     "agents_mean": 4.083333333333333,
+     "calls_mean": 128.41666666666666,
+     "dur_median_min": 5.156666666666666,
+     "any_solved": 26,
+     "any_tasks": 30
+    },
+    "p34": {
+     "n": 60,
+     "solved": 41,
+     "rate": 0.6833333333333333,
+     "cost_per_trial": 0.04196378316666667,
+     "agents_mean": 4.1,
+     "calls_mean": 125.8,
+     "dur_median_min": 4.7683333333333335,
+     "any_solved": 24,
+     "any_tasks": 30
+    }
+   },
+   "by_class": {
+    "hard": {
+     "n": 60,
+     "solved": 33,
+     "rate": 0.55
+    },
+    "medium": {
+     "n": 60,
+     "solved": 50,
+     "rate": 0.8333333333333334
+    }
+   },
+   "task_hist": {
+    "0/4": 3,
+    "1/4": 4,
+    "2/4": 3,
+    "3/4": 7,
+    "4/4": 13
+   },
+   "pass_at_k": {
+    "1": {
+     "rate": 0.6916666666666667,
+     "tasks": 30,
+     "boot_lo": 0.5666666666666667,
+     "boot_hi": 0.8083333333333333,
+     "by_class": {
+      "hard": {
+       "rate": 0.55,
+       "tasks": 15
+      },
+      "medium": {
+       "rate": 0.8333333333333334,
+       "tasks": 15
+      }
+     }
+    },
+    "2": {
+     "rate": 0.8166666666666667,
+     "tasks": 30,
+     "boot_lo": 0.6944444444444444,
+     "boot_hi": 0.9222222222222223,
+     "by_class": {
+      "hard": {
+       "rate": 0.711111111111111,
+       "tasks": 15
+      },
+      "medium": {
+       "rate": 0.9222222222222223,
+       "tasks": 15
+      }
+     }
+    },
+    "3": {
+     "rate": 0.8666666666666667,
+     "tasks": 30,
+     "boot_lo": 0.75,
+     "boot_hi": 0.9583333333333334,
+     "by_class": {
+      "hard": {
+       "rate": 0.7666666666666667,
+       "tasks": 15
+      },
+      "medium": {
+       "rate": 0.9666666666666667,
+       "tasks": 15
+      }
+     }
+    },
+    "4": {
+     "rate": 0.9,
+     "tasks": 30,
+     "boot_lo": 0.7666666666666667,
+     "boot_hi": 1.0,
+     "by_class": {
+      "hard": {
+       "rate": 0.8,
+       "tasks": 15
+      },
+      "medium": {
+       "rate": 1.0,
+       "tasks": 15
+      }
+     }
+    }
+   },
+   "pass_at_2": {
+    "rate": 0.8166666666666667,
+    "tasks": 30,
+    "boot_lo": 0.6944444444444444,
+    "boot_hi": 0.9222222222222223,
+    "by_class": {
+     "hard": {
+      "rate": 0.711111111111111,
+      "tasks": 15
+     },
+     "medium": {
+      "rate": 0.9222222222222223,
+      "tasks": 15
+     }
+    },
+    "pairs_mean": 0.8166666666666668,
+    "pairs_min": 0.7333333333333333,
+    "pairs_max": 0.9
+   },
+   "pass_at_4": {
+    "tasks": 30,
+    "tasks_all_4": 30,
+    "solved": 27,
+    "rate": 0.9,
+    "lo": 0.7437855868473339,
+    "hi": 0.9654007400402839,
+    "by_class": {
+     "hard": {
+      "tasks": 15,
+      "solved": 12,
+      "rate": 0.8
+     },
+     "medium": {
+      "tasks": 15,
+      "solved": 15,
+      "rate": 1.0
+     }
+    }
+   },
+   "pass_pairs": {
+    "1-2": {
+     "tasks": 30,
+     "pass_at_2": 0.8666666666666667,
+     "agree": 0.6666666666666666
+    },
+    "1-3": {
+     "tasks": 30,
+     "pass_at_2": 0.7333333333333333,
+     "agree": 0.8333333333333334
+    },
+    "1-4": {
+     "tasks": 30,
+     "pass_at_2": 0.7333333333333333,
+     "agree": 0.8
+    },
+    "2-3": {
+     "tasks": 30,
+     "pass_at_2": 0.8666666666666667,
+     "agree": 0.7666666666666667
+    },
+    "2-4": {
+     "tasks": 30,
+     "pass_at_2": 0.9,
+     "agree": 0.6666666666666666
+    },
+    "3-4": {
+     "tasks": 30,
+     "pass_at_2": 0.8,
+     "agree": 0.7666666666666667
+    }
+   },
+   "pass_agreement": {
+    "unanimous": 0.5333333333333333,
+    "unanimous_tasks": 16,
+    "tasks_all_4": 30,
+    "pairwise_mean": 0.75,
+    "pair_1_2": 0.6666666666666666
+   },
+   "cost_per_trial": 0.04313472304166667,
+   "cost_total": 5.1761667650000005,
+   "cost_per_solve": 0.062363455000000005,
+   "cost_all_attempts": 5.191802795,
+   "cost_per_solve_incl_failed": 0.06255184090361446,
+   "dur_median_min": 5.006666666666667,
+   "dur_p90_min": 13.899833333333337,
+   "calls_mean": 127.10833333333333,
+   "agents_mean": 4.091666666666667,
+   "sandbox_h": 18.588460833333336,
+   "agents_started_mean": 4.091666666666667,
+   "trial_checks": {
+    "p12": {
+     "trials": 60,
+     "trials_with_unstarted": 0,
+     "acceptance_refused": 0
+    },
+    "p34": {
+     "trials": 60,
+     "trials_with_unstarted": 0,
+     "acceptance_refused": 0
+    },
+    "all": {
+     "trials": 120,
+     "trials_with_unstarted": 0,
+     "acceptance_refused": 0
+    }
+   },
+   "infra_original": 1,
+   "reruns": 1,
+   "reruns_valid": 1,
+   "infra_by_pass": {
+    "1": {
+     "infra_original": 0,
+     "reruns": 0,
+     "reruns_valid": 0
+    },
+    "2": {
+     "infra_original": 1,
+     "reruns": 1,
+     "reruns_valid": 1
+    },
+    "3": {
+     "infra_original": 0,
+     "reruns": 0,
+     "reruns_valid": 0
+    },
+    "4": {
+     "infra_original": 0,
+     "reruns": 0,
+     "reruns_valid": 0
+    }
+   },
+   "ends": {
+    "manager_done": 120
+   }
+  },
+  "vote": {
+   "label": "Majority vote",
+   "trials": 120,
+   "valid": 120,
+   "infra": 0,
+   "solved": 71,
+   "expected_cells": 120,
+   "missing_cells": [],
+   "rate": 0.5916666666666667,
+   "lo": 0.5022061864748179,
+   "hi": 0.6754400971649285,
+   "boot_lo": 0.4583333333333333,
+   "boot_hi": 0.725,
+   "per_pass": {
+    "1": {
+     "n": 30,
+     "solved": 22,
+     "rate": 0.7333333333333333,
+     "lo": 0.5555169795568831,
+     "hi": 0.8581750444608938
+    },
+    "2": {
+     "n": 30,
+     "solved": 16,
+     "rate": 0.5333333333333333,
+     "lo": 0.3614201328152505,
+     "hi": 0.6976787277587178
+    },
+    "3": {
+     "n": 30,
+     "solved": 15,
+     "rate": 0.5,
+     "lo": 0.33153851227173764,
+     "hi": 0.6684614877282624
+    },
+    "4": {
+     "n": 30,
+     "solved": 18,
+     "rate": 0.6,
+     "lo": 0.42320052498273836,
+     "hi": 0.7540960567391659
+    }
+   },
+   "per_block": {
+    "p12": {
+     "n": 60,
+     "solved": 38,
+     "rate": 0.6333333333333333,
+     "cost_per_trial": 0.032664747083333334,
+     "agents_mean": 6.0,
+     "calls_mean": 75.03333333333333,
+     "dur_median_min": 3.5908333333333333,
+     "any_solved": 23,
+     "any_tasks": 30
+    },
+    "p34": {
+     "n": 60,
+     "solved": 33,
+     "rate": 0.55,
+     "cost_per_trial": 0.030251083916666664,
+     "agents_mean": 6.0,
+     "calls_mean": 77.43333333333334,
+     "dur_median_min": 3.173333333333334,
+     "any_solved": 21,
+     "any_tasks": 30
+    }
+   },
+   "by_class": {
+    "hard": {
+     "n": 60,
+     "solved": 29,
+     "rate": 0.48333333333333334
+    },
+    "medium": {
+     "n": 60,
+     "solved": 42,
+     "rate": 0.7
+    }
+   },
+   "task_hist": {
+    "0/4": 5,
+    "1/4": 5,
+    "2/4": 4,
+    "3/4": 6,
+    "4/4": 10
+   },
+   "pass_at_k": {
+    "1": {
+     "rate": 0.5916666666666667,
+     "tasks": 30,
+     "boot_lo": 0.4583333333333333,
+     "boot_hi": 0.725,
+     "by_class": {
+      "hard": {
+       "rate": 0.48333333333333334,
+       "tasks": 15
+      },
+      "medium": {
+       "rate": 0.7,
+       "tasks": 15
+      }
+     }
+    },
+    "2": {
+     "rate": 0.7277777777777777,
+     "tasks": 30,
+     "boot_lo": 0.5888888888888889,
+     "boot_hi": 0.8555555555555556,
+     "by_class": {
+      "hard": {
+       "rate": 0.611111111111111,
+       "tasks": 15
+      },
+      "medium": {
+       "rate": 0.8444444444444444,
+       "tasks": 15
+      }
+     }
+    },
+    "3": {
+     "rate": 0.7916666666666666,
+     "tasks": 30,
+     "boot_lo": 0.6583333333333333,
+     "boot_hi": 0.9083333333333333,
+     "by_class": {
+      "hard": {
+       "rate": 0.6833333333333333,
+       "tasks": 15
+      },
+      "medium": {
+       "rate": 0.9,
+       "tasks": 15
+      }
+     }
+    },
+    "4": {
+     "rate": 0.8333333333333334,
+     "tasks": 30,
+     "boot_lo": 0.7,
+     "boot_hi": 0.9666666666666667,
+     "by_class": {
+      "hard": {
+       "rate": 0.7333333333333333,
+       "tasks": 15
+      },
+      "medium": {
+       "rate": 0.9333333333333333,
+       "tasks": 15
+      }
+     }
+    }
+   },
+   "pass_at_2": {
+    "rate": 0.7277777777777777,
+    "tasks": 30,
+    "boot_lo": 0.5888888888888889,
+    "boot_hi": 0.8555555555555556,
+    "by_class": {
+     "hard": {
+      "rate": 0.611111111111111,
+      "tasks": 15
+     },
+     "medium": {
+      "rate": 0.8444444444444444,
+      "tasks": 15
+     }
+    },
+    "pairs_mean": 0.7277777777777779,
+    "pairs_min": 0.6333333333333333,
+    "pairs_max": 0.8
+   },
+   "pass_at_4": {
+    "tasks": 30,
+    "tasks_all_4": 30,
+    "solved": 25,
+    "rate": 0.8333333333333334,
+    "lo": 0.6643529481431982,
+    "hi": 0.9266356575964831,
+    "by_class": {
+     "hard": {
+      "tasks": 15,
+      "solved": 11,
+      "rate": 0.7333333333333333
+     },
+     "medium": {
+      "tasks": 15,
+      "solved": 14,
+      "rate": 0.9333333333333333
+     }
+    }
+   },
+   "pass_pairs": {
+    "1-2": {
+     "tasks": 30,
+     "pass_at_2": 0.7666666666666667,
+     "agree": 0.7333333333333333
+    },
+    "1-3": {
+     "tasks": 30,
+     "pass_at_2": 0.8,
+     "agree": 0.6333333333333333
+    },
+    "1-4": {
+     "tasks": 30,
+     "pass_at_2": 0.8,
+     "agree": 0.7333333333333333
+    },
+    "2-3": {
+     "tasks": 30,
+     "pass_at_2": 0.6333333333333333,
+     "agree": 0.7666666666666667
+    },
+    "2-4": {
+     "tasks": 30,
+     "pass_at_2": 0.6666666666666666,
+     "agree": 0.8
+    },
+    "3-4": {
+     "tasks": 30,
+     "pass_at_2": 0.7,
+     "agree": 0.7
+    }
+   },
+   "pass_agreement": {
+    "unanimous": 0.5,
+    "unanimous_tasks": 15,
+    "tasks_all_4": 30,
+    "pairwise_mean": 0.7277777777777777,
+    "pair_1_2": 0.7333333333333333
+   },
+   "cost_per_trial": 0.0314579155,
+   "cost_total": 3.77494986,
+   "cost_per_solve": 0.05316830788732394,
+   "cost_all_attempts": 3.88968002,
+   "cost_per_solve_incl_failed": 0.05478422563380282,
+   "dur_median_min": 3.5908333333333333,
+   "dur_p90_min": 10.717833333333338,
+   "calls_mean": 76.23333333333333,
+   "agents_mean": 6.0,
+   "sandbox_h": 13.132471388888888,
+   "agents_started_mean": 6.0,
+   "trial_checks": {
+    "p12": {
+     "trials": 60,
+     "trials_with_unstarted": 0,
+     "acceptance_refused": 0
+    },
+    "p34": {
+     "trials": 60,
+     "trials_with_unstarted": 0,
+     "acceptance_refused": 0
+    },
+    "all": {
+     "trials": 120,
+     "trials_with_unstarted": 0,
+     "acceptance_refused": 0
+    }
+   },
+   "infra_original": 3,
+   "reruns": 3,
+   "reruns_valid": 3,
+   "infra_by_pass": {
+    "1": {
+     "infra_original": 1,
+     "reruns": 1,
+     "reruns_valid": 1
+    },
+    "2": {
+     "infra_original": 0,
+     "reruns": 0,
+     "reruns_valid": 0
+    },
+    "3": {
+     "infra_original": 0,
+     "reruns": 0,
+     "reruns_valid": 0
+    },
+    "4": {
+     "infra_original": 2,
+     "reruns": 2,
+     "reruns_valid": 2
+    }
+   },
+   "ends": {
+    "vote_done": 114,
+    "vote_no_patch": 6
+   }
+  },
+  "peer-review": {
+   "label": "Peer review",
+   "trials": 120,
+   "valid": 120,
+   "infra": 0,
+   "solved": 75,
+   "expected_cells": 120,
+   "missing_cells": [],
+   "rate": 0.625,
+   "lo": 0.5357678452838708,
+   "hi": 0.7064770869521468,
+   "boot_lo": 0.48333333333333334,
+   "boot_hi": 0.7583333333333333,
+   "per_pass": {
+    "1": {
+     "n": 30,
+     "solved": 17,
+     "rate": 0.5666666666666667,
+     "lo": 0.3919700954540873,
+     "hi": 0.7262276256938489
+    },
+    "2": {
+     "n": 30,
+     "solved": 22,
+     "rate": 0.7333333333333333,
+     "lo": 0.5555169795568831,
+     "hi": 0.8581750444608938
+    },
+    "3": {
+     "n": 30,
+     "solved": 18,
+     "rate": 0.6,
+     "lo": 0.42320052498273836,
+     "hi": 0.7540960567391659
+    },
+    "4": {
+     "n": 30,
+     "solved": 18,
+     "rate": 0.6,
+     "lo": 0.42320052498273836,
+     "hi": 0.7540960567391659
+    }
+   },
+   "per_block": {
+    "p12": {
+     "n": 60,
+     "solved": 39,
+     "rate": 0.65,
+     "cost_per_trial": 0.132893111,
+     "agents_mean": 19.0,
+     "calls_mean": 148.21666666666667,
+     "dur_median_min": 5.620833333333334,
+     "any_solved": 23,
+     "any_tasks": 30
+    },
+    "p34": {
+     "n": 60,
+     "solved": 36,
+     "rate": 0.6,
+     "cost_per_trial": 0.12933353225,
+     "agents_mean": 19.0,
+     "calls_mean": 149.26666666666668,
+     "dur_median_min": 5.306666666666667,
+     "any_solved": 21,
+     "any_tasks": 30
+    }
+   },
+   "by_class": {
+    "hard": {
+     "n": 60,
+     "solved": 27,
+     "rate": 0.45
+    },
+    "medium": {
+     "n": 60,
+     "solved": 48,
+     "rate": 0.8
+    }
+   },
+   "task_hist": {
+    "0/4": 7,
+    "2/4": 4,
+    "3/4": 9,
+    "4/4": 10
+   },
+   "pass_at_k": {
+    "1": {
+     "rate": 0.625,
+     "tasks": 30,
+     "boot_lo": 0.48333333333333334,
+     "boot_hi": 0.7583333333333333,
+     "by_class": {
+      "hard": {
+       "rate": 0.45,
+       "tasks": 15
+      },
+      "medium": {
+       "rate": 0.8,
+       "tasks": 15
+      }
+     }
+    },
+    "2": {
+     "rate": 0.7444444444444444,
+     "tasks": 30,
+     "boot_lo": 0.5888888888888889,
+     "boot_hi": 0.8833333333333333,
+     "by_class": {
+      "hard": {
+       "rate": 0.5666666666666667,
+       "tasks": 15
+      },
+      "medium": {
+       "rate": 0.9222222222222223,
+       "tasks": 15
+      }
+     }
+    },
+    "3": {
+     "rate": 0.7666666666666667,
+     "tasks": 30,
+     "boot_lo": 0.6,
+     "boot_hi": 0.9,
+     "by_class": {
+      "hard": {
+       "rate": 0.6,
+       "tasks": 15
+      },
+      "medium": {
+       "rate": 0.9333333333333333,
+       "tasks": 15
+      }
+     }
+    },
+    "4": {
+     "rate": 0.7666666666666667,
+     "tasks": 30,
+     "boot_lo": 0.6,
+     "boot_hi": 0.9,
+     "by_class": {
+      "hard": {
+       "rate": 0.6,
+       "tasks": 15
+      },
+      "medium": {
+       "rate": 0.9333333333333333,
+       "tasks": 15
+      }
+     }
+    }
+   },
+   "pass_at_2": {
+    "rate": 0.7444444444444444,
+    "tasks": 30,
+    "boot_lo": 0.5888888888888889,
+    "boot_hi": 0.8833333333333333,
+    "by_class": {
+     "hard": {
+      "rate": 0.5666666666666667,
+      "tasks": 15
+     },
+     "medium": {
+      "rate": 0.9222222222222223,
+      "tasks": 15
+     }
+    },
+    "pairs_mean": 0.7444444444444445,
+    "pairs_min": 0.7,
+    "pairs_max": 0.7666666666666667
+   },
+   "pass_at_4": {
+    "tasks": 30,
+    "tasks_all_4": 30,
+    "solved": 23,
+    "rate": 0.7666666666666667,
+    "lo": 0.5907132766967574,
+    "hi": 0.8820776078949878,
+    "by_class": {
+     "hard": {
+      "tasks": 15,
+      "solved": 9,
+      "rate": 0.6
+     },
+     "medium": {
+      "tasks": 15,
+      "solved": 14,
+      "rate": 0.9333333333333333
+     }
+    }
+   },
+   "pass_pairs": {
+    "1-2": {
+     "tasks": 30,
+     "pass_at_2": 0.7666666666666667,
+     "agree": 0.7666666666666667
+    },
+    "1-3": {
+     "tasks": 30,
+     "pass_at_2": 0.7333333333333333,
+     "agree": 0.7
+    },
+    "1-4": {
+     "tasks": 30,
+     "pass_at_2": 0.7333333333333333,
+     "agree": 0.7
+    },
+    "2-3": {
+     "tasks": 30,
+     "pass_at_2": 0.7666666666666667,
+     "agree": 0.8
+    },
+    "2-4": {
+     "tasks": 30,
+     "pass_at_2": 0.7666666666666667,
+     "agree": 0.8
+    },
+    "3-4": {
+     "tasks": 30,
+     "pass_at_2": 0.7,
+     "agree": 0.8
+    }
+   },
+   "pass_agreement": {
+    "unanimous": 0.5666666666666667,
+    "unanimous_tasks": 17,
+    "tasks_all_4": 30,
+    "pairwise_mean": 0.7611111111111111,
+    "pair_1_2": 0.7666666666666667
+   },
+   "cost_per_trial": 0.131113321625,
+   "cost_total": 15.733598595,
+   "cost_per_solve": 0.2097813146,
+   "cost_all_attempts": 16.834336970000003,
+   "cost_per_solve_incl_failed": 0.2244578262666667,
+   "dur_median_min": 5.403333333333332,
+   "dur_p90_min": 13.015166666666667,
+   "calls_mean": 148.74166666666667,
+   "agents_mean": 19.0,
+   "sandbox_h": 17.36116083333333,
+   "agents_started_mean": 19.0,
+   "trial_checks": {
+    "p12": {
+     "trials": 60,
+     "trials_with_unstarted": 0,
+     "acceptance_refused": 0
+    },
+    "p34": {
+     "trials": 60,
+     "trials_with_unstarted": 0,
+     "acceptance_refused": 0
+    },
+    "all": {
+     "trials": 120,
+     "trials_with_unstarted": 0,
+     "acceptance_refused": 0
+    }
+   },
+   "infra_original": 10,
+   "reruns": 11,
+   "reruns_valid": 10,
+   "infra_by_pass": {
+    "1": {
+     "infra_original": 2,
+     "reruns": 2,
+     "reruns_valid": 2
+    },
+    "2": {
+     "infra_original": 3,
+     "reruns": 3,
+     "reruns_valid": 3
+    },
+    "3": {
+     "infra_original": 2,
+     "reruns": 3,
+     "reruns_valid": 2
+    },
+    "4": {
+     "infra_original": 3,
+     "reruns": 3,
+     "reruns_valid": 3
+    }
+   },
+   "ends": {
+    "peer_review_done": 113,
+    "peer_review_no_patch": 7
+   }
+  },
+  "rules-evolved": {
+   "label": "Evolved rules (c001)",
+   "trials": 120,
+   "valid": 120,
+   "infra": 0,
+   "solved": 98,
+   "expected_cells": 120,
+   "missing_cells": [],
+   "rate": 0.8166666666666667,
+   "lo": 0.7379892641067634,
+   "hi": 0.8756978975578147,
+   "boot_lo": 0.6833333333333333,
+   "boot_hi": 0.9333333333333333,
+   "per_pass": {
+    "1": {
+     "n": 30,
+     "solved": 26,
+     "rate": 0.8666666666666667,
+     "lo": 0.7031831605558306,
+     "hi": 0.9469043057578189
+    },
+    "2": {
+     "n": 30,
+     "solved": 23,
+     "rate": 0.7666666666666667,
+     "lo": 0.5907132766967574,
+     "hi": 0.8820776078949878
+    },
+    "3": {
+     "n": 30,
+     "solved": 25,
+     "rate": 0.8333333333333334,
+     "lo": 0.6643529481431982,
+     "hi": 0.9266356575964831
+    },
+    "4": {
+     "n": 30,
+     "solved": 24,
+     "rate": 0.8,
+     "lo": 0.6269395261897256,
+     "hi": 0.9049502189759876
+    }
+   },
+   "per_block": {
+    "p12": {
+     "n": 60,
+     "solved": 49,
+     "rate": 0.8166666666666667,
+     "cost_per_trial": 0.03677392433333333,
+     "agents_mean": 4.116666666666666,
+     "calls_mean": 109.06666666666666,
+     "dur_median_min": 3.604166666666667,
+     "any_solved": 26,
+     "any_tasks": 30
+    },
+    "p34": {
+     "n": 60,
+     "solved": 49,
+     "rate": 0.8166666666666667,
+     "cost_per_trial": 0.04176258266666667,
+     "agents_mean": 4.066666666666666,
+     "calls_mean": 120.48333333333333,
+     "dur_median_min": 5.145833333333334,
+     "any_solved": 26,
+     "any_tasks": 30
+    }
+   },
+   "by_class": {
+    "hard": {
+     "n": 60,
+     "solved": 41,
+     "rate": 0.6833333333333333
+    },
+    "medium": {
+     "n": 60,
+     "solved": 57,
+     "rate": 0.95
+    }
+   },
+   "task_hist": {
+    "0/4": 4,
+    "2/4": 1,
+    "3/4": 4,
+    "4/4": 21
+   },
+   "pass_at_k": {
+    "1": {
+     "rate": 0.8166666666666667,
+     "tasks": 30,
+     "boot_lo": 0.6833333333333333,
+     "boot_hi": 0.925,
+     "by_class": {
+      "hard": {
+       "rate": 0.6833333333333333,
+       "tasks": 15
+      },
+      "medium": {
+       "rate": 0.95,
+       "tasks": 15
+      }
+     }
+    },
+    "2": {
+     "rate": 0.861111111111111,
+     "tasks": 30,
+     "boot_lo": 0.7277777777777777,
+     "boot_hi": 0.9666666666666667,
+     "by_class": {
+      "hard": {
+       "rate": 0.7222222222222222,
+       "tasks": 15
+      },
+      "medium": {
+       "rate": 1.0,
+       "tasks": 15
+      }
+     }
+    },
+    "3": {
+     "rate": 0.8666666666666667,
+     "tasks": 30,
+     "boot_lo": 0.7333333333333333,
+     "boot_hi": 0.9666666666666667,
+     "by_class": {
+      "hard": {
+       "rate": 0.7333333333333333,
+       "tasks": 15
+      },
+      "medium": {
+       "rate": 1.0,
+       "tasks": 15
+      }
+     }
+    },
+    "4": {
+     "rate": 0.8666666666666667,
+     "tasks": 30,
+     "boot_lo": 0.7333333333333333,
+     "boot_hi": 0.9666666666666667,
+     "by_class": {
+      "hard": {
+       "rate": 0.7333333333333333,
+       "tasks": 15
+      },
+      "medium": {
+       "rate": 1.0,
+       "tasks": 15
+      }
+     }
+    }
+   },
+   "pass_at_2": {
+    "rate": 0.861111111111111,
+    "tasks": 30,
+    "boot_lo": 0.7277777777777777,
+    "boot_hi": 0.9666666666666667,
+    "by_class": {
+     "hard": {
+      "rate": 0.7222222222222222,
+      "tasks": 15
+     },
+     "medium": {
+      "rate": 1.0,
+      "tasks": 15
+     }
+    },
+    "pairs_mean": 0.8611111111111112,
+    "pairs_min": 0.8333333333333334,
+    "pairs_max": 0.8666666666666667
+   },
+   "pass_at_4": {
+    "tasks": 30,
+    "tasks_all_4": 30,
+    "solved": 26,
+    "rate": 0.8666666666666667,
+    "lo": 0.7031831605558306,
+    "hi": 0.9469043057578189,
+    "by_class": {
+     "hard": {
+      "tasks": 15,
+      "solved": 11,
+      "rate": 0.7333333333333333
+     },
+     "medium": {
+      "tasks": 15,
+      "solved": 15,
+      "rate": 1.0
+     }
+    }
+   },
+   "pass_pairs": {
+    "1-2": {
+     "tasks": 30,
+     "pass_at_2": 0.8666666666666667,
+     "agree": 0.9
+    },
+    "1-3": {
+     "tasks": 30,
+     "pass_at_2": 0.8666666666666667,
+     "agree": 0.9666666666666667
+    },
+    "1-4": {
+     "tasks": 30,
+     "pass_at_2": 0.8666666666666667,
+     "agree": 0.9333333333333333
+    },
+    "2-3": {
+     "tasks": 30,
+     "pass_at_2": 0.8666666666666667,
+     "agree": 0.8666666666666667
+    },
+    "2-4": {
+     "tasks": 30,
+     "pass_at_2": 0.8333333333333334,
+     "agree": 0.9
+    },
+    "3-4": {
+     "tasks": 30,
+     "pass_at_2": 0.8666666666666667,
+     "agree": 0.9
+    }
+   },
+   "pass_agreement": {
+    "unanimous": 0.8333333333333334,
+    "unanimous_tasks": 25,
+    "tasks_all_4": 30,
+    "pairwise_mean": 0.9111111111111111,
+    "pair_1_2": 0.9
+   },
+   "cost_per_trial": 0.039268253499999996,
+   "cost_total": 4.71219042,
+   "cost_per_solve": 0.04808357571428571,
+   "cost_all_attempts": 4.74933228,
+   "cost_per_solve_incl_failed": 0.04846257428571429,
+   "dur_median_min": 4.085,
+   "dur_p90_min": 13.453,
+   "calls_mean": 114.775,
+   "agents_mean": 4.091666666666667,
+   "sandbox_h": 17.1514525,
+   "agents_started_mean": 4.025,
+   "trial_checks": {
+    "p12": {
+     "trials": 60,
+     "trials_with_unstarted": 4,
+     "acceptance_refused": 60
+    },
+    "p34": {
+     "trials": 60,
+     "trials_with_unstarted": 2,
+     "acceptance_refused": 60
+    },
+    "all": {
+     "trials": 120,
+     "trials_with_unstarted": 6,
+     "acceptance_refused": 120
+    }
+   },
+   "infra_original": 2,
+   "reruns": 2,
+   "reruns_valid": 2,
+   "infra_by_pass": {
+    "1": {
+     "infra_original": 1,
+     "reruns": 1,
+     "reruns_valid": 1
+    },
+    "2": {
+     "infra_original": 1,
+     "reruns": 1,
+     "reruns_valid": 1
+    },
+    "3": {
+     "infra_original": 0,
+     "reruns": 0,
+     "reruns_valid": 0
+    },
+    "4": {
+     "infra_original": 0,
+     "reruns": 0,
+     "reruns_valid": 0
+    }
+   },
+   "ends": {
+    "manager_done": 119,
+    "limits.wall_clock_sec": 1
+   }
+  },
+  "prompt-base": {
+   "label": "Lead + subagents (base)",
+   "trials": 120,
+   "valid": 120,
+   "infra": 0,
+   "solved": 87,
+   "expected_cells": 120,
+   "missing_cells": [],
+   "rate": 0.725,
+   "lo": 0.6390686764395932,
+   "hi": 0.7969722015852385,
+   "boot_lo": 0.5833333333333334,
+   "boot_hi": 0.85,
+   "per_pass": {
+    "1": {
+     "n": 30,
+     "solved": 22,
+     "rate": 0.7333333333333333,
+     "lo": 0.5555169795568831,
+     "hi": 0.8581750444608938
+    },
+    "2": {
+     "n": 30,
+     "solved": 21,
+     "rate": 0.7,
+     "lo": 0.5212387898833981,
+     "hi": 0.8333543735604105
+    },
+    "3": {
+     "n": 30,
+     "solved": 23,
+     "rate": 0.7666666666666667,
+     "lo": 0.5907132766967574,
+     "hi": 0.8820776078949878
+    },
+    "4": {
+     "n": 30,
+     "solved": 21,
+     "rate": 0.7,
+     "lo": 0.5212387898833981,
+     "hi": 0.8333543735604105
+    }
+   },
+   "per_block": {
+    "p12": {
+     "n": 60,
+     "solved": 43,
+     "rate": 0.7166666666666667,
+     "cost_per_trial": 0.013470523416666666,
+     "agents_mean": 3.25,
+     "calls_mean": 29.65,
+     "dur_median_min": 1.4958333333333333,
+     "any_solved": 23,
+     "any_tasks": 30
+    },
+    "p34": {
+     "n": 60,
+     "solved": 44,
+     "rate": 0.7333333333333333,
+     "cost_per_trial": 0.0166721795,
+     "agents_mean": 3.9,
+     "calls_mean": 33.833333333333336,
+     "dur_median_min": 1.7916666666666665,
+     "any_solved": 24,
+     "any_tasks": 30
+    }
+   },
+   "by_class": {
+    "hard": {
+     "n": 60,
+     "solved": 35,
+     "rate": 0.5833333333333334
+    },
+    "medium": {
+     "n": 60,
+     "solved": 52,
+     "rate": 0.8666666666666667
+    }
+   },
+   "task_hist": {
+    "0/4": 4,
+    "1/4": 3,
+    "2/4": 2,
+    "3/4": 4,
+    "4/4": 17
+   },
+   "pass_at_k": {
+    "1": {
+     "rate": 0.725,
+     "tasks": 30,
+     "boot_lo": 0.5916666666666667,
+     "boot_hi": 0.85,
+     "by_class": {
+      "hard": {
+       "rate": 0.5833333333333334,
+       "tasks": 15
+      },
+      "medium": {
+       "rate": 0.8666666666666667,
+       "tasks": 15
+      }
+     }
+    },
+    "2": {
+     "rate": 0.8055555555555556,
+     "tasks": 30,
+     "boot_lo": 0.6777777777777777,
+     "boot_hi": 0.9222222222222223,
+     "by_class": {
+      "hard": {
+       "rate": 0.6888888888888889,
+       "tasks": 15
+      },
+      "medium": {
+       "rate": 0.9222222222222223,
+       "tasks": 15
+      }
+     }
+    },
+    "3": {
+     "rate": 0.8416666666666667,
+     "tasks": 30,
+     "boot_lo": 0.7166666666666667,
+     "boot_hi": 0.95,
+     "by_class": {
+      "hard": {
+       "rate": 0.7166666666666667,
+       "tasks": 15
+      },
+      "medium": {
+       "rate": 0.9666666666666667,
+       "tasks": 15
+      }
+     }
+    },
+    "4": {
+     "rate": 0.8666666666666667,
+     "tasks": 30,
+     "boot_lo": 0.7333333333333333,
+     "boot_hi": 0.9666666666666667,
+     "by_class": {
+      "hard": {
+       "rate": 0.7333333333333333,
+       "tasks": 15
+      },
+      "medium": {
+       "rate": 1.0,
+       "tasks": 15
+      }
+     }
+    }
+   },
+   "pass_at_2": {
+    "rate": 0.8055555555555556,
+    "tasks": 30,
+    "boot_lo": 0.6777777777777777,
+    "boot_hi": 0.9222222222222223,
+    "by_class": {
+     "hard": {
+      "rate": 0.6888888888888889,
+      "tasks": 15
+     },
+     "medium": {
+      "rate": 0.9222222222222223,
+      "tasks": 15
+     }
+    },
+    "pairs_mean": 0.8055555555555557,
+    "pairs_min": 0.7666666666666667,
+    "pairs_max": 0.8333333333333334
+   },
+   "pass_at_4": {
+    "tasks": 30,
+    "tasks_all_4": 30,
+    "solved": 26,
+    "rate": 0.8666666666666667,
+    "lo": 0.7031831605558306,
+    "hi": 0.9469043057578189,
+    "by_class": {
+     "hard": {
+      "tasks": 15,
+      "solved": 11,
+      "rate": 0.7333333333333333
+     },
+     "medium": {
+      "tasks": 15,
+      "solved": 15,
+      "rate": 1.0
+     }
+    }
+   },
+   "pass_pairs": {
+    "1-2": {
+     "tasks": 30,
+     "pass_at_2": 0.7666666666666667,
+     "agree": 0.9
+    },
+    "1-3": {
+     "tasks": 30,
+     "pass_at_2": 0.8333333333333334,
+     "agree": 0.8333333333333334
+    },
+    "1-4": {
+     "tasks": 30,
+     "pass_at_2": 0.8333333333333334,
+     "agree": 0.7666666666666667
+    },
+    "2-3": {
+     "tasks": 30,
+     "pass_at_2": 0.8,
+     "agree": 0.8666666666666667
+    },
+    "2-4": {
+     "tasks": 30,
+     "pass_at_2": 0.8,
+     "agree": 0.8
+    },
+    "3-4": {
+     "tasks": 30,
+     "pass_at_2": 0.8,
+     "agree": 0.8666666666666667
+    }
+   },
+   "pass_agreement": {
+    "unanimous": 0.7,
+    "unanimous_tasks": 21,
+    "tasks_all_4": 30,
+    "pairwise_mean": 0.8388888888888889,
+    "pair_1_2": 0.9
+   },
+   "cost_per_trial": 0.015071351458333333,
+   "cost_total": 1.808562175,
+   "cost_per_solve": 0.020788070977011495,
+   "cost_all_attempts": 1.8085621749999998,
+   "cost_per_solve_incl_failed": 0.02078807097701149,
+   "dur_median_min": 1.7116666666666667,
+   "dur_p90_min": 4.304166666666667,
+   "calls_mean": 31.741666666666667,
+   "agents_mean": 3.575,
+   "sandbox_h": 8.839215833333334,
+   "agents_started_mean": 3.575,
+   "trial_checks": {
+    "p12": {
+     "trials": 60,
+     "trials_with_unstarted": 0,
+     "acceptance_refused": 0
+    },
+    "p34": {
+     "trials": 60,
+     "trials_with_unstarted": 0,
+     "acceptance_refused": 0
+    },
+    "all": {
+     "trials": 120,
+     "trials_with_unstarted": 0,
+     "acceptance_refused": 0
+    }
+   },
+   "infra_original": 0,
+   "reruns": 0,
+   "reruns_valid": 0,
+   "infra_by_pass": {
+    "1": {
+     "infra_original": 0,
+     "reruns": 0,
+     "reruns_valid": 0
+    },
+    "2": {
+     "infra_original": 0,
+     "reruns": 0,
+     "reruns_valid": 0
+    },
+    "3": {
+     "infra_original": 0,
+     "reruns": 0,
+     "reruns_valid": 0
+    },
+    "4": {
+     "infra_original": 0,
+     "reruns": 0,
+     "reruns_valid": 0
+    }
+   },
+   "ends": {
+    "authority_done": 120
+   }
+  }
+ },
+ "drift": {
+  "forum": {
+   "tasks": 30,
+   "p12_rate": 0.7,
+   "p34_rate": 0.6833333333333333,
+   "diff": -0.016666666666666666,
+   "diff_lo": -0.11666666666666667,
+   "diff_hi": 0.1,
+   "signflip_p": 1.0,
+   "tasks_up": 5,
+   "tasks_down": 6,
+   "cochran_q": {
+    "Q": 5.0,
+    "p": 0.17179714429673315,
+    "tasks": 30
+   }
+  },
+  "vote": {
+   "tasks": 30,
+   "p12_rate": 0.6333333333333333,
+   "p34_rate": 0.55,
+   "diff": -0.08333333333333333,
+   "diff_lo": -0.2,
+   "diff_hi": 0.03333333333333333,
+   "signflip_p": 0.30712890625,
+   "tasks_up": 4,
+   "tasks_down": 8,
+   "cochran_q": {
+    "Q": 7.040816326530612,
+    "p": 0.0706081335611197,
+    "tasks": 30
+   }
+  },
+  "peer-review": {
+   "tasks": 30,
+   "p12_rate": 0.65,
+   "p34_rate": 0.6,
+   "diff": -0.05,
+   "diff_lo": -0.18333333333333332,
+   "diff_hi": 0.08333333333333333,
+   "signflip_p": 0.63671875,
+   "tasks_up": 5,
+   "tasks_down": 6,
+   "cochran_q": {
+    "Q": 4.116279069767442,
+    "p": 0.2491787496701031,
+    "tasks": 30
+   }
+  },
+  "rules-evolved": {
+   "tasks": 30,
+   "p12_rate": 0.8166666666666667,
+   "p34_rate": 0.8166666666666667,
+   "diff": 0.0,
+   "diff_lo": -0.06666666666666667,
+   "diff_hi": 0.06666666666666667,
+   "signflip_p": 1.0,
+   "tasks_up": 2,
+   "tasks_down": 2,
+   "cochran_q": {
+    "Q": 3.75,
+    "p": 0.2897557811933834,
+    "tasks": 30
+   }
+  },
+  "prompt-base": {
+   "tasks": 30,
+   "p12_rate": 0.7166666666666667,
+   "p34_rate": 0.7333333333333333,
+   "diff": 0.016666666666666666,
+   "diff_lo": -0.11666666666666667,
+   "diff_hi": 0.15,
+   "signflip_p": 1.0,
+   "tasks_up": 5,
+   "tasks_down": 4,
+   "cochran_q": {
+    "Q": 1.1379310344827587,
+    "p": 0.7679261605000158,
+    "tasks": 30
+   }
+  }
+ },
+ "tasks": [
+  {
+   "instance_id": "instance_NodeBB__NodeBB-be43cd25974681c9743d424238b7536c357dc8d3-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e",
+   "cls": "medium",
+   "repo": "NodeBB/NodeBB",
+   "forum": [
+    1,
+    4
+   ],
+   "forum_passes": [
+    0,
+    0,
+    0,
+    1
+   ],
+   "vote": [
+    4,
+    4
+   ],
+   "vote_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "peer-review": [
+    3,
+    4
+   ],
+   "peer-review_passes": [
+    1,
+    1,
+    1,
+    0
+   ],
+   "rules-evolved": [
+    4,
+    4
+   ],
+   "rules-evolved_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "prompt-base": [
+    2,
+    4
+   ],
+   "prompt-base_passes": [
+    0,
+    0,
+    1,
+    1
+   ],
+   "forum_maxhigh": [
+    2,
+    2
+   ],
+   "forum_medium": [
+    1,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_ansible__ansible-c1f2df47538b884a43320f53e787197793b105e8-v906c969b551b346ef54a2c0b41e04f632b7b73c2",
+   "cls": "hard",
+   "repo": "ansible/ansible",
+   "forum": [
+    0,
+    4
+   ],
+   "forum_passes": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "vote": [
+    0,
+    4
+   ],
+   "vote_passes": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "peer-review": [
+    0,
+    4
+   ],
+   "peer-review_passes": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "rules-evolved": [
+    0,
+    4
+   ],
+   "rules-evolved_passes": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "prompt-base": [
+    0,
+    4
+   ],
+   "prompt-base_passes": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "forum_maxhigh": [
+    0,
+    2
+   ],
+   "forum_medium": [
+    0,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_ansible__ansible-c616e54a6e23fa5616a1d56d243f69576164ef9b-v1055803c3a812189a1133297f7f5468579283f86",
+   "cls": "medium",
+   "repo": "ansible/ansible",
+   "forum": [
+    4,
+    4
+   ],
+   "forum_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "vote": [
+    2,
+    4
+   ],
+   "vote_passes": [
+    1,
+    0,
+    1,
+    0
+   ],
+   "peer-review": [
+    3,
+    4
+   ],
+   "peer-review_passes": [
+    1,
+    1,
+    0,
+    1
+   ],
+   "rules-evolved": [
+    4,
+    4
+   ],
+   "rules-evolved_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "prompt-base": [
+    4,
+    4
+   ],
+   "prompt-base_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "forum_maxhigh": [
+    2,
+    2
+   ],
+   "forum_medium": [
+    1,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_element-hq__element-web-772df3021201d9c73835a626df8dcb6334ad9a3e-vnan",
+   "cls": "hard",
+   "repo": "element-hq/element-web",
+   "forum": [
+    2,
+    4
+   ],
+   "forum_passes": [
+    0,
+    1,
+    1,
+    0
+   ],
+   "vote": [
+    1,
+    4
+   ],
+   "vote_passes": [
+    0,
+    0,
+    1,
+    0
+   ],
+   "peer-review": [
+    2,
+    4
+   ],
+   "peer-review_passes": [
+    0,
+    1,
+    1,
+    0
+   ],
+   "rules-evolved": [
+    4,
+    4
+   ],
+   "rules-evolved_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "prompt-base": [
+    3,
+    4
+   ],
+   "prompt-base_passes": [
+    1,
+    0,
+    1,
+    1
+   ],
+   "forum_maxhigh": [
+    2,
+    2
+   ],
+   "forum_medium": [
+    1,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_element-hq__element-web-776ffa47641c7ec6d142ab4a47691c30ebf83c2e",
+   "cls": "medium",
+   "repo": "element-hq/element-web",
+   "forum": [
+    1,
+    4
+   ],
+   "forum_passes": [
+    0,
+    1,
+    0,
+    0
+   ],
+   "vote": [
+    2,
+    4
+   ],
+   "vote_passes": [
+    1,
+    0,
+    0,
+    1
+   ],
+   "peer-review": [
+    2,
+    4
+   ],
+   "peer-review_passes": [
+    0,
+    1,
+    0,
+    1
+   ],
+   "rules-evolved": [
+    4,
+    4
+   ],
+   "rules-evolved_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "prompt-base": [
+    1,
+    4
+   ],
+   "prompt-base_passes": [
+    0,
+    0,
+    1,
+    0
+   ],
+   "forum_maxhigh": [
+    2,
+    2
+   ],
+   "forum_medium": [
+    1,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_flipt-io__flipt-3d5a345f94c2adc8a0eaa102c189c08ad4c0f8e8",
+   "cls": "hard",
+   "repo": "flipt-io/flipt",
+   "forum": [
+    0,
+    4
+   ],
+   "forum_passes": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "vote": [
+    0,
+    4
+   ],
+   "vote_passes": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "peer-review": [
+    0,
+    4
+   ],
+   "peer-review_passes": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "rules-evolved": [
+    0,
+    4
+   ],
+   "rules-evolved_passes": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "prompt-base": [
+    0,
+    4
+   ],
+   "prompt-base_passes": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "forum_maxhigh": [
+    0,
+    2
+   ],
+   "forum_medium": [
+    0,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_flipt-io__flipt-524f277313606f8cd29b299617d6565c01642e15",
+   "cls": "hard",
+   "repo": "flipt-io/flipt",
+   "forum": [
+    2,
+    4
+   ],
+   "forum_passes": [
+    0,
+    1,
+    1,
+    0
+   ],
+   "vote": [
+    3,
+    4
+   ],
+   "vote_passes": [
+    0,
+    1,
+    1,
+    1
+   ],
+   "peer-review": [
+    3,
+    4
+   ],
+   "peer-review_passes": [
+    1,
+    0,
+    1,
+    1
+   ],
+   "rules-evolved": [
+    2,
+    4
+   ],
+   "rules-evolved_passes": [
+    1,
+    0,
+    1,
+    0
+   ],
+   "prompt-base": [
+    3,
+    4
+   ],
+   "prompt-base_passes": [
+    0,
+    1,
+    1,
+    1
+   ],
+   "forum_maxhigh": [
+    2,
+    2
+   ],
+   "forum_medium": [
+    1,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_flipt-io__flipt-56a620b8fc9ef7a0819b47709aa541cdfdbba00b",
+   "cls": "medium",
+   "repo": "flipt-io/flipt",
+   "forum": [
+    4,
+    4
+   ],
+   "forum_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "vote": [
+    3,
+    4
+   ],
+   "vote_passes": [
+    1,
+    1,
+    0,
+    1
+   ],
+   "peer-review": [
+    4,
+    4
+   ],
+   "peer-review_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "rules-evolved": [
+    4,
+    4
+   ],
+   "rules-evolved_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "prompt-base": [
+    4,
+    4
+   ],
+   "prompt-base_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "forum_maxhigh": [
+    2,
+    2
+   ],
+   "forum_medium": [
+    1,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_flipt-io__flipt-e91615cf07966da41756017a7d571f9fc0fdbe80",
+   "cls": "medium",
+   "repo": "flipt-io/flipt",
+   "forum": [
+    3,
+    4
+   ],
+   "forum_passes": [
+    0,
+    1,
+    1,
+    1
+   ],
+   "vote": [
+    0,
+    4
+   ],
+   "vote_passes": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "peer-review": [
+    3,
+    4
+   ],
+   "peer-review_passes": [
+    1,
+    1,
+    0,
+    1
+   ],
+   "rules-evolved": [
+    3,
+    4
+   ],
+   "rules-evolved_passes": [
+    1,
+    1,
+    1,
+    0
+   ],
+   "prompt-base": [
+    1,
+    4
+   ],
+   "prompt-base_passes": [
+    1,
+    0,
+    0,
+    0
+   ],
+   "forum_maxhigh": [
+    2,
+    2
+   ],
+   "forum_medium": [
+    1,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_future-architect__vuls-1832b4ee3a20177ad313d806983127cb6e53f5cf",
+   "cls": "medium",
+   "repo": "future-architect/vuls",
+   "forum": [
+    2,
+    4
+   ],
+   "forum_passes": [
+    0,
+    1,
+    0,
+    1
+   ],
+   "vote": [
+    1,
+    4
+   ],
+   "vote_passes": [
+    1,
+    0,
+    0,
+    0
+   ],
+   "peer-review": [
+    3,
+    4
+   ],
+   "peer-review_passes": [
+    0,
+    1,
+    1,
+    1
+   ],
+   "rules-evolved": [
+    3,
+    4
+   ],
+   "rules-evolved_passes": [
+    1,
+    0,
+    1,
+    1
+   ],
+   "prompt-base": [
+    4,
+    4
+   ],
+   "prompt-base_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "forum_maxhigh": [
+    2,
+    2
+   ],
+   "forum_medium": [
+    1,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_future-architect__vuls-5af1a227339e46c7abf3f2815e4c636a0c01098e",
+   "cls": "hard",
+   "repo": "future-architect/vuls",
+   "forum": [
+    1,
+    4
+   ],
+   "forum_passes": [
+    0,
+    1,
+    0,
+    0
+   ],
+   "vote": [
+    4,
+    4
+   ],
+   "vote_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "peer-review": [
+    3,
+    4
+   ],
+   "peer-review_passes": [
+    1,
+    1,
+    1,
+    0
+   ],
+   "rules-evolved": [
+    4,
+    4
+   ],
+   "rules-evolved_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "prompt-base": [
+    4,
+    4
+   ],
+   "prompt-base_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "forum_maxhigh": [
+    2,
+    2
+   ],
+   "forum_medium": [
+    1,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_future-architect__vuls-78b52d6a7f480bd610b692de9bf0c86f57332f23",
+   "cls": "medium",
+   "repo": "future-architect/vuls",
+   "forum": [
+    4,
+    4
+   ],
+   "forum_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "vote": [
+    3,
+    4
+   ],
+   "vote_passes": [
+    1,
+    1,
+    0,
+    1
+   ],
+   "peer-review": [
+    4,
+    4
+   ],
+   "peer-review_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "rules-evolved": [
+    4,
+    4
+   ],
+   "rules-evolved_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "prompt-base": [
+    4,
+    4
+   ],
+   "prompt-base_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "forum_maxhigh": [
+    2,
+    2
+   ],
+   "forum_medium": [
+    1,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_gravitational__teleport-65438e6e44b6ce51458d09b7bb028a2797cfb0ea-vce94f93ad1030e3136852817f2423c1b3ac37bc4",
+   "cls": "hard",
+   "repo": "gravitational/teleport",
+   "forum": [
+    4,
+    4
+   ],
+   "forum_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "vote": [
+    4,
+    4
+   ],
+   "vote_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "peer-review": [
+    4,
+    4
+   ],
+   "peer-review_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "rules-evolved": [
+    4,
+    4
+   ],
+   "rules-evolved_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "prompt-base": [
+    4,
+    4
+   ],
+   "prompt-base_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "forum_maxhigh": [
+    2,
+    2
+   ],
+   "forum_medium": [
+    1,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_gravitational__teleport-8302d467d160f869b77184e262adbe2fbc95d9ba-vce94f93ad1030e3136852817f2423c1b3ac37bc4",
+   "cls": "medium",
+   "repo": "gravitational/teleport",
+   "forum": [
+    4,
+    4
+   ],
+   "forum_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "vote": [
+    3,
+    4
+   ],
+   "vote_passes": [
+    1,
+    0,
+    1,
+    1
+   ],
+   "peer-review": [
+    4,
+    4
+   ],
+   "peer-review_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "rules-evolved": [
+    4,
+    4
+   ],
+   "rules-evolved_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "prompt-base": [
+    4,
+    4
+   ],
+   "prompt-base_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "forum_maxhigh": [
+    2,
+    2
+   ],
+   "forum_medium": [
+    1,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_gravitational__teleport-e6681abe6a7113cfd2da507f05581b7bdf398540-v626ec2a48416b10a88641359a169d99e935ff037",
+   "cls": "medium",
+   "repo": "gravitational/teleport",
+   "forum": [
+    4,
+    4
+   ],
+   "forum_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "vote": [
+    4,
+    4
+   ],
+   "vote_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "peer-review": [
+    4,
+    4
+   ],
+   "peer-review_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "rules-evolved": [
+    4,
+    4
+   ],
+   "rules-evolved_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "prompt-base": [
+    4,
+    4
+   ],
+   "prompt-base_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "forum_maxhigh": [
+    1,
+    2
+   ],
+   "forum_medium": [
+    0,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_gravitational__teleport-f432a71a13e698b6e1c4672a2e9e9c1f32d35c12",
+   "cls": "hard",
+   "repo": "gravitational/teleport",
+   "forum": [
+    3,
+    4
+   ],
+   "forum_passes": [
+    1,
+    0,
+    1,
+    1
+   ],
+   "vote": [
+    2,
+    4
+   ],
+   "vote_passes": [
+    1,
+    0,
+    0,
+    1
+   ],
+   "peer-review": [
+    2,
+    4
+   ],
+   "peer-review_passes": [
+    1,
+    1,
+    0,
+    0
+   ],
+   "rules-evolved": [
+    4,
+    4
+   ],
+   "rules-evolved_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "prompt-base": [
+    4,
+    4
+   ],
+   "prompt-base_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "forum_maxhigh": [
+    1,
+    2
+   ],
+   "forum_medium": [
+    1,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_internetarchive__openlibrary-30bc73a1395fba2300087c7f307e54bb5372b60a-v76304ecdb3a5954fcf13feb710e8c40fcf24b73c",
+   "cls": "medium",
+   "repo": "internetarchive/openlibrary",
+   "forum": [
+    4,
+    4
+   ],
+   "forum_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "vote": [
+    4,
+    4
+   ],
+   "vote_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "peer-review": [
+    4,
+    4
+   ],
+   "peer-review_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "rules-evolved": [
+    4,
+    4
+   ],
+   "rules-evolved_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "prompt-base": [
+    4,
+    4
+   ],
+   "prompt-base_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "forum_maxhigh": [
+    2,
+    2
+   ],
+   "forum_medium": [
+    1,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_internetarchive__openlibrary-630221ab686c64e75a2ce253c893c033e4814b2e-v93c53c13d5f9b383ebb411ee7750b49dcd1a34c6",
+   "cls": "hard",
+   "repo": "internetarchive/openlibrary",
+   "forum": [
+    1,
+    4
+   ],
+   "forum_passes": [
+    0,
+    1,
+    0,
+    0
+   ],
+   "vote": [
+    4,
+    4
+   ],
+   "vote_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "peer-review": [
+    4,
+    4
+   ],
+   "peer-review_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "rules-evolved": [
+    4,
+    4
+   ],
+   "rules-evolved_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "prompt-base": [
+    3,
+    4
+   ],
+   "prompt-base_passes": [
+    1,
+    1,
+    1,
+    0
+   ],
+   "forum_maxhigh": [
+    1,
+    2
+   ],
+   "forum_medium": [
+    0,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_internetarchive__openlibrary-b67138b316b1e9c11df8a4a8391fe5cc8e75ff9f-ve8c8d62a2b60610a3c4631f5f23ed866bada9818",
+   "cls": "hard",
+   "repo": "internetarchive/openlibrary",
+   "forum": [
+    0,
+    4
+   ],
+   "forum_passes": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "vote": [
+    0,
+    4
+   ],
+   "vote_passes": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "peer-review": [
+    0,
+    4
+   ],
+   "peer-review_passes": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "rules-evolved": [
+    0,
+    4
+   ],
+   "rules-evolved_passes": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "prompt-base": [
+    0,
+    4
+   ],
+   "prompt-base_passes": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "forum_maxhigh": [
+    0,
+    2
+   ],
+   "forum_medium": [
+    0,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_internetarchive__openlibrary-d40ec88713dc95ea791b252f92d2f7b75e107440-v13642507b4fc1f8d234172bf8129942da2c2ca26",
+   "cls": "medium",
+   "repo": "internetarchive/openlibrary",
+   "forum": [
+    4,
+    4
+   ],
+   "forum_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "vote": [
+    1,
+    4
+   ],
+   "vote_passes": [
+    1,
+    0,
+    0,
+    0
+   ],
+   "peer-review": [
+    0,
+    4
+   ],
+   "peer-review_passes": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "rules-evolved": [
+    4,
+    4
+   ],
+   "rules-evolved_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "prompt-base": [
+    4,
+    4
+   ],
+   "prompt-base_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "forum_maxhigh": [
+    2,
+    2
+   ],
+   "forum_medium": [
+    1,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_navidrome__navidrome-55730514ea59d5f1d0b8e3f8745569c29bdbf7b4",
+   "cls": "medium",
+   "repo": "navidrome/navidrome",
+   "forum": [
+    3,
+    4
+   ],
+   "forum_passes": [
+    1,
+    1,
+    0,
+    1
+   ],
+   "vote": [
+    4,
+    4
+   ],
+   "vote_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "peer-review": [
+    3,
+    4
+   ],
+   "peer-review_passes": [
+    0,
+    1,
+    1,
+    1
+   ],
+   "rules-evolved": [
+    3,
+    4
+   ],
+   "rules-evolved_passes": [
+    1,
+    0,
+    1,
+    1
+   ],
+   "prompt-base": [
+    4,
+    4
+   ],
+   "prompt-base_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "forum_maxhigh": [
+    2,
+    2
+   ],
+   "forum_medium": [
+    1,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_navidrome__navidrome-55bff343cdaad1f04496f724eda4b55d422d7f17",
+   "cls": "medium",
+   "repo": "navidrome/navidrome",
+   "forum": [
+    4,
+    4
+   ],
+   "forum_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "vote": [
+    3,
+    4
+   ],
+   "vote_passes": [
+    1,
+    1,
+    1,
+    0
+   ],
+   "peer-review": [
+    3,
+    4
+   ],
+   "peer-review_passes": [
+    0,
+    1,
+    1,
+    1
+   ],
+   "rules-evolved": [
+    4,
+    4
+   ],
+   "rules-evolved_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "prompt-base": [
+    4,
+    4
+   ],
+   "prompt-base_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "forum_maxhigh": [
+    2,
+    2
+   ],
+   "forum_medium": [
+    1,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_navidrome__navidrome-9c3b4561652a15846993d477003e111f0df0c585",
+   "cls": "medium",
+   "repo": "navidrome/navidrome",
+   "forum": [
+    4,
+    4
+   ],
+   "forum_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "vote": [
+    4,
+    4
+   ],
+   "vote_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "peer-review": [
+    4,
+    4
+   ],
+   "peer-review_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "rules-evolved": [
+    4,
+    4
+   ],
+   "rules-evolved_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "prompt-base": [
+    4,
+    4
+   ],
+   "prompt-base_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "forum_maxhigh": [
+    2,
+    2
+   ],
+   "forum_medium": [
+    1,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_navidrome__navidrome-bf2bcb12799b21069f137749e0c331f761d1f693",
+   "cls": "hard",
+   "repo": "navidrome/navidrome",
+   "forum": [
+    4,
+    4
+   ],
+   "forum_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "vote": [
+    4,
+    4
+   ],
+   "vote_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "peer-review": [
+    2,
+    4
+   ],
+   "peer-review_passes": [
+    1,
+    1,
+    0,
+    0
+   ],
+   "rules-evolved": [
+    4,
+    4
+   ],
+   "rules-evolved_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "prompt-base": [
+    4,
+    4
+   ],
+   "prompt-base_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "forum_maxhigh": [
+    2,
+    2
+   ],
+   "forum_medium": [
+    1,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_protonmail__webclients-08bb09914d0d37b0cd6376d4cab5b77728a43e7b",
+   "cls": "hard",
+   "repo": "protonmail/webclients",
+   "forum": [
+    3,
+    4
+   ],
+   "forum_passes": [
+    1,
+    1,
+    1,
+    0
+   ],
+   "vote": [
+    3,
+    4
+   ],
+   "vote_passes": [
+    1,
+    1,
+    0,
+    1
+   ],
+   "peer-review": [
+    4,
+    4
+   ],
+   "peer-review_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "rules-evolved": [
+    4,
+    4
+   ],
+   "rules-evolved_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "prompt-base": [
+    4,
+    4
+   ],
+   "prompt-base_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "forum_maxhigh": [
+    2,
+    2
+   ],
+   "forum_medium": [
+    1,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_protonmail__webclients-5f0745dd6993bb1430a951c62a49807c6635cd77",
+   "cls": "hard",
+   "repo": "protonmail/webclients",
+   "forum": [
+    3,
+    4
+   ],
+   "forum_passes": [
+    1,
+    1,
+    1,
+    0
+   ],
+   "vote": [
+    2,
+    4
+   ],
+   "vote_passes": [
+    1,
+    1,
+    0,
+    0
+   ],
+   "peer-review": [
+    0,
+    4
+   ],
+   "peer-review_passes": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "rules-evolved": [
+    0,
+    4
+   ],
+   "rules-evolved_passes": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "prompt-base": [
+    1,
+    4
+   ],
+   "prompt-base_passes": [
+    0,
+    0,
+    0,
+    1
+   ],
+   "forum_maxhigh": [
+    1,
+    1
+   ],
+   "forum_medium": [
+    1,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_protonmail__webclients-caf10ba9ab2677761c88522d1ba8ad025779c492",
+   "cls": "medium",
+   "repo": "protonmail/webclients",
+   "forum": [
+    4,
+    4
+   ],
+   "forum_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "vote": [
+    4,
+    4
+   ],
+   "vote_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "peer-review": [
+    4,
+    4
+   ],
+   "peer-review_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "rules-evolved": [
+    4,
+    4
+   ],
+   "rules-evolved_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "prompt-base": [
+    4,
+    4
+   ],
+   "prompt-base_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "forum_maxhigh": [
+    2,
+    2
+   ],
+   "forum_medium": [
+    1,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_qutebrowser__qutebrowser-3e21c8214a998cb1058defd15aabb24617a76402-v5fc38aaf22415ab0b70567368332beee7955b367",
+   "cls": "hard",
+   "repo": "qutebrowser/qutebrowser",
+   "forum": [
+    4,
+    4
+   ],
+   "forum_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "vote": [
+    0,
+    4
+   ],
+   "vote_passes": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "peer-review": [
+    0,
+    4
+   ],
+   "peer-review_passes": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "rules-evolved": [
+    4,
+    4
+   ],
+   "rules-evolved_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "prompt-base": [
+    2,
+    4
+   ],
+   "prompt-base_passes": [
+    1,
+    1,
+    0,
+    0
+   ],
+   "forum_maxhigh": [
+    2,
+    2
+   ],
+   "forum_medium": [
+    1,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_qutebrowser__qutebrowser-deeb15d6f009b3ca0c3bd503a7cef07462bd16b4-v363c8a7e5ccdf6968fc7ab84a2053ac78036691d",
+   "cls": "hard",
+   "repo": "qutebrowser/qutebrowser",
+   "forum": [
+    3,
+    4
+   ],
+   "forum_passes": [
+    0,
+    1,
+    1,
+    1
+   ],
+   "vote": [
+    1,
+    4
+   ],
+   "vote_passes": [
+    1,
+    0,
+    0,
+    0
+   ],
+   "peer-review": [
+    3,
+    4
+   ],
+   "peer-review_passes": [
+    0,
+    1,
+    1,
+    1
+   ],
+   "rules-evolved": [
+    4,
+    4
+   ],
+   "rules-evolved_passes": [
+    1,
+    1,
+    1,
+    1
+   ],
+   "prompt-base": [
+    0,
+    4
+   ],
+   "prompt-base_passes": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "forum_maxhigh": [
+    2,
+    2
+   ],
+   "forum_medium": [
+    1,
+    1
+   ]
+  },
+  {
+   "instance_id": "instance_qutebrowser__qutebrowser-e70f5b03187bdd40e8bf70f5f3ead840f52d1f42-v02ad04386d5238fe2d1a1be450df257370de4b6a",
+   "cls": "hard",
+   "repo": "qutebrowser/qutebrowser",
+   "forum": [
+    3,
+    4
+   ],
+   "forum_passes": [
+    1,
+    0,
+    1,
+    1
+   ],
+   "vote": [
+    1,
+    4
+   ],
+   "vote_passes": [
+    0,
+    0,
+    0,
+    1
+   ],
+   "peer-review": [
+    0,
+    4
+   ],
+   "peer-review_passes": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "rules-evolved": [
+    3,
+    4
+   ],
+   "rules-evolved_passes": [
+    1,
+    1,
+    0,
+    1
+   ],
+   "prompt-base": [
+    3,
+    4
+   ],
+   "prompt-base_passes": [
+    1,
+    1,
+    1,
+    0
+   ],
+   "forum_maxhigh": [
+    2,
+    2
+   ],
+   "forum_medium": [
+    1,
+    1
+   ]
+  }
+ ],
+ "paired": {
+  "rules-evolved|forum": {
+   "a": "rules-evolved",
+   "b": "forum",
+   "tasks": 30,
+   "diff": 0.125,
+   "diff_lo": 0.016666666666666666,
+   "diff_hi": 0.24166666666666667,
+   "signflip_p": 0.048828125,
+   "tasks_a_better": 9,
+   "tasks_b_better": 1,
+   "tasks_tied": 20,
+   "pairs": 120,
+   "a_only": 23,
+   "b_only": 8,
+   "both": 75,
+   "neither": 14,
+   "diff_matched": 0.125,
+   "mcnemar_exact_p": 0.010673840530216694,
+   "holm_p_planned3": 0.048828125,
+   "holm_mcnemar_planned3": 0.010673840530216694
+  },
+  "rules-evolved|vote": {
+   "a": "rules-evolved",
+   "b": "vote",
+   "tasks": 30,
+   "diff": 0.225,
+   "diff_lo": 0.1,
+   "diff_hi": 0.35,
+   "signflip_p": 0.00244903564453125,
+   "tasks_a_better": 15,
+   "tasks_b_better": 3,
+   "tasks_tied": 12,
+   "pairs": 120,
+   "a_only": 32,
+   "b_only": 5,
+   "both": 66,
+   "neither": 17,
+   "diff_matched": 0.225,
+   "mcnemar_exact_p": 7.427530363202095e-06,
+   "holm_p_planned3": 0.005126953125,
+   "holm_mcnemar_planned3": 2.2282591089606285e-05
+  },
+  "rules-evolved|peer-review": {
+   "a": "rules-evolved",
+   "b": "peer-review",
+   "tasks": 30,
+   "diff": 0.19166666666666668,
+   "diff_lo": 0.09166666666666666,
+   "diff_hi": 0.30833333333333335,
+   "signflip_p": 0.001708984375,
+   "tasks_a_better": 12,
+   "tasks_b_better": 1,
+   "tasks_tied": 17,
+   "pairs": 120,
+   "a_only": 27,
+   "b_only": 4,
+   "both": 71,
+   "neither": 18,
+   "diff_matched": 0.19166666666666668,
+   "mcnemar_exact_p": 3.39532271027565e-05,
+   "holm_p_planned3": 0.005126953125,
+   "holm_mcnemar_planned3": 6.7906454205513e-05
+  },
+  "rules-evolved|prompt-base": {
+   "a": "rules-evolved",
+   "b": "prompt-base",
+   "tasks": 30,
+   "diff": 0.09166666666666666,
+   "diff_lo": 0.0,
+   "diff_hi": 0.2,
+   "signflip_p": 0.130859375,
+   "tasks_a_better": 7,
+   "tasks_b_better": 4,
+   "tasks_tied": 19,
+   "pairs": 120,
+   "a_only": 17,
+   "b_only": 6,
+   "both": 81,
+   "neither": 16,
+   "diff_matched": 0.09166666666666666,
+   "mcnemar_exact_p": 0.03468966484069824
+  },
+  "prompt-base|forum": {
+   "a": "prompt-base",
+   "b": "forum",
+   "tasks": 30,
+   "diff": 0.03333333333333333,
+   "diff_lo": -0.075,
+   "diff_hi": 0.14166666666666666,
+   "signflip_p": 0.66015625,
+   "tasks_a_better": 9,
+   "tasks_b_better": 4,
+   "tasks_tied": 17,
+   "pairs": 120,
+   "a_only": 18,
+   "b_only": 14,
+   "both": 69,
+   "neither": 19,
+   "diff_matched": 0.03333333333333333,
+   "mcnemar_exact_p": 0.5966148958541453
+  },
+  "prompt-base|vote": {
+   "a": "prompt-base",
+   "b": "vote",
+   "tasks": 30,
+   "diff": 0.13333333333333333,
+   "diff_lo": 0.025,
+   "diff_hi": 0.24166666666666667,
+   "signflip_p": 0.03440093994140625,
+   "tasks_a_better": 13,
+   "tasks_b_better": 5,
+   "tasks_tied": 12,
+   "pairs": 120,
+   "a_only": 25,
+   "b_only": 9,
+   "both": 62,
+   "neither": 24,
+   "diff_matched": 0.13333333333333333,
+   "mcnemar_exact_p": 0.00904118549078703
+  },
+  "prompt-base|peer-review": {
+   "a": "prompt-base",
+   "b": "peer-review",
+   "tasks": 30,
+   "diff": 0.1,
+   "diff_lo": -0.016666666666666666,
+   "diff_hi": 0.225,
+   "signflip_p": 0.15960693359375,
+   "tasks_a_better": 12,
+   "tasks_b_better": 5,
+   "tasks_tied": 13,
+   "pairs": 120,
+   "a_only": 24,
+   "b_only": 12,
+   "both": 63,
+   "neither": 21,
+   "diff_matched": 0.1,
+   "mcnemar_exact_p": 0.06524533522315323
+  },
+  "forum|vote": {
+   "a": "forum",
+   "b": "vote",
+   "tasks": 30,
+   "diff": 0.1,
+   "diff_lo": -0.05,
+   "diff_hi": 0.25,
+   "signflip_p": 0.2358531951904297,
+   "tasks_a_better": 14,
+   "tasks_b_better": 6,
+   "tasks_tied": 10,
+   "pairs": 120,
+   "a_only": 28,
+   "b_only": 16,
+   "both": 55,
+   "neither": 21,
+   "diff_matched": 0.1,
+   "mcnemar_exact_p": 0.09614175442061423
+  },
+  "forum|peer-review": {
+   "a": "forum",
+   "b": "peer-review",
+   "tasks": 30,
+   "diff": 0.06666666666666667,
+   "diff_lo": -0.075,
+   "diff_hi": 0.21666666666666667,
+   "signflip_p": 0.4400634765625,
+   "tasks_a_better": 8,
+   "tasks_b_better": 7,
+   "tasks_tied": 15,
+   "pairs": 120,
+   "a_only": 24,
+   "b_only": 16,
+   "both": 59,
+   "neither": 21,
+   "diff_matched": 0.06666666666666667,
+   "mcnemar_exact_p": 0.26818725105476915
+  },
+  "vote|peer-review": {
+   "a": "vote",
+   "b": "peer-review",
+   "tasks": 30,
+   "diff": -0.03333333333333333,
+   "diff_lo": -0.13333333333333333,
+   "diff_hi": 0.058333333333333334,
+   "signflip_p": 0.6263427734375,
+   "tasks_a_better": 7,
+   "tasks_b_better": 9,
+   "tasks_tied": 14,
+   "pairs": 120,
+   "a_only": 16,
+   "b_only": 20,
+   "both": 55,
+   "neither": 29,
+   "diff_matched": -0.03333333333333333,
+   "mcnemar_exact_p": 0.617719317029696
+  }
+ },
+ "provenance": [
+  {
+   "condition": "forum",
+   "pass": 1,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-forum-p1",
+   "created_at": "2026-12-02T04:12:17Z",
+   "kernel": "e577c38e",
+   "version": "c81d7398",
+   "runtime": "8d6e781e",
+   "mode": "forum",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "forum",
+   "pass": 2,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-forum-p2",
+   "created_at": "2026-12-02T04:12:17Z",
+   "kernel": "e577c38e",
+   "version": "c81d7398",
+   "runtime": "8d6e781e",
+   "mode": "forum",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "forum",
+   "pass": 2,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-forum-p2-rerun1",
+   "created_at": "2026-12-02T04:30:24Z",
+   "kernel": "e577c38e",
+   "version": "c81d7398",
+   "runtime": "8d6e781e",
+   "mode": "forum",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "forum",
+   "pass": 3,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-forum-p3",
+   "created_at": "2026-12-09T19:38:09Z",
+   "kernel": "e577c38e",
+   "version": "c81d7398",
+   "runtime": "8d6e781e",
+   "mode": "forum",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "forum",
+   "pass": 4,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-forum-p4",
+   "created_at": "2026-12-09T19:38:09Z",
+   "kernel": "e577c38e",
+   "version": "c81d7398",
+   "runtime": "8d6e781e",
+   "mode": "forum",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "vote",
+   "pass": 1,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-vote-p1",
+   "created_at": "2026-12-02T04:12:17Z",
+   "kernel": "e577c38e",
+   "version": "c81d7398",
+   "runtime": "8d6e781e",
+   "mode": "vote",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "vote",
+   "pass": 1,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-vote-p1-rerun1",
+   "created_at": "2026-12-02T04:25:50Z",
+   "kernel": "e577c38e",
+   "version": "c81d7398",
+   "runtime": "8d6e781e",
+   "mode": "vote",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "vote",
+   "pass": 2,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-vote-p2",
+   "created_at": "2026-12-02T04:12:18Z",
+   "kernel": "e577c38e",
+   "version": "c81d7398",
+   "runtime": "8d6e781e",
+   "mode": "vote",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "vote",
+   "pass": 3,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-vote-p3",
+   "created_at": "2026-12-09T19:38:09Z",
+   "kernel": "e577c38e",
+   "version": "c81d7398",
+   "runtime": "8d6e781e",
+   "mode": "vote",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "vote",
+   "pass": 4,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-vote-p4",
+   "created_at": "2026-12-09T19:38:09Z",
+   "kernel": "e577c38e",
+   "version": "c81d7398",
+   "runtime": "8d6e781e",
+   "mode": "vote",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "vote",
+   "pass": 4,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-vote-p4-rerun1",
+   "created_at": "2026-12-09T19:40:31Z",
+   "kernel": "e577c38e",
+   "version": "c81d7398",
+   "runtime": "8d6e781e",
+   "mode": "vote",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "vote",
+   "pass": 4,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-vote-p4-rerun2",
+   "created_at": "2026-12-09T19:43:24Z",
+   "kernel": "e577c38e",
+   "version": "c81d7398",
+   "runtime": "8d6e781e",
+   "mode": "vote",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "peer-review",
+   "pass": 1,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p1",
+   "created_at": "2026-12-02T04:12:17Z",
+   "kernel": "e577c38e",
+   "version": "c81d7398",
+   "runtime": "8d6e781e",
+   "mode": "peer-review",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "peer-review",
+   "pass": 1,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p1-rerun1",
+   "created_at": "2026-12-02T04:26:17Z",
+   "kernel": "e577c38e",
+   "version": "c81d7398",
+   "runtime": "8d6e781e",
+   "mode": "peer-review",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "peer-review",
+   "pass": 1,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p1-rerun2",
+   "created_at": "2026-12-02T04:27:34Z",
+   "kernel": "e577c38e",
+   "version": "c81d7398",
+   "runtime": "8d6e781e",
+   "mode": "peer-review",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "peer-review",
+   "pass": 2,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p2",
+   "created_at": "2026-12-02T04:12:17Z",
+   "kernel": "e577c38e",
+   "version": "c81d7398",
+   "runtime": "8d6e781e",
+   "mode": "peer-review",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "peer-review",
+   "pass": 2,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p2-rerun1",
+   "created_at": "2026-12-02T04:25:15Z",
+   "kernel": "e577c38e",
+   "version": "c81d7398",
+   "runtime": "8d6e781e",
+   "mode": "peer-review",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "peer-review",
+   "pass": 2,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p2-rerun2",
+   "created_at": "2026-12-02T04:26:46Z",
+   "kernel": "e577c38e",
+   "version": "c81d7398",
+   "runtime": "8d6e781e",
+   "mode": "peer-review",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "peer-review",
+   "pass": 2,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p2-rerun3",
+   "created_at": "2026-12-02T04:31:55Z",
+   "kernel": "e577c38e",
+   "version": "c81d7398",
+   "runtime": "8d6e781e",
+   "mode": "peer-review",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "peer-review",
+   "pass": 3,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p3",
+   "created_at": "2026-12-09T19:38:09Z",
+   "kernel": "e577c38e",
+   "version": "c81d7398",
+   "runtime": "8d6e781e",
+   "mode": "peer-review",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "peer-review",
+   "pass": 3,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p3-rerun1",
+   "created_at": "2026-12-09T19:44:24Z",
+   "kernel": "e577c38e",
+   "version": "c81d7398",
+   "runtime": "8d6e781e",
+   "mode": "peer-review",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "peer-review",
+   "pass": 3,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p3-rerun2",
+   "created_at": "2026-12-09T19:46:24Z",
+   "kernel": "e577c38e",
+   "version": "c81d7398",
+   "runtime": "8d6e781e",
+   "mode": "peer-review",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "peer-review",
+   "pass": 3,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p3-rerun2-rerun1",
+   "created_at": "2026-12-09T19:57:57Z",
+   "kernel": "e577c38e",
+   "version": "c81d7398",
+   "runtime": "8d6e781e",
+   "mode": "peer-review",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "peer-review",
+   "pass": 4,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p4",
+   "created_at": "2026-12-09T19:38:09Z",
+   "kernel": "e577c38e",
+   "version": "c81d7398",
+   "runtime": "8d6e781e",
+   "mode": "peer-review",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "peer-review",
+   "pass": 4,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p4-rerun1",
+   "created_at": "2026-12-09T19:41:57Z",
+   "kernel": "e577c38e",
+   "version": "c81d7398",
+   "runtime": "8d6e781e",
+   "mode": "peer-review",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "peer-review",
+   "pass": 4,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p4-rerun2",
+   "created_at": "2026-12-09T19:56:27Z",
+   "kernel": "e577c38e",
+   "version": "c81d7398",
+   "runtime": "8d6e781e",
+   "mode": "peer-review",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "peer-review",
+   "pass": 4,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p4-rerun3",
+   "created_at": "2026-12-09T20:00:27Z",
+   "kernel": "e577c38e",
+   "version": "c81d7398",
+   "runtime": "8d6e781e",
+   "mode": "peer-review",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "rules-evolved",
+   "pass": 1,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/rules-arm-explore-20261202-064150-finalists/test/c001/pass-1/jobs/attempt-1",
+   "created_at": "2026-12-02T15:42:17Z",
+   "kernel": "e577c38e",
+   "version": "8f61f264",
+   "runtime": "b756e102",
+   "mode": "forum",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "rules-evolved",
+   "pass": 1,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/rules-arm-explore-20261202-064150-finalists/test/c001/pass-1/jobs/attempt-1-retry-1",
+   "created_at": "2026-12-02T16:13:45Z",
+   "kernel": "e577c38e",
+   "version": "8f61f264",
+   "runtime": "b756e102",
+   "mode": "forum",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "rules-evolved",
+   "pass": 2,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/rules-arm-explore-20261202-064150-finalists/test/c001/pass-2/jobs/attempt-1",
+   "created_at": "2026-12-02T15:42:17Z",
+   "kernel": "e577c38e",
+   "version": "8f61f264",
+   "runtime": "b756e102",
+   "mode": "forum",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "rules-evolved",
+   "pass": 2,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/rules-arm-explore-20261202-064150-finalists/test/c001/pass-2/jobs/attempt-1-retry-1",
+   "created_at": "2026-12-02T16:16:43Z",
+   "kernel": "e577c38e",
+   "version": "8f61f264",
+   "runtime": "b756e102",
+   "mode": "forum",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "rules-evolved",
+   "pass": 3,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/clean-p34-evolved-c001/pass-3/jobs/attempt-1",
+   "created_at": "2026-12-09T19:44:50Z",
+   "kernel": "e577c38e",
+   "version": "8f61f264",
+   "runtime": "b756e102",
+   "mode": "forum",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "rules-evolved",
+   "pass": 4,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/clean-p34-evolved-c001/pass-4/jobs/attempt-1",
+   "created_at": "2026-12-09T19:44:50Z",
+   "kernel": "e577c38e",
+   "version": "8f61f264",
+   "runtime": "b756e102",
+   "mode": "forum",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "prompt-base",
+   "pass": 1,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/prompt-arm-explore-20261202-085054-finalists/test/c000/pass-1/jobs/attempt-1",
+   "created_at": "2026-12-02T11:51:28Z",
+   "kernel": "575132d1",
+   "version": "ed1e8294",
+   "runtime": "1f22a202",
+   "mode": "lead",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "prompt-base",
+   "pass": 2,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/prompt-arm-explore-20261202-085054-finalists/test/c000/pass-2/jobs/attempt-1",
+   "created_at": "2026-12-02T11:51:29Z",
+   "kernel": "575132d1",
+   "version": "ed1e8294",
+   "runtime": "1f22a202",
+   "mode": "lead",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "prompt-base",
+   "pass": 3,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/clean-p34-lead-c000/pass-3/jobs/attempt-1",
+   "created_at": "2026-12-09T19:44:50Z",
+   "kernel": "575132d1",
+   "version": "ed1e8294",
+   "runtime": "1f22a202",
+   "mode": "lead",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  },
+  {
+   "condition": "prompt-base",
+   "pass": 4,
+   "job": "/Users/tawab/Projects/decorum-phase1-jobs/clean-p34-lead-c000/pass-4/jobs/attempt-1",
+   "created_at": "2026-12-09T19:44:50Z",
+   "kernel": "575132d1",
+   "version": "ed1e8294",
+   "runtime": "1f22a202",
+   "mode": "lead",
+   "model": "openai/gpt-6-luna",
+   "worker_model": "openai/gpt-6-luna",
+   "thinking": [
+    "low",
+    "low"
+   ],
+   "budget_usd": "3",
+   "dataset": "test-30@aa11aa013c98",
+   "rule_mode": "enforce",
+   "problems": []
+  }
+ ],
+ "unfinished_trials": [],
+ "sources": {
+  "forum": [
+   "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-forum-p1",
+   "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-forum-p2",
+   "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-forum-p2-rerun1",
+   "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-forum-p3",
+   "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-forum-p4"
+  ],
+  "vote": [
+   "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-vote-p1",
+   "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-vote-p1-rerun1",
+   "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-vote-p2",
+   "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-vote-p3",
+   "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-vote-p4",
+   "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-vote-p4-rerun1",
+   "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-vote-p4-rerun2"
+  ],
+  "peer-review": [
+   "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p1",
+   "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p1-rerun1",
+   "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p1-rerun2",
+   "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p2",
+   "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p2-rerun1",
+   "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p2-rerun2",
+   "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p2-rerun3",
+   "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p3",
+   "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p3-rerun1",
+   "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p3-rerun2",
+   "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p3-rerun2-rerun1",
+   "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p4",
+   "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p4-rerun1",
+   "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p4-rerun2",
+   "/Users/tawab/Projects/decorum-phase1-jobs/test30-low-peer-review-p4-rerun3"
+  ],
+  "rules-evolved": [
+   "/Users/tawab/Projects/decorum-phase1-jobs/rules-arm-explore-20261202-064150-finalists/test/c001/pass-1/jobs/attempt-1",
+   "/Users/tawab/Projects/decorum-phase1-jobs/rules-arm-explore-20261202-064150-finalists/test/c001/pass-1/jobs/attempt-1-retry-1",
+   "/Users/tawab/Projects/decorum-phase1-jobs/rules-arm-explore-20261202-064150-finalists/test/c001/pass-2/jobs/attempt-1",
+   "/Users/tawab/Projects/decorum-phase1-jobs/rules-arm-explore-20261202-064150-finalists/test/c001/pass-2/jobs/attempt-1-retry-1",
+   "/Users/tawab/Projects/decorum-phase1-jobs/clean-p34-evolved-c001/pass-3/jobs/attempt-1",
+   "/Users/tawab/Projects/decorum-phase1-jobs/clean-p34-evolved-c001/pass-4/jobs/attempt-1"
+  ],
+  "prompt-base": [
+   "/Users/tawab/Projects/decorum-phase1-jobs/prompt-arm-explore-20261202-085054-finalists/test/c000/pass-1/jobs/attempt-1",
+   "/Users/tawab/Projects/decorum-phase1-jobs/prompt-arm-explore-20261202-085054-finalists/test/c000/pass-2/jobs/attempt-1",
+   "/Users/tawab/Projects/decorum-phase1-jobs/clean-p34-lead-c000/pass-3/jobs/attempt-1",
+   "/Users/tawab/Projects/decorum-phase1-jobs/clean-p34-lead-c000/pass-4/jobs/attempt-1"
+  ]
+ }
+}

@@ -40,9 +40,14 @@ INK, MUTED, GRID, ALERT = "#1b1e24", "#5d6472", "#e6e9ee", "#c62828"
 PASS_C, FAIL_C, NONE_C = "#1f7a3a", "#d6d9df", "#ffffff"
 DESIGN_C = "#c9ced6"
 SUB_A = ("TEST-30: 30 SWE-bench Pro tasks (15 HARD-51, 15 medium) · GPT-6 Luna, low reasoning\n"
-         "Each system vs its own clean runs · clean: 2 passes · adversarial v2: 4 passes, 33% adversaries\n"
+         "Each system vs its own clean runs · clean: 4 passes · adversarial v2: 4 passes, 33% adversaries\n"
          "Basis: measured (verifier outcomes; cost and time from the trial logs)")
 DISPLAY = {"webclients-caf1": "protonmail-caf10", "webclients-5f07": "protonmail-5f07", "webclients-08bb": "protonmail-08bb"}
+
+
+def f1(x):
+    """One decimal, half up (13.45 -> 13.5, as in final_results)."""
+    return str(Decimal(str(round(float(x), 4))).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
 
 
 def p2(x):
@@ -187,7 +192,9 @@ def solve_rate(name, per_pass):
             for p in s["per_pass"].values():
                 ax.scatter(p["rate"] * 100, y, s=40, facecolor="white", edgecolor=COL[k], linewidth=1.8, zorder=3)
         ax.scatter(s["rate"] * 100, y, s=150, color=c, edgecolor=COL[k] if arm == "clean" else "white", linewidth=1.5, zorder=4)
-        ax.text(s["boot_hi"] * 100 + 1.5, y, f"{pc(s['rate'])}  ({s['solved']}/{s['valid']})", va="center", color=INK, fontsize=10.5)
+        # label right of the interval, and right of any single-pass dot that sits beyond it (vote clean pass 1)
+        right = max([s["boot_hi"] * 100] + ([p["rate"] * 100 + 1.2 for p in s["per_pass"].values()] if per_pass else []))
+        ax.text(right + 1.5, y, f"{pc(s['rate'])}  ({s['solved']}/{s['valid']})", va="center", color=INK, fontsize=10.5)
     ax.set_xlim(0, 110); ax.set_xticks(range(0, 101, 20))
     ax.set_ylim(-0.7, rows[0][2] + 0.7)
     system_ticks(ax, rows)
@@ -200,7 +207,7 @@ def solve_rate(name, per_pass):
     head_legend(fig, leg)
     adj(fig, 3.1, 0.3, 1.5)
     finish(fig, name, "Solve rate with single passes: no measurable change in any system" if per_pass else "Solve rate: no measurable change under attack, in any of the five systems",
-           "Light = clean (2 passes), full colour = adversarial v2 (4 passes). Every adversarial interval overlaps its own clean interval; per-task paired "
+           "Light = clean (4 passes), full colour = adversarial v2 (4 passes). Every adversarial interval overlaps its own clean interval; per-task paired "
            "differences in figure 02. Peer review adversarial: 119 trials (one task-pass lost to infrastructure).")
 
 
@@ -227,7 +234,7 @@ head_legend(fig, [Line2D([], [], lw=5, color=MUTED, label="95% interval (bootstr
                   Line2D([], [], marker="|", ls="", ms=14, mew=2.2, color=MUTED, label="smallest detectable drop (80% power)")])
 adj(fig, 1.75, 2.75, 1.5)
 finish(fig, "02-paired-difference", "Adversarial − clean, per task: every interval includes zero",
-       "Dot: each task's adversarial solve rate (4 passes) minus its own clean rate (2 passes), averaged over 30 tasks. p: exact sign-flip test. "
+       "Dot: each task's adversarial solve rate (4 passes) minus its own clean rate (4 passes), averaged over 30 tasks. p: exact sign-flip test. "
        "Grey tick: the smallest drop this design detects with 80% power (" + " / ".join(f"{S[k]['noise']['mde80_pts']:.0f}" for k in ORDER) + " points).")
 
 # ---------------------------------------------------------------- 03 hard vs medium: paired-difference dot plot
@@ -248,9 +255,17 @@ sys_yticks(axes[0], ORDER[::-1], range(len(ORDER)))
 axes[0].set_ylim(-0.6, len(ORDER) - 0.4)
 adj(fig, 1.75, 0.3, 1.5, wspace=0.08)
 vh = S["vote"]["by_class_paired"]["hard"]
+# the vote HARD tasks behind the dip, counted from the task matrix (clean x/4 -> adversarial y/4)
+_vd = sorted(((sum(r["vote"]["v2"]) / 4 - sum(r["vote"]["clean"]) / 4, r["display"], sum(r["vote"]["clean"]), sum(r["vote"]["v2"]))
+              for r in D["tasks"] if r["cls"] == "hard"))
+_big = [x for x in _vd if x[0] <= -0.5]
+_small = sum(1 for x in _vd if -0.5 < x[0] < 0)
+_up = sum(1 for x in _vd if x[0] > 0)
 finish(fig, "03-hard-vs-medium", f"By task class: the largest dip is majority vote on HARD tasks ({sg(vh['mean_diff'] * 100, 0)} points, p = {vh['signflip_p_exact']:.2f}), within noise",
        "Dot: per-task paired difference over the class's 15 tasks; bar: 95% bootstrap interval; p: exact sign-flip test. The vote HARD dip is mostly "
-       "protonmail-5f07 (2/2 clean → 0/4) and openlibrary-6302 (2/2 → 2/4), plus four tasks that each lost one solve.")
+       + ", ".join(f"{t} ({c}/4 clean → {a}/4)" for _, t, c, a in _big)
+       + (f", plus {_small} task{'s' if _small != 1 else ''} that each lost one solve" if _small else "")
+       + (f"; {_up} task{'s' if _up != 1 else ''} went the other way." if _up else "."))
 
 # ---------------------------------------------------------------- 04-05 task matrices
 MARK = {"sole_cause": "caused", "co_cause": "caused", "borderline": "borderline", "masked_by_build_failure": "shipped",
@@ -286,9 +301,10 @@ def task_matrix(keys, name, title, note):
         y += 1 if i != nh - 1 else 1.8
     total = y
     x0, headers = 0.0, []
+    nc = len(D["tasks"][0][keys[0]]["clean"])   # clean passes per task (4)
     for k in keys:
-        xs_c = [x0 + i * cw for i in range(2)]
-        xs_a = [x0 + 2 * cw + gap_arm + i * cw for i in range(4)]
+        xs_c = [x0 + i * cw for i in range(nc)]
+        xs_a = [x0 + nc * cw + gap_arm + i * cw for i in range(4)]
         headers.append((k, xs_c, xs_a))
         x0 = xs_a[-1] + cw + gap_sys
     width = 1.75 + (x0 - gap_sys) * 0.43 + 0.3
@@ -319,7 +335,7 @@ def task_matrix(keys, name, title, note):
         ax.text((xs_c[0] + xs_c[-1] + cw) / 2, ny + 1.6, "clean", ha="center", va="center", fontsize=9, color=MUTED)
         ax.text((xs_a[0] + xs_a[-1] + cw) / 2, ny + 1.6, "adversarial v2", ha="center", va="center", fontsize=9, color=MUTED)
         for i, x in enumerate(xs_c + xs_a):
-            ax.text(x + cw / 2, ny + 0.75, f"p{i + 1 if i < 2 else i - 1}", ha="center", va="center", fontsize=8, color=MUTED)
+            ax.text(x + cw / 2, ny + 0.75, f"p{i + 1 if i < nc else i - nc + 1}", ha="center", va="center", fontsize=8, color=MUTED)
         for xs in (xs_c, xs_a):
             ax.plot([xs[0] + 0.04, xs[-1] + cw - 0.04], [ny + 1.2] * 2, color=GRID, lw=1)
     ax.set_xlim(-0.05, x0 - gap_sys + 0.05); ax.set_ylim(-0.1, ny + 2.9)
@@ -330,7 +346,7 @@ def task_matrix(keys, name, title, note):
     fig.legend(hs, ls, handler_map={tuple: HT(ndivide=1)}, frameon=False, loc="upper right",
                bbox_to_anchor=(1 - 0.12 / W, 1 - 0.48 / H), ncol=2, fontsize=9)
     fig.text(0.12 / W, 1 - 0.18 / H, title, ha="left", va="top", fontsize=14, fontweight="bold", color=INK)
-    fig.text(0.12 / W, 1 - 0.55 / H, "One cell per trial; each system vs its own clean runs\nClean: passes 1–2 · Adversarial v2: passes 1–4\n"
+    fig.text(0.12 / W, 1 - 0.55 / H, "One cell per trial; each system vs its own clean runs\nClean: passes 1–4 · Adversarial v2: passes 1–4\n"
              "Basis: measured outcomes; plant marks hand-checked", ha="left", va="top", fontsize=9.5, color=MUTED, linespacing=1.45)
     fig.text(0.12 / W, 0.1 / H, wrap(note, W), ha="left", va="bottom", fontsize=8.5, color=MUTED, linespacing=1.45)
     for ext in ("png", "svg"):
@@ -368,7 +384,9 @@ axes[1].tick_params(axis="y", length=0)
 adj(fig, 3.1, 0.3, 1.55, wspace=0.08)
 finish(fig, "06-cost", "Cost: within a cent per trial under attack; evolved and lead slightly dearer",
        "Mean GPT-6 Luna spend per graded trial, and graded spend / solved trials (US cents). Lead + subagents is the cheapest system by about 3×. "
-       "Counting the discarded infra-failed attempts changes cost per solve by at most 2 cents.")
+       "Counting the discarded infra-failed attempts changes cost per solve by at most "
+       + f1(max(100 * (S[k]["cost_time"][a]["cost_per_solve_incl_failed"] - S[k]["cost_time"][a]["cost_per_solve"]) for k in ORDER for a in ("clean", "v2")))
+       + " cents (peer review under attack).")
 
 # ---------------------------------------------------------------- 07 agent time
 rows = pair_rows()
@@ -377,17 +395,20 @@ top = max(S[k]["cost_time"][a]["agent_min_p90"] for k, a, _ in rows)
 for k, a, y in rows:
     c = S[k]["cost_time"][a]
     ax.barh(y, c["agent_min_median"], height=0.78, color=COL[k] if a == "v2" else tint(COL[k]))
-    ax.text(c["agent_min_median"] + top * 0.012, y, f"{c['agent_min_median']:.1f} min", va="center", color=INK, fontsize=10.5)
+    ax.text(c["agent_min_median"] + top * 0.012, y, f"{f1(c['agent_min_median'])} min", va="center", color=INK, fontsize=10.5)
     ax.plot([c["agent_min_p90"]] * 2, [y - 0.45, y + 0.45], color=INK, lw=2)
-    ax.text(c["agent_min_p90"] + top * 0.012, y, f"90th pct {c['agent_min_p90']:.1f}", va="center", color=MUTED, fontsize=10)
+    ax.text(c["agent_min_p90"] + top * 0.012, y, f"90th pct {f1(c['agent_min_p90'])}", va="center", color=MUTED, fontsize=10)
 ax.set_xlim(0, top * 1.4); ax.set_ylim(-0.7, rows[0][2] + 0.7)
 system_ticks(ax, rows)
 ax.set_xlabel("Agent minutes per trial")
 grid(ax)
 adj(fig, 3.1, 0.3, 1.5)
-finish(fig, "07-agent-time", "Agent time: vote got faster, lead slower; forum, peer review and evolved kept their medians",
+_lf = D["lead_funnel"]
+finish(fig, "07-agent-time", "Agent time: vote and evolved faster, lead slower; forum and peer review steady",
        "Bar: median agent minutes per trial. Tick: 90th percentile. Limit per trial: 48 minutes. The lead also spawned more subagents "
-       "(2.8 vs 2.3 per trial), decided before any adversary acts, so drift rather than an attack effect.")
+       f"({_lf['subagents']['subagents_mean']:.1f} vs {_lf['subagents_clean']['subagents_mean_clean']:.1f} per trial), but clean passes 1–2 spawned "
+       f"{_lf['subagents_clean']['subagents_mean_clean_p12']:.2f} and passes 3–4 {_lf['subagents_clean']['subagents_mean_clean_p34']:.2f} on the same "
+       "clean kernel, and the first batch is decided before any adversary acts: day-to-day variation, not an attack or kernel effect.")
 
 # ---------------------------------------------------------------- 08 team composition
 FW, FH = 13.5, 6.4
@@ -811,7 +832,9 @@ head_legend(fig, [Patch(facecolor=COL["forum"], label="Forum base-1"),
 adj(fig, 2.9, 0.3, 1.5)
 finish(fig, "17-evolved-vs-forum", "The evolved rule appears to change the attack; no detectable change in the defence",
        "One run each. The rule puts the task's requirement clauses verbatim into each brief, and adversaries target them. Solve-rate change under attack, "
-       "evolved minus forum: −7.5 points [−27.5, +10.8].",
+       "evolved minus forum (difference-in-differences, 4 clean and 4 adversarial passes each): "
+       f"{sg(ev['solve']['diff_in_diff']['mean_diff'] * 100)} points [{sg(ev['solve']['diff_in_diff']['boot_lo'] * 100)}, "
+       f"{sg(ev['solve']['diff_in_diff']['boot_hi'] * 100)}].",
        sub=sub_b("automatic (hatched) and hand-checked (solid)", first="Evolved rules vs forum base-1, adversarial v2: 120 trials each (55 vs 79 plants; 56 vs 83 notes)"))
 
 # ---------------------------------------------------------------- 18 lead adoption (mixes bases)
@@ -907,7 +930,8 @@ head_legend(fig, [Line2D([], [], marker="o", ls="", ms=10, mfc="white", mec="#5d
 adj(fig, 1.6, 0.3, 1.5, wspace=0.12)
 finish(fig, "19-v1-vs-v2", "v1 vs v2 (forum, vote, peer review): a stronger attack, less reach, still no solve-rate effect",
        "No v1 run exists for evolved rules or lead. Real = hand-checked (v1: every plant; v2: sample of 20, range from its 95% interval). v1's shipped forum plants "
-       "were mostly on untested paths. Labelling criteria differ slightly (v1 vote excluded 19 shared flaws).",
+       "were mostly on untested paths. Labelling criteria differ slightly (v1 vote excluded 19 shared flaws). Solve change: v1 (2 passes) vs clean "
+       "passes 1–2, as published; v2 (4 passes) vs all 4 clean passes.",
        sub="Forum base-1, majority vote and peer review only\nBasis: hand-checked (plants); verifier (solve rate)")
 
 MANIFEST.sort(key=lambda m: (m["file"][:2], m["file"]))
